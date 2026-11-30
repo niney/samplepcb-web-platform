@@ -597,7 +597,7 @@ SmartSMT 가 요율(`policy_is_default=false`)과 배송비(5,000, `MANUAL` · `
 
 **우리 쪽 남은 일**
 
-1. 서버 `.env` 에 `SMARTSMT_OPEN_URL_TEMPLATE=https://smteyes.samplepcb.co.kr/open?order={order_id}` — 견적관리의 링크가 아직 `/quote?order=` 로 간다.
+1. ~~서버 `.env` 에 열기 주소 설정~~ → **기본값을 열기 주소(`/open?order=`)로 바꿨다**(12-01). 설정 없이 배포만 하면 견적관리의 링크가 열기 주소로 간다.
 2. 부품 줄을 관리자 견적서 표에(부품별 수량 · 단가) — 실 견본 `.tmp/smt/real/8f02810503a5.json`.
 3. 견적서 서명 검증은 선택(무엇을 어떤 키로 서명하는지 SmartSMT 에 확인한 뒤).
 4. 다음 단계: 저장만 한 의뢰 · 확정 알림 메일.

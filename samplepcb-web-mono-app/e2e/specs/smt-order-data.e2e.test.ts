@@ -242,7 +242,7 @@ describe.skipIf(!RUN)('SMT 의뢰 데이터 — 보관 · 읽기 주소 · 견�
       expect(await link.getAttribute('href')).toBeNull();
     } else {
       expect(await link.getAttribute('href')).toBe(
-        (readApiEnv('SMARTSMT_OPEN_URL_TEMPLATE') ?? `${base.replace(/\/+$/, '')}/quote?order={order_id}`).replace('{order_id}', encodeURIComponent(ORDER)),
+        (readApiEnv('SMARTSMT_OPEN_URL_TEMPLATE') ?? `${base.replace(/\/+$/, '')}/open?order={order_id}`).replace('{order_id}', encodeURIComponent(ORDER)),
       );
       expect(await link.getAttribute('target')).toBe('_blank');
       expect(await link.getAttribute('rel')).toBe('noopener');

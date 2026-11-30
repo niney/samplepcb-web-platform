@@ -236,8 +236,8 @@ export async function loadSmtOrderOf(owner: string, orderId: string): Promise<Sm
 
 /**
  * 고객이 SmartSMT 화면에서 그 의뢰를 여는 주소. 견적관리의 SMT 행이 건다.
- * `SMARTSMT_OPEN_URL_TEMPLATE`(`{order_id}` 자리 포함)이 있으면 그것을, 없으면 SmartSMT 의 견적서 화면
- * (`{SMARTSMT_BASE_URL}/quote?order=…`)을 쓴다 — SmartSMT 가 "열기 주소"를 만들면 설정만 바꾼다.
+ * 기본은 SmartSMT 의 열기 주소(`{SMARTSMT_BASE_URL}/open?order=…`)다 — 검토 중인 의뢰는 다시 불러 작업 화면으로,
+ * 확정된 의뢰는 확정 견적서로 간다(2026-12-01 운영 확인). 주소가 바뀌면 `SMARTSMT_OPEN_URL_TEMPLATE`(`{order_id}` 자리 포함)로 덮는다.
  */
 export function smartsmtOpenUrl(orderId: string, env: NodeJS.ProcessEnv = process.env): string | null {
   const template = (env.SMARTSMT_OPEN_URL_TEMPLATE ?? '').trim();
@@ -245,5 +245,5 @@ export function smartsmtOpenUrl(orderId: string, env: NodeJS.ProcessEnv = proces
     return template.replaceAll('{order_id}', encodeURIComponent(orderId));
   }
   const base = smartsmtBaseUrl(env);
-  return base === null ? null : `${base}/quote?order=${encodeURIComponent(orderId)}`;
+  return base === null ? null : `${base}/open?order=${encodeURIComponent(orderId)}`;
 }

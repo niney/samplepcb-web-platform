@@ -268,7 +268,7 @@ describe('고객 본인의 SMT 의뢰 — GET /api/smt/orders', () => {
             estimatedTotal: 2138950,
             confirmedTotal: 314116,
             currency: 'KRW',
-            openUrl: 'https://smteyes.samplepcb.co.kr/quote?order=a49af3b5fa9f',
+            openUrl: 'https://smteyes.samplepcb.co.kr/open?order=a49af3b5fa9f',
           },
         ],
       },
@@ -277,10 +277,10 @@ describe('고객 본인의 SMT 의뢰 — GET /api/smt/orders', () => {
 
   it('열기 주소 설정이 있으면 그 주소로, SmartSMT 주소가 없으면 링크를 주지 않는다', async () => {
     list.mockResolvedValue({ total: 1, items: [row()] });
-    vi.stubEnv('SMARTSMT_OPEN_URL_TEMPLATE', 'https://smteyes.samplepcb.co.kr/open?order={order_id}');
+    vi.stubEnv('SMARTSMT_OPEN_URL_TEMPLATE', 'https://other.example/view/{order_id}');
     const withTemplate = await app.inject({ method: 'GET', url: '/api/smt/orders', headers: member('hong123') });
     expect(withTemplate.json<{ data: { items: { openUrl: string | null }[] } }>().data.items[0]?.openUrl).toBe(
-      'https://smteyes.samplepcb.co.kr/open?order=a49af3b5fa9f',
+      'https://other.example/view/a49af3b5fa9f',
     );
     vi.stubEnv('SMARTSMT_OPEN_URL_TEMPLATE', '');
     vi.stubEnv('SMARTSMT_BASE_URL', '');

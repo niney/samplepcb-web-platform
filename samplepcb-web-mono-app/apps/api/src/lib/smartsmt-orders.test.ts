@@ -169,15 +169,15 @@ describe('SMT 의뢰 한 건', () => {
 });
 
 describe('SmartSMT 화면으로 가는 주소', () => {
-  it('열기 주소 설정이 있으면 그것을, 없으면 SmartSMT 의 견적서 화면을, 주소가 없으면 null', () => {
+  it('기본은 SmartSMT 의 열기 주소(/open), 설정이 있으면 그것을, SmartSMT 주소가 없으면 null', () => {
     const base = { SMARTSMT_BASE_URL: 'https://smteyes.samplepcb.co.kr/' };
-    expect(smartsmtOpenUrl('a b/1', base)).toBe('https://smteyes.samplepcb.co.kr/quote?order=a%20b%2F1');
+    expect(smartsmtOpenUrl('a b/1', base)).toBe('https://smteyes.samplepcb.co.kr/open?order=a%20b%2F1');
     expect(
-      smartsmtOpenUrl('o1', { ...base, SMARTSMT_OPEN_URL_TEMPLATE: 'https://smteyes.samplepcb.co.kr/open?order={order_id}' }),
-    ).toBe('https://smteyes.samplepcb.co.kr/open?order=o1');
+      smartsmtOpenUrl('o1', { ...base, SMARTSMT_OPEN_URL_TEMPLATE: 'https://other.example/view/{order_id}' }),
+    ).toBe('https://other.example/view/o1');
     // 자리 표시가 없거나 http(s) 주소가 아닌 설정은 쓰지 않는다.
-    expect(smartsmtOpenUrl('o1', { ...base, SMARTSMT_OPEN_URL_TEMPLATE: 'https://x.test/open' })).toBe('https://smteyes.samplepcb.co.kr/quote?order=o1');
-    expect(smartsmtOpenUrl('o1', { ...base, SMARTSMT_OPEN_URL_TEMPLATE: 'javascript:alert({order_id})' })).toBe('https://smteyes.samplepcb.co.kr/quote?order=o1');
+    expect(smartsmtOpenUrl('o1', { ...base, SMARTSMT_OPEN_URL_TEMPLATE: 'https://x.test/open' })).toBe('https://smteyes.samplepcb.co.kr/open?order=o1');
+    expect(smartsmtOpenUrl('o1', { ...base, SMARTSMT_OPEN_URL_TEMPLATE: 'javascript:alert({order_id})' })).toBe('https://smteyes.samplepcb.co.kr/open?order=o1');
     expect(smartsmtOpenUrl('o1', {})).toBeNull();
   });
 });
