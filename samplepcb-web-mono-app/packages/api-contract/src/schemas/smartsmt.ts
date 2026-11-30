@@ -401,6 +401,20 @@ export const SMARTSMT_PROCESS_LABELS: Readonly<Record<string, string>> = {
   stencil: '메탈마스크',
   smt: 'SMT',
 };
+/** 부품 줄(PARTS.detail.lines[], 판 11~)의 mount — 실장 방식. NC 는 싣지 않는 자리(수량 0). */
+export const SMARTSMT_PART_MOUNT_LABELS: Readonly<Record<string, string>> = {
+  SMT: 'SMT',
+  THT: '수삽',
+  NC: '미실장',
+};
+/** 부품 줄의 match — 부품 검색 결과. */
+export const SMARTSMT_PART_MATCH_LABELS: Readonly<Record<string, string>> = {
+  MATCHED: '찾음',
+  REVIEW: '검토 필요',
+  UNMATCHED: '못 찾음',
+  NOSTOCK: '재고 없음',
+  EXCLUDED: '제외',
+};
 export const SMARTSMT_PACKING_MODE_LABELS: Readonly<Record<string, string>> = { STANDARD: '기본 포장' };
 /** header.quantities 의 칸 이름 — 판 9 의 이름(…_set_qty)과 양식 0.3 의 이름을 함께 둔다. */
 export const SMARTSMT_QUANTITY_LABELS: Readonly<Record<string, string>> = {

@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 // SmartSMT 견적의 관리자 확정 — 항목별 가격 수정 (docs/SMARTSMT_INTEGRATION.md §9).
 //
-// 관리자는 SmartSMT 가 계산해 온 견적을 놓고 **항목(견적 줄 · 블록)의 금액**을 고친다. 총액은 고치지 않는다 —
+// 관리자는 SmartSMT 가 계산해 온 견적을 놓고 **항목(견적 줄 · 블록 · 부품 줄)의 금액**을 고친다. 총액은 고치지 않는다 —
 // 항목에서 계산돼 나온다. 계산 순서는 SmartSMT 통합 견적서와 같다(2026-11-19 실제 견적 3건으로 맞춰 봄):
 //
 //   직접공정비  = 견적 줄(quote.lines) 금액의 합
@@ -11,6 +11,13 @@ import { z } from 'zod';
 //   SMT 공급가  = 직접공정비 + 간접비 + 기업이윤
 //   공급가액    = SMT 공급가 + 이 주문에서 사는 블록(PCB · 부품 · 배송 …)의 금액
 //   부가세      = round(공급가액 × 부가세율)        합계 = 공급가액 + 부가세
+//
+// 부품 줄(판 11 부터 오는 PARTS.detail.lines — 부품 하나에 한 줄)은 수량 · 단가를 고친다(§9.6):
+//
+//   부품 줄 금액 = round(수량 × 단가)                  (2026-12-01 실제 견적의 가격 있는 줄 전부와 맞음)
+//   부품 금액    = 받은 부품 금액 + (고친 뒤 부품 줄의 합 − 받은 부품 줄의 합)
+//
+// 부품 금액을 직접 넣으면(blockAmounts.PARTS) 그 값이 부품 줄에서 계산한 값보다 앞선다.
 //
 // 요율은 견적서가 실어 온 값(header.controls)을 쓴다 — SmartSMT 가 요율을 바꾸면 다음 견적부터 그대로 반영된다.
 // 서버와 화면이 같은 함수를 쓴다(화면은 입력하는 동안 미리 보여 주고, 저장할 때 서버가 다시 계산한다).
@@ -22,14 +29,28 @@ export const SMARTSMT_REVIEW_STATUS_LABELS: Readonly<Record<string, string>> = {
   confirmed: '확정',
 };
 
+/** 부품 블록의 이름 — 부품 줄은 이 블록에만 있다. */
+export const SMARTSMT_PARTS_BLOCK = 'PARTS';
+
 /** 고친 금액 한 칸 — 0 이상의 정수(원). 미정으로 되돌리려면 그 키를 빼면 된다(SmartSMT 금액으로 돌아간다). */
 const EditedAmount = z.number().int().min(0).max(1_000_000_000_000);
+
+/** 부품 줄의 키 — 줄 번호(0부터). */
+const PartLineKey = z.string().regex(/^(0|[1-9]\d{0,4})$/);
+
+/** 부품 한 줄의 고친 값 — 수량(개)과 단가(원, 소수 가능). 비운 칸(null)은 SmartSMT 값 그대로. */
+const EditedPartLine = z.object({
+  qty: z.number().int().min(0).max(100_000_000).nullable().default(null),
+  unitPrice: z.number().min(0).max(1_000_000_000).nullable().default(null),
+});
 
 export const AdminSmtReviewBody = z.object({
   /** 견적 줄의 금액 덮어쓰기 — 키는 lines[].code. 키가 없는 줄은 SmartSMT 금액 그대로. */
   lineAmounts: z.record(z.string().min(1).max(40), EditedAmount).default({}),
   /** 블록 금액 덮어쓰기 — 키는 blocks[].block(PCB · PARTS · SHIPPING …). */
   blockAmounts: z.record(z.string().min(1).max(40), EditedAmount).default({}),
+  /** 부품 줄의 수량 · 단가 덮어쓰기 — 키는 PARTS.detail.lines 의 줄 번호(0부터). */
+  partLines: z.record(PartLineKey, EditedPartLine).default({}),
   /** 고객 안내 글. */
   customerNote: z.string().max(2000).default(''),
   /** true = 확정(빈 금액이 하나도 없어야 한다), false = 임시 저장. */
@@ -65,6 +86,7 @@ export const AdminSmtReview = z.object({
   status: z.enum(SMARTSMT_REVIEW_STATUSES),
   lineAmounts: z.record(z.string(), z.number()),
   blockAmounts: z.record(z.string(), z.number()),
+  partLines: z.record(z.string(), z.object({ qty: z.number().nullable(), unitPrice: z.number().nullable() })),
   customerNote: z.string(),
   /** 저장할 때 서버가 계산한 값. */
   totals: SmartsmtSheetTotals,
@@ -82,9 +104,27 @@ export type AdminSmtReviewResponseType = z.infer<typeof AdminSmtReviewResponse>;
 
 // ── 계산 ────────────────────────────────────────────────────────────────────────────────
 
+/** 부품 한 줄(PARTS.detail.lines[]) — 계산에 쓰는 값만. */
+export interface SmartsmtPartLine {
+  /** 줄 번호(0부터) — 고친 값의 키. 보관한 견적서는 바뀌지 않으므로 견적 하나 안에서는 변하지 않는다. */
+  key: string;
+  qty: number | null;
+  /** 단가(원). 소수일 수 있다. null = 가격 없음. */
+  unitPrice: number | null;
+  /** SmartSMT 가 낸 금액. null = 가격 없음. */
+  amount: number | null;
+}
+
+export interface SmartsmtPartLineEdit {
+  qty: number | null;
+  unitPrice: number | null;
+}
+
 export interface SmartsmtSheetInput {
   lines: readonly { code: string; amount: number | null }[];
   blocks: readonly { block: string; included: boolean; amount: number | null }[];
+  /** 부품 줄 — 부품을 이 주문에서 살 때만. 판 11 보다 앞선 견적서에는 없다(빈 목록). */
+  partLines: readonly SmartsmtPartLine[];
   /** 요율(%) — 10 = 10%. */
   rates: { indirect: number; profit: number; vat: number };
 }
@@ -92,11 +132,12 @@ export interface SmartsmtSheetInput {
 export interface SmartsmtSheetEdits {
   lineAmounts: Readonly<Record<string, number>>;
   blockAmounts: Readonly<Record<string, number>>;
+  partLines: Readonly<Record<string, SmartsmtPartLineEdit>>;
 }
 
 type Json = Record<string, unknown>;
-const asRecord = (value: unknown): Json =>
-  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Json) : {};
+const isJson = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
+const asRecord = (value: unknown): Json => (isJson(value) ? value : {});
 const asList = (value: unknown): unknown[] => (Array.isArray(value) ? (value as unknown[]) : []);
 const asAmount = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -105,23 +146,30 @@ const asRate = (value: unknown, fallback: number): number =>
 
 /**
  * 견적서(envelope)에서 계산에 필요한 값만 읽는다. 견적서는 바깥 JSON 이라 칸이 없어도 죽지 않게 읽는다 —
- * 줄 · 블록이 없으면 빈 목록, 간접비율 · 이윤율이 없으면 0, 부가세율이 없으면 10.
+ * 줄 · 블록 · 부품 줄이 없으면 빈 목록, 간접비율 · 이윤율이 없으면 0, 부가세율이 없으면 10.
  */
 export function readSmartsmtSheetInput(envelope: unknown): SmartsmtSheetInput {
   const root = asRecord(envelope);
   const quote = asRecord(root.quote);
   const controls = asRecord(asRecord(root.header).controls);
+  const blocks = asList(asRecord(quote.integrated).blocks);
+  const parts = blocks.find((entry) => isJson(entry) && entry.block === SMARTSMT_PARTS_BLOCK && entry.included === true);
   return {
     lines: asList(quote.lines).flatMap((entry) => {
       const line = asRecord(entry);
       return typeof line.code === 'string' && line.code !== '' ? [{ code: line.code, amount: asAmount(line.amount) }] : [];
     }),
-    blocks: asList(asRecord(quote.integrated).blocks).flatMap((entry) => {
+    blocks: blocks.flatMap((entry) => {
       const block = asRecord(entry);
       return typeof block.block === 'string' && block.block !== ''
         ? [{ block: block.block, included: block.included === true, amount: asAmount(block.amount) }]
         : [];
     }),
+    partLines: asList(asRecord(asRecord(parts).detail).lines).flatMap((entry, index) =>
+      isJson(entry)
+        ? [{ key: String(index), qty: asAmount(entry.qty), unitPrice: asAmount(entry.unit_price), amount: asAmount(entry.amount) }]
+        : [],
+    ),
     rates: {
       indirect: asRate(controls['markup.indirect_cost_rate'], 0),
       profit: asRate(controls['markup.profit_rate'], 0),
@@ -130,13 +178,90 @@ export function readSmartsmtSheetInput(envelope: unknown): SmartsmtSheetInput {
   };
 }
 
-/** 고친 금액 중 이 견적에 실제로 있는 항목만 남긴다(없는 코드 · 사지 않는 블록은 버린다). */
+const isPartLineEdited = (edit: SmartsmtPartLineEdit | undefined): edit is SmartsmtPartLineEdit =>
+  edit !== undefined && (edit.qty !== null || edit.unitPrice !== null);
+
+/** 보관해 둔 부품 줄 고침(JSON)을 읽는다 — 모양이 다른 값은 버린다. 없으면(옛 행) 빈 객체. */
+export function readSmartsmtPartLineEdits(value: unknown): Record<string, SmartsmtPartLineEdit> {
+  return Object.fromEntries(
+    Object.entries(asRecord(value)).flatMap(([key, entry]): [string, SmartsmtPartLineEdit][] => {
+      const edit = { qty: asAmount(asRecord(entry).qty), unitPrice: asAmount(asRecord(entry).unitPrice) };
+      return isPartLineEdited(edit) ? [[key, edit]] : [];
+    }),
+  );
+}
+
+/** 고친 금액 중 이 견적에 실제로 있는 항목만 남긴다(없는 코드 · 사지 않는 블록 · 없는 부품 줄 · 빈 고침은 버린다). */
 export function pickSmartsmtSheetEdits(input: SmartsmtSheetInput, edits: SmartsmtSheetEdits): SmartsmtSheetEdits {
   const lineCodes = new Set(input.lines.map((line) => line.code));
   const blockNames = new Set(input.blocks.filter((block) => block.included).map((block) => block.block));
+  const partKeys = new Set(input.partLines.map((line) => line.key));
   return {
     lineAmounts: Object.fromEntries(Object.entries(edits.lineAmounts).filter(([code]) => lineCodes.has(code))),
     blockAmounts: Object.fromEntries(Object.entries(edits.blockAmounts).filter(([name]) => blockNames.has(name))),
+    partLines: Object.fromEntries(
+      Object.entries(edits.partLines).filter(([key, edit]) => partKeys.has(key) && isPartLineEdited(edit)),
+    ),
+  };
+}
+
+/**
+ * 부품 한 줄에 지금 적용되는 금액. 고치지 않았으면 SmartSMT 금액 그대로(가격 없는 줄은 null).
+ * 고쳤으면 round(수량 × 단가) — 수량 0 은 0원, 수량을 바꿨는데 단가가 어디에도 없으면 가격 없음(null).
+ */
+export function smartsmtPartLineAmount(line: SmartsmtPartLine, edit: SmartsmtPartLineEdit | undefined): number | null {
+  if (!isPartLineEdited(edit)) return line.amount;
+  const qty = edit.qty ?? line.qty;
+  const unitPrice = edit.unitPrice ?? line.unitPrice;
+  if (qty === null) return line.amount;
+  if (qty === 0) return 0;
+  if (unitPrice === null) return qty === line.qty ? line.amount : null;
+  return Math.round(qty * unitPrice);
+}
+
+export interface SmartsmtPartsSum {
+  /** 줄마다 지금 적용되는 금액 — 키는 줄 번호. 가격 없는 줄은 null. */
+  amounts: Readonly<Record<string, number | null>>;
+  /** 받은 부품 줄 금액의 합(가격 없는 줄은 0). */
+  originalSum: number;
+  /** 고친 값을 넣은 부품 줄 금액의 합. */
+  sum: number;
+  /** 고친 줄 수. */
+  editedCount: number;
+  /** 가격이 없는 줄 수(고친 값을 넣은 뒤). 부품 금액에 들어 있지 않다. */
+  unpricedCount: number;
+  /**
+   * 부품 줄에서 계산한 부품 금액 — 받은 부품 금액에 줄의 차액을 더한 값(관리비 · 부품 배송비처럼 줄에 없는 금액은 그대로 남는다).
+   * 고친 줄이 없으면 받은 부품 금액 그대로(미정이면 null). 직접 넣은 부품 금액(blockAmounts.PARTS)은 여기에 들지 않는다.
+   */
+  blockAmount: number | null;
+}
+
+/** 부품 줄을 합친다. 순수 함수. */
+export function computeSmartsmtParts(input: SmartsmtSheetInput, edits: SmartsmtSheetEdits): SmartsmtPartsSum {
+  const amounts: Record<string, number | null> = {};
+  let originalSum = 0;
+  let sum = 0;
+  let editedCount = 0;
+  let unpricedCount = 0;
+  for (const line of input.partLines) {
+    const edit = edits.partLines[line.key];
+    const amount = smartsmtPartLineAmount(line, edit);
+    amounts[line.key] = amount;
+    originalSum += line.amount ?? 0;
+    sum += amount ?? 0;
+    if (isPartLineEdited(edit)) editedCount += 1;
+    if (amount === null) unpricedCount += 1;
+  }
+  const received =
+    input.blocks.find((block) => block.block === SMARTSMT_PARTS_BLOCK && block.included)?.amount ?? null;
+  return {
+    amounts,
+    originalSum,
+    sum,
+    editedCount,
+    unpricedCount,
+    blockAmount: editedCount === 0 ? received : Math.max(0, (received ?? originalSum) + sum - originalSum),
   };
 }
 
@@ -149,11 +274,13 @@ export function computeSmartsmtSheet(input: SmartsmtSheetInput, edits: SmartsmtS
     if (amount === null) unknownLines.push(line.code);
     else directCost += amount;
   }
+  const parts = computeSmartsmtParts(input, edits);
   const unknownBlocks: string[] = [];
   let blockSum = 0;
   for (const block of input.blocks) {
     if (!block.included) continue;
-    const amount = edits.blockAmounts[block.block] ?? block.amount;
+    const amount =
+      edits.blockAmounts[block.block] ?? (block.block === SMARTSMT_PARTS_BLOCK ? parts.blockAmount : block.amount);
     if (amount === null) unknownBlocks.push(block.block);
     else blockSum += amount;
   }
@@ -186,8 +313,6 @@ export interface SmartsmtReviewToApply extends SmartsmtSheetEdits {
   reviewedAt: string;
 }
 
-const isJson = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
-
 /**
  * 받은 견적서에 담당자가 확정한 금액을 채운 **새 견적서**를 만든다(받은 견적서는 바꾸지 않는다). 순수 함수.
  * 모양은 받은 견적서와 같다 — SmartSMT 가 지금 견적서 화면에 그대로 넣어 그릴 수 있게(docs/SMARTSMT_DATA_REQUEST.html 3.4).
@@ -196,17 +321,20 @@ const isJson = (value: unknown): value is Json => typeof value === 'object' && v
  *   quote.lines[].amount · status("")                          줄 금액(고친 값, 없으면 받은 값)
  *   quote.subtotals[].amount · known_amount · unknown_count(0)  묶음별 합
  *   quote.integrated.blocks[] (이 주문에서 사는 것)             amount, reason=null, request_status=DONE, valuation=CONFIRMED, completeness=COMPLETE
+ *                                                              display_only_unit_price(금액이 바뀌었을 때 — 금액 ÷ 수량)
+ *   PARTS 블록의 detail.lines[] (고친 줄만)                     qty · unit_price · amount, detail.items_total_krw(줄의 차액만큼)
  *   quote.direct_cost … total · known_subtotal                 다시 계산한 SMT 작업비
  *   quote.integrated.totals.supply_price · vat · total         다시 계산한 통합 합계
  *   quote.quote_status=CALCULATED, quote.unknown_lines=[], quote.integrated.blocked_by=[]
  *   맨 위 review_status=CONFIRMED · customer_note · reviewed_at
- * 그 밖의 칸(header · estimated_* · 경고 …)은 받은 값 그대로다.
+ * 그 밖의 칸(header · estimated_* · 경고 · 가격 없는 부품 줄 …)은 받은 값 그대로다.
  */
 export function applySmartsmtReview(envelope: unknown, review: SmartsmtReviewToApply): Record<string, unknown> {
   const copy: unknown = JSON.parse(JSON.stringify(envelope ?? {}));
   const root: Json = isJson(copy) ? copy : {};
   const input = readSmartsmtSheetInput(root);
   const totals = computeSmartsmtSheet(input, review);
+  const parts = computeSmartsmtParts(input, review);
 
   const quote = isJson(root.quote) ? root.quote : {};
   root.quote = quote;
@@ -249,11 +377,33 @@ export function applySmartsmtReview(envelope: unknown, review: SmartsmtReviewToA
   if (Array.isArray(integrated.blocks)) {
     for (const entry of integrated.blocks as unknown[]) {
       if (!isJson(entry) || entry.included !== true || typeof entry.block !== 'string') continue;
-      entry.amount = review.blockAmounts[entry.block] ?? asAmount(entry.amount) ?? 0;
+      const isParts = entry.block === SMARTSMT_PARTS_BLOCK;
+      const received = asAmount(entry.amount);
+      const amount = review.blockAmounts[entry.block] ?? (isParts ? parts.blockAmount : received) ?? 0;
+      entry.amount = amount;
       entry.reason = null;
       entry.request_status = 'DONE';
       entry.valuation = 'CONFIRMED';
       entry.completeness = 'COMPLETE';
+      // 견적서 표의 단가(금액 ÷ 수량)가 고친 금액과 어긋나지 않게 한다.
+      const sourceQty = asAmount(entry.source_qty);
+      if (amount !== received && typeof entry.display_only_unit_price === 'number' && sourceQty !== null && sourceQty > 0) {
+        entry.display_only_unit_price = Math.round((amount / sourceQty) * 100) / 100;
+      }
+      if (isParts && parts.editedCount > 0 && isJson(entry.detail)) {
+        const detail = entry.detail;
+        for (const [index, line] of asList(detail.lines).entries()) {
+          const key = String(index);
+          const edit = review.partLines[key];
+          if (!isJson(line) || !isPartLineEdited(edit)) continue;
+          if (edit.qty !== null) line.qty = edit.qty;
+          if (edit.unitPrice !== null) line.unit_price = edit.unitPrice;
+          line.amount = parts.amounts[key] ?? null;
+        }
+        if (typeof detail.items_total_krw === 'number') {
+          detail.items_total_krw = Math.max(0, detail.items_total_krw + parts.sum - parts.originalSum);
+        }
+      }
     }
   }
   integrated.totals = {

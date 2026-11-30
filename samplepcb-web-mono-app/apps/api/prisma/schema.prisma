@@ -2637,6 +2637,7 @@ model SpSmtReview {
   status       String     @db.VarChar(16) // draft(임시 저장) | confirmed(확정)
   lineAmounts  Json // 견적 줄 금액 덮어쓰기 { lines[].code: 금액 } — 없는 줄은 SmartSMT 금액 그대로
   blockAmounts Json // 블록 금액 덮어쓰기 { PCB | PARTS | SHIPPING …: 금액 }
+  partLines    Json? // 부품 줄 수량 · 단가 덮어쓰기 { 줄 번호: { qty, unitPrice } } — 판 11 견적서부터. 없으면 고친 부품 줄 없음
   customerNote String?    @db.Text // 고객 안내 글
   directCost   Decimal    @db.Decimal(16, 2) // 직접공정비 = 견적 줄 금액의 합
   indirectCost Decimal    @db.Decimal(16, 2)

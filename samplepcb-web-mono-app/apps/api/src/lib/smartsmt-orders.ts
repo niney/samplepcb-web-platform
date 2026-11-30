@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client';
-import { applySmartsmtReview } from '@sp/api-contract';
+import { applySmartsmtReview, readSmartsmtPartLineEdits } from '@sp/api-contract';
 import { prisma } from './prisma';
 import { SMARTSMT_FILE_REF_TYPE } from './smartsmt';
 import { smartsmtBaseUrl } from './smartsmt-pull';
@@ -223,6 +223,7 @@ export async function loadSmtOrderOf(owner: string, orderId: string): Promise<Sm
         ? applySmartsmtReview(envelope, {
             lineAmounts: toAmounts(review.lineAmounts),
             blockAmounts: toAmounts(review.blockAmounts),
+            partLines: readSmartsmtPartLineEdits(review.partLines),
             customerNote: review.customerNote ?? '',
             reviewedAt: (review.confirmedAt ?? review.updatedAt).toISOString(),
           })

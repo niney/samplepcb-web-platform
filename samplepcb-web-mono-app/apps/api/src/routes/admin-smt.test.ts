@@ -441,6 +441,50 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
     expect(saved()).toMatchObject({ lineAmounts: {}, blockAmounts: {} });
   });
 
+  it('부품 줄의 수량 · 단가를 받아 부품 금액을 다시 낸다 — 없는 줄 · 빈 고침은 버린다', async () => {
+    // 견본의 부품 줄: R1 50×12 · C1 100×27.6 · U1 5×2,400 · J1 가격 없음 · R9 미실장. R1 50→60(+120), J1 단가 800(+4,000).
+    const res = await call('PUT', '/smt/quotes/70/review', {
+      body: {
+        partLines: { 0: { qty: 60 }, 3: { unitPrice: 800 }, 1: {}, 77: { qty: 1, unitPrice: 1 } },
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(saved()).toMatchObject({
+      partLines: { 0: { qty: 60, unitPrice: null }, 3: { qty: null, unitPrice: 800 } },
+      blockAmounts: {},
+      directCost: 120000,
+      supplyPrice: 142560 + 87000 + 19480, // SMT 공급가 + PCB + 부품(15,360 + 4,120)
+    });
+    expect(Object.keys(saved().partLines as object)).toEqual(['0', '3']);
+    const review = res.json<Body>().data.review as { partLines: Record<string, unknown>; totals: { blockSum: number } };
+    expect(review.partLines).toEqual({ 0: { qty: 60, unitPrice: null }, 3: { qty: null, unitPrice: 800 } });
+    expect(review.totals.blockSum).toBe(106480);
+  });
+
+  it('부품 금액을 직접 넣으면 부품 줄에서 계산한 값보다 앞선다', async () => {
+    const res = await call('PUT', '/smt/quotes/70/review', {
+      body: { partLines: { 0: { qty: 60 } }, blockAmounts: { PARTS: 20000 } },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(saved()).toMatchObject({ partLines: { 0: { qty: 60, unitPrice: null } }, supplyPrice: 142560 + 87000 + 20000 });
+  });
+
+  it('부품 줄의 수량은 0 이상의 정수, 단가는 0 이상의 숫자, 키는 줄 번호만 받는다 (400)', async () => {
+    for (const bad of [{ 0: { qty: -1 } }, { 0: { qty: 1.5 } }, { 0: { unitPrice: -0.1 } }, { 0: { unitPrice: '12' } }, { R1: { qty: 1 } }, { '01': { qty: 1 } }]) {
+      const res = await call('PUT', '/smt/quotes/70/review', { body: { partLines: bad } });
+      expect(res.statusCode).toBe(400);
+    }
+    expect(db.spSmtReview.upsert).not.toHaveBeenCalled();
+  });
+
+  it('부품 줄을 고치지 않은 옛 확정(열이 비어 있음)은 빈 고침으로 읽는다', async () => {
+    db.spSmtReview.upsert.mockImplementation(({ create }: { create: Record<string, unknown> }) =>
+      Promise.resolve({ id: 1n, ...create, partLines: null, createdAt: now, updatedAt: now }),
+    );
+    const res = await call('PUT', '/smt/quotes/70/review', { body: {} });
+    expect((res.json<Body>().data.review as { partLines: unknown }).partLines).toEqual({});
+  });
+
   it('금액은 0 이상의 정수만 받는다 (400)', async () => {
     for (const bad of [-1, 1.5, '1000', null]) {
       const res = await call('PUT', '/smt/quotes/70/review', { body: { lineAmounts: { 'STN-01': bad } } });

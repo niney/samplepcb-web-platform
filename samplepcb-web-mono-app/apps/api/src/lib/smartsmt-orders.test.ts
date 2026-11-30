@@ -123,6 +123,21 @@ describe('SMT 의뢰 한 건', () => {
     expect(detail?.envelope).toMatchObject({ quote: { quote_status: 'REVIEW_REQUIRED', integrated: { totals: { total: null } } } });
   });
 
+  it('확정 — 고친 부품 줄(수량 · 단가)도 채워서 준다', async () => {
+    // R1 50→60(+120) · J1 단가 800(+4,000) → 부품 15,360 → 19,480, 공급가액 285,560 → 289,680.
+    db.spSmtOrder.findFirst.mockResolvedValue(
+      order({ review: { ...confirmedReview, partLines: { 0: { qty: 60, unitPrice: null }, 3: { qty: null, unitPrice: 800 } } } }),
+    );
+    const detail = await loadSmtOrderOf('hong123', 'o1');
+    const confirmed = detail?.confirmedEnvelope as
+      | { quote: { integrated: { totals: { supply_price: number }; blocks: { block: string; amount: number; detail: { lines: { amount: number | null }[] } }[] } } }
+      | undefined;
+    expect(confirmed?.quote.integrated.totals.supply_price).toBe(289680);
+    const parts = confirmed?.quote.integrated.blocks.find((block) => block.block === 'PARTS');
+    expect(parts?.amount).toBe(19480);
+    expect(parts?.detail.lines.map((line) => line.amount)).toEqual([720, 2760, 12000, 4000, 0]);
+  });
+
   it('작업 상태 — 마지막 견적에 없으면 같은 주문에서 가장 최근에 받은 것, JSON 이 아니면 글자 그대로', async () => {
     db.spSmtOrder.findFirst.mockResolvedValue(order({ state: '{"step":"order","qty":5}' }));
     expect((await loadSmtOrderOf('hong123', 'o1'))?.state).toEqual({ step: 'order', qty: 5 });

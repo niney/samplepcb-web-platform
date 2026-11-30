@@ -17,6 +17,7 @@ import {
   SmartsmtSheetTotals,
   computeSmartsmtSheet,
   pickSmartsmtSheetEdits,
+  readSmartsmtPartLineEdits,
   readSmartsmtSheetInput,
 } from '@sp/api-contract';
 import type {
@@ -99,6 +100,7 @@ const toReview = (row: SpSmtReview | null): AdminSmtReviewType | null => {
     status: row.status === 'confirmed' ? 'confirmed' : 'draft',
     lineAmounts: toAmounts(row.lineAmounts),
     blockAmounts: toAmounts(row.blockAmounts),
+    partLines: readSmartsmtPartLineEdits(row.partLines),
     customerNote: row.customerNote ?? '',
     totals: totals.data,
     updatedBy: row.updatedBy,
@@ -269,8 +271,9 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
     },
   );
 
-  // 관리자 확정 — 항목(견적 줄 · 블록)의 금액을 고쳐 저장한다. 합계는 받지 않는다: 저장된 견적서와 고친 금액으로
+  // 관리자 확정 — 항목(견적 줄 · 블록 · 부품 줄)의 금액을 고쳐 저장한다. 합계는 받지 않는다: 저장된 견적서와 고친 금액으로
   // 서버가 다시 계산한다(직접공정비 → 간접비 → 기업이윤 → 공급가액 → 부가세, 계약 computeSmartsmtSheet).
+  // 부품 줄은 수량 · 단가를 받아 부품 금액을 다시 낸다(직접 넣은 부품 금액이 있으면 그 값이 앞선다).
   // confirm=true 는 빈 금액이 하나도 없을 때만 받는다. 견적 하나에 한 벌이라 다시 저장하면 덮어쓴다.
   fastify.put(
     '/smt/quotes/:id/review',
@@ -298,10 +301,11 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       if (input.lines.length === 0 && input.blocks.length === 0) {
         return reply.conflict('이 견적서에는 고칠 항목이 없습니다');
       }
-      // 이 견적에 없는 줄 · 사지 않는 블록의 금액은 버린다(화면이 옛 견적의 값을 들고 있었을 때).
+      // 이 견적에 없는 줄 · 사지 않는 블록 · 없는 부품 줄의 값은 버린다(화면이 옛 견적의 값을 들고 있었을 때).
       const edits = pickSmartsmtSheetEdits(input, {
         lineAmounts: request.body.lineAmounts,
         blockAmounts: request.body.blockAmounts,
+        partLines: request.body.partLines,
       });
       const totals = computeSmartsmtSheet(input, edits);
       if (request.body.confirm && !totals.complete) {
@@ -314,6 +318,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         status: request.body.confirm ? 'confirmed' : 'draft',
         lineAmounts: { ...edits.lineAmounts },
         blockAmounts: { ...edits.blockAmounts },
+        partLines: Object.fromEntries(Object.entries(edits.partLines).map(([key, edit]) => [key, { ...edit }])),
         customerNote: note === '' ? null : note,
         directCost: totals.directCost,
         indirectCost: totals.indirectCost,

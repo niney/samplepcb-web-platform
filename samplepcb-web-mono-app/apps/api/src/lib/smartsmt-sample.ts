@@ -123,7 +123,21 @@ function asReviewEnvelope(envelope: Record<string, unknown>, options: SmartsmtSa
             block: 'PARTS', source: 'PARTSEYES', quote_ref: null, included: true, reason: 'QTY_UNVERIFIED',
             amount: 15360, amount_currency: 'KRW', source_currency: null, source_qty: 5, source_qty_unit: 'SET',
             display_only_unit_price: 3072, request_status: 'DONE', valuation: 'ESTIMATED', completeness: 'PARTIAL',
-            value_source: null, detail: {},
+            value_source: null,
+            // 부품 줄 — 판 11 부터 오는 모양(2026-12-01 수신분). 금액 = round(수량 × 단가), 줄의 합 = 부품 금액 15,360.
+            // 가격 없는 줄(J1)과 싣지 않는 자리(R9, 수량 0)가 섞여 온다.
+            detail: {
+              items_total_krw: 15360,
+              management_fee_krw: 0,
+              shipping_fee_krw: 0,
+              lines: [
+                { refs: ['R1'], name: '10k 1% (1608)', spec: 'Yageo / 칩 저항', mount: 'SMT', supply: 'TURNKEY', qty: 50, unit_price: 12, amount: 600, match: 'MATCHED' },
+                { refs: ['C1'], name: '100nF 50V (1608)', spec: 'Samsung / MLCC', mount: 'SMT', supply: 'TURNKEY', qty: 100, unit_price: 27.6, amount: 2760, match: 'MATCHED' },
+                { refs: ['U1'], name: 'STM32G030F6P6', spec: 'ST / MCU', mount: 'SMT', supply: 'TURNKEY', qty: 5, unit_price: 2400, amount: 12000, match: 'REVIEW' },
+                { refs: ['J1'], name: 'USB-C 16P', spec: '', mount: 'THT', supply: 'TURNKEY', qty: 5, unit_price: null, amount: null, match: 'NOSTOCK' },
+                { refs: ['R9'], name: '0R (1608)', spec: '', mount: 'NC', supply: 'TURNKEY', qty: 0, unit_price: null, amount: 0, match: 'EXCLUDED' },
+              ],
+            },
           },
           {
             block: 'SHIPPING', source: 'MANUAL', quote_ref: null, included: true, reason: 'MISSING_INPUT',
