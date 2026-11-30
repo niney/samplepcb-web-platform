@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import {
+  SMARTSMT_PARTS_BLOCK,
   SMARTSMT_REVIEW_STATUS_LABELS,
+  computeSmartsmtParts,
   computeSmartsmtSheet,
   readSmartsmtSheetInput,
   smartsmtLabel,
   type AdminSmtReviewType,
+  type SmartsmtPartLineEdit,
 } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
 import { Badge } from '@/next/components/ui/badge';
@@ -19,7 +22,17 @@ import SectionCard from '@/next/components/common/SectionCard.vue';
 import TableEmptyRow from '@/next/components/common/TableEmptyRow.vue';
 import { smtBlockNames, smtLineStatusBadge } from './smt-badges';
 import { smtAmount, smtCount, smtDateTime } from './smt-format';
-import { parseSheetAmount, readSmtSheet, type SmtSheetRow } from './smt-sheet';
+import {
+  parseSheetAmount,
+  parseSheetPrice,
+  parseSheetQty,
+  partPriceKey,
+  partQtyKey,
+  readSmtPartRows,
+  readSmtSheet,
+  type SmtSheetRow,
+} from './smt-sheet';
+import SmtPartLines from './SmtPartLines.vue';
 import { useResetSmtReview, useSaveSmtReview } from './useAdminSmt';
 
 // 견적서 — SmartSMT 「통합 견적서」와 같은 순서의 표에서 **항목별로 금액을 고친다**(docs/SMARTSMT_INTEGRATION.md §9).
@@ -28,6 +41,8 @@ import { useResetSmtReview, useSaveSmtReview } from './useAdminSmt';
 //   · 총액은 입력하지 않는다 — 간접비 · 기업이윤 · 부가세는 항목에서 계산돼 나온다(계약 computeSmartsmtSheet,
 //     요율은 견적서가 실어 온 값). 저장할 때 서버가 같은 계산을 다시 한다.
 //   · 빈 금액(미정)이 하나도 없어야 확정할 수 있다. 0원은 정한 금액이다.
+//   · 부품은 표 아래 「부품 줄」에서 부품별 수량 · 단가를 고칠 수 있다(§9.6). 고치면 부품 금액이 그만큼 바뀐다 —
+//     부품의 확정 금액 칸에 직접 넣은 값이 있으면 그 값이 앞선다.
 const props = defineProps<{
   quoteRowId: number;
   envelope: Readonly<Record<string, unknown>>;
@@ -37,9 +52,11 @@ const props = defineProps<{
 
 const sheet = computed(() => readSmtSheet(props.envelope));
 const input = computed(() => readSmartsmtSheetInput(props.envelope));
-const NONE = { lineAmounts: {}, blockAmounts: {} };
+const partRows = computed(() => readSmtPartRows(props.envelope));
+const NONE = { lineAmounts: {}, blockAmounts: {}, partLines: {} };
 
-// 입력칸의 글자 — 줄은 'line:코드', 블록은 'block:이름'. 저장된 값에서 채우고, 다른 견적으로 옮기거나 저장하면 다시 채운다.
+// 입력칸의 글자 — 줄은 'line:코드', 블록은 'block:이름', 부품 줄은 'part:번호:qty' · 'part:번호:price'.
+// 저장된 값에서 채우고, 다른 견적으로 옮기거나 저장하면 다시 채운다.
 const texts = reactive<Record<string, string>>({});
 const note = ref('');
 const rowKey = (row: SmtSheetRow): string => `${row.kind}:${row.key}`;
@@ -47,12 +64,20 @@ const textOf = (row: SmtSheetRow): string => texts[rowKey(row)] ?? '';
 const setText = (row: SmtSheetRow, value: string | number): void => {
   texts[rowKey(row)] = String(value);
 };
+const partsOpen = ref(false);
+const savedPartCount = (): number => Object.keys(props.review?.partLines ?? {}).length;
 
 function fill(): void {
   for (const key of Object.keys(texts)) Reflect.deleteProperty(texts, key);
   for (const [code, amount] of Object.entries(props.review?.lineAmounts ?? {})) texts[`line:${code}`] = String(amount);
   for (const [name, amount] of Object.entries(props.review?.blockAmounts ?? {})) texts[`block:${name}`] = String(amount);
+  for (const [key, edit] of Object.entries(props.review?.partLines ?? {})) {
+    if (edit.qty !== null) texts[partQtyKey(key)] = String(edit.qty);
+    if (edit.unitPrice !== null) texts[partPriceKey(key)] = String(edit.unitPrice);
+  }
   note.value = props.review?.customerNote ?? '';
+  // 고친 부품 줄이 있으면 펼쳐 둔다(저장한 뒤에 도로 접지는 않는다).
+  if (savedPartCount() > 0) partsOpen.value = true;
 }
 watch(() => [props.quoteRowId, props.review?.updatedAt ?? null], fill, { immediate: true });
 
@@ -62,8 +87,21 @@ const allRows = computed<SmtSheetRow[]>(() => [
   ...sheet.value.extras,
 ]);
 const parsed = computed(() => new Map(allRows.value.map((row) => [rowKey(row), parseSheetAmount(textOf(row))])));
-const invalidKeys = computed(() => [...parsed.value].filter(([, value]) => value === undefined).map(([key]) => key));
 const isInvalid = (row: SmtSheetRow): boolean => parsed.value.get(rowKey(row)) === undefined;
+
+// 부품 줄의 입력 — 수량(정수) · 단가(소수 가능).
+const partParsed = computed(() =>
+  partRows.value.map((row) => ({
+    key: row.key,
+    qty: parseSheetQty(texts[partQtyKey(row.key)] ?? ''),
+    unitPrice: parseSheetPrice(texts[partPriceKey(row.key)] ?? ''),
+  })),
+);
+const invalidCount = computed(
+  () =>
+    [...parsed.value.values()].filter((value) => value === undefined).length +
+    partParsed.value.filter((part) => part.qty === undefined || part.unitPrice === undefined).length,
+);
 
 const edits = computed(() => {
   const lineAmounts: Record<string, number> = {};
@@ -74,19 +112,35 @@ const edits = computed(() => {
     if (row.kind === 'line') lineAmounts[row.key] = value;
     else blockAmounts[row.key] = value;
   }
-  return { lineAmounts, blockAmounts };
+  const partLines: Record<string, SmartsmtPartLineEdit> = {};
+  for (const part of partParsed.value) {
+    const qty = typeof part.qty === 'number' ? part.qty : null;
+    const unitPrice = typeof part.unitPrice === 'number' ? part.unitPrice : null;
+    if (qty !== null || unitPrice !== null) partLines[part.key] = { qty, unitPrice };
+  }
+  return { lineAmounts, blockAmounts, partLines };
 });
 
 /** SmartSMT 금액 그대로의 계산(가견적)과, 고친 금액을 넣은 계산. */
 const base = computed(() => computeSmartsmtSheet(input.value, NONE));
 const totals = computed(() => computeSmartsmtSheet(input.value, edits.value));
+/** 부품 줄의 합 — 줄마다의 금액과, 줄에서 계산한 부품 금액. */
+const parts = computed(() => computeSmartsmtParts(input.value, edits.value));
 
-/** 이 줄에 지금 적용되는 금액 — 고친 값이 있으면 그 값, 없으면 SmartSMT 금액. */
+const isPartsRow = (row: SmtSheetRow): boolean => row.kind === 'block' && row.key === SMARTSMT_PARTS_BLOCK;
+/** 고치지 않았을 때 이 줄에 적용되는 금액 — SmartSMT 금액. 부품은 부품 줄을 고쳤으면 거기서 계산한 값. */
+const inherited = (row: SmtSheetRow): number | null => (isPartsRow(row) ? parts.value.blockAmount : row.original);
+/** 이 줄에 지금 적용되는 금액 — 고친 값이 있으면 그 값, 없으면 inherited. */
 const effective = (row: SmtSheetRow): number | null => {
   const value = parsed.value.get(rowKey(row));
-  return typeof value === 'number' ? value : row.original;
+  return typeof value === 'number' ? value : inherited(row);
 };
 const isEdited = (row: SmtSheetRow): boolean => typeof parsed.value.get(rowKey(row)) === 'number';
+/** 부품 줄을 고쳐서 부품 금액이 바뀐 줄인가(직접 넣은 금액이 없을 때). */
+const isFromParts = (row: SmtSheetRow): boolean => isPartsRow(row) && !isEdited(row) && parts.value.editedCount > 0;
+const placeholderOf = (row: SmtSheetRow): string =>
+  inherited(row) === null ? '미정' : smtAmount(inherited(row), props.currency);
+const partsOverridden = computed(() => typeof parsed.value.get(`block:${SMARTSMT_PARTS_BLOCK}`) === 'number');
 
 // 수량 0 인 줄(SmartSMT 견적서에도 없는 "미적용")은 접어 둔다 — 고친 값이 있는 줄은 늘 보인다.
 const showIdle = ref(false);
@@ -109,14 +163,30 @@ const sameAmounts = (a: Readonly<Record<string, number>>, b: Readonly<Record<str
   const keys = Object.keys(a);
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
 };
+const sameParts = (
+  a: Readonly<Record<string, SmartsmtPartLineEdit>>,
+  b: Readonly<Record<string, SmartsmtPartLineEdit>>,
+): boolean => {
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => a[key]?.qty === b[key]?.qty && a[key]?.unitPrice === b[key]?.unitPrice && key in b)
+  );
+};
 const dirty = computed(() => {
   const saved = props.review;
   if (saved === null) {
-    return Object.keys(edits.value.lineAmounts).length > 0 || Object.keys(edits.value.blockAmounts).length > 0 || note.value.trim() !== '';
+    return (
+      Object.keys(edits.value.lineAmounts).length > 0 ||
+      Object.keys(edits.value.blockAmounts).length > 0 ||
+      Object.keys(edits.value.partLines).length > 0 ||
+      note.value.trim() !== ''
+    );
   }
   return (
     !sameAmounts(edits.value.lineAmounts, saved.lineAmounts) ||
     !sameAmounts(edits.value.blockAmounts, saved.blockAmounts) ||
+    !sameParts(edits.value.partLines, saved.partLines) ||
     note.value.trim() !== saved.customerNote
   );
 });
@@ -138,11 +208,12 @@ watch(
   () => {
     error.value = '';
     notice.value = '';
+    partsOpen.value = savedPartCount() > 0;
   },
 );
 
 async function submit(confirm: boolean): Promise<void> {
-  if (busy.value || invalidKeys.value.length > 0) return;
+  if (busy.value || invalidCount.value > 0) return;
   error.value = '';
   notice.value = '';
   try {
@@ -185,7 +256,7 @@ const hasRows = computed(() => allRows.value.length > 0);
         <span v-if="review !== null">
           {{ smtDateTime(review.updatedAt) }}<template v-if="review.updatedBy !== null"> · {{ review.updatedBy }}</template>
         </span>
-        <span>항목의 금액을 고치면 간접비 · 기업이윤 · 부가세가 다시 계산됩니다. 비워 두면 SmartSMT 금액 그대로입니다.</span>
+        <span>항목의 금액(부품은 부품별 수량 · 단가도)을 고치면 간접비 · 기업이윤 · 부가세가 다시 계산됩니다. 비워 두면 SmartSMT 금액 그대로입니다.</span>
       </span>
     </template>
     <template #actions>
@@ -219,7 +290,12 @@ const hasRows = computed(() => allRows.value.length > 0);
         <TableRow v-for="row in sheet.blocks" :key="rowKey(row)" :data-testid="`smt-row-${row.key}`">
           <TableCell class="text-muted-foreground text-xs">{{ row.item }}</TableCell>
           <TableCell class="font-medium">{{ row.item }}</TableCell>
-          <TableCell class="text-muted-foreground">—</TableCell>
+          <TableCell class="text-muted-foreground">
+            <Button v-if="isPartsRow(row) && partRows.length > 0" variant="link" size="xs" data-testid="smt-parts-open" @click="partsOpen = true">
+              부품 줄 {{ partRows.length }}종<template v-if="parts.unpricedCount > 0"> · 가격 없음 {{ parts.unpricedCount }}종</template>
+            </Button>
+            <template v-else>—</template>
+          </TableCell>
           <TableCell class="text-right tabular-nums">
             {{ smtCount(row.count) }}<span v-if="row.countUnit !== ''" class="text-muted-foreground ml-1 text-xs">{{ row.countUnit }}</span>
           </TableCell>
@@ -232,12 +308,13 @@ const hasRows = computed(() => allRows.value.length > 0);
               class="h-7 text-right tabular-nums"
               :aria-label="`${row.item} 확정 금액`"
               :aria-invalid="isInvalid(row)"
-              :placeholder="row.original === null ? '미정' : smtAmount(row.original, currency)"
+              :placeholder="placeholderOf(row)"
               @update:model-value="(value) => setText(row, value)"
             />
           </TableCell>
           <TableCell>
             <Badge v-if="isEdited(row)" variant="info">고침</Badge>
+            <Badge v-else-if="isFromParts(row)" variant="info" data-testid="smt-parts-applied">부품 줄 반영</Badge>
             <span v-else class="text-muted-foreground">—</span>
           </TableCell>
         </TableRow>
@@ -269,7 +346,7 @@ const hasRows = computed(() => allRows.value.length > 0);
                 class="h-7 text-right tabular-nums"
                 :aria-label="`${row.item} 확정 금액`"
                 :aria-invalid="isInvalid(row)"
-                :placeholder="row.original === null ? '미정' : smtAmount(row.original, currency)"
+                :placeholder="placeholderOf(row)"
                 @update:model-value="(value) => setText(row, value)"
               />
             </TableCell>
@@ -330,7 +407,7 @@ const hasRows = computed(() => allRows.value.length > 0);
                 class="h-7 text-right tabular-nums"
                 :aria-label="`${row.item} 확정 금액`"
                 :aria-invalid="isInvalid(row)"
-                :placeholder="row.original === null ? '미정' : smtAmount(row.original, currency)"
+                :placeholder="placeholderOf(row)"
                 @update:model-value="(value) => setText(row, value)"
               />
             </TableCell>
@@ -343,6 +420,18 @@ const hasRows = computed(() => allRows.value.length > 0);
         <TableEmptyRow v-if="!hasRows" :colspan="8" text="견적서에 항목이 없습니다." />
       </TableBody>
     </Table>
+
+    <!-- 부품 줄 — 부품별 수량 · 단가. 고치면 위 표의 부품 금액과 아래 합계가 함께 바뀐다 -->
+    <SmtPartLines
+      v-if="partRows.length > 0"
+      v-model:open="partsOpen"
+      :rows="partRows"
+      :texts="texts"
+      :parts="parts"
+      :overridden="partsOverridden"
+      :currency="currency"
+      @update="(key, value) => (texts[key] = value)"
+    />
 
     <!-- 합계 — 왼쪽은 SmartSMT 금액 그대로(고객 화면의 가견적과 같은 값), 오른쪽은 고친 금액을 넣은 계산 -->
     <div class="grid gap-x-8 gap-y-4 border-t px-4 py-3 md:grid-cols-2">
@@ -393,18 +482,18 @@ const hasRows = computed(() => allRows.value.length > 0);
     </div>
 
     <div class="flex flex-wrap items-center justify-end gap-2 border-t px-4 py-3">
-      <span v-if="invalidKeys.length > 0" class="text-destructive mr-auto text-sm">금액은 0 이상의 숫자로 넣어 주세요.</span>
+      <span v-if="invalidCount > 0" class="text-destructive mr-auto text-sm">금액 · 수량 · 단가는 0 이상의 숫자로 넣어 주세요(수량은 정수).</span>
       <span v-else-if="dirty" class="text-muted-foreground mr-auto text-sm">저장하지 않은 변경이 있습니다.</span>
       <Button variant="ghost" size="sm" :disabled="busy || (review === null && !dirty)" data-testid="smt-review-revert" @click="void revert()">
         SmartSMT 금액으로 되돌리기
       </Button>
-      <Button variant="outline" size="sm" :disabled="busy || invalidKeys.length > 0 || !dirty" data-testid="smt-review-save" @click="void submit(false)">
+      <Button variant="outline" size="sm" :disabled="busy || invalidCount > 0 || !dirty" data-testid="smt-review-save" @click="void submit(false)">
         <Spinner v-if="save.isPending.value" />
         임시 저장
       </Button>
       <Button
         size="sm"
-        :disabled="busy || invalidKeys.length > 0 || !totals.complete || (!dirty && review?.status === 'confirmed')"
+        :disabled="busy || invalidCount > 0 || !totals.complete || (!dirty && review?.status === 'confirmed')"
         :title="totals.complete ? '' : '금액이 비어 있는 항목을 모두 채워야 확정할 수 있습니다'"
         data-testid="smt-review-confirm"
         @click="void submit(true)"

@@ -3,6 +3,7 @@ import {
   SMARTSMT_BLOCK_REASONS,
   SMARTSMT_FILE_CHECK_LABELS,
   SMARTSMT_LINE_STATUS_LABELS,
+  SMARTSMT_PART_MATCH_LABELS,
   SMARTSMT_QUOTE_STATUS_LABELS,
   SMARTSMT_RECEIVE_RESULT_LABELS,
   SMARTSMT_SOURCE_LABELS,
@@ -74,6 +75,20 @@ export const smtLineStatusBadge = (status: string): SmtBadge =>
   status === ''
     ? { label: '확정', variant: 'secondary' }
     : { label: smartsmtLabel(SMARTSMT_LINE_STATUS_LABELS, status), variant: 'warning' };
+
+const PART_MATCH: Readonly<Record<string, BadgeVariant>> = {
+  MATCHED: 'success',
+  REVIEW: 'warning',
+  NOSTOCK: 'warning',
+  UNMATCHED: 'danger',
+  EXCLUDED: 'secondary',
+};
+
+/** 부품 줄의 검색 결과(detail.lines[].match). 값이 없으면 null(배지 없음), 모르는 값은 코드 그대로. */
+export const smtPartMatchBadge = (match: string | null): SmtBadge | null =>
+  match === null || match === ''
+    ? null
+    : { label: smartsmtLabel(SMARTSMT_PART_MATCH_LABELS, match), variant: PART_MATCH[match] ?? 'outline' };
 
 /**
  * 통합 합계 블록의 사유(reason) → "합계에 드는가". 사유가 없으면 정상이라 합계에 든다.

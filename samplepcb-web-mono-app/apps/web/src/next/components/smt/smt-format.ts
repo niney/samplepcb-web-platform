@@ -22,6 +22,14 @@ export const smtAmount = (value: number | null, currency?: string | null): strin
 export const smtEstimate = (estimated: number | null, currency?: string | null): string | null =>
   estimated === null ? null : `추정 ${smtAmount(estimated, currency)}`;
 
+const UNIT = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 4 });
+
+/** 부품 단가 — 소수를 버리지 않는다(27.6원). null 이면 '—'(가격 없음), 원화가 아니면 숫자만. */
+export const smtUnitPrice = (value: number | null, currency?: string | null): string => {
+  if (value === null) return '—';
+  return currency === 'KRW' ? `${UNIT.format(value)}원` : UNIT.format(value);
+};
+
 /** 수량·개수 — null 이면 '—'(금액이 아니므로 '미정'이라 하지 않는다). */
 export const smtCount = (value: number | null): string => (value === null ? '—' : FOREIGN.format(value));
 

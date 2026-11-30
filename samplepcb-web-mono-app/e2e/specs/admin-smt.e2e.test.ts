@@ -538,7 +538,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
 
     // 숫자가 아니면 저장할 수 없다.
     await page.getByTestId('smt-row-STN-01').getByRole('textbox').fill('십만원');
-    await page.getByText('금액은 0 이상의 숫자로 넣어 주세요.').waitFor();
+    await page.getByText('0 이상의 숫자로 넣어 주세요').waitFor();
     expect(await page.getByTestId('smt-review-save').isDisabled()).toBe(true);
     await page.getByTestId('smt-row-STN-01').getByRole('textbox').fill('');
 
@@ -570,6 +570,62 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     await expect.poll(async () => (await page.getByTestId('smt-review-status').textContent()) ?? '').toContain('고치지 않음');
     expect(await page.getByTestId('smt-row-SMT-P03').getByRole('textbox').inputValue()).toBe('');
     expect(((await page.getByTestId('smt-review-total').textContent()) ?? '').trim()).toBe('269,412원');
+
+    // ── 부품 줄 — 부품별 수량 · 단가를 고치면 부품 금액과 합계가 따라 바뀐다(§9.6) ─────────────────────
+    // 견본의 부품 줄: R1 50×12=600 · C1 100×27.6=2,760 · U1 5×2,400=12,000 · J1 가격 없음 · R9 미실장(접어 둠).
+    const sheetTotal = page.getByTestId('smt-review-total');
+    const totalText = async (): Promise<string> => ((await sheetTotal.textContent()) ?? '').trim();
+    const partsBox = page.getByTestId('smt-row-PARTS').getByRole('textbox');
+    const summary = async (): Promise<string> => ((await page.getByTestId('smt-parts-summary').textContent()) ?? '').replace(/\s+/g, ' ');
+    expect(await summary()).toContain('5종 · 가격 없음 1종 · 고친 줄 0');
+    expect(await page.getByTestId('smt-part-lines').count()).toBe(0);
+    await page.getByTestId('smt-parts-open').click();
+    await page.getByTestId('smt-part-lines').waitFor();
+    expect(await page.getByTestId('smt-part-0').count()).toBe(1);
+    expect(await page.getByTestId('smt-part-4').count()).toBe(0);
+    expect((await page.getByTestId('smt-part-amount-3').textContent()) ?? '').toContain('가격 없음');
+
+    // R1 수량 50 → 60(+120), J1 단가 800(+4,000) → 부품 15,360 → 19,480.
+    await page.getByTestId('smt-part-qty-0').fill('60');
+    await expect.poll(async () => (await page.getByTestId('smt-part-amount-0').textContent()) ?? '').toContain('720원');
+    await page.getByTestId('smt-part-price-3').fill('800');
+    await expect.poll(async () => (await page.getByTestId('smt-part-amount-3').textContent()) ?? '').toContain('4,000원');
+    // 공급가액 244,920 + 4,120 = 249,040 → 부가세 24,904 → 273,944. 간접비 · 기업이윤은 그대로(부품은 직접공정비가 아니다).
+    await expect.poll(totalText).toBe('273,944원');
+    expect((await page.getByTestId('smt-row-indirect').textContent()) ?? '').toContain('9,600원');
+    expect(await partsBox.getAttribute('placeholder')).toBe('19,480원');
+    expect(await page.getByTestId('smt-parts-applied').count()).toBe(1);
+    expect(await summary()).toContain('가격 없음 0종 · 고친 줄 2');
+
+    // 부품 금액을 직접 넣으면 그 값이 앞선다 — 244,920 − 15,360 + 20,000 = 249,560 → 274,516. 비우면 줄에서 계산한 값으로 돌아온다.
+    await partsBox.fill('20000');
+    await expect.poll(totalText).toBe('274,516원');
+    await page.getByTestId('smt-parts-overridden').waitFor();
+    await partsBox.fill('');
+    await expect.poll(totalText).toBe('273,944원');
+    expect(await page.getByTestId('smt-parts-overridden').count()).toBe(0);
+
+    // 단가가 숫자가 아니면 저장할 수 없다.
+    await page.getByTestId('smt-part-price-0').fill('십원');
+    await page.getByText('0 이상의 숫자로 넣어 주세요').waitFor();
+    expect(await page.getByTestId('smt-review-save').isDisabled()).toBe(true);
+    await page.getByTestId('smt-part-price-0').fill('');
+
+    // 임시 저장 → 새로 불러와도 남아 있고, 고친 부품 줄이 있으면 펼쳐져 있다.
+    await page.getByTestId('smt-review-save').click();
+    await page.getByText('임시 저장했습니다.').waitFor();
+    await page.reload();
+    await page.getByTestId('smt-part-lines').waitFor();
+    expect(await page.getByTestId('smt-part-qty-0').inputValue()).toBe('60');
+    expect(await page.getByTestId('smt-part-price-3').inputValue()).toBe('800');
+    expect(await totalText()).toBe('273,944원');
+    await snapTop(page, 'admin-smt-detail-parts');
+
+    // 되돌리기 → 부품 줄도 SmartSMT 값으로.
+    await page.getByTestId('smt-review-revert').click();
+    await page.getByText('SmartSMT 가 보낸 금액으로 되돌렸습니다.').waitFor();
+    await expect.poll(async () => page.getByTestId('smt-part-qty-0').inputValue()).toBe('');
+    await expect.poll(totalText).toBe('269,412원');
     expect(session.pageErrors).toEqual([]);
   });
 });
