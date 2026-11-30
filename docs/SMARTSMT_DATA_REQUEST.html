@@ -212,13 +212,14 @@
   <p class="eyebrow">samplepcb → SmartSMT</p>
   <h1>SmartSMT 의뢰 데이터 연동 요청서</h1>
   <ul class="meta">
-    <li>판 0.1</li>
-    <li>2026-11-19</li>
+    <li>판 0.2</li>
+    <li>2026-12-01</li>
     <li>대상: SmartSMT 서버 · 화면 개발 담당</li>
   </ul>
   <p class="lead">
     협의한 대로, 의뢰 데이터를 <strong>samplepcb 한 곳에 보관</strong>하고 SmartSMT 가 필요할 때 읽어 가도록 맞추는 요청서입니다.
-    해 주실 일은 <a href="#summary">1장</a>의 여섯 가지입니다. 보내 주신 「확인 및 요청 사항 0.1」에 대한 답은 <a href="#answers">6장</a>에 짧게 적었습니다.
+    <strong>판 0.1 의 여섯 가지는 모두 반영된 것을 확인했습니다</strong>(2026-12-01). 이번 판에서 더한 요청은 <strong>하나</strong>입니다 —
+    보관한 의뢰의 견적서에서 부품 별첨 표 그리기(<a href="#annex">6장</a>). 나머지 장은 기록으로 둡니다.
   </p>
 </header>
 
@@ -230,6 +231,7 @@
     <li><a href="#read">읽어 가는 주소</a></li>
     <li><a href="#screens">화면에서 바뀌는 것</a></li>
     <li><a href="#partlines">견적서에 부품 줄 넣기</a></li>
+    <li><a href="#annex">부품 별첨 표 그리기</a> <span class="opt">새로</span></li>
     <li><a href="#answers">보내 주신 요청에 대한 답</a></li>
   </ol>
 </nav>
@@ -238,19 +240,19 @@
 <section id="summary">
   <h2><span class="num">1</span>해 주실 일</h2>
   <p>
-    지금 "내 의뢰" 목록과 원본 파일은 고객 브라우저에 저장돼 있어, 다른 PC 나 다른 브라우저에서는 의뢰가 보이지 않습니다.
-    의뢰 데이터를 samplepcb 가 보관하면 어디서든 같은 목록이 보이고, 담당자가 확정한 금액도 같은 길로 전달됩니다.
+    1 ~ 6번은 반영된 것을 운영에서 확인했습니다(2026-12-01). <strong>남은 일은 7번 하나입니다.</strong>
   </p>
   <div class="tablewrap">
     <table>
-      <thead><tr><th>번호</th><th>할 일</th><th>자세히</th></tr></thead>
+      <thead><tr><th>번호</th><th>할 일</th><th>자세히</th><th>상태</th></tr></thead>
       <tbody>
-        <tr><td>1</td><td>고객이 올린 파일을 <strong>모두</strong> 보냅니다 — 지금 좌표 파일(<code>cpl</code>)이 빠져 있습니다</td><td class="nowrap"><a href="#send">2장</a></td></tr>
-        <tr><td>2</td><td>견적서를 보낼 때 <strong>작업 상태</strong>(<code>state</code>)를 함께 보냅니다</td><td class="nowrap"><a href="#send">2장</a></td></tr>
-        <tr><td>3</td><td>의뢰를 다시 불러도 <strong>주문 번호</strong>(<code>order_id</code>)를 그대로 씁니다</td><td class="nowrap"><a href="#send">2장</a></td></tr>
-        <tr><td>4</td><td>내 의뢰 목록 · 다시 부르기 · 견적서를 <strong>samplepcb 에서 읽어</strong> 옵니다</td><td class="nowrap"><a href="#read">3장</a> · <a href="#screens">4장</a></td></tr>
-        <tr><td>5</td><td>samplepcb 견적관리에서 들어오는 <strong>열기 주소</strong>를 만듭니다</td><td class="nowrap"><a href="#screens">4장</a></td></tr>
-        <tr><td>6</td><td>견적서에 <strong>부품 줄</strong>을 넣습니다</td><td class="nowrap"><a href="#partlines">5장</a></td></tr>
+        <tr><td>1</td><td>고객이 올린 파일을 <strong>모두</strong> 보냅니다 — 지금 좌표 파일(<code>cpl</code>)이 빠져 있습니다</td><td class="nowrap"><a href="#send">2장</a></td><td class="nowrap">반영됨</td></tr>
+        <tr><td>2</td><td>견적서를 보낼 때 <strong>작업 상태</strong>(<code>state</code>)를 함께 보냅니다</td><td class="nowrap"><a href="#send">2장</a></td><td class="nowrap">반영됨</td></tr>
+        <tr><td>3</td><td>의뢰를 다시 불러도 <strong>주문 번호</strong>(<code>order_id</code>)를 그대로 씁니다</td><td class="nowrap"><a href="#send">2장</a></td><td class="nowrap">반영됨</td></tr>
+        <tr><td>4</td><td>내 의뢰 목록 · 다시 부르기 · 견적서를 <strong>samplepcb 에서 읽어</strong> 옵니다</td><td class="nowrap"><a href="#read">3장</a> · <a href="#screens">4장</a></td><td class="nowrap">반영됨</td></tr>
+        <tr><td>5</td><td>samplepcb 견적관리에서 들어오는 <strong>열기 주소</strong>를 만듭니다</td><td class="nowrap"><a href="#screens">4장</a></td><td class="nowrap">반영됨</td></tr>
+        <tr><td>6</td><td>견적서에 <strong>부품 줄</strong>을 넣습니다</td><td class="nowrap"><a href="#partlines">5장</a></td><td class="nowrap">반영됨</td></tr>
+        <tr><td>7</td><td>보관한 의뢰의 견적서에서 <strong>부품 별첨 표</strong>를 부품 줄로 그립니다 <span class="opt">새로</span></td><td class="nowrap"><a href="#annex">6장</a></td><td class="req nowrap">요청</td></tr>
       </tbody>
     </table>
   </div>
@@ -308,8 +310,7 @@
 
   <h3>회신 부탁드리는 것</h3>
   <ul>
-    <li><strong>열기 주소</strong> — <a href="#screens">4장</a>의 제안과 다르면 실제 주소</li>
-    <li><strong>반영 예상 시점</strong></li>
+    <li><strong>7번의 반영 예상 시점</strong></li>
   </ul>
 </section>
 
@@ -495,13 +496,13 @@
 
   <h3>열기 주소</h3>
   <p>samplepcb 마이페이지의 "견적관리"에 SMT 의뢰가 PCB · 부품 견적과 함께 보입니다. 고객이 누르면 SmartSMT 의 열기 주소로 이동합니다.</p>
-<pre>https://smteyes.samplepcb.co.kr/open?order={order_id}     <span class="c"># 제안 — 다른 주소가 편하시면 알려 주십시오</span></pre>
+<pre>https://smteyes.samplepcb.co.kr/open?order={order_id}     <span class="c"># 반영됨 (2026-12-01 확인)</span></pre>
   <ol class="steps">
     <li>SmartSMT 세션이 없으면 로그인 인계를 거칩니다. <span class="why">지금 쓰시는 로그인 인계 그대로. 돌아올 자리는 <code>state</code> 에 실어 두시면 됩니다</span></li>
     <li>한 건 주소로 의뢰를 읽습니다(<code>owner</code> = 세션의 회원 아이디). <span class="why"><code>404</code> 면 "의뢰를 찾을 수 없습니다" 안내</span></li>
     <li>확정된 의뢰는 견적서(확정 금액)를, 검토 중인 의뢰는 작업 화면을 엽니다.</li>
   </ol>
-  <p class="cap">열기 주소가 생길 때까지 견적관리의 링크는 지금 있는 견적서 화면(<code>/quote?order=…</code>)으로 걸어 두었습니다.</p>
+  <p class="cap">견적관리의 링크는 이 열기 주소로 걸려 있습니다(2026-12-01).</p>
 </section>
 
 <!-- ───────────────────────── 5 ───────────────────────── -->
@@ -535,8 +536,59 @@
 </section>
 
 <!-- ───────────────────────── 6 ───────────────────────── -->
+<section id="annex">
+  <h2><span class="num">6</span>부품 별첨 표 그리기 <span class="opt">새로</span></h2>
+  <p>
+    보관한 의뢰를 열면(내 의뢰의 "견적서 확인", 열기 주소) 통합 견적서의 부품 줄 오른쪽 <strong>별첨</strong>에서
+    <strong>표의 내용이 비어 있고 합계만</strong> 나옵니다. PCB 별첨은 정상입니다.
+  </p>
+<pre><span class="c"># 지금 — 부품 별첨</span>
+No   품명   규격   수량   단가   금액
+                  —
+공급가액 15,972원 · 부가세 1,597원 · 합계 17,569원
+
+<span class="c"># 바뀐 뒤</span>
+No   품명                     규격                          수량     단가      금액
+1    C1 · 22uF 10V(3216)                                    18 EA    100원     1,800원
+…
+17   D5 · BZT52C3V3S          … / 다이오드 - 제너           12 EA    139원     1,668원
+…
+공급가액 15,972원 · 부가세 1,597원 · 합계 17,569원</pre>
+  <p>
+    부품 줄은 <strong>이미 받고 계십니다</strong> — 5장에서 넣어 주신 바로 그 줄입니다.
+    SmartSMT 화면이 읽는 <code>GET /api/orders/{order_id}</code> 응답의 <code>confirmed_quote</code>(확정 전이면 <code>quote</code>) 안,
+    <code>integrated.blocks[]</code> 의 <code>PARTS</code> 블록 <code>detail.lines</code> 에 들어 있습니다(2026-12-01 확인, 73줄).
+    지금 견적서 화면은 부품 표를 작업 중인 자료로만 그리고 있어, 보관한 의뢰에서는 표가 빕니다.
+  </p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>별첨의 칸</th><th>부품 줄의 칸</th></tr></thead>
+      <tbody>
+        <tr><td>품명</td><td><code>name</code> — 앞에 <code>refs</code> 를 붙이면 찾기 쉽습니다 (예: <code>D5 · BZT52C3V3S</code>)</td></tr>
+        <tr><td>규격</td><td><code>spec</code></td></tr>
+        <tr><td>수량</td><td><code>qty</code></td></tr>
+        <tr><td>단가</td><td><code>unit_price</code> — <code>null</code> 이면 "—"</td></tr>
+        <tr><td>금액</td><td><code>amount</code> — <code>null</code> 이면 "—"</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ul>
+    <li><strong>확정된 의뢰는 <code>confirmed_quote</code> 의 줄을 써 주십시오.</strong> 담당자가 부품별 수량 · 단가를 고치면 그 줄의 <code>qty</code> · <code>unit_price</code> · <code>amount</code> 가 바뀌어 있습니다.</li>
+    <li>별첨의 합계는 지금처럼 <code>PARTS</code> 블록의 <code>amount</code> 를 써 주십시오. 담당자가 부품 금액을 직접 정한 경우에는 줄의 합과 다를 수 있습니다.</li>
+    <li>수량이 0 인 줄(<code>mount</code> 가 <code>NC</code>, 미실장)은 빼셔도 됩니다.</li>
+    <li>작업 중에 여는 미리보기("예상 견적")는 지금 그대로 두시면 됩니다.</li>
+    <li>통합 견적서의 "부품 구성" 줄이 보관한 의뢰에서는 종수 · 총 수량 없이 "1세트"로 나옵니다. 같은 줄에서 세실 수 있습니다 <span class="opt">선택</span></li>
+  </ul>
+  <div class="note">
+    <strong>시험해 볼 의뢰</strong>
+    주문 <code>8f02810503a5</code> 가 확정 상태로 있습니다. 담당자 화면에서 D5 의 수량을 6 → 12, C1 의 단가를 100원으로 고쳐 확정해 두었습니다
+    (부품 13,338원 → 15,972원). 통합 견적서의 금액은 이미 맞게 나옵니다 — 별첨 표만 채워지면 됩니다.
+  </div>
+</section>
+
+<!-- ───────────────────────── 7 ───────────────────────── -->
 <section id="answers">
-  <h2><span class="num">6</span>보내 주신 요청에 대한 답</h2>
+  <h2><span class="num">7</span>보내 주신 요청에 대한 답</h2>
   <p>「SmartSMT 확인 및 요청 사항 0.1」(2026-11-18)의 항목별 답입니다.</p>
   <div class="tablewrap">
     <table>
@@ -544,7 +596,7 @@
       <tbody>
         <tr><td>견적서 수신 확인<br><code>Q-261118-171031-b58816</code></td><td>받았습니다(<code>200</code>). 첨부는 3개가 아니라 <strong>2개</strong>였습니다 — <code>gerber_archive</code> · <code>bom</code>, 크기와 해시는 견적서와 같습니다. <code>cpl</code> 은 오지 않았습니다(<a href="#send">2장</a>)</td></tr>
         <tr><td>로그인 인계 시 회원 정보</td><td><strong>넣었습니다.</strong> 로그인 토큰에 <code>company</code> · <code>phone</code> · <code>email</code> 이 들어갑니다. 값이 없는 회원은 칸 자체가 없고, <code>email</code> 은 아이디와 다를 때만 넣습니다. <code>department</code> 는 samplepcb 회원 정보에 없어 넘기지 않습니다. 말씀하신 대로 저장하지 않고, 접속 기록에 token 값을 남기지 말아 주십시오.
-          <strong>견적서의 수신란은 아직 비어 있습니다</strong>(11-19 확인) — 토큰의 이 칸들을 읽어 채워 주시면 됩니다</td></tr>
+          견적서의 수신란에 채워지는 것을 확인했습니다(12-01)</td></tr>
         <tr><td>담당자 견적 전송<br><code>POST /api/pricing/received</code></td><td><strong>쓰지 않습니다.</strong> 확정 견적은 SmartSMT 가 samplepcb 에서 읽어 갑니다(<a href="#read">3장</a>)</td></tr>
         <tr><td><code>packing</code> · <code>stackup</code> · <code>report</code> 파트</td><td><strong>받습니다.</strong> 파일 파트는 이름이 소문자로 시작하고 소문자 · 숫자 · 밑줄만(32자까지)이면 모두 보관합니다. 견적서 하나에 12개, 요청 하나의 전체 크기 100MB 까지입니다</td></tr>
         <tr><td>모르는 파트가 오면</td><td>거절하지 않습니다(<code>200</code>). 읽지 않고 넘어갑니다</td></tr>
@@ -554,23 +606,25 @@
   </div>
   <p class="cap">토큰 규칙과 로그인 인계는 앞서 보내 드린 「SmartSMT 인증 연동 요청서」 그대로이며, 바뀐 것은 없습니다.</p>
 
-  <h3>지금 연동 상태 <span class="tag sp">2026-11-19 확인</span></h3>
+  <h3>지금 연동 상태 <span class="tag sp">2026-12-01 확인</span></h3>
   <div class="tablewrap">
     <table>
       <thead><tr><th>항목</th><th>상태</th></tr></thead>
       <tbody>
         <tr><td>로그인 인계 (SmartSMT 화면 → samplepcb 로그인 → 돌아오기)</td><td>정상 — 돌아온 주소에 토큰이 남지 않고, 세션 쿠키도 요청서대로입니다</td></tr>
         <tr><td>로그인 토큰 검사 (서명 · 만든 쪽/받는 쪽 · 만료 · 회원 아이디)</td><td>정상 — 틀린 토큰은 모두 거절됩니다</td></tr>
-        <tr><td>서버 간 토큰 (견적서 전송 · 견적서 가져오기)</td><td>정상 — 견적서 일곱 건을 받았고, 가져오기도 됩니다</td></tr>
-        <tr><td>좌표 파일(<code>cpl</code>) 전송</td><td class="req">아직 — 1장의 1번</td></tr>
-        <tr><td>견적서 수신란의 회사명 · 연락처 · 이메일</td><td class="req">아직 — 토큰에는 들어 있습니다</td></tr>
+        <tr><td>서버 간 토큰 (견적서 전송 · 읽어 가기)</td><td>정상</td></tr>
+        <tr><td>파일 · 작업 상태 · 의뢰 이름 · 부품 줄 전송</td><td>정상 — 파일 세 개(<code>cpl</code> 포함)와 <code>state</code> 가 오고, 견적서(판 11)에 <code>title</code> 과 부품 줄이 들어 있습니다</td></tr>
+        <tr><td>내 의뢰 목록 · 다시 부르기 · 열기 주소</td><td>정상 — samplepcb 에서 읽어 오고, 다시 불러도 주문 번호가 그대로입니다</td></tr>
+        <tr><td>확정 견적서 (금액 · 안내 글 · 견적번호 · 수신란)</td><td>정상 — 담당자가 확정한 금액이 통합 견적서와 내 의뢰 목록에 그대로 보입니다</td></tr>
+        <tr><td>보관한 의뢰의 부품 별첨 표</td><td class="req">아직 — 1장의 7번</td></tr>
       </tbody>
     </table>
   </div>
 </section>
 
 <footer>
-  samplepcb · SmartSMT 의뢰 데이터 연동 요청서 · 판 0.1 (2026-11-19)
+  samplepcb · SmartSMT 의뢰 데이터 연동 요청서 · 판 0.2 (2026-12-01)
 </footer>
 
 </div>
