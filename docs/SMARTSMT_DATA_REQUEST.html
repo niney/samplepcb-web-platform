@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmartSMT 의뢰 데이터 연동 요청서 — samplepcb</title>
+<style>
+  :root {
+    --bg: #f4f5f7;
+    --surface: #ffffff;
+    --surface-2: #f0f2f6;
+    --ink: #15181e;
+    --ink-2: #454c59;
+    --ink-3: #6d7584;
+    --line: #dfe3ea;
+    --accent: #1e56d6;
+    --accent-soft: #e6eefd;
+    --back: #9a4a00;
+    --back-soft: #fdf1e2;
+    --ok: #0b6b4a;
+    --ok-soft: #e3f3ec;
+    --no: #a32222;
+    --no-soft: #fbe9e9;
+    --code-bg: #11151c;
+    --code-ink: #e3e8f0;
+    --code-mute: #8691a3;
+    --radius: 10px;
+    --mono: ui-monospace, "Cascadia Code", "D2Coding", Consolas, Menlo, monospace;
+    --sans: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e1116;
+      --surface: #161a21;
+      --surface-2: #1d222b;
+      --ink: #e8ebf1;
+      --ink-2: #b4bbc8;
+      --ink-3: #8891a0;
+      --line: #2a303b;
+      --accent: #7ea6ff;
+      --accent-soft: #18264a;
+      --back: #f0b877;
+      --back-soft: #2e2415;
+      --ok: #5fd0a4;
+      --ok-soft: #12302a;
+      --no: #ff8f8f;
+      --no-soft: #361a1a;
+      --code-bg: #0a0d12;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 20px; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.7;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page { max-width: 940px; margin: 0 auto; padding: 40px 24px 96px; }
+  a { color: var(--accent); }
+  p { margin: 0 0 12px; }
+  ul, ol { margin: 0 0 12px; padding-left: 22px; }
+  li { margin: 4px 0; }
+  code, pre, kbd { font-family: var(--mono); }
+  :not(pre) > code {
+    font-size: 0.88em;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 1px 5px;
+    overflow-wrap: anywhere;
+  }
+
+  /* 머리 */
+  .eyebrow { font-size: 13px; font-weight: 600; letter-spacing: 0.04em; color: var(--accent); margin: 0 0 8px; }
+  h1 { font-size: 34px; line-height: 1.25; letter-spacing: -0.02em; margin: 0 0 12px; text-wrap: balance; }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 0 0 20px; padding: 0; list-style: none; }
+  .meta li {
+    margin: 0; font-size: 13px; color: var(--ink-2);
+    background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 2px 12px;
+  }
+  .lead { font-size: 17px; color: var(--ink-2); max-width: 68ch; }
+
+  /* 차례 */
+  .toc {
+    margin: 28px 0 8px; padding: 16px 20px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  }
+  .toc h2 { font-size: 13px; color: var(--ink-3); margin: 0 0 8px; padding: 0; border: 0; letter-spacing: 0.04em; }
+  .toc ol { margin: 0; padding-left: 20px; columns: 2; column-gap: 32px; font-size: 15px; }
+  .toc li { break-inside: avoid; }
+  .toc a { text-decoration: none; }
+  .toc a:hover { text-decoration: underline; }
+
+  /* 본문 */
+  section { margin-top: 56px; }
+  h2 {
+    font-size: 24px; line-height: 1.35; letter-spacing: -0.01em;
+    margin: 0 0 16px; padding-bottom: 10px; border-bottom: 2px solid var(--ink);
+  }
+  h2 .num { color: var(--accent); margin-right: 8px; font-variant-numeric: tabular-nums; }
+  h3 { font-size: 18px; margin: 32px 0 10px; }
+  h3 .tag {
+    display: inline-block; vertical-align: 2px; margin-left: 8px;
+    font-size: 12px; font-weight: 600; border-radius: 999px; padding: 1px 10px;
+  }
+  .tag.sp { color: var(--accent); background: var(--accent-soft); }
+  .tag.smt { color: var(--back); background: var(--back-soft); }
+
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; }
+  .card .k { font-size: 12px; font-weight: 700; color: var(--accent); letter-spacing: 0.04em; }
+  .card h4 { font-size: 16px; margin: 4px 0 6px; }
+  .card p { font-size: 14.5px; color: var(--ink-2); margin: 0; }
+
+  .note, .warn {
+    border-radius: var(--radius); padding: 14px 18px; margin: 16px 0;
+    border: 1px solid var(--line); background: var(--surface);
+    border-left: 4px solid var(--accent);
+  }
+  .warn { background: var(--no-soft); border-color: transparent; border-left-color: var(--no); }
+  .note > :last-child, .warn > :last-child { margin-bottom: 0; }
+  .note strong:first-child, .warn strong:first-child { display: block; margin-bottom: 4px; }
+
+  .tablewrap { overflow-x: auto; margin: 12px 0 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+  th, td { text-align: left; vertical-align: top; padding: 9px 14px; border-bottom: 1px solid var(--line); }
+  th { font-size: 13px; color: var(--ink-3); font-weight: 600; background: var(--surface-2); white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  td.nowrap { white-space: nowrap; }
+  .req { color: var(--no); font-weight: 600; white-space: nowrap; }
+  .opt { color: var(--ink-3); white-space: nowrap; }
+
+  pre {
+    margin: 12px 0 16px; padding: 16px 18px;
+    background: var(--code-bg); color: var(--code-ink);
+    border-radius: var(--radius); font-size: 13.5px; line-height: 1.6;
+    overflow-x: auto; tab-size: 2;
+  }
+  pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; }
+  pre .c { color: var(--code-mute); }
+  .cap { font-size: 13px; color: var(--ink-3); margin: -8px 0 16px; }
+
+  /* 순서 그림 */
+  .figure { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin: 16px 0; overflow-x: auto; }
+  .figure svg { display: block; width: 100%; min-width: 720px; height: auto; font-family: var(--sans); }
+  .seq .lane { fill: var(--surface-2); stroke: var(--line); }
+  .seq .lane-t { fill: var(--ink); font-size: 15px; font-weight: 700; text-anchor: middle; }
+  .seq .lane-s { fill: var(--ink-3); font-size: 12px; text-anchor: middle; }
+  .seq .life { stroke: var(--line); stroke-width: 2; stroke-dasharray: 2 6; stroke-linecap: round; }
+  .seq .msg { stroke: var(--ink-2); stroke-width: 1.6; fill: none; }
+  .seq .lbl { fill: var(--ink); font-size: 13.5px; text-anchor: middle; paint-order: stroke; stroke: var(--surface); stroke-width: 7px; stroke-linejoin: round; }
+  .seq .box { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; }
+  .seq .box.smt { fill: var(--back-soft); stroke: var(--back); }
+  .seq .box-t { fill: var(--ink); font-size: 13px; text-anchor: middle; }
+  .seq #ah path { fill: var(--ink-2); }
+
+  .steps { counter-reset: s; list-style: none; padding: 0; }
+  .steps > li { counter-increment: s; position: relative; padding-left: 40px; margin: 10px 0; }
+  .steps > li::before {
+    content: counter(s); position: absolute; left: 0; top: 1px;
+    width: 26px; height: 26px; border-radius: 50%;
+    background: var(--ink); color: var(--bg); font-size: 13px; font-weight: 700;
+    display: grid; place-items: center; font-variant-numeric: tabular-nums;
+  }
+  .steps .why { display: block; font-size: 14px; color: var(--ink-3); }
+
+  .check { list-style: none; padding: 0; }
+  .check li { position: relative; padding-left: 30px; margin: 8px 0; }
+  .check li::before {
+    content: ""; position: absolute; left: 0; top: 5px; width: 16px; height: 16px;
+    border: 2px solid var(--ink-3); border-radius: 4px;
+  }
+  /* 이미 마친 일 — 채운 상자에 체크. 인쇄할 때도 색이 빠지지 않게 한다. */
+  .check.done li::before {
+    background: var(--ok); border-color: var(--ok);
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .check.done li::after {
+    content: ""; position: absolute; left: 5px; top: 7px; width: 6px; height: 10px;
+    border: solid var(--surface); border-width: 0 2px 2px 0; transform: rotate(45deg);
+  }
+
+  footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-3); }
+
+  @media (max-width: 720px) {
+    .page { padding: 28px 16px 72px; }
+    h1 { font-size: 27px; }
+    .cards { grid-template-columns: 1fr; }
+    .toc ol { columns: 1; }
+  }
+  @media print {
+    body { background: #fff; font-size: 11pt; }
+    .page { max-width: none; padding: 0; }
+    section { margin-top: 28pt; }
+    pre, .tablewrap, .figure, .card, .note, .warn { break-inside: avoid; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    h2, h3 { break-after: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+<header>
+  <p class="eyebrow">samplepcb → SmartSMT</p>
+  <h1>SmartSMT 의뢰 데이터 연동 요청서</h1>
+  <ul class="meta">
+    <li>판 0.1</li>
+    <li>2026-11-19</li>
+    <li>대상: SmartSMT 서버 · 화면 개발 담당</li>
+  </ul>
+  <p class="lead">
+    협의한 대로, 의뢰 데이터를 <strong>samplepcb 한 곳에 보관</strong>하고 SmartSMT 가 필요할 때 읽어 가도록 맞추는 요청서입니다.
+    해 주실 일은 <a href="#summary">1장</a>의 여섯 가지입니다. 보내 주신 「확인 및 요청 사항 0.1」에 대한 답은 <a href="#answers">6장</a>에 짧게 적었습니다.
+  </p>
+</header>
+
+<nav class="toc" aria-label="차례">
+  <h2>차례</h2>
+  <ol>
+    <li><a href="#summary">해 주실 일</a></li>
+    <li><a href="#send">보낼 때 바뀌는 것</a></li>
+    <li><a href="#read">읽어 가는 주소</a></li>
+    <li><a href="#screens">화면에서 바뀌는 것</a></li>
+    <li><a href="#partlines">견적서에 부품 줄 넣기</a></li>
+    <li><a href="#answers">보내 주신 요청에 대한 답</a></li>
+  </ol>
+</nav>
+
+<!-- ───────────────────────── 1 ───────────────────────── -->
+<section id="summary">
+  <h2><span class="num">1</span>해 주실 일</h2>
+  <p>
+    지금 "내 의뢰" 목록과 원본 파일은 고객 브라우저에 저장돼 있어, 다른 PC 나 다른 브라우저에서는 의뢰가 보이지 않습니다.
+    의뢰 데이터를 samplepcb 가 보관하면 어디서든 같은 목록이 보이고, 담당자가 확정한 금액도 같은 길로 전달됩니다.
+  </p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>번호</th><th>할 일</th><th>자세히</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>고객이 올린 파일을 <strong>모두</strong> 보냅니다 — 지금 좌표 파일(<code>cpl</code>)이 빠져 있습니다</td><td class="nowrap"><a href="#send">2장</a></td></tr>
+        <tr><td>2</td><td>견적서를 보낼 때 <strong>작업 상태</strong>(<code>state</code>)를 함께 보냅니다</td><td class="nowrap"><a href="#send">2장</a></td></tr>
+        <tr><td>3</td><td>의뢰를 다시 불러도 <strong>주문 번호</strong>(<code>order_id</code>)를 그대로 씁니다</td><td class="nowrap"><a href="#send">2장</a></td></tr>
+        <tr><td>4</td><td>내 의뢰 목록 · 다시 부르기 · 견적서를 <strong>samplepcb 에서 읽어</strong> 옵니다</td><td class="nowrap"><a href="#read">3장</a> · <a href="#screens">4장</a></td></tr>
+        <tr><td>5</td><td>samplepcb 견적관리에서 들어오는 <strong>열기 주소</strong>를 만듭니다</td><td class="nowrap"><a href="#screens">4장</a></td></tr>
+        <tr><td>6</td><td>견적서에 <strong>부품 줄</strong>을 넣습니다</td><td class="nowrap"><a href="#partlines">5장</a></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="figure">
+    <svg class="seq" viewBox="0 0 960 600" role="img" aria-label="의뢰 데이터가 오가는 순서: 견적 요청 때 견적서 · 작업 상태 · 파일을 samplepcb 로 보내고, 내 의뢰 목록 · 다시 부르기 · 견적서는 samplepcb 에서 읽는다.">
+      <defs>
+        <marker id="ah" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,1 L9,5 L0,9 Z"/></marker>
+      </defs>
+
+      <rect class="lane" x="60" y="8" width="200" height="50" rx="8"/>
+      <text class="lane-t" x="160" y="30">고객 브라우저</text>
+      <text class="lane-s" x="160" y="48">SmartSMT 화면</text>
+      <rect class="lane" x="380" y="8" width="200" height="50" rx="8"/>
+      <text class="lane-t" x="480" y="30">SmartSMT 서버</text>
+      <text class="lane-s" x="480" y="48">계산</text>
+      <rect class="lane" x="700" y="8" width="200" height="50" rx="8"/>
+      <text class="lane-t" x="800" y="30">samplepcb</text>
+      <text class="lane-s" x="800" y="48">보관 · 담당자 확정</text>
+
+      <line class="life" x1="160" y1="62" x2="160" y2="590"/>
+      <line class="life" x1="480" y1="62" x2="480" y2="590"/>
+      <line class="life" x1="800" y1="62" x2="800" y2="590"/>
+
+      <text class="lbl" x="320" y="96">① 견적 요청</text>
+      <line class="msg" x1="164" y1="106" x2="474" y2="106" marker-end="url(#ah)"/>
+      <text class="lbl" x="640" y="146">② 견적서 + 작업 상태 + 파일</text>
+      <line class="msg" x1="484" y1="156" x2="794" y2="156" marker-end="url(#ah)"/>
+      <rect class="box" x="668" y="176" width="264" height="44" rx="6"/>
+      <text class="box-t" x="800" y="194">③ 보관</text>
+      <text class="box-t" x="800" y="211">견적서 · 작업 상태 · 원본 파일</text>
+      <text class="lbl" x="320" y="256">④ 내 의뢰 열기</text>
+      <line class="msg" x1="164" y1="266" x2="474" y2="266" marker-end="url(#ah)"/>
+      <text class="lbl" x="640" y="306">⑤ 목록 읽기</text>
+      <line class="msg" x1="484" y1="316" x2="794" y2="316" marker-end="url(#ah)"/>
+      <text class="lbl" x="320" y="356">⑥ 진행 상태 (다시 부르기)</text>
+      <line class="msg" x1="164" y1="366" x2="474" y2="366" marker-end="url(#ah)"/>
+      <text class="lbl" x="640" y="406">⑦ 한 건 · 원본 파일 읽기</text>
+      <line class="msg" x1="484" y1="416" x2="794" y2="416" marker-end="url(#ah)"/>
+      <rect class="box" x="668" y="436" width="264" height="44" rx="6"/>
+      <text class="box-t" x="800" y="454">⑧ 담당자 확정</text>
+      <text class="box-t" x="800" y="471">항목별 금액 → 합계 다시 계산</text>
+      <text class="lbl" x="320" y="516">⑨ 검토서 · 견적서 열기</text>
+      <line class="msg" x1="164" y1="526" x2="474" y2="526" marker-end="url(#ah)"/>
+      <text class="lbl" x="640" y="566">⑩ 한 건 읽기 → 확정 금액</text>
+      <line class="msg" x1="484" y1="576" x2="794" y2="576" marker-end="url(#ah)"/>
+    </svg>
+  </div>
+
+  <div class="note">
+    <strong>samplepcb 쪽은 준비돼 있습니다</strong>
+    2장의 수신과 3장의 주소는 <code>https://new.samplepcb.co.kr</code> 에 열려 있습니다. 개발하시면서 바로 붙여 시험하실 수 있습니다.
+    인증은 이미 쓰고 계신 토큰 그대로입니다.
+  </div>
+
+  <h3>회신 부탁드리는 것</h3>
+  <ul>
+    <li><strong>열기 주소</strong> — <a href="#screens">4장</a>의 제안과 다르면 실제 주소</li>
+    <li><strong>반영 예상 시점</strong></li>
+  </ul>
+</section>
+
+<!-- ───────────────────────── 2 ───────────────────────── -->
+<section id="send">
+  <h2><span class="num">2</span>보낼 때 바뀌는 것</h2>
+  <p>견적서 전송의 주소(<code>POST https://new.samplepcb.co.kr/api/smartsmt/quotes</code>)와 인증은 지금 그대로입니다. 아래만 맞춰 주십시오.</p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>무엇</th><th>어떻게</th></tr></thead>
+      <tbody>
+        <tr>
+          <td class="nowrap"><strong>원본 파일</strong><br>빠짐없이</td>
+          <td>고객이 올린 파일 전부를 보냅니다 — <code>gerber_archive</code> · <code>bom</code> · <code>cpl</code> · <code>stackup</code> · <code>packing</code>. 견적서의 <code>header.files</code> 에도 넣습니다.
+            <strong>지금은 <code>cpl</code> 이 오지 않습니다</strong> — 11-19 까지 받은 일곱 건 모두 2개(<code>gerber_archive</code> · <code>bom</code>)였습니다. 주문 <code>9cea45ca1704</code> 는 화면에 좌표 파일(<code>Pick Place for MULTI_MAIN_REV0.4.csv</code>, 74,025바이트)을 올렸는데 전송에 없었습니다</td>
+        </tr>
+        <tr>
+          <td class="nowrap"><strong>작업 상태</strong><br><code>state</code> 파트 추가</td>
+          <td>값 파트, <code>application/json</code>, 8MB 까지. 의뢰를 다시 부를 때 필요한 내용(지금 브라우저에 저장하시는 옵션 · 부품별 선택 · 메모 등)을 <strong>SmartSMT 가 정한 모양 그대로</strong> 넣습니다. samplepcb 는 내용을 해석하지 않고 보관했다가 그대로 돌려 드립니다. 그림 · 파일 같은 큰 내용은 넣지 않습니다</td>
+        </tr>
+        <tr>
+          <td class="nowrap"><strong>주문 번호</strong><br>그대로</td>
+          <td>의뢰를 다시 불러 고친 뒤 견적 요청을 해도 같은 <code>order_id</code> 로 보냅니다. samplepcb 는 주문 번호로 한 의뢰를 묶고 그 안에 견적을 차례로 쌓습니다. 다시 요청하면 담당자 확정은 새 견적에서 다시 합니다</td>
+        </tr>
+        <tr>
+          <td class="nowrap"><strong>의뢰 이름</strong> <span class="opt">선택</span><br><code>header.title</code></td>
+          <td>화면에 보이는 의뢰 이름(예: <code>MULTI_MAIN_REV0</code>). 없으면 파일 이름을 씁니다</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+<pre class="wrap">curl -X POST "https://new.samplepcb.co.kr/api/smartsmt/quotes" \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "envelope=@envelope.json;type=application/json" \
+  -F "state=@state.json;type=application/json" \         <span class="c"># 새로 추가</span>
+  -F "gerber_archive=@board.zip;type=application/octet-stream" \
+  -F "bom=@bom.xlsx;type=application/octet-stream" \
+  -F "cpl=@cpl.csv;type=application/octet-stream"        <span class="c"># 지금 빠져 있음</span></pre>
+  <p class="cap">"저장"만 하고 보내지 않은 의뢰는 지금처럼 브라우저에 두셔도 됩니다. 저장할 때도 보내는 방법은 다음 단계에서 정하겠습니다.</p>
+
+  <h3>견적번호는 samplepcb 가 보관한 번호를 씁니다</h3>
+  <p>같은 주문의 견적서를 읽을 때마다 견적번호가 새로 만들어집니다. 주문 <code>9cea45ca1704</code> 를 내용 변경 없이 받아 본 결과입니다.</p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>시각</th><th>어떻게 받았나</th><th>견적번호</th></tr></thead>
+      <tbody>
+        <tr><td class="nowrap">22:33:22</td><td>가져오기 (<code>GET /api/pricing/envelope</code>)</td><td><code>Q-261118-<strong>223322</strong>-9cea45</code></td></tr>
+        <tr><td class="nowrap">22:33:35</td><td>가져오기</td><td><code>Q-261118-<strong>223335</strong>-9cea45</code></td></tr>
+        <tr><td class="nowrap">22:41:03</td><td>고객이 "견적 요청" → samplepcb 로 전송</td><td><code>Q-261118-<strong>224103</strong>-9cea45</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>
+    같은 계약서를 복사할 때마다 문서 번호가 새로 찍히는 것과 같아서, 번호만으로는 같은 견적인지 알 수 없습니다.
+    그래서 <strong>고객이 "견적 요청"으로 보내신 번호를 samplepcb 가 보관</strong>하고, 읽어 가실 때(<a href="#read">3장</a>) 그 번호를 돌려 드립니다.
+    견적서 화면에는 그 번호를 보여 주십시오. 번호를 고정하는 작업은 하지 않으셔도 됩니다.
+  </p>
+</section>
+
+<!-- ───────────────────────── 3 ───────────────────────── -->
+<section id="read">
+  <h2><span class="num">3</span>읽어 가는 주소</h2>
+  <p>
+    SmartSMT <strong>서버</strong>가 부릅니다(브라우저가 직접 부르지 않습니다). 인증은 견적서 전송과 같은 토큰입니다 —
+    <code>Authorization: Bearer {토큰}</code>, <code>iss</code> = <code>smartsmt</code>, <code>aud</code> = <code>samplepcb</code>.
+  </p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>쓰임</th><th>주소 (<code>https://new.samplepcb.co.kr</code>)</th></tr></thead>
+      <tbody>
+        <tr><td class="nowrap">내 의뢰 목록</td><td><code>GET /api/smartsmt/orders?owner={회원 아이디}&amp;page=1&amp;page_size=20</code></td></tr>
+        <tr><td class="nowrap">의뢰 한 건</td><td><code>GET /api/smartsmt/orders/{order_id}?owner={회원 아이디}</code></td></tr>
+        <tr><td class="nowrap">원본 파일</td><td><code>GET /api/smartsmt/orders/{order_id}/files/{part}?owner={회원 아이디}</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="warn">
+    <strong><code>owner</code> 는 꼭 넣습니다</strong>
+    로그인한 회원의 아이디(로그인 토큰의 <code>sub</code>)입니다. samplepcb 는 그 회원의 의뢰만 내주고, 주인이 다르면 없는 의뢰로 답합니다(<code>404</code>).
+    화면이 보낸 값을 그대로 쓰지 말고 <b>SmartSMT 세션의 회원 아이디</b>를 넣어 주십시오.
+  </div>
+
+  <h3>3.1 내 의뢰 목록</h3>
+<pre>{
+  "result": true,
+  "data": {
+    "total": 2,
+    "items": [
+      {
+        "order_id": "a49af3b5fa9f",
+        "title": "MULTI_MAIN_REV0",
+        "processes": ["pcb", "parts", "smt"],
+        "quote_id": "Q-261119-005701-a49af3",   <span class="c">// samplepcb 가 보관한 견적번호</span>
+        "requested_at": "2026-11-18T15:57:01.000Z",
+        "review_status": "CONFIRMED",            <span class="c">// REVIEWING 검토중 · CONFIRMED 확정</span>
+        "estimated_total": 2138950,              <span class="c">// 보내신 가견적 합계</span>
+        "confirmed_total": 2171950,              <span class="c">// 확정 합계. 확정 전에는 null</span>
+        "currency": "KRW"
+      }
+    ]
+  }
+}</pre>
+  <p class="cap">견적 요청한 의뢰를 최근 것부터 줍니다. <code>page_size</code> 는 100 까지입니다.</p>
+
+  <h3>3.2 의뢰 한 건</h3>
+<pre>{
+  "result": true,
+  "data": {
+    "order_id": "a49af3b5fa9f",
+    "title": "MULTI_MAIN_REV0",
+    "quote_id": "Q-261119-005701-a49af3",
+    "requested_at": "2026-11-18T15:57:01.000Z",
+    "review_status": "CONFIRMED",
+    "confirmed_at": "2026-11-19T01:30:00.000Z",  <span class="c">// 확정 전에는 null</span>
+    "customer_note": "배송비를 반영했습니다.",      <span class="c">// 고객 안내 글. 없으면 빈 글자</span>
+    "envelope": { … },                           <span class="c">// 보내신 견적서 그대로</span>
+    "confirmed_envelope": { … },                 <span class="c">// 확정 금액을 채운 견적서(3.4). 확정 전에는 null</span>
+    "state": { … },                              <span class="c">// 보내신 작업 상태 그대로. 보내지 않았으면 null</span>
+    "files": [
+      { "part": "gerber_archive", "name": "MULTI_MAIN_REV0.Zip", "bytes": 2589401, "sha256": "1fa0…" },
+      { "part": "bom", "name": "MULTI_MAIN_REV0.4_BOM_260812.xlsx", "bytes": 44210, "sha256": "7ede…" },
+      { "part": "cpl", "name": "Pick Place for MULTI_MAIN_REV0.4.csv", "bytes": 74025, "sha256": "6116…" }
+    ]
+  }
+}</pre>
+  <p class="cap">그 주문에서 마지막으로 받은 견적 기준입니다.</p>
+
+  <h3>3.3 원본 파일 · 오류</h3>
+  <p><code>{part}</code> 는 <code>files</code> 의 <code>part</code> 입니다. 응답은 파일 내용 그대로이고(<code>application/octet-stream</code>), 원래 이름은 <code>Content-Disposition</code> 에 있습니다.</p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>HTTP</th><th><code>reason</code></th><th>뜻</th></tr></thead>
+      <tbody>
+        <tr><td>401</td><td class="nowrap"><code>NO_TOKEN</code> · <code>BAD_TOKEN</code> · <code>WRONG_AUDIENCE</code> · <code>EXPIRED</code></td><td>토큰 문제 (견적서 전송과 같습니다)</td></tr>
+        <tr><td>400</td><td class="nowrap"><code>INVALID_REQUEST</code></td><td><code>owner</code> 가 없음</td></tr>
+        <tr><td>404</td><td class="nowrap"><code>NOT_FOUND</code></td><td>그런 의뢰 · 파일이 없거나 주인이 다름</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="cap">오류 본문은 견적서 전송과 같은 모양입니다 — <code>{"detail":{"reason":"…","message":"…"}}</code></p>
+
+  <h3>3.4 확정 금액이 담긴 견적서 <code>confirmed_envelope</code></h3>
+  <p>
+    samplepcb 담당자는 주문 화면의 결과를 놓고 <strong>항목별로 금액을 고치거나 채웁니다</strong>(배송비 포함). 총액은 직접 고치지 않고 통합 견적서와 같은 식으로 다시 계산합니다 —
+    직접공정비(줄의 합) → 간접비 → 기업이윤 → PCB · 부품 · 배송을 더해 공급가액 → 부가세. 요율은 보내신 견적서의 <code>header.controls</code> 값입니다.
+    <strong>보내신 견적서와 같은 모양</strong>이라 지금 견적서 화면에 그대로 넣어 그리실 수 있습니다. 아래 칸만 바뀝니다.
+  </p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>칸</th><th>바뀌는 내용</th></tr></thead>
+      <tbody>
+        <tr><td><code>quote.lines[]</code></td><td><code>amount</code> 는 담당자가 정한 금액(고치지 않은 줄은 보내신 값), <code>status</code> 는 빈 글자</td></tr>
+        <tr><td><code>quote.subtotals[]</code></td><td><code>amount</code> · <code>known_amount</code> 는 줄의 합, <code>unknown_count</code> 는 0</td></tr>
+        <tr><td><code>quote.integrated.blocks[]</code><br><span class="opt">이 주문에서 사는 블록</span></td><td><code>amount</code> 는 PCB · 부품 · 배송의 확정 금액. <code>reason</code> 은 <code>null</code>, <code>request_status</code> 는 <code>DONE</code>, <code>valuation</code> 은 <code>CONFIRMED</code>, <code>completeness</code> 는 <code>COMPLETE</code></td></tr>
+        <tr><td><code>quote</code> 의 금액 칸</td><td><code>direct_cost</code> · <code>known_subtotal</code> · <code>indirect_cost</code> · <code>profit</code> · <code>supply_price</code> · <code>vat</code> · <code>total</code> — 다시 계산한 SMT 작업비</td></tr>
+        <tr><td><code>quote.integrated.totals</code></td><td><code>supply_price</code> · <code>vat</code> · <code>total</code> — 견적서의 공급가액 · 부가세 · 총합계</td></tr>
+        <tr><td>상태 칸</td><td><code>quote.quote_status</code> 는 <code>CALCULATED</code>, <code>quote.unknown_lines</code> · <code>quote.integrated.blocked_by</code> 는 빈 배열</td></tr>
+        <tr><td>맨 위에 추가</td><td><code>review_status</code>(<code>CONFIRMED</code>) · <code>customer_note</code> · <code>reviewed_at</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="cap">그 밖의 칸(<code>header</code> · 추정 금액 <code>estimated_*</code> · 경고 등)은 보내신 값 그대로입니다.</p>
+</section>
+
+<!-- ───────────────────────── 4 ───────────────────────── -->
+<section id="screens">
+  <h2><span class="num">4</span>화면에서 바뀌는 것</h2>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>화면</th><th>지금</th><th>바뀐 뒤</th></tr></thead>
+      <tbody>
+        <tr><td class="nowrap">내 의뢰 목록</td><td>브라우저 저장소</td><td>견적 요청한 의뢰는 목록 주소(3.1)에서 읽습니다. 상태는 <code>review_status</code>, 확정이면 <code>confirmed_total</code> 을 보입니다</td></tr>
+        <tr><td class="nowrap">진행 상태<br>(다시 부르기)</td><td>브라우저에 저장한 파일 · 상태로 복원</td><td>한 건 주소(3.2)의 <code>state</code> 와 원본 파일(3.3)로 복원합니다. 주문 번호는 그대로입니다</td></tr>
+        <tr><td class="nowrap">검토서 · 견적서</td><td>가견적</td><td>확정이면 <code>confirmed_envelope</code> 로 그리고 <code>customer_note</code> 를 함께 보입니다. 확정 전이면 지금처럼 가견적과 "검토중"</td></tr>
+        <tr><td class="nowrap">열기 주소 <span class="opt">새로</span></td><td>—</td><td>samplepcb 견적관리에서 들어오는 주소입니다 — 아래</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ul>
+    <li>samplepcb 가 답하지 않을 때(시간 초과 · 5xx)는 목록을 비우지 말고 "잠시 후 다시 시도" 안내를 보여 주십시오.</li>
+    <li>가견적 화면에는 "확정 견적은 담당자 검토 후 안내됩니다" 같은 안내를 부탁드립니다. 가견적과 확정 금액이 다를 수 있습니다.</li>
+  </ul>
+
+  <h3>열기 주소</h3>
+  <p>samplepcb 마이페이지의 "견적관리"에 SMT 의뢰가 PCB · 부품 견적과 함께 보입니다. 고객이 누르면 SmartSMT 의 열기 주소로 이동합니다.</p>
+<pre>https://smteyes.samplepcb.co.kr/open?order={order_id}     <span class="c"># 제안 — 다른 주소가 편하시면 알려 주십시오</span></pre>
+  <ol class="steps">
+    <li>SmartSMT 세션이 없으면 로그인 인계를 거칩니다. <span class="why">지금 쓰시는 로그인 인계 그대로. 돌아올 자리는 <code>state</code> 에 실어 두시면 됩니다</span></li>
+    <li>한 건 주소로 의뢰를 읽습니다(<code>owner</code> = 세션의 회원 아이디). <span class="why"><code>404</code> 면 "의뢰를 찾을 수 없습니다" 안내</span></li>
+    <li>확정된 의뢰는 견적서(확정 금액)를, 검토 중인 의뢰는 작업 화면을 엽니다.</li>
+  </ol>
+  <p class="cap">열기 주소가 생길 때까지 견적관리의 링크는 지금 있는 견적서 화면(<code>/quote?order=…</code>)으로 걸어 두었습니다.</p>
+</section>
+
+<!-- ───────────────────────── 5 ───────────────────────── -->
+<section id="partlines">
+  <h2><span class="num">5</span>견적서에 부품 줄 넣기</h2>
+  <p>
+    지금 견적서의 부품은 <strong>합계만</strong> 옵니다(<code>PARTS</code> 블록의 <code>amount</code>). 담당자가 부품별 수량 · 단가를 확인하고 고칠 수 있도록, BOM 견적서에 나오는 부품 줄을 함께 실어 주십시오.
+  </p>
+  <p>위치(제안): <code>quote.integrated.blocks[]</code> 의 <code>PARTS</code> 블록 안 <code>detail.lines</code> 배열.</p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>칸</th><th>종류</th><th>내용</th></tr></thead>
+      <tbody>
+        <tr><td><code>refs</code></td><td>문자 배열</td><td>REF (예: <code>["C1","C2"]</code>)</td></tr>
+        <tr><td><code>name</code></td><td>문자</td><td>품명 (품번 또는 BOM 표기)</td></tr>
+        <tr><td><code>spec</code></td><td>문자</td><td>제조사 · 규격</td></tr>
+        <tr><td><code>mount</code></td><td>문자</td><td><code>SMT</code> · <code>THT</code>(수삽) · <code>NC</code>(미실장)</td></tr>
+        <tr><td><code>supply</code></td><td>문자</td><td><code>TURNKEY</code>(도급) · <code>CUSTOMER</code>(사급)</td></tr>
+        <tr><td><code>qty</code></td><td>숫자</td><td>구매 수량 — 세트 수량을 곱한 총 수량</td></tr>
+        <tr><td><code>unit_price</code></td><td>숫자 · null</td><td>단가(원)</td></tr>
+        <tr><td><code>amount</code></td><td>숫자 · null</td><td>금액(원). 가격이 없으면 <code>null</code></td></tr>
+        <tr><td><code>match</code></td><td>문자</td><td><code>MATCHED</code> · <code>REVIEW</code> · <code>UNMATCHED</code> · <code>NOSTOCK</code> · <code>EXCLUDED</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ul>
+    <li><strong>줄 금액의 합이 <code>PARTS</code> 블록의 <code>amount</code> 와 같아야 합니다.</strong> 미실장으로 뺀 부품은 줄에 넣지 않거나 금액을 0 으로 둡니다.</li>
+    <li>세트 수량 · 미실장 · 사급 전환처럼 SMT 계산이 함께 바뀌는 수정은 SmartSMT 화면에서 하고 다시 견적 요청을 합니다.</li>
+    <li>칸 이름이나 놓는 자리가 다르면 알려 주십시오. 맞추겠습니다.</li>
+  </ul>
+</section>
+
+<!-- ───────────────────────── 6 ───────────────────────── -->
+<section id="answers">
+  <h2><span class="num">6</span>보내 주신 요청에 대한 답</h2>
+  <p>「SmartSMT 확인 및 요청 사항 0.1」(2026-11-18)의 항목별 답입니다.</p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>요청하신 것</th><th>답</th></tr></thead>
+      <tbody>
+        <tr><td>견적서 수신 확인<br><code>Q-261118-171031-b58816</code></td><td>받았습니다(<code>200</code>). 첨부는 3개가 아니라 <strong>2개</strong>였습니다 — <code>gerber_archive</code> · <code>bom</code>, 크기와 해시는 견적서와 같습니다. <code>cpl</code> 은 오지 않았습니다(<a href="#send">2장</a>)</td></tr>
+        <tr><td>로그인 인계 시 회원 정보</td><td><strong>넣었습니다.</strong> 로그인 토큰에 <code>company</code> · <code>phone</code> · <code>email</code> 이 들어갑니다. 값이 없는 회원은 칸 자체가 없고, <code>email</code> 은 아이디와 다를 때만 넣습니다. <code>department</code> 는 samplepcb 회원 정보에 없어 넘기지 않습니다. 말씀하신 대로 저장하지 않고, 접속 기록에 token 값을 남기지 말아 주십시오.
+          <strong>견적서의 수신란은 아직 비어 있습니다</strong>(11-19 확인) — 토큰의 이 칸들을 읽어 채워 주시면 됩니다</td></tr>
+        <tr><td>담당자 견적 전송<br><code>POST /api/pricing/received</code></td><td><strong>쓰지 않습니다.</strong> 확정 견적은 SmartSMT 가 samplepcb 에서 읽어 갑니다(<a href="#read">3장</a>)</td></tr>
+        <tr><td><code>packing</code> · <code>stackup</code> · <code>report</code> 파트</td><td><strong>받습니다.</strong> 파일 파트는 이름이 소문자로 시작하고 소문자 · 숫자 · 밑줄만(32자까지)이면 모두 보관합니다. 견적서 하나에 12개, 요청 하나의 전체 크기 100MB 까지입니다</td></tr>
+        <tr><td>모르는 파트가 오면</td><td>거절하지 않습니다(<code>200</code>). 읽지 않고 넘어갑니다</td></tr>
+        <tr><td><code>409 NOT_PUBLISHABLE</code> 없어짐</td><td>확인했습니다. 확정 전 견적도 받고, 정해지지 않은 금액(<code>null</code>)은 "미정"으로 둡니다</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="cap">토큰 규칙과 로그인 인계는 앞서 보내 드린 「SmartSMT 인증 연동 요청서」 그대로이며, 바뀐 것은 없습니다.</p>
+
+  <h3>지금 연동 상태 <span class="tag sp">2026-11-19 확인</span></h3>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>항목</th><th>상태</th></tr></thead>
+      <tbody>
+        <tr><td>로그인 인계 (SmartSMT 화면 → samplepcb 로그인 → 돌아오기)</td><td>정상 — 돌아온 주소에 토큰이 남지 않고, 세션 쿠키도 요청서대로입니다</td></tr>
+        <tr><td>로그인 토큰 검사 (서명 · 만든 쪽/받는 쪽 · 만료 · 회원 아이디)</td><td>정상 — 틀린 토큰은 모두 거절됩니다</td></tr>
+        <tr><td>서버 간 토큰 (견적서 전송 · 견적서 가져오기)</td><td>정상 — 견적서 일곱 건을 받았고, 가져오기도 됩니다</td></tr>
+        <tr><td>좌표 파일(<code>cpl</code>) 전송</td><td class="req">아직 — 1장의 1번</td></tr>
+        <tr><td>견적서 수신란의 회사명 · 연락처 · 이메일</td><td class="req">아직 — 토큰에는 들어 있습니다</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<footer>
+  samplepcb · SmartSMT 의뢰 데이터 연동 요청서 · 판 0.1 (2026-11-19)
+</footer>
+
+</div>
+</body>
+</html>

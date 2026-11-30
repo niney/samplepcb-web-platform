@@ -17,7 +17,7 @@ import { checkSmartsmtCaller } from '../lib/smartsmt-token';
 
 // ── /api/smartsmt/orders — SmartSMT 서버가 의뢰를 읽어 가는 주소 (docs/SMARTSMT_INTEGRATION.md §10) ──────
 // 의뢰 데이터는 samplepcb 가 보관한다. SmartSMT 의 "내 의뢰 목록 · 다시 부르기 · 검토서/견적서"가 여기서 읽는다.
-// 전달 규격: docs/SMARTSMT_REPLY.html 6.2.
+// 전달 규격: docs/SMARTSMT_DATA_REQUEST.html 3장.
 //
 //   GET /smartsmt/orders?owner=&page=&page_size=           그 회원의 의뢰 목록
 //   GET /smartsmt/orders/:orderId?owner=                    한 건 — 견적서 · 확정 금액을 채운 견적서 · 작업 상태 · 파일 목록

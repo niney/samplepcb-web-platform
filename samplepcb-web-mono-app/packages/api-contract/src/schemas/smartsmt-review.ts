@@ -190,7 +190,7 @@ const isJson = (value: unknown): value is Json => typeof value === 'object' && v
 
 /**
  * 받은 견적서에 담당자가 확정한 금액을 채운 **새 견적서**를 만든다(받은 견적서는 바꾸지 않는다). 순수 함수.
- * 모양은 받은 견적서와 같다 — SmartSMT 가 지금 견적서 화면에 그대로 넣어 그릴 수 있게(docs/SMARTSMT_REPLY.html 6.3).
+ * 모양은 받은 견적서와 같다 — SmartSMT 가 지금 견적서 화면에 그대로 넣어 그릴 수 있게(docs/SMARTSMT_DATA_REQUEST.html 3.4).
  *
  * 바뀌는 칸:
  *   quote.lines[].amount · status("")                          줄 금액(고친 값, 없으면 받은 값)

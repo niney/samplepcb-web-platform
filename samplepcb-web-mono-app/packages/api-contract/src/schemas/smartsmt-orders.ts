@@ -4,7 +4,7 @@ import { z } from 'zod';
 //
 // 의뢰 데이터(견적서 · 원본 파일 · 작업 상태 · 담당자 확정)는 samplepcb 한 곳에 둔다. 읽는 쪽은 둘이다.
 //   ① SmartSMT 서버 — `/api/smartsmt/orders…` (SmartSMT 전용 토큰, 회원 아이디를 owner 로 넘긴다)
-//      내 의뢰 목록 · 다시 부르기 · 검토서/견적서가 이 주소에서 읽는다. 전달 규격은 docs/SMARTSMT_REPLY.html 6장.
+//      내 의뢰 목록 · 다시 부르기 · 검토서/견적서가 이 주소에서 읽는다. 전달 규격은 docs/SMARTSMT_DATA_REQUEST.html 3장.
 //   ② samplepcb 고객 화면 — `/api/smt/orders` (회원 JWT, 본인 것만). 마이페이지 견적관리의 SMT 행.
 //
 // ①의 칸 이름은 견적서(envelope)와 같은 밑줄 표기다 — 응답 안에 견적서가 그대로 실리고, 받는 쪽(SmartSMT)의 표기다.

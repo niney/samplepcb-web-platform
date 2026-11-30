@@ -398,6 +398,7 @@ Ubuntu 세션 청소 타이머(매시 9 · 39분)가 그대로 써서, 24분 넘
 
 SmartSMT 「확인 및 요청 사항 0.1」에 답하면서 우리 쪽에서 할 수 있는 것을 먼저 했다. 전달 문서는 두 개다 —
 `docs/SMARTSMT_REPLY.html`(회신, 판 0.1) · `docs/SMARTSMT_AUTH_REQUEST.html`(요청서, 판 0.3).
+(회신문은 그 뒤 요청서 한 파일 `docs/SMARTSMT_DATA_REQUEST.html` 로 바꿨다 — §10.)
 
 **사용자 결정**
 
@@ -485,7 +486,13 @@ SmartSMT 「확인 및 요청 사항 0.1」에 답하면서 우리 쪽에서 할
 
 **결정(사용자) · SmartSMT 동의** — 의뢰 데이터를 양쪽이 따로 갖지 않는다. samplepcb 가 보관하고 SmartSMT 는 읽어 간다.
 담당자 견적 전송(우리 → SmartSMT)은 만들지 않는다. SmartSMT 가 고칠 것은 SmartSMT 에 요청하고, 금액은 우리 관리자가 항목별로 고친다(§9).
-SmartSMT 에 전달하는 규격은 `docs/SMARTSMT_REPLY.html` 판 0.2 의 6장 · 7장이다(이 절은 그 배경과 우리 쪽 할 일).
+SmartSMT 에 전달하는 규격은 `docs/SMARTSMT_DATA_REQUEST.html`(의뢰 데이터 연동 요청서, 판 0.1)이다(이 절은 그 배경과 우리 쪽 할 일).
+
+**전달 문서는 이 한 파일이다(사용자 결정 11-19)** — 처음에는 "확인 요청 회신"(`SMARTSMT_REPLY.html`) 10개 장 안에 요청이 섞여 있어 받는 쪽이
+무엇을 해야 하는지 찾기 어려웠다. 요청서로 다시 짰다: 1장 해 주실 일(여섯 가지 · 순서 그림 · 회신 항목) → 2장 보낼 때 → 3장 읽어 가는 주소 →
+4장 화면 · 열기 주소 → 5장 부품 줄 → 6장 보내 준 요청에 대한 답(표 하나). 인증 요청서(`SMARTSMT_AUTH_REQUEST.html`)는 SmartSMT 가 이미
+구현한 문서라 다시 보내지 않는다 — 판 0.3 에서 바뀐 두 가지(로그인 토큰 칸 · 파일 파트)는 새 요청서 6장에 들어 있다.
+만드는 법: `.tmp/smt-tools/data-request-body.html` → `build-data-request.cjs`(인증 요청서의 style 을 쓴다).
 
 ### 10.1 실측 — 왜 필요한가
 
@@ -496,7 +503,7 @@ SmartSMT 에 전달하는 규격은 `docs/SMARTSMT_REPLY.html` 판 0.2 의 6장 
 - 견적관리(`spcb/pages/quotes.php`)는 `/api/pcb-projects` · `/api/bom/quotes` 두 목록을 합쳐 그린다 — SMT 는 세 번째 출처로 넣는다.
 - 살펴본 방법: 공개 스크립트를 받아 낱말로 찾는다(`.tmp/smt-tools/scan-smteyes3.cjs` · `grep-bundle.cjs`). 화면에서 "진행 상태"는 누르지 않는다(의뢰가 다시 열린다).
 
-### 10.2 규격 요약 (회신문 6장 · 7장)
+### 10.2 규격 요약 (요청서 2장 ~ 5장)
 
 | 방향 | 무엇 |
 |---|---|
@@ -528,10 +535,70 @@ SmartSMT 에 전달하는 규격은 `docs/SMARTSMT_REPLY.html` 판 0.2 의 6장 
    주문 · 삭제 대상이 아니라 체크는 잠근다. 의뢰가 없으면 [SMT] 필터를 보이지 않는다. CSS 를 고쳐 `G5_CSS_VER` 를 올렸다.
    링크 주소는 `SMARTSMT_OPEN_URL_TEMPLATE`(`{order_id}` 자리), 없으면 `{SMARTSMT_BASE_URL}/quote?order=…` — SmartSMT 가 열기 주소를 알려 주면 설정만 바꾼다.
 - 검증: API 테스트(수신 · 조회 · 읽기 주소 · 가져오기 · 확정 견적서) + e2e `smt-order-data`(보내기 → 읽기 주소 → 견적관리 → 확정 → 다시 읽기).
-- **운영 반영**: `prisma migrate deploy` → API · 웹 · sp-php 재배포(CSS 버전 포함). 그 뒤에 회신문을 전달한다.
+- **운영 반영**: `prisma migrate deploy` → API · 웹 · sp-php 재배포(CSS 버전 포함). 그 뒤에 요청서(`SMARTSMT_DATA_REQUEST.html`)를 전달한다.
 
 남은 것:
 
 5. **SmartSMT 반영 뒤** — 실제 작업 상태로 왕복 시험, 부품 줄이 오면 관리자 견적서 표에 부품 묶음(부품별 수량 · 단가).
 6. **다음 단계** — 저장만 한 의뢰, 확정 알림 메일, 요청서(판 0.4)에 6장 내용 합치기.
+
+### 10.4 SmartSMT 구현 실측 (2026-11-19 밤)
+
+요청서를 보내기 전에 SmartSMT 가 어디까지 만들었는지 바깥에서 재 보았다(`.tmp/smt-tools/probe-auth-live.cjs` · `apidoc-from-bundle.cjs` · Aside).
+인증 연동 요청서(판 0.2)의 내용은 사실상 다 구현돼 있다. 새 요청(§10.2)은 아직 하나도 반영되지 않았다 — 문서 전달 전이라 당연하다.
+
+| 항목 | 실측 |
+|---|---|
+| 로그인 시작 | `GET /api/auth/start?next=` → 302 `https://new.samplepcb.co.kr/spcb/sso/smartsmt?state=…`. `state` 는 돌아갈 화면 경로(base64url, `/` → `Lw`). 바깥 주소를 `next` 로 줘도 `/` 로 바꾼다 |
+| 로그인 수신 | `GET /auth/samplepcb?token&state` — 토큰 없음 · 읽을 수 없음 · 다른 비밀 · 다른 `aud`/`iss` · 만료 · `sub` 없음을 모두 거절(`/?login_error=NO_TOKEN\|BAD_TOKEN\|WRONG_AUDIENCE\|EXPIRED`) |
+| 세션 쿠키 | `smartsmt_user` — HttpOnly · Secure · SameSite=Lax · 호스트 전용(요청서 4.4 대로). 돌아온 주소에 토큰이 남지 않는다 |
+| `state` 대조 | **하지 않는다** — 올바른 토큰이면 `state` 가 엉뚱해도 세션을 만든다(돌아갈 경로로만 쓴다). 요청서는 "보냈다면 확인"이라 어긴 것은 아니다. 로그인 토큰 1회용 처리와 함께 오픈 전 검토 항목 |
+| 서버 간 토큰 | `GET /api/pricing/envelope` — 토큰 없음 · 다른 `aud` · 만료를 거절, 옛 `X-API-Key` 는 통하지 않는다. 없는 주문의 404 본문은 `{"detail":"글자"}` 모양 |
+| 연동 토큰을 받는 주소 | 자체 API 목록(공개 스크립트)에 `GET /api/pricing/envelope` · `POST /api/pricing/received` 둘뿐. `/api/staff-quotes` 는 로그인 세션(권한 `quote_publish`)이 있어야 한다 |
+| 회원 정보(company · phone · email) | 우리 서버의 토큰에는 들어간다(배포됨). SmartSMT 는 **아직 쓰지 않는다** — `/api/user` 에 칸이 없고 견적서 수신란이 빈 칸으로 고정돼 있다 |
+| 좌표 파일 | 11-19 에 새로 받은 3건도 2개(`gerber_archive` · `bom`)뿐. `state` 파트 · `header.title` · 부품 줄도 없다 |
+| 주문 보관 | 11-18 22시 주문이 11-19 21시에도 가져와졌다(23시간) — "4시간 반 뒤 404"는 고정 규칙이 아니다 |
+
+우리 서버(`new.samplepcb.co.kr`)에는 읽기 주소 · 고객 목록 · 로그인 토큰의 새 칸이 올라가 있다(같은 날 확인).
+
+⚠ 실측 중 **가짜 회원 아이디(`probe-auth-check`)로 SmartSMT 세션이 한 번 만들어졌다** — "올바른 토큰 + 틀린 state"가 거절될 줄 알고 보냈는데 받아들여졌다.
+쿠키는 버렸지만 SmartSMT 쪽에 그 아이디의 사용자 기록이 남았을 수 있다. 다음에 인증을 재 볼 때는 올바른 로그인 토큰을 보내지 않는다.
+
+### 10.5 SmartSMT 반영 뒤 왕복 시험 (2026-12-01)
+
+SmartSMT 가 요청서(`SMARTSMT_DATA_REQUEST.html`)를 반영했다. 운영(`new.samplepcb.co.kr` ↔ `smteyes.samplepcb.co.kr`)에서
+시험 의뢰 `8f02810503a5`(관리자 계정)로 처음부터 끝까지 돌려 보았다 — 여섯 가지 요청이 모두 동작한다.
+
+| 요청 | 확인한 것 |
+|---|---|
+| 1 파일 전부 | 11-22 견적부터 `cpl` 이 온다(올린 주문에 한해). 해시 일치 |
+| 2 작업 상태 · 이름 | `state` 파트(약 17KB, 맨 위 10칸) · `header.title` 이 온다. 견적서는 **판 11** |
+| 3 주문 번호 유지 | 열기 주소로 다시 불러 견적 요청 → 우리 서버에 **같은 주문의 두 번째 견적**으로 쌓였다(파일 3개 · 작업 상태 포함) |
+| 4 samplepcb 에서 읽기 | SmartSMT `GET /api/orders`(목록) · `/api/orders/{id}`(한 건) 가 우리 읽기 주소의 내용을 그대로 낸다. 내 의뢰 화면은 이 목록 + 브라우저에 저장만 한 의뢰를 함께 보인다. 복원(`POST /api/orders/{id}/restore`)은 약 30초 |
+| 5 열기 주소 | `/open?order=` — 검토 중이면 복원해 작업 화면으로, 확정이면 "견적서 확인"(확정 금액)으로 간다 |
+| 6 부품 줄 | `PARTS` 블록 `detail.lines` — 칸 이름이 제안 그대로, 줄 합 = 블록 금액 |
+| 회원 정보 | 견적서 수신란에 회사명 · 이름 · 연락처 · 이메일이 채워진다(부서는 빈 칸) |
+| 가견적 안내 | "확정 견적은 담당자 검토 후 안내됩니다" — 확정 견적서에는 나오지 않는다 |
+
+**확정 왕복** — 운영 관리자 화면에서 빈 항목 둘(피더 작업비 10,000 · 사급 컷테이프 0)을 채워 확정했다. 가견적 1,509,622 → 확정 1,522,690
+(직접 1,039,500 · 간접 83,160 · 이윤 112,266 · 공급가액 1,384,264 · 부가세 138,426).
+SmartSMT 는 목록에 `CONFIRMED` · 확정 합계를, 견적서에 **우리가 보관한 견적번호** · 확정 금액 · 채운 줄 · 간접비/기업이윤 금액 · 고객 안내 글을 보였다.
+samplepcb 견적관리의 그 줄도 확정 금액 · "견적 확정"으로 바뀌었다. 판 11 에서도 계산식은 원 단위까지 맞는다.
+
+**판 11 에서 달라진 것**(판 9 대비): `header.title` · `PARTS.detail.lines` · `signature{algorithm:"HMAC-SHA256", value}`(서명을 붙이기 시작했다 — 우리는 아직 검증하지 않는다).
+SmartSMT 가 요율(`policy_is_default=false`)과 배송비(5,000, `MANUAL` · `CONFIRMED`)를 설정했다. 담당자 견적 전송(`/api/pricing/received`) · `/api/staff-quotes` 는 없어졌다.
+
+**알아 둘 것**
+
+- 다시 부르면 SmartSMT 가 처음부터 다시 계산한다 — 부품 금액이 1원 달라졌다(13,337 → 13,338, 환율). 재요청한 견적은 새 견적이라 **확정은 새 견적에서 다시** 한다.
+- 견적 미리보기 버튼 이름이 "견적 확인" → "예상 견적"으로 바뀌었다. 작업 중 미리보기의 견적번호는 그때 새로 만든 번호다(확정 견적서는 우리가 보관한 번호).
+- 시험 흔적: 그 의뢰에 두 번째 견적 1건, 요청사항 "[연동 시험] …", 확정(안내 글 "[연동 시험] … 실제 견적이 아닙니다")이 남아 있다. 확정은 관리자 화면의 "SmartSMT 금액으로 되돌리기"로 푼다.
+- 보지 못한 것: 우리 서버가 답하지 않을 때의 안내(502 `SAMPLEPCB_UNAVAILABLE`) · `stackup`/`packing` 파일 · 내 의뢰의 "검토서" 버튼.
+
+**우리 쪽 남은 일**
+
+1. 서버 `.env` 에 `SMARTSMT_OPEN_URL_TEMPLATE=https://smteyes.samplepcb.co.kr/open?order={order_id}` — 견적관리의 링크가 아직 `/quote?order=` 로 간다.
+2. 부품 줄을 관리자 견적서 표에(부품별 수량 · 단가) — 실 견본 `.tmp/smt/real/8f02810503a5.json`.
+3. 견적서 서명 검증은 선택(무엇을 어떤 키로 서명하는지 SmartSMT 에 확인한 뒤).
+4. 다음 단계: 저장만 한 의뢰 · 확정 알림 메일.
 
