@@ -703,7 +703,7 @@ SmartSMT API 문서(`.tmp/smt-sync/2026-12-01_smartSMT_API_Document.html`)를 �
 | # | smteyes 카드 | 화면에 보이는 것 | 견적서 칸 | 관리자 상세 지금 |
 |---|---|---|---|---|
 | 1 | PCB 제작 | 등급(Advance) · 한 줄 요약 · 금액("담당자 견적") · 제작 사양 20칸 · Inner Copper · "6세트 → 가격 10장" | `user_edits.pcb_spec_inputs` · PCB 블록(`detail.price_basis/price_inputs/width_mm/height_mm/copper_count/size_*`) · `quantities.price_set_qty` | **✅ 12-04 「PCB 제작」 카드**(12.3) |
-| 2 | NC | 15줄 74개 — REF · 품번 · 제조사 | `PARTS.detail.lines`(mount=NC) · `input_warnings` | 부품 줄 대화상자 안에 섞임 |
+| 2 | NC | 15줄 74개 — REF · 품번 · 제조사 | `PARTS.detail.lines`(mount=NC) · `input_warnings` | **✅ 12-04 「NC」 카드**(12.5) |
 | 3 | 부품 구매 | 종 · 개수 · 금액, 도급/사급/예비품, **승인 대체품**(LF1 · LF3 · T3) | PARTS 블록 · `detail` | 블록표 + 부품 줄. 승인 대체품은 견적서에 칸이 없다 |
 | 4 | SMT 조립 | 실장 분류표(분류 · BOM 수량 · 세트 · 총 실장 · 단가 · 금액) · 작업 준비 · 소계 3개 | `quote.lines` · `part_counts` · `subtotals` | 견적서 표(줄 단위) |
 | 5 | 메탈마스크 | TOP/BOTTOM 2개 · 금액 | `metal_mask_supply/sets` · `STN-01` | 조건 칸 |
@@ -804,4 +804,19 @@ PCB 를 첫 카드로 ③ 사양 층수 ↔ 거버에서 잰 구리층이 다르
 | PCB | 통합 견적서 PCB 줄 "1세트"(실제 10장) · PCB Spec "PCB 예상 견적 0 원"(담당자 견적) | 표기 오류 |
 | 부품 | 승인 대체품(LF1 · LF3 · T3) — 원래 품번 · 고객 승인 여부 | 부품 줄에는 `match: REVIEW` 뿐 |
 | 수삽 | 부품별 핀 수 · 전체 핀 수 · 핀 수 모름 줄 | `POST-01` 한 줄뿐 |
+| NC | (없음 — smteyes NC 카드의 내용은 견적서로 다 맞춘다) 결함만: P2 의 `_NI` 미인식 · NC 를 "가격 없음"에 셈(12.2) | — |
 | 그 밖 | Lead Time · 유효기간 · 수신자 · 검토서 판정 · 검토서 견적번호와 받은 견적번호의 연결 | 견적서(화면)에만 있다 |
+
+### 12.5 NC — 「NC」 카드 (2026-12-04 구현)
+
+smteyes NC 카드: 머리 "C12, C128, C41 외 71개(구매 · 실장비 제외)", 펼치면 `PARTS (NC · NOT MOUNTED)` 표 — REF(앞 셋 + "외 N개") · 품번 + 제조사. 금액 없음.
+
+| | |
+|---|---|
+| 읽기 | `smt-nc.ts` `readSmtNc(envelope)` — PARTS `detail.lines` 의 `mount=NC`(판 11~). 줄이 없는 판 9 는 `input_warnings` 의 `PART_NC_NOT_BOUGHT` 묶음(REF 만, 품번 모름). NC 가 없으면 카드 없음 |
+| 제조사 | `spec` 의 `' / '` 앞(smteyes 와 같은 규칙 — `'Walsin Technology Corporation / 0.1 µF …'`). 없으면 비움(HOLE_3.2PI · U4 처럼) |
+| 카드 | `SmtNcCard.vue` — 머리 smteyes 그대로 + "N줄 · N개", 표 REF(마우스 올리면 전부) · 품번 · 제조사 |
+| smteyes 보다 더 | ① 부품비에서 뺀 금액 — `PART_NC_PRICED_BY_SUPPLIER.items[].was_krw` 를 REF 묶음으로 줄에 붙이고(반올림), 합 · "부품비 690,191원 → 680,728원"(`detail.items_total_krw` → 블록 금액) ② **미실장 표기인데 실장으로 잡힌 부품** — `people_mark_keys` 값 끝이 `_ni`·`_nc`·`_dnp`·`_dni`·`_nm` 인데 NC 가 아닌 REF(이 주문의 P2 `tsw-103-07-g-s_ni` → 수삽 · 구매로 잡힘) |
+| 시험 | e2e `admin-smt`(판 9 견본의 R9 묶음을 4개 + 제조사로, NC 경고 두 묶음 · `people_mark_keys` J1 `_ni`) · 실견적 판 13 · 판 11(NC 28줄) · 판 9(경고 묶음) 을 `shot-pcb-real.cjs`(`CARDS=nc`)로 확인 |
+
+- 판 9 의 NC 뺀 금액은 판 13 과 다르다(같은 보드 8,039원 ↔ 9,463원) — 공급처 시세가 바뀐 것. 금액은 견적서 값 그대로 보인다.
