@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowDownToLineIcon, ArrowRightIcon, CircleCheckIcon, InfoIcon } from '@lucide/vue';
+import { ArrowDownToLineIcon, ArrowRightIcon, CircleCheckIcon, InfoIcon, TriangleAlertIcon } from '@lucide/vue';
 import {
   ADMIN_SMT_ORDER_TABS,
   SMARTSMT_STRATEGY_LABELS,
+  isSmartsmtProtectedOrder,
   smartsmtLabel,
   type AdminSmtOrderItemType,
   type AdminSmtOrderTab,
   type AdminSmtPullResponseType,
 } from '@sp/api-contract';
-import { promptDialog } from '@/next/lib/dialog';
+import { ApiRequestError } from '@sp/shared';
+import { confirmDialog, promptDialog } from '@/next/lib/dialog';
 import { queryPage, queryString, queryTab, replaceSmtListQuery, smtQuoteTo } from '@/next/smt-navigation';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
 import { Badge } from '@/next/components/ui/badge';
@@ -19,7 +21,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import ListPagination from '@/next/components/common/ListPagination.vue';
 import PageHeader from '@/next/components/common/PageHeader.vue';
 import QueueTabs from '@/next/components/common/QueueTabs.vue';
+import RowCheckbox from '@/next/components/common/RowCheckbox.vue';
 import SearchInput from '@/next/components/common/SearchInput.vue';
+import SelectionBar from '@/next/components/common/SelectionBar.vue';
 import TableCard from '@/next/components/common/TableCard.vue';
 import TableEmptyRow from '@/next/components/common/TableEmptyRow.vue';
 import type { QueueTab } from '@/next/components/common/queue-tabs';
@@ -29,10 +33,12 @@ import {
   smtQuoteStatusBadge,
   smtSourceBadge,
 } from '@/next/components/smt/smt-badges';
+import { smtDeleteConfirmMessage, smtDeleteOutcome, type SmtDeleteOutcome } from '@/next/components/smt/smt-delete';
 import { smtAmount, smtCount, smtDateTime, smtEstimate } from '@/next/components/smt/smt-format';
 import {
   findSmtQuoteRowId,
   useAdminSmtOrders,
+  useDeleteSmtOrders,
   usePullSmtQuote,
   type AdminSmtOrderFilters,
 } from '@/next/components/smt/useAdminSmt';
@@ -41,6 +47,8 @@ import {
 // (한 주문에 견적이 여럿이면 마지막에 받은 견적이 한 줄을 대표한다). 줄을 누르면 그 견적의 상세로 간다.
 // 금액: **최종 금액 = 통합 합계(finalTotal)**, null 이면 '미정'(0원이 아니다) — 그때는 SMT 작업비(smtTotal)를 보조로 보인다.
 // 견적서 가져오기 = 전송을 놓쳤을 때 주문 번호로 SmartSMT 에서 당겨 오기(파일 없음, SmartSMT 보관 24시간).
+// 선택 삭제 = 현재 쪽의 주문을 체크해 통째로 지운다(하드 삭제, §11). 확정한 주문도 막지 않고 확인창이 안내한다.
+// 삭제 금지 주문(SMARTSMT_PROTECTED_ORDER_IDS)은 체크를 잠근다.
 
 const route = useRoute();
 const router = useRouter();
@@ -94,8 +102,73 @@ const viewRows = computed(() =>
     status: row.latest === null ? null : smtQuoteStatusBadge(row.latest.quoteStatus),
     blocked: row.latest === null ? null : smtBlockedBadge(row.latest.blockedBy),
     pulled: row.latest?.source === 'pull' ? smtSourceBadge(row.latest.source) : null,
+    // 삭제 금지 주문 — 체크를 잠근다(서버도 건너뛴다).
+    locked: isSmartsmtProtectedOrder(row.orderId),
   })),
 );
+
+// ── 선택 삭제 ───────────────────────────────────────────────────────────────────────────────
+// 현재 쪽만 고른다(탭 · 쪽 · 검색이 바뀌면 선택을 비운다). 지우기 전에 확인창이 사라지는 것을 알리고(확정한 주문 포함),
+// 결과는 건수로 알린다 — 일부가 건너뛰어질 수 있다(이미 없음 · 삭제 금지, 서버가 가른다).
+const del = useDeleteSmtOrders();
+const deleteNotice = ref<SmtDeleteOutcome | null>(null);
+const deleteError = ref('');
+const selectedIds = ref<Set<number>>(new Set());
+const selectableIds = computed(() => viewRows.value.filter((v) => !v.locked).map((v) => v.row.id));
+const selectedCount = computed(() => selectableIds.value.filter((id) => selectedIds.value.has(id)).length);
+const headerChecked = computed<boolean | 'indeterminate'>(() =>
+  selectableIds.value.length > 0 && selectedCount.value === selectableIds.value.length
+    ? true
+    : selectedCount.value > 0
+      ? 'indeterminate'
+      : false,
+);
+
+const clearSelection = (): void => {
+  selectedIds.value = new Set();
+};
+watch(filters, clearSelection);
+
+function toggleRow(id: number): void {
+  const next = new Set(selectedIds.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  selectedIds.value = next;
+}
+function toggleAll(): void {
+  const next = new Set(selectedIds.value);
+  if (headerChecked.value === true) for (const id of selectableIds.value) next.delete(id);
+  else for (const id of selectableIds.value) next.add(id);
+  selectedIds.value = next;
+}
+
+async function deleteSelected(): Promise<void> {
+  const targets = viewRows.value.filter((v) => !v.locked && selectedIds.value.has(v.row.id));
+  if (targets.length === 0 || del.isPending.value) return;
+  const ok = await confirmDialog({
+    title: '주문 삭제',
+    message: smtDeleteConfirmMessage(
+      targets.map((v) => ({ orderId: v.row.orderId, confirmed: v.latest?.reviewStatus === 'confirmed' })),
+    ),
+    confirmLabel: `${String(targets.length)}건 영구 삭제`,
+    tone: 'danger',
+  });
+  if (!ok) return;
+
+  deleteNotice.value = null;
+  deleteError.value = '';
+  pullNotice.value = null;
+  const shownBefore = rows.value.length;
+  try {
+    const { data } = await del.mutateAsync(targets.map((v) => v.row.id));
+    deleteNotice.value = smtDeleteOutcome(data);
+    clearSelection();
+    // 현재 쪽을 통째로 비웠으면 한 쪽 앞으로 물러난다(빈 쪽에 남지 않게).
+    if (data.deletedCount >= shownBefore && filters.value.page > 1) setPage(filters.value.page - 1);
+  } catch (e) {
+    deleteError.value = e instanceof ApiRequestError && e.message !== '' ? e.message : '주문을 삭제하지 못했습니다. 잠시 후 다시 시도해 주세요.';
+  }
+}
 
 function openRow(row: AdminSmtOrderItemType): void {
   if (row.latest === null) return;
@@ -181,16 +254,41 @@ function openPulledQuote(): void {
       </AlertDescription>
     </Alert>
 
+    <Alert v-if="deleteNotice !== null" :variant="deleteNotice.tone" size="sm" role="status" data-testid="smt-delete-notice">
+      <CircleCheckIcon v-if="deleteNotice.tone === 'success'" />
+      <InfoIcon v-else />
+      <AlertDescription>
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span>{{ deleteNotice.text }}</span>
+          <Button variant="ghost" size="xs" class="ml-auto" @click="deleteNotice = null">닫기</Button>
+        </div>
+      </AlertDescription>
+    </Alert>
+    <Alert v-if="deleteError !== ''" variant="destructive" size="sm" role="alert">
+      <TriangleAlertIcon />
+      <AlertDescription>{{ deleteError }}</AlertDescription>
+    </Alert>
+
     <QueueTabs v-model="tab" :tabs="tabs">
       <template #end>
         <SearchInput v-model="searchText" placeholder="주문 번호·고객 이름·아이디 검색" @search="applySearch" />
       </template>
     </QueueTabs>
 
+    <SelectionBar :count="selectedCount" @delete="void deleteSelected()" />
+
     <TableCard>
       <Table>
         <TableHeader>
           <TableRow>
+            <TableHead class="w-10">
+              <RowCheckbox
+                :checked="headerChecked"
+                label="현재 페이지 주문 전체 선택"
+                :disabled="selectableIds.length === 0"
+                @change="toggleAll"
+              />
+            </TableHead>
             <TableHead>주문 번호</TableHead>
             <TableHead>고객</TableHead>
             <TableHead>구분</TableHead>
@@ -207,9 +305,21 @@ function openPulledQuote(): void {
             :key="v.row.id"
             :class="v.latest === null ? '' : 'cursor-pointer'"
             :data-testid="`smt-order-${v.row.orderId}`"
+            :data-state="selectedIds.has(v.row.id) ? 'selected' : undefined"
             @click="openRow(v.row)"
           >
-            <TableCell class="font-mono text-xs font-medium">{{ v.row.orderId }}</TableCell>
+            <TableCell>
+              <RowCheckbox
+                :checked="selectedIds.has(v.row.id)"
+                :label="`${v.row.orderId} 선택`"
+                :disabled="v.locked"
+                @change="toggleRow(v.row.id)"
+              />
+            </TableCell>
+            <TableCell class="font-mono text-xs font-medium">
+              {{ v.row.orderId }}
+              <Badge v-if="v.locked" variant="outline" class="ml-1" title="삭제할 수 없는 주문 — 왕복 시험 의뢰입니다">삭제 금지</Badge>
+            </TableCell>
             <TableCell>
               <!-- 이름을 앞세우고 아이디를 작게. 아이디가 없으면 '—'(비회원이라 단정하지 않는다), 회원 대조에 실패한 아이디만 '회원 아님'. -->
               <span class="inline-flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1">
@@ -266,7 +376,7 @@ function openPulledQuote(): void {
           </TableRow>
           <TableEmptyRow
             v-if="rows.length === 0"
-            :colspan="8"
+            :colspan="9"
             :loading="list.isFetching.value"
             :text="filters.q.trim() === ''
               ? '받은 견적이 없습니다 — SmartSMT 가 견적서를 보내면 여기에 쌓입니다.'

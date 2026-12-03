@@ -4,6 +4,8 @@ import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import type { Prisma, SpSmtOrder, SpSmtReview } from '@prisma/client';
 import {
   AdminSmtLinkStatusResponse,
+  AdminSmtOrderDeleteBody,
+  AdminSmtOrderDeleteResponse,
   AdminSmtOrderListQuery,
   AdminSmtOrderListResponse,
   AdminSmtPullBody,
@@ -32,11 +34,12 @@ import { downloadFromFileServer } from '../lib/file-server';
 import { getMembersByIds } from '../lib/g5-db';
 import { prisma } from '../lib/prisma';
 import { SMARTSMT_FILE_REF_TYPE, SMARTSMT_FILE_SERVICE_TYPE } from '../lib/smartsmt';
+import { deleteSmartsmtOrders } from '../lib/smartsmt-delete';
 import { pullSmartsmtQuote, smartsmtBaseUrl, smartsmtTimeoutMs } from '../lib/smartsmt-pull';
 import { smartsmtSecret } from '../lib/smartsmt-token';
 
 // ── /api/admin/smt — SmartSMT 모듈의 관리자 API (docs/SMARTSMT_INTEGRATION.md §4.5) ──────────
-// 전 라우트 requireAdmin. 받은 견적 목록 · 견적 상세 · 동봉 파일 내려받기 · 견적서 가져오기 · 수신 기록 · 연동 상태.
+// 전 라우트 requireAdmin. 받은 견적 목록 · 주문 삭제 · 견적 상세 · 동봉 파일 내려받기 · 견적서 가져오기 · 수신 기록 · 연동 상태.
 //
 // 여기서 내보내는 견적서(envelope)는 **관리자 전용**이다 — labor_charge · user_edits 처럼 고객에게 보이면 안 되는
 // 값이 들어 있다. 고객 화면을 붙일 때는 이 응답을 재사용하지 말고 고객용 응답을 따로 만든다.
@@ -211,6 +214,17 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         },
       };
     },
+  );
+
+  // 주문 삭제(하드) — 주문 + 견적 · 확정 · 동봉 파일을 통째로 지운다. 확정한 주문도 막지 않는다(화면이 안내한다).
+  // 일부만 지워질 수 있다: 이미 없는 주문 · 삭제 금지 주문은 건너뛰고 나머지를 지운 뒤 건수로 알린다.
+  fastify.post(
+    '/smt/orders/delete',
+    { schema: { body: AdminSmtOrderDeleteBody, response: { 200: AdminSmtOrderDeleteResponse } } },
+    async (request) => ({
+      result: true as const,
+      data: await deleteSmartsmtOrders(request.body.ids.map(BigInt), request.user.mbId, request.log),
+    }),
   );
 
   // 견적 상세 — 견적서 전체 + 동봉 파일 + 같은 주문의 견적 이력. :id 는 sp_smt_quote 의 행 번호.

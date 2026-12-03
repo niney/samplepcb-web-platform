@@ -4,7 +4,7 @@ import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod
 import { Prisma } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import auth from '../plugins/auth';
-import { downloadFromFileServer } from '../lib/file-server';
+import { deleteFromFileServer, downloadFromFileServer } from '../lib/file-server';
 import { getMembersByIds } from '../lib/g5-db';
 import { buildSampleEnvelope } from '../lib/smartsmt-sample';
 import { pullSmartsmtQuote } from '../lib/smartsmt-pull';
@@ -13,11 +13,12 @@ import { adminSmtRoutes } from './admin-smt';
 
 const { db } = vi.hoisted(() => ({
   db: {
-    spSmtOrder: { findMany: vi.fn(), count: vi.fn() },
-    spSmtQuote: { findUnique: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() },
-    spFile: { findMany: vi.fn(), findUnique: vi.fn() },
+    spSmtOrder: { findMany: vi.fn(), findUnique: vi.fn(), count: vi.fn(), deleteMany: vi.fn() },
+    spSmtQuote: { findUnique: vi.fn(), findMany: vi.fn(), findFirst: vi.fn(), deleteMany: vi.fn() },
+    spFile: { findMany: vi.fn(), findUnique: vi.fn(), deleteMany: vi.fn() },
     spSmtReceiveLog: { findMany: vi.fn(), count: vi.fn(), groupBy: vi.fn() },
     spSmtReview: { upsert: vi.fn(), deleteMany: vi.fn() },
+    $transaction: vi.fn(),
   },
 }));
 vi.mock('../lib/prisma', () => ({ prisma: db }));
@@ -31,6 +32,7 @@ vi.mock('../lib/smartsmt-pull', async (original) => ({
 const pull = vi.mocked(pullSmartsmtQuote);
 const members = vi.mocked(getMembersByIds);
 const download = vi.mocked(downloadFromFileServer);
+const removeStored = vi.mocked(deleteFromFileServer);
 const app = Fastify();
 const admin = { mbId: 'admin', mbNick: '관리자', level: 10, isAdmin: true };
 const member = { mbId: 'hong123', mbNick: '홍길동', level: 2, isAdmin: false };
@@ -117,13 +119,26 @@ describe('SmartSMT 관리자 API — 권한', () => {
     ['POST', '/smt/pull'],
     ['PUT', '/smt/quotes/70/review'],
     ['DELETE', '/smt/quotes/70/review'],
+    ['POST', '/smt/orders/delete'],
   ] as const)('%s %s — 비로그인 401, 일반 회원 403, 아무것도 조회하지 않는다', async (method, url) => {
-    const body = method === 'POST' ? { orderId: 'O-1' } : method === 'PUT' ? { lineAmounts: {} } : undefined;
+    // 본문 검증은 권한 검사(preHandler)보다 먼저 돈다 — 올바른 모양을 보내야 401·403 까지 닿는다.
+    const body =
+      url === '/smt/orders/delete'
+        ? { ids: [7] }
+        : method === 'POST'
+          ? { orderId: 'O-1' }
+          : method === 'PUT'
+            ? { lineAmounts: {} }
+            : undefined;
     expect((await call(method, url, { identity: null, body })).statusCode).toBe(401);
     expect((await call(method, url, { identity: member, body })).statusCode).toBe(403);
-    for (const model of Object.values(db)) for (const fn of Object.values(model)) expect(fn).not.toHaveBeenCalled();
+    for (const model of Object.values(db)) {
+      if (typeof model === 'function') expect(model).not.toHaveBeenCalled();
+      else for (const fn of Object.values(model)) expect(fn).not.toHaveBeenCalled();
+    }
     expect(pull).not.toHaveBeenCalled();
     expect(download).not.toHaveBeenCalled();
+    expect(removeStored).not.toHaveBeenCalled();
   });
 });
 
@@ -516,5 +531,121 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
     const res = await call('GET', '/smt/orders');
     expect(res.statusCode).toBe(200);
     expect(res.json<Body>().data.items[0]?.latest).toMatchObject({ reviewStatus: 'confirmed', reviewTotal: 308616, finalTotal: null });
+  });
+});
+
+describe('SmartSMT 관리자 API — 주문 삭제(하드)', () => {
+  // 주문 7: 견적 70(확정) · 71, 동봉 파일 2개. 삭제는 파일 행 → 견적 → 주문 순이고, 파일서버는 DB 커밋 뒤에 지운다.
+  const order = (over: Record<string, unknown> = {}) => ({
+    id: 7n,
+    orderId: 'O-1',
+    quotes: [
+      { id: 70n, review: { status: 'confirmed' } },
+      { id: 71n, review: null },
+    ],
+    ...over,
+  });
+  const remove = (ids: number[]) => call('POST', '/smt/orders/delete', { body: { ids } });
+
+  beforeEach(() => {
+    db.spSmtOrder.findUnique.mockResolvedValue(order());
+    db.spFile.findMany.mockResolvedValue([{ pathToken: 'tok-a' }, { pathToken: 'tok-b' }]);
+    db.spFile.deleteMany.mockResolvedValue({ count: 2 });
+    db.spSmtQuote.deleteMany.mockResolvedValue({ count: 2 });
+    db.spSmtOrder.deleteMany.mockResolvedValue({ count: 1 });
+    db.$transaction.mockImplementation((ops: Promise<unknown>[]) => Promise.all(ops));
+    removeStored.mockResolvedValue(undefined);
+  });
+
+  it('주문 · 견적 · 확정 · 파일을 통째로 지운다 — 확정한 주문도 막지 않는다', async () => {
+    const res = await remove([7]);
+    expect(res.statusCode).toBe(200);
+    expect(res.json<Body>().data).toMatchObject({
+      requestedCount: 1,
+      deletedCount: 1,
+      retainedCount: 0,
+      deletedIds: [7],
+      skipped: [],
+      quoteCount: 2,
+      fileCount: 2,
+    });
+    // sp_file 은 FK 가 없는 느슨한 참조 — 견적 행 번호로 직접 지운다.
+    expect(db.spFile.findMany).toHaveBeenCalledWith({
+      where: { refType: 'sp_smt_quote', refId: { in: [70n, 71n] } },
+      select: { pathToken: true },
+    });
+    expect(db.spFile.deleteMany).toHaveBeenCalledWith({ where: { refType: 'sp_smt_quote', refId: { in: [70n, 71n] } } });
+    expect(db.spSmtQuote.deleteMany).toHaveBeenCalledWith({ where: { orderRefId: 7n } });
+    expect(db.spSmtOrder.deleteMany).toHaveBeenCalledWith({ where: { id: 7n } });
+  });
+
+  it('견적을 먼저 지우고 주문을 지우며, 파일서버는 DB 가 끝난 뒤 지운다', async () => {
+    await remove([7]);
+    const order = (fn: { mock: { invocationCallOrder: number[] } }): number => fn.mock.invocationCallOrder[0] ?? -1;
+    expect(order(db.spFile.deleteMany)).toBeLessThan(order(db.spSmtQuote.deleteMany));
+    expect(order(db.spSmtQuote.deleteMany)).toBeLessThan(order(db.spSmtOrder.deleteMany));
+    expect(order(db.spSmtOrder.deleteMany)).toBeLessThan(order(removeStored));
+    expect(removeStored).toHaveBeenCalledTimes(2);
+    expect(removeStored).toHaveBeenCalledWith('tok-a');
+    expect(removeStored).toHaveBeenCalledWith('tok-b');
+  });
+
+  it('삭제 금지 주문은 건너뛰고 아무것도 지우지 않는다', async () => {
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ orderId: '8f02810503a5' }));
+    const res = await remove([7]);
+    expect(res.statusCode).toBe(200);
+    expect(res.json<Body>().data).toMatchObject({
+      deletedCount: 0,
+      retainedCount: 1,
+      deletedIds: [],
+      skipped: [{ id: 7, orderId: '8f02810503a5', reason: 'protected' }],
+    });
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(db.spSmtOrder.deleteMany).not.toHaveBeenCalled();
+    expect(removeStored).not.toHaveBeenCalled();
+  });
+
+  it('이미 없는 주문은 건너뛰고 나머지는 지운다 — 전체를 되돌리지 않는다', async () => {
+    db.spSmtOrder.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(order({ id: 8n, orderId: 'O-2' }));
+    const res = await remove([9, 8]);
+    expect(res.statusCode).toBe(200);
+    expect(res.json<Body>().data).toMatchObject({
+      requestedCount: 2,
+      deletedCount: 1,
+      retainedCount: 1,
+      deletedIds: [8],
+      skipped: [{ id: 9, orderId: null, reason: 'not_found' }],
+    });
+    expect(db.spSmtOrder.deleteMany).toHaveBeenCalledTimes(1);
+    expect(db.spSmtOrder.deleteMany).toHaveBeenCalledWith({ where: { id: 8n } });
+  });
+
+  it('같은 번호를 여러 번 보내도 한 번만 처리한다', async () => {
+    const res = await remove([7, 7, 7]);
+    expect(res.json<Body>().data).toMatchObject({ requestedCount: 1, deletedCount: 1 });
+    expect(db.spSmtOrder.findUnique).toHaveBeenCalledTimes(1);
+  });
+
+  it('파일서버 삭제가 실패해도 DB 삭제는 그대로 성공한다', async () => {
+    removeStored.mockRejectedValue(new Error('file server down'));
+    const res = await remove([7]);
+    expect(res.statusCode).toBe(200);
+    expect(res.json<Body>().data).toMatchObject({ deletedCount: 1, fileCount: 2 });
+  });
+
+  it('파일이 없는 주문(가져온 견적)도 지운다', async () => {
+    db.spFile.findMany.mockResolvedValue([]);
+    db.spFile.deleteMany.mockResolvedValue({ count: 0 });
+    const res = await remove([7]);
+    expect(res.json<Body>().data).toMatchObject({ deletedCount: 1, fileCount: 0 });
+    expect(removeStored).not.toHaveBeenCalled();
+  });
+
+  it('본문이 틀리면 400 — 빈 목록 · 100건 초과 · 숫자 아님, 아무것도 조회하지 않는다', async () => {
+    expect((await remove([])).statusCode).toBe(400);
+    expect((await remove(Array.from({ length: 101 }, (_, i) => i + 1))).statusCode).toBe(400);
+    expect((await call('POST', '/smt/orders/delete', { body: { ids: ['x'] } })).statusCode).toBe(400);
+    expect((await call('POST', '/smt/orders/delete', { body: {} })).statusCode).toBe(400);
+    expect(db.spSmtOrder.findUnique).not.toHaveBeenCalled();
   });
 });

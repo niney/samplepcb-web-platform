@@ -290,6 +290,53 @@ export const AdminSmtLinkStatusResponse = z.object({
 });
 export type AdminSmtLinkStatusResponseType = z.infer<typeof AdminSmtLinkStatusResponse>;
 
+// ── 주문 삭제 (관리자) — POST /api/admin/smt/orders/delete ───────────────────────────────────
+// 주문 한 건과 그 주문의 견적 · 확정 · 동봉 파일(DB 행 + 파일서버)을 통째로 지운다(하드 삭제, 되돌릴 수 없다).
+// 확정(confirmed)한 주문도 막지 않는다 — 화면이 안내만 한다. 지우면 고객 견적관리의 SMT 행도 함께 사라진다.
+// 지운 뒤 SmartSMT 가 같은 주문을 다시 보내거나 관리자가 가져오면 새 주문으로 되살아난다(막지 않는다).
+
+/**
+ * 삭제할 수 없는 주문 번호 — 개발서버의 왕복 시험 의뢰(SmartSMT 반영 확인용, 고친 부품 줄을 유지한다).
+ * 일괄 삭제에 실수로 섞이지 않게 서버가 건너뛰고 화면은 체크를 잠근다. 필요가 없어지면 여기서 뺀다.
+ */
+export const SMARTSMT_PROTECTED_ORDER_IDS: readonly string[] = ['8f02810503a5'];
+export const isSmartsmtProtectedOrder = (orderId: string): boolean => SMARTSMT_PROTECTED_ORDER_IDS.includes(orderId);
+
+/** 한 번에 지울 수 있는 주문 수 — 목록의 한 쪽(최대 100). */
+export const ADMIN_SMT_ORDER_DELETE_MAX = 100;
+
+/** ids = 주문 행 번호(sp_smt_order.id — 목록 항목의 id). */
+export const AdminSmtOrderDeleteBody = z.object({
+  ids: z.array(z.number().int().positive()).min(1).max(ADMIN_SMT_ORDER_DELETE_MAX),
+});
+export type AdminSmtOrderDeleteBodyType = z.infer<typeof AdminSmtOrderDeleteBody>;
+
+/** 건너뛴 이유 — not_found 이미 없음(다른 관리자가 먼저 지움) · protected 삭제 금지 주문. */
+export const ADMIN_SMT_ORDER_SKIP_REASONS = ['not_found', 'protected'] as const;
+export type AdminSmtOrderSkipReason = (typeof ADMIN_SMT_ORDER_SKIP_REASONS)[number];
+
+/** 일부만 지워질 수 있다 — 전체를 되돌리지 않고 지운 것과 건너뛴 것을 따로 알린다(BOM 일괄 삭제와 같은 모양). */
+export const AdminSmtOrderDeleteResponse = z.object({
+  result: z.literal(true),
+  data: z.object({
+    requestedCount: z.number(),
+    deletedCount: z.number(),
+    retainedCount: z.number(),
+    deletedIds: z.array(z.number()),
+    skipped: z.array(
+      z.object({
+        id: z.number(),
+        orderId: z.string().nullable(),
+        reason: z.enum(ADMIN_SMT_ORDER_SKIP_REASONS),
+      }),
+    ),
+    /** 지운 견적 수 · 지운 동봉 파일 행 수(파일서버에서 못 지운 파일은 서버 로그에 남는다). */
+    quoteCount: z.number(),
+    fileCount: z.number(),
+  }),
+});
+export type AdminSmtOrderDeleteResponseType = z.infer<typeof AdminSmtOrderDeleteResponse>;
+
 // ── 라벨 사전 — SmartSMT 「견적서 전송 양식 0.3」의 코드 값을 한국어로 ─────────────────────────
 // 화면은 사전에 없는 코드를 **코드 그대로** 보인다(SmartSMT 가 값을 늘려도 깨지지 않게).
 

@@ -2,6 +2,7 @@ import { computed, type Ref } from 'vue';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import {
   AdminSmtLinkStatusResponse,
+  AdminSmtOrderDeleteResponse,
   AdminSmtOrderListResponse,
   AdminSmtPullResponse,
   AdminSmtQuoteDetailResponse,
@@ -111,6 +112,22 @@ export function useSaveSmtReview() {
       apiSend('PUT', `${base}/quotes/${String(input.id)}/review`, input.body, AdminSmtReviewResponse),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: SMT_KEY });
+    },
+  });
+}
+
+/**
+ * 주문 삭제(하드) — 주문 + 견적 · 확정 · 동봉 파일을 통째로 지운다. ids = 주문 행 번호(목록 항목의 id).
+ * 일부만 지워질 수 있다(이미 없음 · 삭제 금지) — 응답의 deletedIds · skipped 로 가른다. 성공하면 목록 · 상세를 다시 부른다.
+ */
+export function useDeleteSmtOrders() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (ids: number[]) => apiSend('POST', `${base}/orders/delete`, { ids }, AdminSmtOrderDeleteResponse),
+    // 목록은 쓰지 않는 캐시(refetchType 'all')까지 새로 받고 끝나기를 기다린다 — 상세에서 지우고 목록으로 돌아갔을 때
+    // 지운 줄이 옛 캐시로 잠깐 보이지 않게. 지운 주문의 상세는 다시 부르지 않는다(404 라 쓸 데가 없고 화면이 깜빡인다).
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: [...SMT_KEY, 'orders'], refetchType: 'all' });
     },
   });
 }

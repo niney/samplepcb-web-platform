@@ -10,10 +10,17 @@ import {
   InfoIcon,
   RefreshCwIcon,
   RotateCwIcon,
+  Trash2Icon,
   TriangleAlertIcon,
 } from '@lucide/vue';
-import { SMARTSMT_FILE_PART_LABELS, smartsmtLabel, type AdminSmtQuoteFileType } from '@sp/api-contract';
+import {
+  SMARTSMT_FILE_PART_LABELS,
+  isSmartsmtProtectedOrder,
+  smartsmtLabel,
+  type AdminSmtQuoteFileType,
+} from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
+import { confirmDialog } from '@/next/lib/dialog';
 import { NEXT_SMT_ROUTES, safeSmtReturnTo, smtQuoteTo } from '@/next/smt-navigation';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
 import { Badge } from '@/next/components/ui/badge';
@@ -36,11 +43,13 @@ import {
   smtSourceBadge,
 } from '@/next/components/smt/smt-badges';
 import { readSmtQuoteView, type SmtField } from '@/next/components/smt/smt-envelope';
+import { smtDeleteConfirmMessage, smtDeleteOutcome } from '@/next/components/smt/smt-delete';
 import { smtAmount, smtBytes, smtDateTime, smtEstimate } from '@/next/components/smt/smt-format';
 import {
   downloadAdminSmtFile,
   findSmtQuoteRowId,
   useAdminSmtQuote,
+  useDeleteSmtOrders,
   usePullSmtQuote,
 } from '@/next/components/smt/useAdminSmt';
 
@@ -117,6 +126,7 @@ watch(quoteRowId, () => {
   pullNotice.value = null;
   pullError.value = '';
   fileError.value = '';
+  deleteError.value = '';
 });
 
 async function repull(): Promise<void> {
@@ -131,6 +141,34 @@ async function repull(): Promise<void> {
     pullNotice.value = { duplicate: data.duplicate, quoteId: data.quoteId };
   } catch (e) {
     pullError.value = e instanceof ApiRequestError && e.message !== '' ? e.message : '견적서를 가져오지 못했습니다.';
+  }
+}
+
+// ── 주문 삭제 — 이 견적이 속한 주문을 통째로 지우고 목록으로 돌아간다(하드 삭제, docs/SMARTSMT_INTEGRATION.md §11) ──
+// 확정한 주문도 막지 않는다 — 확인창이 고객 견적관리에서도 사라진다고 알린다. 삭제 금지 주문은 버튼을 잠근다.
+const del = useDeleteSmtOrders();
+const deleteError = ref('');
+const orderLocked = computed(() => detail.value !== null && isSmartsmtProtectedOrder(detail.value.order.orderId));
+
+async function deleteOrder(): Promise<void> {
+  const d = detail.value;
+  if (d === null || orderLocked.value || del.isPending.value) return;
+  const confirmedOrder = d.history.some((entry) => entry.reviewStatus === 'confirmed');
+  const ok = await confirmDialog({
+    title: '주문 삭제',
+    message: smtDeleteConfirmMessage([{ orderId: d.order.orderId, confirmed: confirmedOrder }]),
+    confirmLabel: '영구 삭제',
+    tone: 'danger',
+  });
+  if (!ok) return;
+  deleteError.value = '';
+  try {
+    const { data } = await del.mutateAsync([d.order.id]);
+    // 건너뛰어졌으면(이미 없음 · 삭제 금지) 이 화면에 남아 이유를 알린다 — 지워졌을 때만 목록으로 돌아간다.
+    if (data.deletedCount > 0) await router.push(backTo.value);
+    else deleteError.value = smtDeleteOutcome(data).text;
+  } catch (e) {
+    deleteError.value = e instanceof ApiRequestError && e.message !== '' ? e.message : '주문을 삭제하지 못했습니다.';
   }
 }
 
@@ -203,6 +241,18 @@ async function copyRaw(): Promise<void> {
             <RefreshCwIcon v-else />
             다시 가져오기
           </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            :disabled="del.isPending.value || orderLocked"
+            :title="orderLocked ? '삭제할 수 없는 주문입니다 — 왕복 시험 의뢰' : '이 주문을 견적 · 확정 · 동봉 파일까지 통째로 지웁니다'"
+            data-testid="smt-delete-order"
+            @click="void deleteOrder()"
+          >
+            <Spinner v-if="del.isPending.value" />
+            <Trash2Icon v-else />
+            주문 삭제
+          </Button>
         </div>
       </div>
     </header>
@@ -210,6 +260,10 @@ async function copyRaw(): Promise<void> {
     <Alert v-if="pullError !== ''" variant="destructive" size="sm" role="alert">
       <TriangleAlertIcon />
       <AlertDescription>{{ pullError }}</AlertDescription>
+    </Alert>
+    <Alert v-if="deleteError !== ''" variant="destructive" size="sm" role="alert">
+      <TriangleAlertIcon />
+      <AlertDescription>{{ deleteError }}</AlertDescription>
     </Alert>
     <Alert v-if="pullNotice !== null" :variant="pullNotice.duplicate ? 'info' : 'success'" size="sm" role="status">
       <InfoIcon v-if="pullNotice.duplicate" />

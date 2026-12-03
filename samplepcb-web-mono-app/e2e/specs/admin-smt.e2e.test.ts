@@ -6,6 +6,8 @@
 //   ③ 이력에서 이전 견적으로 옮겨 가고 '최신 견적 아님'이 붙는다, 목록 복귀가 검색을 지킨다
 //   ④ 연동 상태에 수신 기록이 보인다(SmartSMT 가 보낸 시도)
 //   ⑤ 가져오기 대화상자가 실패하면 입력을 둔 채 서버 문장을 보인다
+//   ⑥ 주문 삭제(하드, §11): 목록의 선택 삭제 · 상세의 한 건 삭제 — 확정한 주문도 안내만 하고 지운다,
+//      견적 · 확정 · sp_file 행 · 파일서버 파일까지 사라진다(취소하면 그대로)
 //
 // 준비: 수신 주소(POST /api/smartsmt/quotes)에 견적 4건을 SmartSMT 처럼 보낸다(가짜 견본 + SmartSMT 전용 토큰).
 //   (a) 주문 A 정상  (b) 주문 A 두 번째 견적 — 검토 필요 + 합계 막힘  (c) 주문 C 파일 없이  (d) 주문 D 우리 회원이 아닌 주인
@@ -52,11 +54,17 @@ const ORDER_A = `${PREFIX}A`;
 const ORDER_C = `${PREFIX}C`;
 const ORDER_D = `${PREFIX}D`;
 const ORDER_E = `${PREFIX}E`;
+const ORDER_F = `${PREFIX}F`;
+const ORDER_G = `${PREFIX}G`;
+const ORDER_H = `${PREFIX}H`;
 const QUOTE_A1 = `Q-E2E-${RUN_TAG}-A1`;
 const QUOTE_A2 = `Q-E2E-${RUN_TAG}-A2`;
 const QUOTE_C1 = `Q-E2E-${RUN_TAG}-C1`;
 const QUOTE_D1 = `Q-E2E-${RUN_TAG}-D1`;
 const QUOTE_E1 = `Q-E2E-${RUN_TAG}-E1`;
+const QUOTE_F1 = `Q-E2E-${RUN_TAG}-F1`;
+const QUOTE_G1 = `Q-E2E-${RUN_TAG}-G1`;
+const QUOTE_H1 = `Q-E2E-${RUN_TAG}-H1`;
 const NON_MEMBER = `sim-e2e-nobody-${RUN_TAG.toLowerCase()}`;
 
 const FILE_SERVER_URL = process.env.FILE_SERVER_URL ?? readApiEnv('FILE_SERVER_URL') ?? 'https://file.samplepcb.kr';
@@ -261,7 +269,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     expect(rowA).toContain(member);
     expect(rowA).toContain('샘플');
     expect(rowA).not.toContain('회원 아님');
-    expect(((await orderRow(page, ORDER_A).locator('td').nth(6).textContent()) ?? '').trim()).toBe('2');
+    expect(((await orderRow(page, ORDER_A).locator('td').nth(7).textContent()) ?? '').trim()).toBe('2');
 
     // 주문 C — 정상: 최종 금액(통합 합계)이 금액으로, 미정 아님.
     const rowC = (await orderRow(page, ORDER_C).textContent()) ?? '';
@@ -627,5 +635,107 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     await expect.poll(async () => page.getByTestId('smt-part-qty-0').inputValue()).toBe('');
     await expect.poll(totalText).toBe('269,412원');
     expect(session.pageErrors).toEqual([]);
+  });
+
+  // ── 주문 삭제(하드) — §11 ───────────────────────────────────────────────────────────────────────
+  // 확정한 주문도 막지 않고 확인창이 안내한다. 지워지는 것: 주문 · 견적 · 확정 · sp_file 행 · 파일서버 파일.
+  test('선택 삭제 — 취소하면 그대로, 확인하면 확정한 주문까지 견적 · 파일 행 · 파일서버 파일이 사라진다', async () => {
+    const { page } = session;
+    const prisma = getPrisma();
+    const owner = { mbId: member, name: 'E2E 고객' };
+    const madeAt = new Date().toISOString();
+    await sendQuote(sharedSecret, { orderId: ORDER_F, quoteId: QUOTE_F1, madeAt, owner, withFiles: true, version9: true });
+    await sendQuote(sharedSecret, { orderId: ORDER_G, quoteId: QUOTE_G1, madeAt, owner, withFiles: false });
+
+    // F 는 확정까지 해 둔다(고객 견적관리에 확정 금액으로 보이는 상태).
+    const quoteF = (await prisma.spSmtQuote.findUnique({ where: { quoteId: QUOTE_F1 }, select: { id: true } })) as {
+      id: bigint;
+    } | null;
+    if (quoteF === null) throw new Error('견적 F1 이 저장되지 않았습니다');
+    const confirmed = await api(signJwt(ADMIN), 'PUT', `/api/admin/smt/quotes/${String(quoteF.id)}/review`, {
+      lineAmounts: { 'SMT-P03': 30000 },
+      blockAmounts: { SHIPPING: 5000 },
+      confirm: true,
+    });
+    expect(confirmed.status, JSON.stringify(confirmed.json)).toBe(200);
+    const stored = (await prisma.spFile.findMany({
+      where: { refType: 'sp_smt_quote', refId: quoteF.id },
+      select: { pathToken: true },
+    })) as { pathToken: string }[];
+    expect(stored.length).toBeGreaterThan(0);
+    const fileStatus = async (token: string): Promise<number> =>
+      (await fetch(`${FILE_SERVER_URL}/api/download/${encodeURIComponent(token)}`)).status;
+    expect(await fileStatus(stored[0]?.pathToken ?? '')).toBe(200);
+
+    await page.goto(`/app/admin/smt/quotes?q=${encodeURIComponent(PREFIX)}`);
+    await orderRow(page, ORDER_F).waitFor();
+    await orderRow(page, ORDER_G).waitFor();
+    expect(await page.getByRole('button', { name: /^선택 \d+건 영구 삭제$/ }).isDisabled()).toBe(true);
+
+    await page.getByRole('checkbox', { name: `${ORDER_F} 선택` }).click();
+    await page.getByRole('checkbox', { name: `${ORDER_G} 선택` }).click();
+    await page.getByRole('button', { name: '선택 2건 영구 삭제', exact: true }).click();
+
+    // 안내: 건수 · 확정한 주문이 포함됨 · 되돌릴 수 없음 — 취소하면 아무것도 지우지 않는다.
+    const dialog = page.getByRole('alertdialog');
+    await dialog.waitFor();
+    const text = (await dialog.textContent()) ?? '';
+    expect(text).toContain('선택한 주문 2건을 삭제합니다');
+    expect(text).toContain('확정한 견적이 있는 주문 1건이 포함돼 있습니다');
+    expect(text).toContain('되돌릴 수 없습니다');
+    await dialog.getByRole('button', { name: '취소' }).click();
+    await dialog.waitFor({ state: 'detached' });
+    expect(await orderRow(page, ORDER_F).count()).toBe(1);
+    expect((await prisma.spSmtOrder.count({ where: { orderId: { in: [ORDER_F, ORDER_G] } } })) as number).toBe(2);
+
+    // 확인 — 목록에서 사라지고 결과가 건수로 온다.
+    await page.getByRole('button', { name: '선택 2건 영구 삭제', exact: true }).click();
+    await dialog.waitFor();
+    await dialog.getByRole('button', { name: '2건 영구 삭제', exact: true }).click();
+    const notice = page.getByTestId('smt-delete-notice');
+    await notice.waitFor();
+    expect((await notice.textContent()) ?? '').toContain('주문 2건을 삭제했습니다 (견적 2건 · 파일 ');
+    await expect.poll(() => orderRow(page, ORDER_F).count()).toBe(0);
+    expect(await orderRow(page, ORDER_G).count()).toBe(0);
+    expect(await orderRow(page, ORDER_A).count()).toBe(1); // 고르지 않은 주문은 그대로
+    await dialog.waitFor({ state: 'detached' }); // 닫히는 애니메이션이 사진에 찍히지 않게
+    await snapTop(page, 'admin-smt-list-deleted');
+
+    // DB 와 파일서버 — 주문 · 견적(확정 포함) · 파일 행 · 실제 파일이 모두 없다.
+    expect((await prisma.spSmtOrder.count({ where: { orderId: { in: [ORDER_F, ORDER_G] } } })) as number).toBe(0);
+    expect((await prisma.spSmtQuote.count({ where: { quoteId: { in: [QUOTE_F1, QUOTE_G1] } } })) as number).toBe(0);
+    expect((await prisma.spSmtReview.count({ where: { quoteRefId: quoteF.id } })) as number).toBe(0);
+    expect((await prisma.spFile.count({ where: { refType: 'sp_smt_quote', refId: quoteF.id } })) as number).toBe(0);
+    for (const file of stored) expect(await fileStatus(file.pathToken)).toBe(404);
+    expect(session.pageErrors).toEqual([]);
+  });
+
+  test('상세의 주문 삭제 — 확인하면 지우고 목록으로 돌아간다', async () => {
+    const { page } = session;
+    const prisma = getPrisma();
+    await sendQuote(sharedSecret, {
+      orderId: ORDER_H,
+      quoteId: QUOTE_H1,
+      madeAt: new Date().toISOString(),
+      owner: { mbId: member, name: 'E2E 고객' },
+      withFiles: false,
+    });
+
+    await page.goto(`/app/admin/smt/quotes?q=${encodeURIComponent(ORDER_H)}`);
+    await orderRow(page, ORDER_H).click();
+    await page.waitForURL(/\/app\/admin\/smt\/quotes\/\d+/);
+    await page.getByTestId('smt-lines').waitFor();
+    await page.getByTestId('smt-delete-order').click();
+
+    const dialog = page.getByRole('alertdialog');
+    await dialog.waitFor();
+    expect((await dialog.textContent()) ?? '').toContain(`주문 ${ORDER_H} 을(를) 삭제합니다`);
+    await dialog.getByRole('button', { name: '영구 삭제', exact: true }).click();
+
+    // 목록으로 돌아가고, 주문은 없다.
+    await page.waitForURL(/\/app\/admin\/smt\/quotes(\?|$)/);
+    expect(await orderRow(page, ORDER_H).count()).toBe(0);
+    expect((await prisma.spSmtOrder.count({ where: { orderId: ORDER_H } })) as number).toBe(0);
+    expect((await prisma.spSmtQuote.count({ where: { quoteId: QUOTE_H1 } })) as number).toBe(0);
   });
 });
