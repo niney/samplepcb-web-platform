@@ -7,6 +7,7 @@ import {
   CircleCheckIcon,
   CopyIcon,
   DownloadIcon,
+  FileTextIcon,
   InfoIcon,
   RefreshCwIcon,
   RotateCwIcon,
@@ -46,6 +47,7 @@ import SmtPcbCard from '@/next/components/smt/SmtPcbCard.vue';
 import SmtPcbaCard from '@/next/components/smt/SmtPcbaCard.vue';
 import SmtStencilCard from '@/next/components/smt/SmtStencilCard.vue';
 import SmtQuoteSheet from '@/next/components/smt/SmtQuoteSheet.vue';
+import SmtReportDialog from '@/next/components/smt/SmtReportDialog.vue';
 import {
   smtBlockNames,
   smtBlockedBadge,
@@ -128,6 +130,8 @@ const pcba = computed(() => (detail.value === null ? null : readSmtPcba(detail.v
 const documentView = computed(() => (detail.value === null ? null : readSmtDocument(detail.value.envelope)));
 // 부품 구매 카드의 [부품 줄에서 단가 넣기] — 견적서 표의 부품 줄을 펴고 그리로(숫자가 바뀔 때마다).
 const openPartsSignal = ref(0);
+// 검토서 — smteyes 「제조 분석 리포트」와 같은 짜임의 A4 문서를 받은 견적서로 만들어 미리보기 · 인쇄(§12.15). 열 때만 마운트한다.
+const reportOpen = ref(false);
 
 // ── 주문 정보 — 견적서 머리(header)에서 읽은 칸 + 서버가 대조한 주인(회원 여부) ──────────────────────
 const memberText = (isMember: boolean | null): string =>
@@ -161,6 +165,7 @@ watch(quoteRowId, () => {
   pullError.value = '';
   fileError.value = '';
   deleteError.value = '';
+  reportOpen.value = false;
 });
 
 async function repull(): Promise<void> {
@@ -267,6 +272,16 @@ async function copyRaw(): Promise<void> {
           <Button
             variant="outline"
             size="sm"
+            title="받은 견적서로 만든 관리자 검토서(A4)를 미리 보고 인쇄합니다"
+            data-testid="smt-report-open"
+            @click="reportOpen = true"
+          >
+            <FileTextIcon />
+            검토서
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             :disabled="pull.isPending.value"
             title="이 주문 번호로 SmartSMT 에서 견적서를 다시 가져옵니다(파일은 오지 않습니다)"
             @click="void repull()"
@@ -290,6 +305,14 @@ async function copyRaw(): Promise<void> {
         </div>
       </div>
     </header>
+
+    <SmtReportDialog
+      v-if="reportOpen && detail !== null"
+      :envelope="detail.envelope"
+      :files="detail.files"
+      :review="detail.review"
+      @close="reportOpen = false"
+    />
 
     <Alert v-if="pullError !== ''" variant="destructive" size="sm" role="alert">
       <TriangleAlertIcon />

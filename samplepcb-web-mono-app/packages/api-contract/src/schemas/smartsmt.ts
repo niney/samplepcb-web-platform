@@ -564,6 +564,21 @@ export const SMARTSMT_FILE_PART_LABELS: Readonly<Record<string, string>> = {
   cpl: '좌표 파일 (CPL)',
   stackup: 'Stackup',
 };
+/**
+ * 검토서 그림의 파일 파트 이름(약속) — SmartSMT 가 견적서 전송 때 이 이름으로 PNG · JPG 를 함께 보내면 관리자 검토서가 그 자리에 보인다
+ * (docs/SMARTSMT_INTEGRATION.md §12.15). 지금(2026-12-04)은 SmartSMT 가 보내지 않는다 — smteyes 검토서(PDF)에만 있는 그림 8장.
+ * 순서 = 검토서에 놓이는 순서. 파일 파트는 견적 하나에 12개까지라 원본 3개(거버 · BOM · CPL) + 그림 8장이 들어간다.
+ */
+export const SMARTSMT_REPORT_IMAGE_PARTS: Readonly<Record<string, string>> = {
+  report_gerber_top: 'Gerber 2D (TOP)',
+  report_gerber_bottom: 'Gerber 2D (BOTTOM)',
+  report_board_top: '보드 (TOP)',
+  report_board_bottom: '보드 (BOTTOM)',
+  report_nc_top: 'NC / DNP (TOP)',
+  report_nc_bottom: 'NC / DNP (BOTTOM)',
+  report_tht_top: '수삽 (TOP)',
+  report_tht_bottom: '수삽 (BOTTOM)',
+};
 export const SMARTSMT_FILE_CHECK_LABELS: Readonly<Record<string, string>> = {
   match: '일치',
   unlisted: '목록에 없음',

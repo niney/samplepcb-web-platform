@@ -114,11 +114,19 @@ interface SendOptions {
   version9?: boolean;
   /** 판 13 모양의 SMT 줄(「SMT 조립」 카드). version9 와 함께. */
   smtLines?: boolean;
+  /** 검토서 그림 한 장(report_board_top, 1×1 PNG)을 파일 파트로 함께 보낸다 — 검토서의 그림 자리(§12.15). */
+  reportImage?: boolean;
 }
+
+// 1×1 PNG — 검토서 그림 파일 파트의 견본.
+const TINY_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 
 /** SmartSMT 처럼 견적서를 보낸다 — multipart(envelope + 번호 + 파일) + SmartSMT 전용 토큰(iss=smartsmt, aud=samplepcb). */
 async function sendQuote(secret: string, o: SendOptions): Promise<void> {
-  const files = o.withFiles ? sampleFiles() : [];
+  const files = [
+    ...(o.withFiles ? sampleFiles() : []),
+    ...(o.reportImage === true ? [{ part: 'report_board_top', filename: 'board-top.png', mimetype: 'image/png', buffer: TINY_PNG }] : []),
+  ];
   const options: SmartsmtSampleOptions = {
     orderId: o.orderId,
     quoteId: o.quoteId,
@@ -703,6 +711,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
       withFiles: false,
       version9: true,
       smtLines: true,
+      reportImage: true,
     });
     await page.goto(`/app/admin/smt/quotes?q=${encodeURIComponent(ORDER_I)}`);
     await orderRow(page, ORDER_I).click();
@@ -857,6 +866,58 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     expect(docSupplier).not.toContain('읽지 못했습니다');
     const docRemark = (await page.getByTestId('smt-document-remark').innerText()).replace(/\s+/g, ' ');
     for (const text of ['희망 납품일 2026-11-20 (견적일보다', '비고 —', '결제계좌']) expect(docRemark).toContain(text);
+
+    // 검토서(§12.15) — 머리의 [검토서] 가 A4 문서를 연다. 받은 견적서만으로 만든다: 판정은 확인 필요 건수(0건 = 주문 가능),
+    // 금액 미반영 부품은 실장 줄만(NC 별도), 최종 금액은 배송 줄까지 줄의 합 = 공급가. 견적서에 없는 것은 "견적서에 없음".
+    await page.getByTestId('smt-report-open').click();
+    const report = page.getByTestId('smt-report-dialog');
+    await report.waitFor();
+    const section = async (key: string): Promise<string> => (await report.getByTestId(`smt-report-${key}`).innerText()).replace(/\s+/g, ' ');
+    const cover = await section('cover');
+    for (const text of ['조건부 주문 가능', '확인 7건(PCB 확인 · BOM 확인 · SMT 확인)', '현재 예상 합계 (추정) 700,656원', '공급가 636,960원 + VAT 63,696원']) {
+      expect(cover).toContain(text);
+    }
+    const reportStats = await section('stats');
+    for (const text of ['4점 실장점 / 세트', '4종 부품 종수 (실장)', '7건 확인 필요']) expect(reportStats).toContain(text);
+    expect(await section('confirm')).toContain('BOM 확인: 가격 없음 — 1종 (1개)');
+    const reportSummary = await section('summary');
+    for (const text of [
+      'PCB 제작 조건부',
+      '자재 조달 확인 필요 실장 4종 중 1종 금액 미반영 · NC 1종 별도',
+      'SMT 실장 확인 필요 4점, BGA 0개, 소형 칩 2점',
+      '데이터 정합성 확인 필요 확인 필요 2항목 / NC 4개',
+    ]) {
+      expect(reportSummary).toContain(text);
+    }
+    const reportPcb = await section('pcb');
+    for (const text of ['실장 면 양면 면별(Top · Bottom) 점수는 견적서에 없음', '검사 · 추가 공정 수삽 및 수동 납땜 · 육안 검사 · AOI', '드릴 합계 · 지름별 수 · 최소 홀 견적서에 없음']) {
+      expect(reportPcb).toContain(text);
+    }
+    const reportBom = await section('bom');
+    for (const text of ['5종 BOM 줄', '3종 금액 반영 (실장)', '1종 금액 미반영 (실장)', '1종 NC (구매 제외)', '재고 없음 1종 0종 1종 J1']) expect(reportBom).toContain(text);
+    const reportChecks = await section('checks');
+    for (const text of ['확인 극성 표시가 거버 실크와 반대로 보이는 부품 D1', '알림 테스트 포인트 · 패드 · 점퍼 · 실드캔 · 나사구멍 TP1, TP2']) expect(reportChecks).toContain(text);
+    const reportCost = await section('cost');
+    for (const text of [
+      '피더 작업비 작업 준비 — 미정',
+      '조립 공급가 (미정 줄 제외) 534,600원',
+      '자재 금액 미반영 1종 제외 15,360원',
+      '조립 미정 줄 2건 제외 534,600원',
+      '배송 미정 —',
+      '공급가 (추정) 위 줄의 합 636,960원',
+      '현재 예상 합계 (추정) 확인 항목 반영 후 확정 700,656원',
+    ]) {
+      expect(reportCost).toContain(text);
+    }
+    expect(await section('notes')).toContain('금액 미반영 부품은 실장 줄만 셉니다');
+    // 그림 — 약속한 이름(report_board_top)으로 온 동봉 파일이 표지에 보인다. 다른 그림은 오지 않았으니 한 장뿐.
+    const reportImages = report.getByTestId('smt-report-images').locator('img');
+    await reportImages.first().waitFor();
+    expect(await reportImages.count()).toBe(1);
+    expect(await reportImages.first().getAttribute('alt')).toBe('보드 (TOP)');
+    expect(await reportImages.first().evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    await report.getByTestId('smt-report-close').click();
+    await report.waitFor({ state: 'detached' });
   });
 
   test('선택 삭제 — 취소하면 그대로, 확인하면 확정한 주문까지 견적 · 파일 행 · 파일서버 파일이 사라진다', async () => {

@@ -159,6 +159,15 @@ export async function findSmtQuoteRowId(orderId: string, quoteId: string): Promi
 }
 
 /** 동봉 파일 내려받기 — 인증 헤더가 필요한 주소라 <a href> 대신 Blob 으로 받아 저장한다(다른 관리자 화면과 같은 방식). */
+// 동봉 파일을 그림으로 보일 때 — blob 주소를 만든다(다 쓰면 호출부가 URL.revokeObjectURL). 저장된 파일은 종류가 application/octet-stream 이라
+// 파일 이름의 확장자로 그림 종류를 붙인다(검토서의 그림 파일, SMARTSMT_REPORT_IMAGE_PARTS).
+const IMAGE_TYPES: Readonly<Record<string, string>> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
+export async function fetchAdminSmtImageUrl(fileId: number, name: string | null): Promise<string> {
+  const blob = await apiGetBlob(`${base}/files/${String(fileId)}`);
+  const extension = (name ?? '').split('.').pop()?.toLowerCase() ?? '';
+  return URL.createObjectURL(new Blob([blob], { type: IMAGE_TYPES[extension] ?? 'image/png' }));
+}
+
 export async function downloadAdminSmtFile(fileId: number, name: string): Promise<void> {
   const blob = await apiGetBlob(`${base}/files/${String(fileId)}`);
   const url = URL.createObjectURL(blob);
