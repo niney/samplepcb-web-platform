@@ -73,6 +73,8 @@ function withSmtLines(envelope: Record<string, unknown>): Record<string, unknown
     line('SMT-MIN', '샘플 최소작업비 조정', 1, 'LOT', null, 294340),
     line('SMT-M03', '질소(N₂) 리플로우 가산', 1, 'EA', null, 0),
   ];
+  // 수삽 — 장당 16핀(라이브러리 추정) × 250원 × 5세트. SMT 묶음 밖(수삽 및 후공정).
+  const handSolder = { ...line('POST-01', '수삽 및 수동 납땜', 16, 'Pin', 250, 20000), group: 'POST', formula: '16Pin × 250원 × 5 EA (라이브러리 추정)' };
   const codes = lines.map((entry) => entry.code);
   const others = (quote.lines as { code: string }[])
     .filter((entry) => !codes.includes(entry.code))
@@ -86,8 +88,12 @@ function withSmtLines(envelope: Record<string, unknown>): Record<string, unknown
     quote: {
       ...quote,
       unknown_lines: ['SMT-P03', 'SMT-P04'],
-      lines: [...others, ...lines],
-      subtotals: [...subtotals, { label: 'SMT', amount: null, known_amount: 410000, unknown_count: 2, codes }],
+      lines: [...others, ...lines, handSolder],
+      subtotals: [
+        ...subtotals,
+        { label: 'SMT', amount: null, known_amount: 410000, unknown_count: 2, codes },
+        { label: '수삽 및 후공정', amount: 20000, known_amount: 20000, unknown_count: 0, codes: ['POST-01'] },
+      ],
       part_counts: { basis: 'per_pcb', groups: { chip: 2, odd_form: 1, ic: 0, qfn: 1, lga: 0, bga: 0, unknown: 0, total: 4 } },
     },
   };
@@ -203,7 +209,7 @@ function asReviewEnvelope(envelope: Record<string, unknown>, options: SmartsmtSa
                 { refs: ['R1'], name: '10k 1% (1608)', spec: 'Yageo / 칩 저항', mount: 'SMT', supply: 'TURNKEY', qty: 50, unit_price: 12, amount: 600, match: 'MATCHED' },
                 { refs: ['C1'], name: '100nF 50V (1608)', spec: 'Samsung / MLCC', mount: 'SMT', supply: 'TURNKEY', qty: 100, unit_price: 27.6, amount: 2760, match: 'MATCHED' },
                 { refs: ['U1'], name: 'STM32G030F6P6', spec: 'ST / MCU', mount: 'SMT', supply: 'TURNKEY', qty: 5, unit_price: 2400, amount: 12000, match: 'REVIEW' },
-                { refs: ['J1'], name: 'USB-C 16P', spec: '', mount: 'THT', supply: 'TURNKEY', qty: 5, unit_price: null, amount: null, match: 'NOSTOCK' },
+                { refs: ['J1'], name: 'USB-C 16P', spec: 'Molex / USB-C 리셉터클 16P 표면 실장', mount: 'THT', supply: 'TURNKEY', qty: 5, unit_price: null, amount: null, match: 'NOSTOCK' },
                 { refs: ['R9', 'R10', 'R11', 'R12'], name: '0R (1608)', spec: 'Yageo / 칩 저항 0R', mount: 'NC', supply: 'TURNKEY', qty: 0, unit_price: null, amount: 0, match: 'EXCLUDED' },
               ],
             },

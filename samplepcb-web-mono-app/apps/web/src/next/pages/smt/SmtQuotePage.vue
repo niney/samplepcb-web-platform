@@ -35,6 +35,7 @@ import TableEmptyRow from '@/next/components/common/TableEmptyRow.vue';
 import SmtBlocksSection from '@/next/components/smt/SmtBlocksSection.vue';
 import SmtFieldGrid from '@/next/components/smt/SmtFieldGrid.vue';
 import SmtAssemblyCard from '@/next/components/smt/SmtAssemblyCard.vue';
+import SmtHandSolderCard from '@/next/components/smt/SmtHandSolderCard.vue';
 import SmtNcCard from '@/next/components/smt/SmtNcCard.vue';
 import SmtPartsCard from '@/next/components/smt/SmtPartsCard.vue';
 import SmtPcbCard from '@/next/components/smt/SmtPcbCard.vue';
@@ -49,6 +50,7 @@ import {
 } from '@/next/components/smt/smt-badges';
 import { readSmtQuoteView, type SmtField } from '@/next/components/smt/smt-envelope';
 import { readSmtAssembly } from '@/next/components/smt/smt-assembly';
+import { readSmtHandSolder } from '@/next/components/smt/smt-handsolder';
 import { readSmtNc } from '@/next/components/smt/smt-nc';
 import { readSmtPartsCard } from '@/next/components/smt/smt-parts';
 import { readSmtPcb } from '@/next/components/smt/smt-pcb';
@@ -101,12 +103,13 @@ const backTo = computed<RouteLocationRaw>(() => returnTo.value ?? { name: NEXT_S
 const quote = computed(() => detail.value?.quote ?? null);
 const currency = computed(() => quote.value?.currency ?? view.value?.currency ?? null);
 const blockedBadge = computed(() => (quote.value === null ? null : smtBlockedBadge(quote.value.blockedBy)));
-// 주문 내용 — smteyes Order 화면의 카드(docs/SMARTSMT_INTEGRATION.md §12.1). 지금은 PCB 제작 · NC · 부품 구매 · SMT 조립 · 메탈마스크.
+// 주문 내용 — smteyes Order 화면의 카드(docs/SMARTSMT_INTEGRATION.md §12.1). 지금은 PCB 제작 · NC · 부품 구매 · SMT 조립 · 메탈마스크 · 수삽.
 const pcb = computed(() => (detail.value === null ? null : readSmtPcb(detail.value.envelope)));
 const nc = computed(() => (detail.value === null ? null : readSmtNc(detail.value.envelope)));
 const partsCard = computed(() => (detail.value === null ? null : readSmtPartsCard(detail.value.envelope)));
 const assembly = computed(() => (detail.value === null ? null : readSmtAssembly(detail.value.envelope)));
 const stencil = computed(() => (detail.value === null ? null : readSmtStencil(detail.value.envelope)));
+const handSolder = computed(() => (detail.value === null ? null : readSmtHandSolder(detail.value.envelope)));
 // 부품 구매 카드의 [부품 줄에서 단가 넣기] — 견적서 표의 부품 줄을 펴고 그리로(숫자가 바뀔 때마다).
 const openPartsSignal = ref(0);
 
@@ -378,6 +381,7 @@ async function copyRaw(): Promise<void> {
       <SmtPartsCard v-if="partsCard !== null" :parts="partsCard" @open-parts="openPartsSignal += 1" />
       <SmtAssemblyCard v-if="assembly !== null" :assembly="assembly" :currency="currency" />
       <SmtStencilCard v-if="stencil !== null" :stencil="stencil" :currency="currency" />
+      <SmtHandSolderCard v-if="handSolder !== null" :solder="handSolder" :currency="currency" />
 
       <!-- 견적서 — SmartSMT 통합 견적서와 같은 순서. 항목의 금액을 고치면 합계가 다시 계산된다. -->
       <SmtQuoteSheet

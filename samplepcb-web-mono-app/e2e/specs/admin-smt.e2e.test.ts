@@ -741,6 +741,15 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
       expect(stencil).toContain(text);
     }
     expect((await page.getByTestId('smt-stencil-row').innerText()).replace(/\s+/g, ' ')).toContain('메탈마스크 제작 TOP/BOTTOM — — 0원');
+
+    // 수삽 카드(§12.9) — smteyes 머리 "N EA · REF · 총 Pin 수(세트 전부)", 장당 핀 × 세트, 부품별 핀은 견적서에 없어 "—",
+    // 설명에 '표면 실장'이 있는 수삽 부품(J1) 경고.
+    const solder = (await page.getByTestId('smt-handsolder').textContent()) ?? '';
+    for (const text of ['1 EA · J1 · 총 Pin 수 80개', '20,000원', '장당 16핀 × 5세트 = 80핀 (라이브러리 추정)', '250원/핀', '부품별 핀 수는 견적서에 오지 않습니다']) {
+      expect(solder).toContain(text);
+    }
+    expect((await page.getByTestId('smt-handsolder-surface').textContent()) ?? '').toContain('J1 USB-C 16P');
+    expect((await page.getByTestId('smt-handsolder-rows').innerText()).replace(/\s+/g, ' ')).toContain('J1 USB-C 16P —');
   });
 
   test('선택 삭제 — 취소하면 그대로, 확인하면 확정한 주문까지 견적 · 파일 행 · 파일서버 파일이 사라진다', async () => {
