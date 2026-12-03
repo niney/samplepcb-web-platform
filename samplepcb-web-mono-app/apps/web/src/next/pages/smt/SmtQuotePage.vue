@@ -34,6 +34,7 @@ import TableCard from '@/next/components/common/TableCard.vue';
 import TableEmptyRow from '@/next/components/common/TableEmptyRow.vue';
 import SmtBlocksSection from '@/next/components/smt/SmtBlocksSection.vue';
 import SmtFieldGrid from '@/next/components/smt/SmtFieldGrid.vue';
+import SmtNcCard from '@/next/components/smt/SmtNcCard.vue';
 import SmtPcbCard from '@/next/components/smt/SmtPcbCard.vue';
 import SmtQuoteSheet from '@/next/components/smt/SmtQuoteSheet.vue';
 import {
@@ -44,6 +45,7 @@ import {
   smtSourceBadge,
 } from '@/next/components/smt/smt-badges';
 import { readSmtQuoteView, type SmtField } from '@/next/components/smt/smt-envelope';
+import { readSmtNc } from '@/next/components/smt/smt-nc';
 import { readSmtPcb } from '@/next/components/smt/smt-pcb';
 import { smtDeleteConfirmMessage, smtDeleteOutcome } from '@/next/components/smt/smt-delete';
 import { smtAmount, smtBytes, smtDateTime, smtEstimate } from '@/next/components/smt/smt-format';
@@ -93,8 +95,9 @@ const backTo = computed<RouteLocationRaw>(() => returnTo.value ?? { name: NEXT_S
 const quote = computed(() => detail.value?.quote ?? null);
 const currency = computed(() => quote.value?.currency ?? view.value?.currency ?? null);
 const blockedBadge = computed(() => (quote.value === null ? null : smtBlockedBadge(quote.value.blockedBy)));
-// 주문 내용 — smteyes Order 화면의 카드(docs/SMARTSMT_INTEGRATION.md §12.1). 지금은 PCB 제작.
+// 주문 내용 — smteyes Order 화면의 카드(docs/SMARTSMT_INTEGRATION.md §12.1). 지금은 PCB 제작 · NC.
 const pcb = computed(() => (detail.value === null ? null : readSmtPcb(detail.value.envelope)));
+const nc = computed(() => (detail.value === null ? null : readSmtNc(detail.value.envelope)));
 
 // ── 주문 정보 — 견적서 머리(header)에서 읽은 칸 + 서버가 대조한 주인(회원 여부) ──────────────────────
 const memberText = (isMember: boolean | null): string =>
@@ -360,6 +363,7 @@ async function copyRaw(): Promise<void> {
 
       <!-- 주문 내용 — smteyes Order 화면의 카드 순서(§12.1). 카드는 보기만 한다 — 금액은 아래 견적서에서 고친다. -->
       <SmtPcbCard v-if="pcb !== null" :pcb="pcb" />
+      <SmtNcCard v-if="nc !== null" :nc="nc" />
 
       <!-- 견적서 — SmartSMT 통합 견적서와 같은 순서. 항목의 금액을 고치면 합계가 다시 계산된다. -->
       <SmtQuoteSheet

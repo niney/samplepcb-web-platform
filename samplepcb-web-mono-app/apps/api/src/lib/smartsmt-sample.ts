@@ -71,6 +71,8 @@ function asReviewEnvelope(envelope: Record<string, unknown>, options: SmartsmtSa
       user_edits: {
         owner_mb_id: ownerMbId,
         owner_name: ownerName,
+        // CPL 줄의 지문 {REF: [REF, 풋프린트, 값]}(소문자) — J1 값 끝의 _ni(미실장 표기)인데 실장으로 잡힌 것을 NC 카드가 알리는지 본다.
+        people_mark_keys: { R1: ['R1', 'res_1608', '10k'], J1: ['J1', 'usb-c', 'usb-c-16p_ni'], R9: ['R9', 'res_1608', '0r_ni'] },
         // 거버 앱의 상태 키 그대로 온다(kindpcb · traceSpace(mm) · maxWidth …) — 관리자 「PCB 제작」 카드가 smteyes 이름으로 바꿔 보인다.
         pcb_spec_inputs: {
           traceSpace: 0.15239999999999998, minHole: 0.3, layers: 4, thickness: 1.6, copper: 1, maxWidth: 80.5, maxHeight: 40.25,
@@ -87,6 +89,11 @@ function asReviewEnvelope(envelope: Record<string, unknown>, options: SmartsmtSa
       quantity: 5,
       policy_is_default: true,
       unknown_lines: ['SMT-P03'],
+      // 판 13 의 NC 경고 — 미실장 묶음(R9~R12)과 그중 공급처 견적이 있어 부품비에서 뺀 금액.
+      input_warnings: [
+        { kind: 'PART_NC_NOT_BOUGHT', lines: 1, items: [{ item_id: '9001', nc_removed: 4, ref: ['R9', 'R10', 'R11', 'R12'] }], message: '미실장 부품은 부품비에서 뺐습니다' },
+        { kind: 'PART_NC_PRICED_BY_SUPPLIER', lines: 1, items: [{ item_id: '9001', nc_removed: 4, ref: ['R9', 'R10', 'R11', 'R12'], was_krw: 48.4 }], message: '미실장인데 공급처 견적이 있던 줄이 있습니다' },
+      ],
       known_subtotal: 303780,
       estimated_total: 396979,
       estimated_supply_price: 360890,
@@ -146,7 +153,7 @@ function asReviewEnvelope(envelope: Record<string, unknown>, options: SmartsmtSa
                 { refs: ['C1'], name: '100nF 50V (1608)', spec: 'Samsung / MLCC', mount: 'SMT', supply: 'TURNKEY', qty: 100, unit_price: 27.6, amount: 2760, match: 'MATCHED' },
                 { refs: ['U1'], name: 'STM32G030F6P6', spec: 'ST / MCU', mount: 'SMT', supply: 'TURNKEY', qty: 5, unit_price: 2400, amount: 12000, match: 'REVIEW' },
                 { refs: ['J1'], name: 'USB-C 16P', spec: '', mount: 'THT', supply: 'TURNKEY', qty: 5, unit_price: null, amount: null, match: 'NOSTOCK' },
-                { refs: ['R9'], name: '0R (1608)', spec: '', mount: 'NC', supply: 'TURNKEY', qty: 0, unit_price: null, amount: 0, match: 'EXCLUDED' },
+                { refs: ['R9', 'R10', 'R11', 'R12'], name: '0R (1608)', spec: 'Yageo / 칩 저항 0R', mount: 'NC', supply: 'TURNKEY', qty: 0, unit_price: null, amount: 0, match: 'EXCLUDED' },
               ],
             },
           },

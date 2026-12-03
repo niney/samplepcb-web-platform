@@ -520,6 +520,16 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     for (const raw of ['traceSpace', 'kindpcb', 'green', '0.1524']) expect(specText).not.toContain(raw);
     expect((await page.getByTestId('smt-row-PCB').textContent()) ?? '').toContain('PCB 제작');
 
+    // NC 카드(§12.5) — smteyes 와 같은 머리(앞 셋 + 외 N개) · REF · 품번 + 제조사(spec 의 ' / ' 앞),
+    // 공급처 견적이 있어 뺀 금액(반올림), 값 끝에 _ni 인데 실장으로 잡힌 J1 경고.
+    const ncText = (await page.getByTestId('smt-nc').textContent()) ?? '';
+    for (const text of ['R9, R10, R11 외 1개 (구매 · 실장비 제외)', '1줄 · 4개', '0R (1608)', 'Yageo', '부품비에서 뺀 금액', '48원']) {
+      expect(ncText).toContain(text);
+    }
+    const marked = (await page.getByTestId('smt-nc-marked').textContent()) ?? '';
+    for (const text of ['J1', 'USB-C 16P', '수삽', 'usb-c-16p_ni']) expect(marked).toContain(text);
+    expect(marked).not.toContain('R9');
+
     // 고객 요청은 글만 — 쓴 사람 정보(JSON)를 그대로 쏟지 않는다.
     expect(body).not.toContain('"mb_id"');
 
