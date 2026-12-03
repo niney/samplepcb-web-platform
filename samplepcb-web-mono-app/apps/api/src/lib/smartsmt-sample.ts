@@ -93,12 +93,35 @@ function withSmtLines(envelope: Record<string, unknown>): Record<string, unknown
   const subtotals = (quote.subtotals as { label: string }[])
     .filter((entry) => entry.label !== 'SMT')
     .map((entry) => (entry.label === '메탈마스크' ? { ...entry, amount: 0, known_amount: 0 } : entry));
+  // 분석 결과(§12.11) — 추정 합계를 줄과 맞춘다: 직접비 450,000(SMT 410,000 + 수삽 20,000 + 검사 20,000) → 간접비 8% 36,000 →
+  // 이윤 10% 48,600 → SMT 작업비 534,600, 통합 = PCB 87,000 + 부품 15,360 + 534,600 = 636,960(배송은 미정이라 빠진다).
+  // checks 는 판 12~ 의 문서 확인 목록 — 극성 반대(SMT) · 테스트 포인트(알림) · BOM 수량 ≠ REF(BOM) 만 채운다.
+  const integrated = quote.integrated as Record<string, unknown>;
+  const checks = {
+    bom_only: [], cpl_only: [], footprint_mismatch: [], placeholder_refs: ['TP1', 'TP2'], placement_mark_not_applied: [],
+    kind_says_not_part: [], polarity_opposite: ['D1'], pin1_opposite: [], dup_ref_cpl: [], cpl_same_position: [], cpl_panel_copies: 1,
+    cpl_side_unknown: [], cpl_coord_not_number: [], dup_ref_bom: [], dup_ref_bom_inline: [], qty_ref_mismatch: ['C1'],
+    bom_section_unknown: [], bom_dnp_marked: [], bom_placement_mark: [], gerber_layer_roles_suspect: false,
+    gerber_drill_coords_missing: false, nested_gerber_picked: [], nested_archive_expanded: [], nested_archive_skipped: [], load_failed: {},
+  };
   return {
     ...envelope,
     header: { ...(envelope.header as Record<string, unknown>), processes: ['pcb', 'parts', 'smt'], metal_mask_sets: 2, reflow_atmosphere: 'N2' },
     quote: {
       ...quote,
       unknown_lines: ['SMT-P03', 'SMT-P04'],
+      known_subtotal: 450000,
+      estimated_indirect_cost: 36000,
+      estimated_profit: 48600,
+      estimated_supply_price: 534600,
+      estimated_vat: 53460,
+      estimated_total: 588060,
+      checks,
+      small_chip: { count: 2, recommended: true, forced: false, reason: '소형칩(metric 0201, 03015, 0402) 2개 = 검사 권장', items: ['SPI', 'AOI'] },
+      integrated: {
+        ...integrated,
+        totals: { supply_price: null, vat: null, total: null, estimated_supply_price: 636960, estimated_vat: 63696, estimated_total: 700656, estimated_blocks: ['PCB', 'PARTS', 'DETAIL'] },
+      },
       lines: [...others, ...lines, handSolder, ...addons],
       subtotals: [
         ...subtotals,

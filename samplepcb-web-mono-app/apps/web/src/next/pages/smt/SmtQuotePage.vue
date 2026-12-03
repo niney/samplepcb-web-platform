@@ -35,6 +35,7 @@ import TableEmptyRow from '@/next/components/common/TableEmptyRow.vue';
 import SmtBlocksSection from '@/next/components/smt/SmtBlocksSection.vue';
 import SmtFieldGrid from '@/next/components/smt/SmtFieldGrid.vue';
 import SmtAddonsCard from '@/next/components/smt/SmtAddonsCard.vue';
+import SmtAnalysisCard from '@/next/components/smt/SmtAnalysisCard.vue';
 import SmtAssemblyCard from '@/next/components/smt/SmtAssemblyCard.vue';
 import SmtBasicWorkCard from '@/next/components/smt/SmtBasicWorkCard.vue';
 import SmtHandSolderCard from '@/next/components/smt/SmtHandSolderCard.vue';
@@ -52,6 +53,7 @@ import {
 } from '@/next/components/smt/smt-badges';
 import { readSmtQuoteView, type SmtField } from '@/next/components/smt/smt-envelope';
 import { readSmtAddons } from '@/next/components/smt/smt-addons';
+import { readSmtAnalysis } from '@/next/components/smt/smt-analysis';
 import { readSmtAssembly } from '@/next/components/smt/smt-assembly';
 import { readSmtHandSolder } from '@/next/components/smt/smt-handsolder';
 import { readSmtNc } from '@/next/components/smt/smt-nc';
@@ -69,7 +71,7 @@ import {
 } from '@/next/components/smt/useAdminSmt';
 
 // SMT 견적 상세 — docs/SMARTSMT_INTEGRATION.md §4.6 · §9. 받은 견적서 한 건을 위에서 아래로:
-// 머리 → 금액(최종 금액 = 통합 합계) → 주문 내용(smteyes Order 화면의 카드 순서, §12 — PCB 제작부터 하나씩) →
+// 머리 → 금액(최종 금액 = 통합 합계) → 분석 결과(smteyes 오른쪽 패널) → 주문 내용(smteyes Order 화면의 카드 순서, §12 — PCB 제작부터 하나씩) →
 // 견적서(항목별로 금액을 고쳐 확정) → 주문 정보 → 통합 합계 블록 → 경고 → 고객 요청 →
 // 동봉 파일 → 견적 이력 → 요율·제어값(접힘) → 원문(접힘).
 // 견적서(envelope)는 바깥 JSON 이라 칸이 없거나 모양이 달라도 죽지 않게 smt-envelope.ts 가 타입 가드로 읽는다.
@@ -114,6 +116,8 @@ const assembly = computed(() => (detail.value === null ? null : readSmtAssembly(
 const stencil = computed(() => (detail.value === null ? null : readSmtStencil(detail.value.envelope)));
 const handSolder = computed(() => (detail.value === null ? null : readSmtHandSolder(detail.value.envelope)));
 const addons = computed(() => (detail.value === null ? null : readSmtAddons(detail.value.envelope)));
+// 분석 결과 — smteyes 오른쪽 패널(주문 정보 · 확인 필요). 금액 바로 아래에 둔다(smteyes 도 늘 보이는 패널).
+const analysis = computed(() => (detail.value === null ? null : readSmtAnalysis(detail.value.envelope)));
 // 부품 구매 카드의 [부품 줄에서 단가 넣기] — 견적서 표의 부품 줄을 펴고 그리로(숫자가 바뀔 때마다).
 const openPartsSignal = ref(0);
 
@@ -378,6 +382,8 @@ async function copyRaw(): Promise<void> {
           </dl>
         </div>
       </SectionCard>
+
+      <SmtAnalysisCard v-if="analysis !== null" :analysis="analysis" :currency="currency" />
 
       <!-- 주문 내용 — smteyes Order 화면의 카드 순서(§12.1). 카드는 보기만 한다 — 금액은 아래 견적서에서 고친다. -->
       <SmtPcbCard v-if="pcb !== null" :pcb="pcb" />

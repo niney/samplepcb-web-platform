@@ -424,6 +424,48 @@ export const SMARTSMT_REQUEST_STATUS_LABELS: Readonly<Record<string, string>> = 
   // 판 13(2026-12-04) — Advance PCB 처럼 GerberEye 가 값을 내지 않는 종류. API 문서에 정의가 없다(docs §12.2).
   NOT_PRICED: '가격 안 냄',
 };
+/**
+ * quote.checks — SmartSMT 의 문서 확인 목록(판 12~). 뜻은 SmartSMT API 문서(2026-12-01) "checks - 문서 확인 목록" 칸 그대로.
+ * info=true 는 문제가 아니라 알림(테스트 포인트 · 판넬 장 수 · 압축 풀기 경로 …) — 관리자 「분석 결과」가 따로 보인다.
+ */
+export const SMARTSMT_CHECK_LABELS: Readonly<Record<string, { label: string; info?: true }>> = {
+  bom_only: { label: 'BOM 에만 있는 부품' },
+  cpl_only: { label: 'CPL 에만 있는 부품' },
+  footprint_mismatch: { label: 'BOM 과 CPL 의 부품(풋프린트) 불일치' },
+  placeholder_refs: { label: '테스트 포인트 · 패드 · 점퍼 · 실드캔 · 나사구멍', info: true },
+  placement_mark_not_applied: { label: 'BOM 에 실장 제외 표기(NC)가 있는데 NC 로 안 됨' },
+  kind_says_not_part: { label: 'BOM REF 이름 오류' },
+  polarity_opposite: { label: '극성 표시가 거버 실크와 반대로 보이는 부품' },
+  pin1_opposite: { label: '1번 핀이 거버 실크와 반대로 보이는 부품' },
+  dup_ref_cpl: { label: 'CPL 에 같은 REF 중복' },
+  cpl_same_position: { label: '같은 자리에 부품이 둘 이상(좌표 중복)' },
+  cpl_panel_copies: { label: 'CPL 이 판넬 — 장 수', info: true },
+  cpl_side_unknown: { label: '윗면 · 아랫면을 모르는 부품' },
+  cpl_coord_not_number: { label: '좌표가 숫자가 아닌 부품' },
+  dup_ref_bom: { label: 'BOM 에 같은 REF 중복' },
+  dup_ref_bom_inline: { label: 'BOM 한 줄 안에서 같은 REF 반복' },
+  qty_ref_mismatch: { label: 'BOM 수량과 REF 수가 다름' },
+  bom_section_unknown: { label: 'BOM 의 모르는 구획' },
+  bom_dnp_marked: { label: 'DNP 칸에 적힌 글(그 줄은 부품으로 셈)', info: true },
+  bom_placement_mark: { label: 'BOM 에서 찾은 실장 제외 표기', info: true },
+  gerber_layer_roles_suspect: { label: '거버 층 역할 오류(구리층 없음 · 솔더마스크나 실크 없음 · 역할 미정 구리 2층 이하)' },
+  gerber_drill_coords_missing: { label: '드릴 좌표 파일이 없음' },
+  nested_gerber_picked: { label: '압축 안의 압축에서 고른 거버', info: true },
+  nested_archive_expanded: { label: '압축 안의 압축을 푼 경로', info: true },
+  nested_archive_skipped: { label: '압축 풀기 실패' },
+  load_failed: { label: '분석 실패 단계(단계: 사유)' },
+};
+/** quote.checks.load_failed 의 사유 코드(SmartSMT API 문서). */
+export const SMARTSMT_LOAD_FAILED_LABELS: Readonly<Record<string, string>> = {
+  GERBEREYE_UNREACHABLE: '거버 분석 서비스에 연결하지 못함',
+  GERBEREYE_HTTP: '거버 분석 서비스가 응답하지 않음',
+  GERBEREYE_REFUSED: '거버 분석 서비스가 거절했거나 빈 응답',
+  BOM_TIMEOUT: 'BOM 분석이 시간 안에 끝나지 않음',
+  BOM_REFUSED: 'BOM 파일을 읽지 못함',
+  CPL_HEADER_MISSING: 'CPL 에 필요한 칸이 없음',
+  CPL_UNREADABLE: 'CPL 파일을 열거나 읽지 못함',
+  UNKNOWN: '알 수 없음',
+};
 /** PCB 블록 detail.price_basis — 어느 사양으로 값을 물었나. API 문서 예시는 "10장" · "DEFAULT_SPEC". */
 export const SMARTSMT_PCB_PRICE_BASIS_LABELS: Readonly<Record<string, string>> = {
   USER_SPEC: '고객이 고른 사양',

@@ -499,6 +499,11 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     }
     await page.getByText('합계가 막혔습니다: 부품, 배송, SMT 작업비').waitFor();
 
+    // 분석 결과(§12.11) — 이 견본은 줄과 합계를 맞추지 않고 지어낸 값이라 어긋남 띠가 뜬다. 판 9 라 문서 확인 목록(checks)이 없다.
+    const analysisE = (await page.getByTestId('smt-analysis').innerText()).replace(/\s+/g, ' ');
+    expect(analysisE).toContain('줄의 합 279,470원이 공급가액 463,250원과 다릅니다');
+    expect(analysisE).toContain('문서 확인 목록(checks)이 없는 견적서입니다');
+
     const body = await page.locator('body').innerText();
     for (const text of [
       '주문 공정',
@@ -766,6 +771,53 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
       expect(addonRows).toContain(text);
     }
     expect((await page.getByTestId('smt-basic-work').textContent()) ?? '').toContain('PCB 분할 · 세척 · 완충 및 외부포장 — 조립비에 포함');
+
+    // 분석 결과(§12.11) — smteyes 오른쪽 패널. 주문 정보는 수삽을 떼고 배송 · 간접비 · 이윤을 더해 줄의 합 = 공급가액(어긋남 띠 없음).
+    const analysis = page.getByTestId('smt-analysis');
+    expect((await analysis.textContent()) ?? '').toContain('확인 필요 3곳 · 7건');
+    expect((await analysis.textContent()) ?? '').not.toContain('다릅니다');
+    const orderInfo = (await page.getByTestId('smt-analysis-order').innerText()).replace(/\s+/g, ' ');
+    for (const text of [
+      'PCB 제작 87,000원',
+      '부품 구매 (5종 · 8개) 15,360원 가격 없음 1종 별도',
+      'SMT 조립 미정 +410,000원 금액 없는 줄 2건',
+      '메탈마스크 0원',
+      '수삽 20,000원',
+      '추가 작업 · 검사 20,000원',
+      '배송 미정',
+      '간접비 36,000원',
+      '기업이윤 48,600원',
+      '공급가액 (추정) 636,960원',
+      '부가세 (추정) 63,696원',
+      '최종합계 (추정) 700,656원',
+    ]) {
+      expect(orderInfo).toContain(text);
+    }
+    // 확인 필요 — PCB(층수 어긋남) · BOM(검색 결과 · 가격 없음 · 미실장 표기 · checks 의 수량 ≠ REF) · SMT(checks 의 극성 반대 · 금액 없는 줄,
+    // 알림: 테스트 포인트 · 소형 칩). SMT 의 checks 에 걸린 것이 있으니 smteyes 의 "오류 없음. 정상"은 없다.
+    const pcbCheck = (await page.getByTestId('smt-analysis-PCB').innerText()).replace(/\s+/g, ' ');
+    for (const text of ['PCB 확인 1건', '제작규격 · Standard — 87,000원', '사양 층수 4층 ↔ 거버에서 잰 구리층 6층']) expect(pcbCheck).toContain(text);
+    const bomCheck = (await page.getByTestId('smt-analysis-BOM').innerText()).replace(/\s+/g, ' ');
+    for (const text of [
+      'BOM 확인 4건',
+      '부품 확인 — 검토 필요 1종 · 재고 없음 1종',
+      '가격 없음 — 1종 (1개)',
+      'BOM 값에 미실장 표기가 있는데 실장 — J1',
+      'BOM 수량과 REF 수가 다름 — C1',
+    ]) {
+      expect(bomCheck).toContain(text);
+    }
+    const smtCheck = (await page.getByTestId('smt-analysis-SMT').innerText()).replace(/\s+/g, ' ');
+    for (const text of [
+      'SMT 확인 2건',
+      '테스트 포인트 · 패드 · 점퍼 · 실드캔 · 나사구멍 — TP1, TP2',
+      '극성 표시가 거버 실크와 반대로 보이는 부품 — D1',
+      '금액 없는 SMT 줄 2건 — 피더 작업비 · 사급 컷테이프 피더 추가작업비',
+      '소형 칩 검사 권장 — 소형칩(metric 0201, 03015, 0402) 2개 = 검사 권장',
+    ]) {
+      expect(smtCheck).toContain(text);
+    }
+    expect(smtCheck).not.toContain('오류 없음');
   });
 
   test('선택 삭제 — 취소하면 그대로, 확인하면 확정한 주문까지 견적 · 파일 행 · 파일서버 파일이 사라진다', async () => {
