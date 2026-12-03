@@ -176,7 +176,7 @@ SmartSMT 에는 이 값을 요청서와 별도 경로로 전달한다. sp-php `s
 ### 4.5 관리자 라우트 — `/api/admin/smt/*` (requireAdmin)
 
 목록 · 상세(견적서 파싱 결과 + 같은 주문의 견적 이력) · 파일 내려받기(서버 경유) · 가져오기 ·
-수신 기록 · 연동 상태(주소·비밀 설정 여부만, 값은 내보내지 않음).
+수신 기록 · 연동 상태(주소·비밀 설정 여부만, 값은 내보내지 않음) · 주문 삭제(`POST /orders/delete`, §11).
 
 ### 4.6 관리자 화면 — 새 모듈 `smt` (`src/next`, shadcn)
 
@@ -651,4 +651,40 @@ SmartSMT 가 요율(`policy_is_default=false`)과 배송비(5,000, `MANUAL` · `
    남은 것은 SmartSMT 쪽 — 보관한 의뢰의 부품 별첨 표가 비어 있다(§9.6 운영 확인).
 3. 견적서 서명 검증은 선택(무엇을 어떤 키로 서명하는지 SmartSMT 에 확인한 뒤).
 4. 다음 단계: 저장만 한 의뢰 · 확정 알림 메일.
+
+## 11. 주문 삭제 — 관리자 하드 삭제 (2026-12-04)
+
+**결정(사용자)** — ① 주문 **전체** 삭제(견적 이력 한 건씩은 지우지 않는다) ② **강제 삭제** — 확정한 주문도 막지 않고 화면이 안내만 한다
+③ **하드 삭제**(숨김 플래그 없음 → 마이그레이션 없음). 개발서버에 쌓인 시험 주문 정리가 목적이다.
+
+| | |
+|---|---|
+| API | `POST /api/admin/smt/orders/delete` `{ids: number[] (1~100, 주문 행 번호)}` → `{requestedCount, deletedCount, retainedCount, deletedIds, skipped[{id,orderId,reason}], quoteCount, fileCount}` |
+| 계약 | `smartsmt.ts` — `AdminSmtOrderDeleteBody/Response` · `SMARTSMT_PROTECTED_ORDER_IDS` · `isSmartsmtProtectedOrder` · `ADMIN_SMT_ORDER_DELETE_MAX` |
+| 구현 | `apps/api/src/lib/smartsmt-delete.ts`(주문마다 따로) · 라우트 `routes/admin-smt.ts` |
+| 화면 | 목록 — 체크박스 + `SelectionBar`(현재 쪽만 선택) · 상세 — 머리의 [주문 삭제](지우면 목록으로) · 확인문 `components/smt/smt-delete.ts` |
+
+**순서(바꾸지 말 것)** — ① `sp_file` 행 조회 → ② 한 트랜잭션에서 `sp_file` 삭제 → 견적 삭제(`sp_smt_review` 는 cascade) → 주문 삭제 → ③ DB 가 끝난 **뒤** 파일서버 삭제.
+
+- `sp_file` 은 FK 가 없는 느슨한 참조(`refType='sp_smt_quote'`, `refId`=견적 행 번호)라 cascade 가 닿지 않는다 — 직접 지운다(안 지우면 고아 행 + 파일서버에 파일이 남는다).
+- `sp_smt_order.latestQuoteId` ↔ `sp_smt_quote.orderRefId` 가 서로를 가리킨다. 견적을 먼저 지워 `latestQuoteId` 를 SET NULL 로 만든 뒤 주문을 지운다.
+- 파일서버는 DB 뒤에 지운다(BOM 일괄 삭제와 같은 방식 — 동시 5건, 실패는 건수를 경고 로그로만 남기고 흐름을 막지 않는다).
+  실패하면 그 파일은 파일서버에 고아로 남는다(`pathToken` 은 DB 에서 이미 사라졌다). `deleteFromFileServer` 의 "DB 보다 먼저" 권고와 **반대로 택한 것**이다 —
+  파일을 먼저 지우면 DB 삭제가 실패했을 때 파일 없는 반쪽 주문이 남기 때문이다.
+- 일부만 지워질 수 있다 — `skipped` 이유: `not_found`(이미 없음) · `protected`(삭제 금지 주문). 전체를 되돌리지 않고 건수로 알린다(BOM 일괄 삭제와 같은 모양).
+
+**삭제 금지 주문** — `SMARTSMT_PROTECTED_ORDER_IDS = ['8f02810503a5']`. §10.5 의 왕복 시험 의뢰(고친 부품 줄을 SmartSMT 반영 확인용으로 유지)이다.
+서버가 건너뛰고(`protected`) 화면은 체크 · 삭제 버튼을 잠근다. 보존이 끝나면 계약의 배열에서 빼면 된다.
+
+**알아 둘 부작용**
+
+- 고객 견적관리의 SMT 행(`GET /api/smt/orders`)이 사라진다 — 고객이 본 확정 금액도 함께. 확인창이 "확정한 견적이 있는 주문 N건"을 알린다. 고객에게 알림은 가지 않는다.
+- SmartSMT 의 읽기 주소(`/api/smartsmt/orders…`)는 지운 주문에 404 를 준다.
+- **되살아난다** — SmartSMT 가 같은 주문을 다시 보내거나 관리자가 "견적서 가져오기"를 하면 새 주문으로 다시 생긴다(견적 번호 · 내용 중복 판별도 지워진 행에 의존하므로 막지 못한다). 막으려면 숨김/차단 목록이 필요하다 — 하드 삭제를 택한 이상 하지 않는다.
+- 하드 삭제는 `envelope` 까지 사라진다. 감사는 서버 로그(`smartsmt: 주문 삭제` — 주문 번호 · 견적 수 · 파일 수 · 확정 여부 · 지운 관리자)뿐이다.
+- `sp_smt_receive_log` 는 주문 번호 문자열로만 묶여 있어 남긴다(수신 감사 기록).
+
+**시험** — API `admin-smt.test.ts`(권한 · cascade 순서 · 파일 행 · 파일서버 호출 순서 · 삭제 금지 · 이미 없음 · 중복 번호 · 파일서버 실패 · 본문 검증) ·
+e2e `admin-smt`(선택 삭제: 취소하면 그대로 · 확인하면 확정한 주문과 파일서버 파일까지 사라짐 / 상세 삭제 → 목록 복귀).
+운영 반영은 API · 웹 재배포만(마이그레이션 없음).
 
