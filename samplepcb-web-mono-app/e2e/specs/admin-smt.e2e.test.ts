@@ -503,6 +503,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     const analysisE = (await page.getByTestId('smt-analysis').innerText()).replace(/\s+/g, ' ');
     expect(analysisE).toContain('줄의 합 279,470원이 공급가액 463,250원과 다릅니다');
     expect(analysisE).toContain('문서 확인 목록(checks)이 없는 견적서입니다');
+    expect((await page.getByTestId('smt-pcba-supply').textContent()) ?? '').toContain('463,250원');
 
     const body = await page.locator('body').innerText();
     for (const text of [
@@ -818,6 +819,31 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
       expect(smtCheck).toContain(text);
     }
     expect(smtCheck).not.toContain('오류 없음');
+
+    // PCBA Details(§12.12) — smteyes 창. 전체 핀 수 · Lead Time 은 견적서에 없다. 표는 SMT 를 견적 줄 코드로 나눠 줄의 합 = 공급가액
+    // (smteyes 는 SMT 합계를 Placement 한 줄에 넣는다). 양면 가산 줄이 없으면 Double Side 는 "—".
+    const pcbaInfo = (await page.getByTestId('smt-pcba-info').innerText()).replace(/\s+/g, ' ');
+    for (const text of ['제작 형태 샘플', '제작 수량 5세트 · 총 5세트', '전체 핀 수 견적서에 없음', '수삽 핀 수 자동 · 16핀 · 1장', 'Lead Time 견적서에 없음']) {
+      expect(pcbaInfo).toContain(text);
+    }
+    const pcbaRows = (await page.getByTestId('smt-pcba-rows').innerText()).replace(/\s+/g, ' ');
+    for (const text of [
+      'PCB 제작 87,000원',
+      '부품 구매 5종 · 8개 15,360원 가격 없음 1종 별도',
+      'Placement 칩 수동소자 · QFN 표준피치 · 이형부품 외 1 300,000원',
+      'Program / Setup 제조자료 검토 · 피더 작업비 · 사급 컷테이프 피더 추가작업비 외 2 110,000원 확인 필요 2건',
+      'Stencil 메탈마스크 제작 · SMT 고정지그 제작 0원',
+      'Double Side / Fine Pitch —',
+      'Hand Solder 16Pin × 250원 × 5 EA (라이브러리 추정) 20,000원',
+      '검사비 AOI 20,000원',
+      '그 밖 후공정 질소(N₂) 리플로우 가산 · PCB 분할 · 세척 0원',
+      '운송비 미정',
+      '간접비 공정 직접비 450,000원 × 간접비율 8% 36,000원',
+      '기업이윤 (공정 직접비 + 간접비) × 기업이윤율 10% 48,600원',
+      '합계 (VAT 별도) 줄의 합 636,960원 636,960원',
+    ]) {
+      expect(pcbaRows).toContain(text);
+    }
   });
 
   test('선택 삭제 — 취소하면 그대로, 확인하면 확정한 주문까지 견적 · 파일 행 · 파일서버 파일이 사라진다', async () => {

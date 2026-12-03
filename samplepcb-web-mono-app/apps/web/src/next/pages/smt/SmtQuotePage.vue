@@ -42,6 +42,7 @@ import SmtHandSolderCard from '@/next/components/smt/SmtHandSolderCard.vue';
 import SmtNcCard from '@/next/components/smt/SmtNcCard.vue';
 import SmtPartsCard from '@/next/components/smt/SmtPartsCard.vue';
 import SmtPcbCard from '@/next/components/smt/SmtPcbCard.vue';
+import SmtPcbaCard from '@/next/components/smt/SmtPcbaCard.vue';
 import SmtStencilCard from '@/next/components/smt/SmtStencilCard.vue';
 import SmtQuoteSheet from '@/next/components/smt/SmtQuoteSheet.vue';
 import {
@@ -59,6 +60,7 @@ import { readSmtHandSolder } from '@/next/components/smt/smt-handsolder';
 import { readSmtNc } from '@/next/components/smt/smt-nc';
 import { readSmtPartsCard } from '@/next/components/smt/smt-parts';
 import { readSmtPcb } from '@/next/components/smt/smt-pcb';
+import { readSmtPcba } from '@/next/components/smt/smt-pcba';
 import { readSmtStencil } from '@/next/components/smt/smt-stencil';
 import { smtDeleteConfirmMessage, smtDeleteOutcome } from '@/next/components/smt/smt-delete';
 import { smtAmount, smtBytes, smtDateTime, smtEstimate } from '@/next/components/smt/smt-format';
@@ -118,6 +120,8 @@ const handSolder = computed(() => (detail.value === null ? null : readSmtHandSol
 const addons = computed(() => (detail.value === null ? null : readSmtAddons(detail.value.envelope)));
 // 분석 결과 — smteyes 오른쪽 패널(주문 정보 · 확인 필요). 금액 바로 아래에 둔다(smteyes 도 늘 보이는 패널).
 const analysis = computed(() => (detail.value === null ? null : readSmtAnalysis(detail.value.envelope)));
+// PCBA Details — smteyes [PCBA Details] 창. 주문 내용 카드 끝, 견적서 표 바로 위.
+const pcba = computed(() => (detail.value === null ? null : readSmtPcba(detail.value.envelope)));
 // 부품 구매 카드의 [부품 줄에서 단가 넣기] — 견적서 표의 부품 줄을 펴고 그리로(숫자가 바뀔 때마다).
 const openPartsSignal = ref(0);
 
@@ -395,6 +399,7 @@ async function copyRaw(): Promise<void> {
       <SmtAddonsCard v-if="addons !== null" :addons="addons" :currency="currency" />
       <!-- 기본 제공 작업 — smteyes 도 고정 문구(견적서에 칸 없음). SMT 를 시킨 주문에만. -->
       <SmtBasicWorkCard v-if="assembly !== null" />
+      <SmtPcbaCard v-if="pcba !== null" :pcba="pcba" :currency="currency" />
 
       <!-- 견적서 — SmartSMT 통합 견적서와 같은 순서. 항목의 금액을 고치면 합계가 다시 계산된다. -->
       <SmtQuoteSheet
