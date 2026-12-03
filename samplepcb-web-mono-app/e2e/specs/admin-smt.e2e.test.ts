@@ -549,6 +549,13 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     await page.getByTestId('smt-parts-card-open').click();
     await page.getByTestId('smt-part-lines').waitFor();
 
+    // 메탈마스크 카드(§12.8) — 시킨 주문: 머리 "TOP/BOTTOM 1개 · 식" · 재료비 한 줄, 양면인데 1 SET 이면 경고.
+    const stencilText = (await page.getByTestId('smt-stencil').textContent()) ?? '';
+    for (const text of ['TOP/BOTTOM 1개 · 120,000원 × 1 SET', '양면 실장인데 메탈마스크가 1 SET 입니다', '메탈마스크 있음', '도급']) {
+      expect(stencilText).toContain(text);
+    }
+    expect((await page.getByTestId('smt-stencil-row').innerText()).replace(/\s+/g, ' ')).toContain('메탈마스크 제작 TOP/BOTTOM 1 SET 120,000원 120,000원');
+
     // 고객 요청은 글만 — 쓴 사람 정보(JSON)를 그대로 쏟지 않는다.
     expect(body).not.toContain('"mb_id"');
 
@@ -721,6 +728,19 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     ]) {
       expect(card).toContain(text);
     }
+
+    // 메탈마스크를 시키지 않은 주문(판 13 실견적 그대로) — 0원 · 수량 · 단가 "—", 조립에 필요하다는 경고와 시킬 때의 금액.
+    const stencil = (await page.getByTestId('smt-stencil').textContent()) ?? '';
+    for (const text of [
+      'TOP/BOTTOM 2개 · 미적용 (안 시킨 공정)',
+      '메탈마스크를 시키지 않았습니다(주문 공정에 없음)',
+      '시킨다면 2 SET × 요율 120,000원 = 240,000원',
+      '견적서의 조달 값은 도급(TURNKEY)으로 와 있습니다',
+      '메탈마스크 없음',
+    ]) {
+      expect(stencil).toContain(text);
+    }
+    expect((await page.getByTestId('smt-stencil-row').innerText()).replace(/\s+/g, ' ')).toContain('메탈마스크 제작 TOP/BOTTOM — — 0원');
   });
 
   test('선택 삭제 — 취소하면 그대로, 확인하면 확정한 주문까지 견적 · 파일 행 · 파일서버 파일이 사라진다', async () => {

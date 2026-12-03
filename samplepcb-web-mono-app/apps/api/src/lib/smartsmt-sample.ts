@@ -49,6 +49,7 @@ export function buildSampleEnvelope(options: SmartsmtSampleOptions = {}): Record
  * 판 13 모양의 SMT 줄을 싣는다(값은 지어낸 것). 부품 줄(R1 · C1 · U1 · J1 수삽 · R9~ NC)과 맞춘다 —
  * 실장 점수 4 = 칩 2 + QFN 1 + 이형 1(J1 수삽), 릴 연장 4릴 = NC 가 아닌 부품 줄 수. SmartSMT 가 그렇게 센다(docs §12.7).
  * 사급이 없는데 사급 컷테이프가 미정(UNKNOWN_INPUT)인 것도 실견적 그대로.
+ * 메탈마스크는 시키지 않았다(주문 공정에 stencil 없음 → STN-01 "미적용 (안 시킨 공정)" 0원, 조달은 그래도 TURNKEY · 2 SET — 실견적 그대로).
  */
 function withSmtLines(envelope: Record<string, unknown>): Record<string, unknown> {
   const quote = envelope.quote as Record<string, unknown>;
@@ -73,10 +74,15 @@ function withSmtLines(envelope: Record<string, unknown>): Record<string, unknown
     line('SMT-M03', '질소(N₂) 리플로우 가산', 1, 'EA', null, 0),
   ];
   const codes = lines.map((entry) => entry.code);
-  const others = (quote.lines as { code: string }[]).filter((entry) => !codes.includes(entry.code));
-  const subtotals = (quote.subtotals as { label: string }[]).filter((entry) => entry.label !== 'SMT');
+  const others = (quote.lines as { code: string }[])
+    .filter((entry) => !codes.includes(entry.code))
+    .map((entry) => (entry.code === 'STN-01' ? { ...entry, count: null, count_unit: '', amount: 0, formula: '미적용 (안 시킨 공정)' } : entry));
+  const subtotals = (quote.subtotals as { label: string }[])
+    .filter((entry) => entry.label !== 'SMT')
+    .map((entry) => (entry.label === '메탈마스크' ? { ...entry, amount: 0, known_amount: 0 } : entry));
   return {
     ...envelope,
+    header: { ...(envelope.header as Record<string, unknown>), processes: ['pcb', 'parts', 'smt'], metal_mask_sets: 2 },
     quote: {
       ...quote,
       unknown_lines: ['SMT-P03', 'SMT-P04'],
