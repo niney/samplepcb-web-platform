@@ -35,6 +35,7 @@ import { getMembersByIds } from '../lib/g5-db';
 import { prisma } from '../lib/prisma';
 import { SMARTSMT_FILE_REF_TYPE, SMARTSMT_FILE_SERVICE_TYPE } from '../lib/smartsmt';
 import { deleteSmartsmtOrders } from '../lib/smartsmt-delete';
+import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
 import { pullSmartsmtQuote, smartsmtBaseUrl, smartsmtTimeoutMs } from '../lib/smartsmt-pull';
 import { smartsmtSecret } from '../lib/smartsmt-token';
 
@@ -238,7 +239,8 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       });
       if (quote === null) return reply.notFound('견적을 찾을 수 없습니다');
 
-      const [history, stored, members] = await Promise.all([
+      // 수신 · 공급자 — 견적서에 없는 통합 견적서 칸(smteyes 와 같은 규칙, lib/smartsmt-parties.ts).
+      const [history, stored, members, recipient, supplier] = await Promise.all([
         prisma.spSmtQuote.findMany({
           where: { orderRefId: quote.orderRefId },
           select: QUOTE_SUMMARY_SELECT,
@@ -249,6 +251,8 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
           select: { id: true, slot: true },
         }),
         existingMemberIds([quote.order.ownerMbId], request.log),
+        readSmtRecipient(quote.order.ownerMbId, request.log),
+        readSmtSupplier(request.log),
       ]);
 
       // 저장할 때 검증을 통과한 JSON 이지만, 읽지 못하면 빈 객체로 두고 화면은 뜨게 한다.
@@ -280,6 +284,8 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
           files: toQuoteFiles(quote.files, stored),
           review: toReview(quote.review),
           history: history.map((row) => ({ ...toQuoteSummary(row), isLatest: latestId === row.id })),
+          recipient,
+          supplier,
         },
       };
     },

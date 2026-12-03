@@ -844,6 +844,19 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     ]) {
       expect(pcbaRows).toContain(text);
     }
+
+    // 예상 견적 — 통합 견적서 머리(§12.13). 견적서의 칸(견적번호 · 희망 납품일 · 비고) + 상세 API 가 채운 수신(견적서 주인의 회원 정보) ·
+    // 공급자 · 결제계좌(쇼핑몰 기본환경설정). 수신 · 공급자의 값은 DB 마다 달라 칸과 말만 본다. 유효기간은 어디에도 없다.
+    const docHead = (await page.getByTestId('smt-document-head').innerText()).replace(/\s+/g, ' ');
+    for (const text of ['의뢰 이름 —', `견적번호 ${QUOTE_I1}`, '유효기간 견적서에 없음']) expect(docHead).toContain(text);
+    const docRecipient = (await page.getByTestId('smt-document-recipient').innerText()).replace(/\s+/g, ' ');
+    for (const text of ['회사명', '이름', '연락처', 'E-mail']) expect(docRecipient).toContain(text);
+    expect(docRecipient).not.toContain('찾지 못했습니다');
+    const docSupplier = (await page.getByTestId('smt-document-supplier').innerText()).replace(/\s+/g, ' ');
+    for (const text of ['상호', '대표자', '주소', '담당자']) expect(docSupplier).toContain(text);
+    expect(docSupplier).not.toContain('읽지 못했습니다');
+    const docRemark = (await page.getByTestId('smt-document-remark').innerText()).replace(/\s+/g, ' ');
+    for (const text of ['희망 납품일 2026-11-20 (견적일보다', '비고 —', '결제계좌']) expect(docRemark).toContain(text);
   });
 
   test('선택 삭제 — 취소하면 그대로, 확인하면 확정한 주문까지 견적 · 파일 행 · 파일서버 파일이 사라진다', async () => {

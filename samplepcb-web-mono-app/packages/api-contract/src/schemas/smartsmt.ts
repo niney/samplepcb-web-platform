@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AdminCaseCustomer, AdminEstimateCompany } from './admin';
 import { AdminSmtReview } from './smartsmt-review';
 
 // SmartSMT 연동 — 견적서 수신 계약 (docs/SMARTSMT_INTEGRATION.md).
@@ -227,6 +228,14 @@ export const AdminSmtQuoteDetailResponse = z.object({
     review: AdminSmtReview.nullable(),
     /** 같은 주문의 견적들(최근 것부터). */
     history: z.array(AdminSmtQuoteSummary.extend({ isLatest: z.boolean() })),
+    /**
+     * 통합 견적서의 「수신」 — 견적서 주인(owner_mb_id)의 지금 회원 정보. SmartSMT 로그인 인계(spcb/sso/smartsmt.php)와 같은 규칙
+     * (회사명 = 회원 프로필 → mb_2, 연락처 = 휴대폰 → 일반전화, 이메일이 아이디와 같으면 뺀다)이라 smteyes 의 수신 칸과 같은 값이다.
+     * 아이디가 없거나 탈퇴 · 차단 회원이면 null. docs/SMARTSMT_INTEGRATION.md §12.13.
+     */
+    recipient: AdminCaseCustomer.nullable(),
+    /** 통합 견적서의 「공급자」 · 결제계좌 — 쇼핑몰 기본환경설정(g5_shop_default, 관리자 견적서 공통). 읽지 못하면 null. */
+    supplier: AdminEstimateCompany.nullable(),
   }),
 });
 export type AdminSmtQuoteDetailResponseType = z.infer<typeof AdminSmtQuoteDetailResponse>;

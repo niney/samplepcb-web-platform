@@ -7,6 +7,7 @@ import auth from '../plugins/auth';
 import { deleteFromFileServer, downloadFromFileServer } from '../lib/file-server';
 import { getMembersByIds } from '../lib/g5-db';
 import { buildSampleEnvelope } from '../lib/smartsmt-sample';
+import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
 import { pullSmartsmtQuote } from '../lib/smartsmt-pull';
 import type * as SmartsmtPull from '../lib/smartsmt-pull';
 import { adminSmtRoutes } from './admin-smt';
@@ -23,6 +24,7 @@ const { db } = vi.hoisted(() => ({
 }));
 vi.mock('../lib/prisma', () => ({ prisma: db }));
 vi.mock('../lib/g5-db', () => ({ getMembersByIds: vi.fn() }));
+vi.mock('../lib/smartsmt-parties', () => ({ readSmtRecipient: vi.fn(), readSmtSupplier: vi.fn() }));
 vi.mock('../lib/file-server', () => ({ downloadFromFileServer: vi.fn(), uploadToFileServer: vi.fn(), deleteFromFileServer: vi.fn() }));
 vi.mock('../lib/smartsmt-pull', async (original) => ({
   ...(await original<typeof SmartsmtPull>()),
@@ -31,6 +33,8 @@ vi.mock('../lib/smartsmt-pull', async (original) => ({
 
 const pull = vi.mocked(pullSmartsmtQuote);
 const members = vi.mocked(getMembersByIds);
+const recipientOf = vi.mocked(readSmtRecipient);
+const supplierOf = vi.mocked(readSmtSupplier);
 const download = vi.mocked(downloadFromFileServer);
 const removeStored = vi.mocked(deleteFromFileServer);
 const app = Fastify();
@@ -93,6 +97,8 @@ beforeEach(() => {
   vi.stubEnv('SMARTSMT_SHARED_SECRET', SHARED);
   vi.stubEnv('SMARTSMT_BASE_URL', 'http://smartsmt.test:8090/');
   members.mockResolvedValue(new Map());
+  recipientOf.mockResolvedValue(null);
+  supplierOf.mockResolvedValue(null);
 });
 afterAll(async () => {
   await app.close();
@@ -250,6 +256,10 @@ describe('SmartSMT 관리자 API — 견적 상세', () => {
     db.spSmtQuote.findMany.mockResolvedValue([quoteRow(), quoteRow({ id: 60n, quoteId: 'Q-0' })]);
     db.spFile.findMany.mockResolvedValue([{ id: 5n, slot: 'gerber_archive' }]);
     members.mockResolvedValue(new Map([['hong123', {} as never]]));
+    const recipient = { source: 'applicant' as const, mbId: 'hong123', companyName: '홍 상사', name: '홍길동', email: 'hong@example.com', phone: '010-0000-0000' };
+    const supplier = { name: '샘플', owner: '대표', tel: '02', zip: '12345', addr: '주소', managerName: '담당', managerEmail: 'm@example.com', bankAccount: '은행 1' };
+    recipientOf.mockResolvedValue(recipient);
+    supplierOf.mockResolvedValue(supplier);
 
     const res = await call('GET', '/smt/quotes/70');
     expect(res.statusCode).toBe(200);
@@ -265,6 +275,10 @@ describe('SmartSMT 관리자 API — 견적 상세', () => {
     expect(res.body).not.toContain('pathToken');
     expect(data.history).toMatchObject([{ id: 70, isLatest: true }, { id: 60, quoteId: 'Q-0', isLatest: false }]);
     expect(db.spFile.findMany).toHaveBeenCalledWith({ where: { refType: 'sp_smt_quote', refId: 70n }, select: { id: true, slot: true } });
+    // 통합 견적서의 수신(견적서 주인의 회원 정보) · 공급자(쇼핑몰 기본환경설정) — 견적서에 없는 칸.
+    expect(data.recipient).toEqual(recipient);
+    expect(data.supplier).toEqual(supplier);
+    expect(recipientOf).toHaveBeenCalledWith('hong123', expect.anything());
   });
 
   it('없는 견적은 404, 번호가 숫자가 아니면 400', async () => {
