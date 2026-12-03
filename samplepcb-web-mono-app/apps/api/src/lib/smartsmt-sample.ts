@@ -71,7 +71,13 @@ function asReviewEnvelope(envelope: Record<string, unknown>, options: SmartsmtSa
       user_edits: {
         owner_mb_id: ownerMbId,
         owner_name: ownerName,
-        pcb_spec_inputs: { layers: 4, thickness: 1.6, surfaceFinish: 'HASL(lead)', solderMask: 'green' },
+        // 거버 앱의 상태 키 그대로 온다(kindpcb · traceSpace(mm) · maxWidth …) — 관리자 「PCB 제작」 카드가 smteyes 이름으로 바꿔 보인다.
+        pcb_spec_inputs: {
+          traceSpace: 0.15239999999999998, minHole: 0.3, layers: 4, thickness: 1.6, copper: 1, maxWidth: 80.5, maxHeight: 40.25,
+          qty: '5', panel: 'No', edgerail: 'No', kindpcb: 'FR-4', material: 'TG130-140', pcbThickness: '1.6', silkscreen: '흰색',
+          surfaceFinish: 'HASL(lead)', copperWeights: '1oz', goldfingers: 'No', viaProcess: 'Tenting', etest: 'Flying', cutting: 'Single',
+          solderMask: 'green', halfHole: 'no', differentDesign: '1', currentKind: 'Standard', currentOrderType: 'sample',
+        },
         preorder: { region: null, extras: [], extra_note: '', parts_form: 'reel', due_date: '2026-11-20', rush: true },
       },
     },
@@ -117,7 +123,12 @@ function asReviewEnvelope(envelope: Record<string, unknown>, options: SmartsmtSa
             block: 'PCB', source: 'GERBEREYE', quote_ref: null, included: true, reason: null,
             amount: 87000, amount_currency: 'KRW', source_currency: null, source_qty: 5, source_qty_unit: '장',
             display_only_unit_price: 17400, request_status: 'DONE', valuation: 'CONFIRMED', completeness: 'COMPLETE',
-            value_source: null, detail: {},
+            value_source: null,
+            // 거버에서 잰 구리층(6)이 사양 층수(4)와 다르다 — 카드가 경고를 띄우는지 본다(실제로 1층 값을 낸 견적이 있었다, docs §12.3).
+            detail: {
+              price_basis: 'USER_SPEC', price_inputs: { qty: 5, layers: 4, currentOrderType: 'sample' },
+              size_unconfirmed: true, size_source: 'UNKNOWN', width_mm: 80.5, height_mm: 40.25, copper_count: 6,
+            },
           },
           {
             block: 'PARTS', source: 'PARTSEYES', quote_ref: null, included: true, reason: 'QTY_UNVERIFIED',

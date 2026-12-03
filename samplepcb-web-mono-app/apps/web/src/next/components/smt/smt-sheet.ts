@@ -1,5 +1,6 @@
 import { SMARTSMT_BLOCK_LABELS, SMARTSMT_PARTS_BLOCK, smartsmtLabel } from '@sp/api-contract';
 import { asArray, asNumber, asRecord, asText, isRecord, valueText } from './smt-envelope';
+import { readSmtPcb } from './smt-pcb';
 
 // 견적서형 편집 표의 줄 — SmartSMT 「통합 견적서」와 같은 순서로 읽는다(2026-11-19 화면 실측).
 //
@@ -105,8 +106,24 @@ export function readSmtSheet(envelope: Readonly<Record<string, unknown>>): SmtSh
   const rest = lines.filter((line) => !placed.has(line.key));
   if (rest.length > 0) groups.push({ key: 'rest', label: groups.length === 0 ? '견적 줄' : '그 밖의 줄', rows: rest });
 
+  // PCB 줄은 smteyes 통합 견적서처럼 'PCB 제작 · 6층 · …' 과 장 수를 보인다(블록에는 사양이 없어 머리의 사양에서 읽는다).
+  const pcb = readSmtPcb(envelope);
+  const top = blocks
+    .filter((block) => TOP_BLOCKS.includes(block.key))
+    .map((block) =>
+      block.key !== 'PCB' || pcb === null
+        ? block
+        : {
+            ...block,
+            item: 'PCB 제작',
+            formula: pcb.summary,
+            count: block.count ?? pcb.qty,
+            countUnit: block.countUnit !== '' ? block.countUnit : pcb.qty === null ? '' : '장',
+          },
+    );
+
   return {
-    blocks: blocks.filter((block) => TOP_BLOCKS.includes(block.key)),
+    blocks: top,
     groups,
     extras: blocks.filter((block) => !TOP_BLOCKS.includes(block.key)),
   };

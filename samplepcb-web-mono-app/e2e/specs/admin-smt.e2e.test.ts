@@ -501,13 +501,25 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
       '제작 수량 (SET)',
       '가격 기준 수량 (SET)',
       '기본 포장',
-      'PCB 사양 (고객 입력)',
-      'surfaceFinish',
       '긴급 제작',
       '긴급 제작 테스트입니다',
     ]) {
       expect(body).toContain(text);
     }
+    // PCB 제작 카드(§12.3) — smteyes 카드와 같은 이름 · 순서 · 표시값(거버 키 → 이름, mm → mil, green → 녹색),
+    // 금액 · 장당 · 조립 세트 → PCB 장 수, 사양 층수(4) ↔ 거버에서 잰 구리층(6) 경고. 거버 원키는 표에 나오지 않는다.
+    const pcbText = (await page.getByTestId('smt-pcb').textContent()) ?? '';
+    for (const text of [
+      'PCB 제작', 'Standard', '5장 · 4층 · FR-4 · 1.6mm · HASL(lead) · 1oz', '87,000원', '장당 17,400원 × 5장',
+      '조립 5세트 → PCB 가격 5장', '사양 층수 4층 ↔ 거버에서 잰 구리층 6층', '80.5 X 40.25mm', '패턴폭/간격', '6/6 mil',
+      'PCB색상', '녹색', '반홀가공', '고객이 고른 사양',
+    ]) {
+      expect(pcbText).toContain(text);
+    }
+    const specText = (await page.getByTestId('smt-pcb-spec').textContent()) ?? '';
+    for (const raw of ['traceSpace', 'kindpcb', 'green', '0.1524']) expect(specText).not.toContain(raw);
+    expect((await page.getByTestId('smt-row-PCB').textContent()) ?? '').toContain('PCB 제작');
+
     // 고객 요청은 글만 — 쓴 사람 정보(JSON)를 그대로 쏟지 않는다.
     expect(body).not.toContain('"mb_id"');
 

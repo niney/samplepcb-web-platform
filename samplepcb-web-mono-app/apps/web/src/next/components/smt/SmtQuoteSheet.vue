@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import {
+  SMARTSMT_BLOCK_LABELS,
   SMARTSMT_PARTS_BLOCK,
   SMARTSMT_REVIEW_STATUS_LABELS,
   computeSmartsmtParts,
@@ -288,13 +289,13 @@ const hasRows = computed(() => allRows.value.length > 0);
       <TableBody>
         <!-- PCB · 부품 — 이 주문에서 사는 블록 -->
         <TableRow v-for="row in sheet.blocks" :key="rowKey(row)" :data-testid="`smt-row-${row.key}`">
-          <TableCell class="text-muted-foreground text-xs">{{ row.item }}</TableCell>
+          <TableCell class="text-muted-foreground text-xs">{{ smartsmtLabel(SMARTSMT_BLOCK_LABELS, row.key) }}</TableCell>
           <TableCell class="font-medium">{{ row.item }}</TableCell>
           <TableCell class="text-muted-foreground">
             <Button v-if="isPartsRow(row) && partRows.length > 0" variant="link" size="xs" data-testid="smt-parts-open" @click="partsOpen = true">
               부품 줄 {{ partRows.length }}종<template v-if="parts.unpricedCount > 0"> · 가격 없음 {{ parts.unpricedCount }}종</template>
             </Button>
-            <template v-else>—</template>
+            <template v-else>{{ row.formula === '' ? '—' : row.formula }}</template>
           </TableCell>
           <TableCell class="text-right tabular-nums">
             {{ smtCount(row.count) }}<span v-if="row.countUnit !== ''" class="text-muted-foreground ml-1 text-xs">{{ row.countUnit }}</span>

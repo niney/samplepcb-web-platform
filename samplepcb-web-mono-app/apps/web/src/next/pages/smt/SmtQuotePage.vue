@@ -34,6 +34,7 @@ import TableCard from '@/next/components/common/TableCard.vue';
 import TableEmptyRow from '@/next/components/common/TableEmptyRow.vue';
 import SmtBlocksSection from '@/next/components/smt/SmtBlocksSection.vue';
 import SmtFieldGrid from '@/next/components/smt/SmtFieldGrid.vue';
+import SmtPcbCard from '@/next/components/smt/SmtPcbCard.vue';
 import SmtQuoteSheet from '@/next/components/smt/SmtQuoteSheet.vue';
 import {
   smtBlockNames,
@@ -43,6 +44,7 @@ import {
   smtSourceBadge,
 } from '@/next/components/smt/smt-badges';
 import { readSmtQuoteView, type SmtField } from '@/next/components/smt/smt-envelope';
+import { readSmtPcb } from '@/next/components/smt/smt-pcb';
 import { smtDeleteConfirmMessage, smtDeleteOutcome } from '@/next/components/smt/smt-delete';
 import { smtAmount, smtBytes, smtDateTime, smtEstimate } from '@/next/components/smt/smt-format';
 import {
@@ -54,7 +56,8 @@ import {
 } from '@/next/components/smt/useAdminSmt';
 
 // SMT 견적 상세 — docs/SMARTSMT_INTEGRATION.md §4.6 · §9. 받은 견적서 한 건을 위에서 아래로:
-// 머리 → 금액(최종 금액 = 통합 합계) → 견적서(항목별로 금액을 고쳐 확정) → 주문 정보 → 통합 합계 블록 → 경고 → 고객 요청 →
+// 머리 → 금액(최종 금액 = 통합 합계) → 주문 내용(smteyes Order 화면의 카드 순서, §12 — PCB 제작부터 하나씩) →
+// 견적서(항목별로 금액을 고쳐 확정) → 주문 정보 → 통합 합계 블록 → 경고 → 고객 요청 →
 // 동봉 파일 → 견적 이력 → 요율·제어값(접힘) → 원문(접힘).
 // 견적서(envelope)는 바깥 JSON 이라 칸이 없거나 모양이 달라도 죽지 않게 smt-envelope.ts 가 타입 가드로 읽는다.
 // 견적서의 글자는 글자로만 넣는다(v-html 없음). 이 화면은 관리자 전용 값(labor_charge·user_edits)을 담은
@@ -90,10 +93,8 @@ const backTo = computed<RouteLocationRaw>(() => returnTo.value ?? { name: NEXT_S
 const quote = computed(() => detail.value?.quote ?? null);
 const currency = computed(() => quote.value?.currency ?? view.value?.currency ?? null);
 const blockedBadge = computed(() => (quote.value === null ? null : smtBlockedBadge(quote.value.blockedBy)));
-// 고객이 넣은 PCB 사양 — 칸 이름은 SmartSMT 화면의 것 그대로 보인다(우리 사양 이름으로 바꾸지 않는다).
-const pcbSpecFields = computed<SmtField[]>(() =>
-  (view.value?.pcbSpec ?? []).map((entry) => ({ key: `pcb_spec_inputs.${entry.key}`, label: entry.key, value: entry.value })),
-);
+// 주문 내용 — smteyes Order 화면의 카드(docs/SMARTSMT_INTEGRATION.md §12.1). 지금은 PCB 제작.
+const pcb = computed(() => (detail.value === null ? null : readSmtPcb(detail.value.envelope)));
 
 // ── 주문 정보 — 견적서 머리(header)에서 읽은 칸 + 서버가 대조한 주인(회원 여부) ──────────────────────
 const memberText = (isMember: boolean | null): string =>
@@ -357,6 +358,9 @@ async function copyRaw(): Promise<void> {
         </div>
       </SectionCard>
 
+      <!-- 주문 내용 — smteyes Order 화면의 카드 순서(§12.1). 카드는 보기만 한다 — 금액은 아래 견적서에서 고친다. -->
+      <SmtPcbCard v-if="pcb !== null" :pcb="pcb" />
+
       <!-- 견적서 — SmartSMT 통합 견적서와 같은 순서. 항목의 금액을 고치면 합계가 다시 계산된다. -->
       <SmtQuoteSheet
         v-if="quoteRowId !== null"
@@ -371,7 +375,6 @@ async function copyRaw(): Promise<void> {
         <SmtFieldGrid title="요율 판" :fields="view.versions" />
         <SmtFieldGrid title="조건" :fields="view.conditions" />
         <SmtFieldGrid title="수량" :fields="view.quantities" />
-        <SmtFieldGrid v-if="pcbSpecFields.length > 0" title="PCB 사양 (고객 입력)" :fields="pcbSpecFields" />
       </SectionCard>
 
       <SmtBlocksSection :blocks="view.blocks" :known="view.known" :currency="currency" />

@@ -421,6 +421,13 @@ export const SMARTSMT_REQUEST_STATUS_LABELS: Readonly<Record<string, string>> = 
   DONE: '받음',
   WAITING_INPUT: '입력 대기',
   SKIPPED: '건너뜀',
+  // 판 13(2026-12-04) — Advance PCB 처럼 GerberEye 가 값을 내지 않는 종류. API 문서에 정의가 없다(docs §12.2).
+  NOT_PRICED: '가격 안 냄',
+};
+/** PCB 블록 detail.price_basis — 어느 사양으로 값을 물었나. API 문서 예시는 "10장" · "DEFAULT_SPEC". */
+export const SMARTSMT_PCB_PRICE_BASIS_LABELS: Readonly<Record<string, string>> = {
+  USER_SPEC: '고객이 고른 사양',
+  DEFAULT_SPEC: '기본 사양',
 };
 export const SMARTSMT_VALUATION_LABELS: Readonly<Record<string, string>> = {
   CONFIRMED: '확정',
@@ -490,6 +497,8 @@ export const SMARTSMT_BLOCK_REASONS: Readonly<
   MISSING_INPUT: { label: '사람이 적을 값이 오지 않음', counted: 'no' },
   EMPTY_RESULT: { label: '호출했으나 금액이 0', counted: 'no' },
   CALL_FAILED: { label: '출처 호출 실패', counted: 'no' },
+  // 판 13(2026-12-04, 6층 Advance) — 자동 가격이 없는 종류라 담당자가 값을 넣는다. smteyes 화면은 "담당자 견적". API 문서에 정의 없음.
+  KIND_NOT_PRICED: { label: '자동 가격 없는 종류 — 담당자 견적', counted: 'no' },
   QTY_UNVERIFIED: { label: '몇 장분인지 확인되지 않음', counted: 'amount_only' },
   QTY_MISMATCH: { label: '수량이 어긋남', counted: 'amount_only' },
   CURRENCY_UNVERIFIED: { label: '통화를 확인할 수 없음', counted: 'amount_only' },

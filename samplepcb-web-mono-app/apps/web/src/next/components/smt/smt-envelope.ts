@@ -162,8 +162,6 @@ export interface SmtQuoteView {
   request: SmtRequestField[];
   controls: SmtEntry[];
   rates: SmtEntry[];
-  /** 고객이 넣은 PCB 사양(user_edits.pcb_spec_inputs) — 칸 이름은 SmartSMT 화면의 것 그대로. */
-  pcbSpec: SmtEntry[];
 }
 
 // 라벨은 SmartSMT 「견적서 전송 양식 0.3」의 "뜻" 칸을 따른다(우리가 지어 붙인 이름이 아니다).
@@ -389,6 +387,5 @@ export function readSmtQuoteView(envelope: Readonly<Record<string, unknown>>): S
     ],
     controls: entriesOf(header.controls),
     rates: entriesOf(header.rates),
-    pcbSpec: entriesOf(edits.pcb_spec_inputs),
   };
 }

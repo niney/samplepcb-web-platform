@@ -1,0 +1,262 @@
+import { pcbSpecValueLabel } from '@/lib/pcb-spec';
+import { asArray, asNumber, asRecord, asText, isRecord, rawText } from './smt-envelope';
+
+// 견적 상세의 「PCB 제작」 카드 — smteyes Order 화면의 PCB 제작 카드와 같은 것을 견적서에서 읽는다(docs/SMARTSMT_INTEGRATION.md §12.3).
+//
+// 사양은 header.user_edits.pcb_spec_inputs(고객이 고른 값), 없으면 PCB 블록 detail.price_inputs(GerberEye 에 값을 물은 값)다.
+// 칸 이름은 **거버 앱의 상태 키**(kindpcb · edgerail · goldfingers · traceSpace(mm) · maxWidth …)라 우리 사양 사전(pcb-spec.ts,
+// 프로젝트 저장 키)과 다르다. 칸 이름 · 순서는 smteyes 카드의 고정 20칸을 따르고(Advance 여도 같은 20칸 — 거버 세트와 다르다),
+// 값 표시명은 smteyes 가 바꿔 보이는 것(녹색 · No)만 우리 사전에서 빌린다. 나머지는 받은 글자 그대로.
+// 세트 밖의 칸도 버리지 않는다 — 뒤에 원래 키 이름으로 붙인다.
+
+export interface SmtPcbSpecField {
+  /** 견적서의 칸 이름(여럿이면 · 로) — 툴팁으로 원문과 맞춰 보게 한다. */
+  key: string;
+  label: string;
+  /** 화면 값. */
+  value: string;
+  /** 받은 값 그대로. */
+  raw: string;
+}
+
+export interface SmtPcbMeasured {
+  widthMm: number | null;
+  heightMm: number | null;
+  copperCount: number | null;
+  sizeSource: string | null;
+  /** true = 보드 크기 미확정(PCB 금액은 있음 — API 문서). */
+  sizeUnconfirmed: boolean | null;
+}
+
+export interface SmtPcbView {
+  /** false = 이 주문에서 PCB 를 시키지 않음(블록 included=false 또는 사유 NOT_ORDERED). */
+  ordered: boolean;
+  /** 제작 등급(currentKind) — Standard · Advance. */
+  kind: string | null;
+  /** 한 줄 요약 — '6층 · FR-4 · 1.6mm · HASL(lead) · 1oz'. */
+  summary: string;
+  /** PCB 장 수 — 블록이 센 수(source_qty), 없으면 가격 기준 수량(price_set_qty), 없으면 사양의 qty. */
+  qty: number | null;
+  /** '조립 6세트 (제작 5 + 예비 1) → PCB 가격 10장' — 세트 수와 가격 수량이 모두 있을 때. */
+  qtyBasis: string | null;
+  amount: number | null;
+  unitPrice: number | null;
+  currency: string | null;
+  reason: string | null;
+  requestStatus: string | null;
+  valuation: string | null;
+  priceBasis: string | null;
+  /** 사양을 어디서 읽었나 — 고객 입력(pcb_spec_inputs) · 가격을 물은 값(price_inputs) · 없음. */
+  specSource: 'pcb_spec_inputs' | 'price_inputs' | null;
+  spec: SmtPcbSpecField[];
+  /** GerberEye 가 잰 값 — 금액이 나온 견적에만 온다. */
+  measured: SmtPcbMeasured | null;
+  /** 관리자가 볼 어긋남(층수 ↔ 측정 구리층, 가격을 물은 값 ↔ 사양, 사양 수량 ↔ 가격 수량). */
+  warnings: string[];
+  /** 제조 파일 묶음(header.files 의 gerber_archive) 이름. */
+  gerberFile: string | null;
+}
+
+/** 소수 셋째 자리까지(부동소수 꼬리 제거) — 175.997 · 0.3. 숫자가 아니면 null. */
+const tidy = (value: number): string => String(Number(value.toFixed(3)));
+
+/** 숫자 칸 — 숫자 또는 숫자 글자('10'). */
+const numberOf = (value: unknown): number | null => {
+  const n = asNumber(value);
+  if (n !== null) return n;
+  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) return Number(value);
+  return null;
+};
+
+/** 칸이 비었는가 — 없음 · null · 빈 글자. */
+const isEmpty = (value: unknown): boolean => value === undefined || value === null || value === '';
+
+/** 값 뒤에 단위 — 이미 단위가 붙은 글자는 그대로('1.6mm'). */
+const withUnit = (value: unknown, unit: string): string => {
+  const n = numberOf(value);
+  if (n !== null) return `${tidy(n)}${unit}`;
+  return rawText(value);
+};
+
+/** 패턴폭/간격 — traceSpace 는 mm 숫자다(0.1524). mil 로 딱 떨어지면 smteyes 처럼 '6/6 mil', 아니면 mm 그대로. */
+const traceText = (value: unknown): string => {
+  const mm = numberOf(value);
+  if (mm === null) return rawText(value);
+  const mil = mm / 0.0254;
+  const whole = Math.round(mil);
+  return Math.abs(mil - whole) < 0.05 ? `${String(whole)}/${String(whole)} mil` : `${tidy(mm)}mm`;
+};
+
+/** smteyes 가 바꿔 보이는 값(green → 녹색, no → No)만 우리 사양 사전(pcb-spec.ts 의 키)으로. */
+const dictText = (dictKey: string) => (value: unknown): string => pcbSpecValueLabel(dictKey, rawText(value));
+
+interface SpecRow {
+  label: string;
+  /** 읽는 칸 — 앞의 칸이 비면 다음 칸(pcbThickness → thickness). 크기만 둘을 함께 쓴다. */
+  keys: readonly string[];
+  format?: (value: unknown) => string;
+}
+
+// smteyes PCB 제작 카드의 20칸(2열, 행 순서 — 2026-12-04 Aside 실측) + PCB Spec 대화상자의 Inner Copper.
+const SIZE_KEYS = ['maxWidth', 'maxHeight'] as const;
+const SPEC_ROWS: readonly SpecRow[] = [
+  { label: '크기(가로x세로)', keys: SIZE_KEYS },
+  { label: 'PCB층수', keys: ['layers'] },
+  { label: 'PCB두께', keys: ['pcbThickness', 'thickness'], format: (v) => withUnit(v, 'mm') },
+  { label: 'PCB재료', keys: ['material'] },
+  { label: '배열', keys: ['panel'], format: dictText('panel') },
+  { label: '패턴폭/간격', keys: ['traceSpace'], format: traceText },
+  { label: '최소홀크기', keys: ['minHole'], format: (v) => withUnit(v, 'mm') },
+  { label: 'PCB색상', keys: ['solderMask'], format: dictText('solderMask') },
+  { label: '실크색상', keys: ['silkscreen'], format: dictText('silkscreen') },
+  { label: '표면마감', keys: ['surfaceFinish'] },
+  { label: 'VIA가공', keys: ['viaProcess'] },
+  { label: '동박두께', keys: ['copperWeights', 'copper'], format: (v) => withUnit(v, 'oz') },
+  { label: 'PCB선택', keys: ['kindpcb'] },
+  { label: '골드핑거', keys: ['goldfingers'], format: dictText('goldFingers') },
+  { label: '파일갯수', keys: ['differentDesign'] },
+  { label: 'E-Test', keys: ['etest'] },
+  { label: '반홀가공', keys: ['halfHole'], format: dictText('halfHole') },
+  { label: '자삽바', keys: ['edgerail'], format: dictText('edgeRail') },
+  { label: '컷팅', keys: ['cutting'] },
+  { label: '수량', keys: ['qty'] },
+  { label: '내층 동박두께', keys: ['finishedCopperAdvance'], format: (v) => withUnit(v, 'oz') },
+];
+// 카드 머리에 따로 보이는 칸 — 표에는 다시 싣지 않는다.
+const HEAD_KEYS: readonly string[] = ['currentKind', 'currentOrderType'];
+
+function readSpecFields(spec: Readonly<Record<string, unknown>>): SmtPcbSpecField[] {
+  const out: SmtPcbSpecField[] = [];
+  const consumed = new Set<string>(HEAD_KEYS);
+  for (const row of SPEC_ROWS) {
+    for (const key of row.keys) consumed.add(key);
+    if (row.keys === SIZE_KEYS) {
+      const w = numberOf(spec.maxWidth);
+      const h = numberOf(spec.maxHeight);
+      if (w === null || h === null) continue;
+      out.push({ key: SIZE_KEYS.join(' · '), label: row.label, value: `${tidy(w)} X ${tidy(h)}mm`, raw: `${rawText(spec.maxWidth)} × ${rawText(spec.maxHeight)}` });
+      continue;
+    }
+    const key = row.keys.find((k) => !isEmpty(spec[k]));
+    if (key === undefined) continue;
+    const value = spec[key];
+    out.push({ key, label: row.label, value: (row.format ?? rawText)(value), raw: rawText(value) });
+  }
+  for (const [key, value] of Object.entries(spec)) {
+    if (consumed.has(key) || isEmpty(value)) continue;
+    out.push({ key, label: key, value: rawText(value), raw: rawText(value) });
+  }
+  return out;
+}
+
+const firstText = (spec: Readonly<Record<string, unknown>>, keys: readonly string[]): string | null => {
+  for (const key of keys) {
+    if (!isEmpty(spec[key])) return rawText(spec[key]);
+  }
+  return null;
+};
+
+function summaryOf(spec: Readonly<Record<string, unknown>>): string {
+  const layers = numberOf(spec.layers);
+  const thickness = firstText(spec, ['pcbThickness', 'thickness']);
+  const copper = firstText(spec, ['copperWeights']) ?? (numberOf(spec.copper) === null ? null : withUnit(spec.copper, 'oz'));
+  return [
+    layers === null ? null : `${String(layers)}층`,
+    firstText(spec, ['kindpcb']),
+    thickness === null ? null : withUnit(thickness, 'mm'),
+    firstText(spec, ['surfaceFinish']),
+    copper,
+  ]
+    .filter((part): part is string => part !== null)
+    .join(' · ');
+}
+
+/** 가격을 물은 값(price_inputs)이 고객 사양과 다른 칸 — 둘 다 있는 칸만, 글자로 비교(10 과 '10' 은 같다). */
+function inputDiffs(spec: Readonly<Record<string, unknown>>, inputs: Readonly<Record<string, unknown>>): string[] {
+  return Object.entries(inputs).flatMap(([key, value]) => {
+    if (isEmpty(value) || isEmpty(spec[key])) return [];
+    const a = rawText(spec[key]);
+    const b = rawText(value);
+    return a === b || (numberOf(a) !== null && numberOf(a) === numberOf(b)) ? [] : [`${key} ${a} ↔ ${b}`];
+  });
+}
+
+/** 견적서의 PCB 블록 · 사양 — PCB 블록도 사양도 없으면 null(카드를 그리지 않는다). */
+export function readSmtPcb(envelope: Readonly<Record<string, unknown>>): SmtPcbView | null {
+  const header = asRecord(envelope.header);
+  const quote = asRecord(envelope.quote);
+  const block = asArray(asRecord(quote.integrated).blocks).find((entry) => isRecord(entry) && entry.block === 'PCB');
+  const pcb = asRecord(block);
+  const detail = asRecord(pcb.detail);
+  const userSpec = asRecord(asRecord(header.user_edits).pcb_spec_inputs);
+  const priceInputs = asRecord(detail.price_inputs);
+  const specSource =
+    Object.keys(userSpec).length > 0 ? 'pcb_spec_inputs' : Object.keys(priceInputs).length > 0 ? 'price_inputs' : null;
+  if (block === undefined && specSource === null) return null;
+  const spec = specSource === 'pcb_spec_inputs' ? userSpec : priceInputs;
+
+  const reason = asText(pcb.reason);
+  const quantities = asRecord(header.quantities);
+  const totalSets = numberOf(quantities.total_set_qty);
+  const makeSets = numberOf(quantities.make_set_qty);
+  const spareSets = numberOf(quantities.spare_set_qty);
+  const priceQty = numberOf(quantities.price_set_qty);
+  const sourceQty = numberOf(pcb.source_qty);
+  const specQty = numberOf(spec.qty);
+  const qty = sourceQty ?? priceQty ?? specQty;
+  const setsText =
+    totalSets === null
+      ? null
+      : makeSets !== null && spareSets !== null && spareSets > 0
+        ? `조립 ${String(totalSets)}세트 (제작 ${String(makeSets)} + 예비 ${String(spareSets)})`
+        : `조립 ${String(totalSets)}세트`;
+
+  const measured: SmtPcbMeasured | null =
+    ['width_mm', 'height_mm', 'copper_count', 'size_source', 'size_unconfirmed'].some((key) => key in detail)
+      ? {
+          widthMm: asNumber(detail.width_mm),
+          heightMm: asNumber(detail.height_mm),
+          copperCount: asNumber(detail.copper_count),
+          sizeSource: asText(detail.size_source),
+          sizeUnconfirmed: typeof detail.size_unconfirmed === 'boolean' ? detail.size_unconfirmed : null,
+        }
+      : null;
+
+  const warnings: string[] = [];
+  const layers = numberOf(spec.layers);
+  const copperCount = measured?.copperCount ?? null;
+  if (layers !== null && copperCount !== null && layers !== copperCount) {
+    warnings.push(
+      `사양 층수 ${String(layers)}층 ↔ 거버에서 잰 구리층 ${String(copperCount)}층 — PCB 금액이 다른 층수로 나왔을 수 있습니다.`,
+    );
+  }
+  if (specSource === 'pcb_spec_inputs') {
+    const diffs = inputDiffs(userSpec, priceInputs);
+    if (diffs.length > 0) warnings.push(`가격을 물은 값이 고객 사양과 다릅니다 — ${diffs.join(', ')}`);
+  }
+  if (specQty !== null && qty !== null && specQty !== qty) {
+    warnings.push(`사양 수량 ${String(specQty)}장 ↔ PCB 가격 수량 ${String(qty)}장`);
+  }
+
+  const gerber = asArray(header.files).find((file) => isRecord(file) && file.part === 'gerber_archive');
+
+  return {
+    ordered: pcb.included !== false && reason !== 'NOT_ORDERED',
+    kind: firstText(spec, ['currentKind']),
+    summary: summaryOf(spec),
+    qty,
+    qtyBasis: setsText !== null && priceQty !== null ? `${setsText} → PCB 가격 ${String(priceQty)}장` : null,
+    amount: asNumber(pcb.amount),
+    unitPrice: asNumber(pcb.display_only_unit_price),
+    currency: asText(pcb.amount_currency) ?? asText(header.currency),
+    reason,
+    requestStatus: asText(pcb.request_status),
+    valuation: asText(pcb.valuation),
+    priceBasis: asText(detail.price_basis),
+    specSource,
+    spec: readSpecFields(spec),
+    measured,
+    warnings,
+    gerberFile: asText(asRecord(gerber).name),
+  };
+}
