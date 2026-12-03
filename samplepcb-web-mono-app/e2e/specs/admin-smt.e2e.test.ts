@@ -530,6 +530,20 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     for (const text of ['J1', 'USB-C 16P', '수삽', 'usb-c-16p_ni']) expect(marked).toContain(text);
     expect(marked).not.toContain('R9');
 
+    // 부품 구매 카드(§12.6) — smteyes 머리 숫자(줄 · REF 전부) · 조달 방식 표, 가격 없는 줄(J1) 경고 · 머리 숫자의 내역,
+    // 부품 검색 건수 · 세트당 금액. [부품 줄에서 단가 넣기]는 견적서 표의 부품 줄을 편다.
+    const partsText = (await page.getByTestId('smt-parts-card').textContent()) ?? '';
+    for (const text of [
+      '5종 · 8개 · 도급 (샘플피씨비 구매) — R1 외 4종', '가격 없음 1종 별도', '15,360원', 'USB-C 16P',
+      '구매 4종 · 4개 + NC 1종 · 4개(구매 안 함)', '사급 부품', '예비품', '품목별 산출 후 반영 · 현재 합계 미포함',
+      '찾음 2 · 검토 필요 1 · 재고 없음 1', '5 × 세트당 3,072원', '몇 장분인지 확인되지 않음',
+    ]) {
+      expect(partsText).toContain(text);
+    }
+    expect(await page.getByTestId('smt-part-lines').count()).toBe(0);
+    await page.getByTestId('smt-parts-card-open').click();
+    await page.getByTestId('smt-part-lines').waitFor();
+
     // 고객 요청은 글만 — 쓴 사람 정보(JSON)를 그대로 쏟지 않는다.
     expect(body).not.toContain('"mb_id"');
 

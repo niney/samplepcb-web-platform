@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, nextTick, reactive, ref, watch } from 'vue';
 import {
   SMARTSMT_BLOCK_LABELS,
   SMARTSMT_PARTS_BLOCK,
@@ -49,6 +49,8 @@ const props = defineProps<{
   envelope: Readonly<Record<string, unknown>>;
   review: AdminSmtReviewType | null;
   currency: string | null;
+  /** 바뀔 때마다 「부품 줄」을 펴고 그리로 옮긴다 — 위 「부품 구매」 카드의 [부품 줄에서 단가 넣기]. */
+  openPartsSignal?: number;
 }>();
 
 const sheet = computed(() => readSmtSheet(props.envelope));
@@ -81,6 +83,18 @@ function fill(): void {
   if (savedPartCount() > 0) partsOpen.value = true;
 }
 watch(() => [props.quoteRowId, props.review?.updatedAt ?? null], fill, { immediate: true });
+
+// 「부품 구매」 카드에서 부르면 부품 줄을 펴고 그 자리로 옮긴다.
+const partsAnchor = ref<HTMLElement | null>(null);
+watch(
+  () => props.openPartsSignal ?? 0,
+  async (signal) => {
+    if (signal === 0) return;
+    partsOpen.value = true;
+    await nextTick();
+    partsAnchor.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  },
+);
 
 const allRows = computed<SmtSheetRow[]>(() => [
   ...sheet.value.blocks,
@@ -423,6 +437,7 @@ const hasRows = computed(() => allRows.value.length > 0);
     </Table>
 
     <!-- 부품 줄 — 부품별 수량 · 단가. 고치면 위 표의 부품 금액과 아래 합계가 함께 바뀐다 -->
+    <div ref="partsAnchor" class="scroll-mt-20" />
     <SmtPartLines
       v-if="partRows.length > 0"
       v-model:open="partsOpen"
