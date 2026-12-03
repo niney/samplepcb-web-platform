@@ -688,3 +688,120 @@ SmartSMT 가 요율(`policy_is_default=false`)과 배송비(5,000, `MANUAL` · `
 e2e `admin-smt`(선택 삭제: 취소하면 그대로 · 확인하면 확정한 주문과 파일서버 파일까지 사라짐 / 상세 삭제 → 목록 복귀).
 운영 반영은 API · 웹 재배포만(마이그레이션 없음).
 
+## 12. smteyes 화면 항목을 관리자 상세에 그대로 (2026-12-04 ~)
+
+**목표(사용자)** — 고객이 smteyes Order 화면에서 보는 항목을 관리자 SMT 상세(`/app/admin/smt/quotes/:id`)에도 그대로 보인다.
+항목이 많아 **카드 하나씩** 진행한다(아래 12.1 순서, PCB 제작부터).
+
+근거 실측(2026-12-04) — 주문 `56c4b6aaddc0`(MULTI_MAIN_REV0, 6층, 견적 18 · 19, **견적서 판 13**, 두 견적은 번호 · 시각 · 서명만 다르고 내용이 같다).
+Aside 로 Order 화면 · 상세 펼침 · PCB Spec · PCBA Details · 예상 견적(통합 · BOM 견적서)을 읽고, SmartSMT 제조분석 검토서(PDF 13쪽)와
+SmartSMT API 문서(`.tmp/smt-sync/2026-12-01_smartSMT_API_Document.html`)를 대조했다. 원자료 `.tmp/smteyes/`
+(`q19.json` 서버 저장본 · `out*.txt` 화면 글 · `report/report-pdfjs.txt` 검토서 · `analyze.mjs` 집계).
+
+### 12.1 진행표 — smteyes 화면 순서
+
+| # | smteyes 카드 | 화면에 보이는 것 | 견적서 칸 | 관리자 상세 지금 |
+|---|---|---|---|---|
+| 1 | PCB 제작 | 등급(Advance) · 한 줄 요약 · 금액("담당자 견적") · 제작 사양 20칸 · Inner Copper · "6세트 → 가격 10장" | `user_edits.pcb_spec_inputs` · PCB 블록(`detail.price_basis/price_inputs/width_mm/height_mm/copper_count/size_*`) · `quantities.price_set_qty` | **✅ 12-04 「PCB 제작」 카드**(12.3) |
+| 2 | NC | 15줄 74개 — REF · 품번 · 제조사 | `PARTS.detail.lines`(mount=NC) · `input_warnings` | 부품 줄 대화상자 안에 섞임 |
+| 3 | 부품 구매 | 종 · 개수 · 금액, 도급/사급/예비품, **승인 대체품**(LF1 · LF3 · T3) | PARTS 블록 · `detail` | 블록표 + 부품 줄. 승인 대체품은 견적서에 칸이 없다 |
+| 4 | SMT 조립 | 실장 분류표(분류 · BOM 수량 · 세트 · 총 실장 · 단가 · 금액) · 작업 준비 · 소계 3개 | `quote.lines` · `part_counts` · `subtotals` | 견적서 표(줄 단위) |
+| 5 | 메탈마스크 | TOP/BOTTOM 2개 · 금액 | `metal_mask_supply/sets` · `STN-01` | 조건 칸 |
+| 6 | 수삽 | 12 EA · 총 핀 · 부품별 핀 수 | `POST-01`(부품별 핀은 칸 없음) | 견적서 줄 하나 |
+| 7 | 추가 작업 · 검사 | 체크 10개(육안 검사만 켜짐) | 요청의 `selected` → 줄 `formula` "선택 안 함" | 견적서 줄 |
+| 8 | 기본 제공 작업 | PCB 분할 · 세척 · 완충 및 외부포장 = 조립비 포함 0원 | 칸 없음 | 없음 |
+| 9 | 분석 결과 · 확인 필요 | PCB 담당자 견적 / 부품 확인 41종 · 가격 없음 35종 / SMT 이상 없음 | `blocked_by` · 부품 줄 `match` · `checks` | 금액 머리의 "합계 막힘" |
+| 10 | PCBA Details | 제작 5 + 예비 1 · 전체 핀 1,408(핀 수 모름 21줄) · 수삽 67핀 · Lead Time | `quantities`(전체 핀 · Lead Time 칸 없음) | 수량 칸 |
+| 11 | 예상 견적 | 통합 · PCB · BOM · 메탈마스크 · SMT 견적서, 수신 · 공급자 · 유효기간 · 결제계좌 | 수신 · 유효기간 등은 칸 없음 | 견적서 표(통합 견적서와 같은 순서) |
+| 12 | 검토서(PDF) | 판정 "조건부 주문 가능" · 고객 확인 2건 · Gerber 실측(최소 홀 0.25mm 918개 · 드릴 1,861개) | **칸 없음** | 없음 |
+
+### 12.2 실견적에서 찾은 결함 — 고칠 곳별 (하나씩 처리하며 지운다)
+
+**SmartSMT 계산 · 분류** (SmartSMT 에 요청)
+
+- 릴 연장 125릴 = 실장 줄 전부(수삽 10줄 포함). SMT 줄은 115 → 50,000원 과다. 같은 견적서의 `header.reel_extension_count` 는 0.
+- `SMT-P04` 사급 컷테이프가 사급 0종(`parts_supply=TURNKEY`, `customer_line_count=0`)인데 `UNKNOWN_INPUT` — 확인 필요 1건이 거짓.
+- 실장 점수 621 에 수삽 12개 포함(SMT 609). 이번엔 샘플 최소작업비에 묻혀 0원이지만 최소작업비를 넘는 주문은 이중 청구.
+- 메탈마스크 값이 네 곳에서 다르다 — 견적서 `TURNKEY`·2세트 / 검토서 "제조 대행 2 SET" / 통합 견적서 "고객 제공" / 금액 "안 시킨 공정" 0원.
+- MPN 이 `,` `/` 에서 잘림 — `DF2B5M4CT,L3F` → "SOD-882-2"(T1 외 14), `SS26-E3/5BT` → "5BT", `LED/GRN/1608` → "GRN/1608". 가격 없음의 원인.
+- P2 값이 `TSW-103-07-G-S_NI`(미실장 표기)인데 실장 · 구매 · 수삽. `_NI` 43개 중 P2 만 빠짐.
+- `SMT-M01Q`(QFN) · `SMT-M01C`(BGA) 의 `refs` 가 둘 다 `[U2,U8,U1]`(피치 미확인 합집합). U8 풋프린트에 0.4mm 피치가 있는데 "미확인".
+- NC 를 "가격 없음"으로 센다 — `uncosted_count` 39 = 가격 없는 실장 35줄 + NC 4줄, 검토서 "40종 금액 미반영"도 NC 를 고객 확인 대상에 넣는다.
+  `uncosted_line_count` 36 = 35줄 + PCB 행. 화면의 "가격 없음 35종"과 다르다.
+- 부품 35줄(65개, U1 STM32H747 포함)이 가격 없음인데 부품 금액에 "미정" 표시가 없다(SMT 는 "미정 +").
+- PARTS `fx_rate` 1352.62 에 `fx_at` null. `made_at` 이 우리 수신 시각보다 늦다(06:01:42.597 > .458).
+
+**SmartSMT 화면 · 문서 표기**
+
+- 검토서 "공급가(배송비 미포함) 2,123,802원" — 배송 5,000원이 들어 있다. "조립: 수동 검토 금액 제외"인데 뺀 것은 미정 줄(P03 · P04).
+- BGA — 검토서 2 · 11쪽 "수동 검토" ↔ 1쪽 "그중 수동 검토 0건" ↔ 견적서 `bga_review` 0.
+- 부품 종수 — 검토서 1쪽 125종(실장 기준, 맞음) / 4쪽 140종(NC 포함) / 화면 141종(PCB 행 포함) / 통합 견적서 "총 3,805EA"(어느 합과도 안 맞음).
+- 오른쪽 패널 "추가 작업 · 검사 100,500원"은 실제 수삽. 항목 합 ≠ 공급가액(배송 · 간접비 · 이윤 줄 없음).
+- BOM 견적서가 NC 15줄을 수량 · 금액과 함께 나열, 가격 없는 줄은 1장분 · 있는 줄은 6세트 수량.
+- PCB Spec "PCB 예상 견적 0 원"(담당자 견적인데). 공급자 연락처 "02-123-4567"(자리표시로 보임).
+- 검토서 견적번호 `Q-261204-055907` 는 우리가 받은 번호(054123 · 060142)가 아니다 — 검토서와 받은 견적을 번호로 잇지 못한다.
+
+**고객 데이터** (고객 확인)
+
+- 납기 2026-11-27 이 견적일보다 7일 앞(검토서 "희망 수령일" ↔ 견적서 "출고예정일 (-7일)" — 같은 값에 다른 뜻).
+- PCB 사양 HASL(lead) · 내층 0.5oz ↔ BOM 의 PCB 행 ENIG · 내층 1 Oz. 0.8mm BGA 2개.
+- 최소 홀: 사양 0.3mm ↔ Gerber 실측 0.25mm(918개).
+- BOM 안의 모순 — TC1 4.7uF/25V ↔ 설명 100uF/6.3V, C144~147 22uF/10V ↔ 설명 50V, T3 TVS → 제너 승인 대체.
+
+**우리 쪽**
+
+- SmartSMT 가 같은 내용을 다시 보내면(push) 새 견적으로 쌓인다(가져오기만 내용 중복을 가린다, §10.3).
+
+**견적서에 없는 값** — 카드를 만들며 나오는 것을 12.4 에 모은다.
+
+### 12.3 PCB 제작 — 「PCB 제작」 카드 (2026-12-04 구현)
+
+**결정(사용자, 권장안)** — ① 칸 이름 · 순서는 smteyes 카드 20칸 그대로(우리 거버 사전 세트가 아니라) ② 견적서 표 위에 "주문 내용" 카드 자리를 새로 두고
+PCB 를 첫 카드로 ③ 사양 층수 ↔ 거버에서 잰 구리층이 다르면 경고(BOM 의 PCB 행 대조는 나중) ④ 거버 실측(최소 홀 · 드릴)은 보류 — 12.4 로.
+
+| | |
+|---|---|
+| 읽기 | `apps/web/src/next/components/smt/smt-pcb.ts` `readSmtPcb(envelope)` — 사양은 `pcb_spec_inputs`, 없으면 `price_inputs`. PCB 블록도 사양도 없으면 null(카드 없음) |
+| 카드 | `SmtPcbCard.vue` — 머리: 등급 · 장 수 · 요약 · 금액(없으면 `KIND_NOT_PRICED` 는 "담당자 견적", 그 밖은 "미정") / 띠: 경고 / 본문: 근거(장당 × 장 수 또는 사유) · "조립 N세트 (제작 + 예비) → PCB 가격 N장" · 제작 사양 2열 · 거버에서 잰 값(금액이 나온 견적만) · 가격 근거 · 사양 출처 · 제조 파일. 시키지 않은 주문은 머리 한 줄("이 주문에서 시키지 않음") |
+| 견적서 표 | PCB 줄 = "PCB 제작" · 적용 "6층 · FR-4 · 1.6mm · …" · 수량 N장(블록이 센 수, 없으면 `price_set_qty`). smteyes 통합 견적서의 "1세트"는 따르지 않았다 |
+| 계약 | 사유 `KIND_NOT_PRICED`("자동 가격 없는 종류 — 담당자 견적", 합계에 안 든다) · 요청 상태 `NOT_PRICED`("가격 안 냄") · `SMARTSMT_PCB_PRICE_BASIS_LABELS`(USER_SPEC · DEFAULT_SPEC) — **우리가 붙인 이름**, 표시 전용(계산과 무관) |
+| 뺀 것 | 주문 정보의 "PCB 사양 (고객 입력)"(거버 원키 가나다순) — 카드로 옮겼고 원값은 원문(JSON)에 있다 |
+| 시험 | e2e `admin-smt`(판 9 견본에 거버 키 사양 + 측정 구리층 6 ↔ 사양 4층: 이름 · 표시값 · 경고 · 원키가 표에 안 나옴 · 견적서 PCB 줄) · `smt-order-data` · API smartsmt 181. 실견적 4모양은 `.tmp/smt-tools/shot-pcb-real.cjs`(상세 응답의 envelope 만 바꿔 끼움, DB 무접촉)로 확인 — 판 13 Advance · 판 9 1층(경고) · 판 11 사양 없음 · 시키지 않음 |
+
+표시 규칙(바꿀 때 주의):
+
+- 값은 받은 글자 그대로 — smteyes 가 바꿔 보이는 것만 우리 `pcb-spec.ts` 값 사전으로(`solderMask` green → 녹색, `halfHole` no → No 등, 키는 거버 `SPEC_KEY_MAP` 대로).
+  `traceSpace`(mm) 는 mil 로 딱 떨어지면 "6/6 mil", 아니면 mm. 두께 · 최소홀 · 동박은 숫자면 단위를 붙인다. `differentDesign`(파일갯수)은 사전을 쓰지 않는다(1 → Yes 둔갑).
+- 20칸 밖의 칸도 버리지 않는다 — 원래 키 이름으로 뒤에 붙인다. `currentKind` · `currentOrderType` 은 머리에만.
+- 경고 셋 — 사양 층수 ↔ 거버에서 잰 구리층 / 가격을 물은 값(`price_inputs`) ↔ 고객 사양(둘 다 있는 칸) / 사양 수량 ↔ PCB 가격 수량.
+
+#### 실측 메모
+
+- **사양 칸은 거버 앱의 상태 키다** — `kindpcb` · `edgerail` · `goldfingers` · `traceSpace`(mm 숫자) · `maxWidth/maxHeight` · `currentKind`(Standard/Advance) ·
+  `currentOrderType`(sample/mass). 우리 `apps/web/src/lib/pcb-spec.ts`(거버 정본에서 자동 생성) 는 프로젝트 저장 키(`kindPcb` · `edgeRail` · `goldFingers` ·
+  `minTraceSpacing` · `width/length`)를 쓴다 — 거버 `toProjectPayload.ts` 의 `SPEC_KEY_MAP` 과 같은 이름 바꾸기로 값 사전(green → 녹색, no → No)은 그대로 쓸 수 있다.
+  `traceSpace` 0.1524(mm) → "6/6 mil", `finishedCopperAdvance` = Inner Copper(내층 동박).
+- **smteyes 카드의 칸 이름 · 순서는 거버 세트와 다르다** — Advance 인데도 고정 20칸(2열, 행 순서: 크기 · PCB층수 / PCB두께 · PCB재료 / 배열 · 패턴폭/간격 /
+  최소홀크기 · PCB색상 / 실크색상 · 표면마감 / VIA가공 · 동박두께 / PCB선택 · 골드핑거 / 파일갯수 · E-Test / 반홀가공 · 자삽바 / 컷팅 · 수량).
+  거버 `sampleAdvanceFR4` 는 "최소트랙간격" · 임피던스 · 내부동박두께가 있고 반홀가공이 없다. 카드에 없는 Inner Copper 는 PCB Spec 대화상자에만 나온다.
+- `pcb_spec_inputs`(머리)와 PCB 블록 `price_inputs`(거버에 보낸 값)는 거의 같다 — 크기는 `price_inputs` 에 없다(API 문서: "사용자 수정 시만").
+- 견적서마다 모양이 다르다(`.tmp/smt/real/`): 금액 있음(판 9 · 11, `width_mm` · `height_mm` · `copper_count` · `size_unconfirmed`) /
+  `KIND_NOT_PRICED`(판 13, Advance — 금액 · 측정값 없음) / `NOT_ORDERED`(PCB 안 시킴). `pcb_spec_inputs` 가 없는 견적도 있다(판 11 의 8f02810503a5).
+- ⚠ 주문 `a49af3b5fa9f`(판 9)는 같은 보드(175.997 × 94.996, 구리 6층 측정)를 `layers: 1`, Standard 로 61,000원에 값을 냈다 — 사양 층수와 측정 구리층이 다르면 알려야 한다.
+
+### 12.4 SmartSMT 에 전달할 것 — 모아 둠 (카드를 다 맞춘 뒤 한 번에 전달)
+
+12.2 의 "SmartSMT 계산 · 분류" · "화면 · 문서 표기"에 더해, 카드를 만들며 **견적서에 없어서 관리자 화면에 못 보인 값**을 여기 모은다.
+
+| 카드 | 견적서에 없는 값 · 요청 | 왜 |
+|---|---|---|
+| PCB | 거버 실측 — 최소 홀 지름 · 지름별 개수 · 드릴 총수(검토서 "0.25mm 918개 · 1,861개"), 외곽 | 사양 0.3mm 인데 0.25mm 가 있다 — PCB 단가 · 공법이 바뀐다. 검토서에만 있다 |
+| PCB | 값을 안 낸 견적(`KIND_NOT_PRICED`)에도 거버에서 잰 크기 · 구리층(`width_mm` · `height_mm` · `copper_count`) | 지금은 금액이 나온 견적에만 온다 — 사양 층수 ↔ 구리층 대조를 Advance 에서 못 한다 |
+| PCB | 제작기간 · 도착 예정(`/api/gerber/board` 의 `build_time` · `eta`) | smteyes PCB Spec 의 Build Time · PCBA Details 의 Lead Time 이 "—" |
+| PCB | 검토서의 PCB 판정 · 고객 확인 항목("PCB 외곽 및 0.25mm 홀 공법 확인") | 검토서(PDF)에만 있다 — 견적서 `blockers` 는 [] |
+| PCB | 사유 `KIND_NOT_PRICED` · 요청 상태 `NOT_PRICED` · `price_basis` 값 목록의 정의 | API 문서에 없다 — 우리가 붙인 이름으로 보이는 중 |
+| PCB | smteyes 카드 요약 "10pcs FR-4 · 1.6mm · HASL(lead) · 1oz · No · No" 의 뒤 두 칸이 무엇인지 | 우리 카드는 "6층 · FR-4 · 1.6mm · HASL(lead) · 1oz" 로 보인다 |
+| PCB | 통합 견적서 PCB 줄 "1세트"(실제 10장) · PCB Spec "PCB 예상 견적 0 원"(담당자 견적) | 표기 오류 |
+| 부품 | 승인 대체품(LF1 · LF3 · T3) — 원래 품번 · 고객 승인 여부 | 부품 줄에는 `match: REVIEW` 뿐 |
+| 수삽 | 부품별 핀 수 · 전체 핀 수 · 핀 수 모름 줄 | `POST-01` 한 줄뿐 |
+| 그 밖 | Lead Time · 유효기간 · 수신자 · 검토서 판정 · 검토서 견적번호와 받은 견적번호의 연결 | 견적서(화면)에만 있다 |
