@@ -25,6 +25,8 @@ export interface SmartsmtSampleOptions {
   blocked?: boolean;
   /** true 면 실제로 받은 모양(판 9)의 검토 필요 견적 — 확정 금액 미정 + 추정 금액 + 부품·배송·SMT 작업비가 합계를 막음. */
   review?: boolean;
+  /** true 면 판 13 모양의 SMT 줄(실장 분류 · 작업 준비 · 그 밖)을 싣는다 — review 와 함께 쓴다(관리자 「SMT 조립」 카드 시험). */
+  smtLines?: boolean;
   ownerMbId?: string;
   ownerName?: string;
   madeAt?: string;
@@ -39,7 +41,50 @@ export const sampleFiles = (): SmartsmtSampleFile[] => [
 
 export function buildSampleEnvelope(options: SmartsmtSampleOptions = {}): Record<string, unknown> {
   const envelope = buildBaseEnvelope(options);
-  return options.review === true ? asReviewEnvelope(envelope, options) : envelope;
+  const shaped = options.review === true ? asReviewEnvelope(envelope, options) : envelope;
+  return options.smtLines === true ? withSmtLines(shaped) : shaped;
+}
+
+/**
+ * 판 13 모양의 SMT 줄을 싣는다(값은 지어낸 것). 부품 줄(R1 · C1 · U1 · J1 수삽 · R9~ NC)과 맞춘다 —
+ * 실장 점수 4 = 칩 2 + QFN 1 + 이형 1(J1 수삽), 릴 연장 4릴 = NC 가 아닌 부품 줄 수. SmartSMT 가 그렇게 센다(docs §12.7).
+ * 사급이 없는데 사급 컷테이프가 미정(UNKNOWN_INPUT)인 것도 실견적 그대로.
+ */
+function withSmtLines(envelope: Record<string, unknown>): Record<string, unknown> {
+  const quote = envelope.quote as Record<string, unknown>;
+  const line = (code: string, item: string, count: number | null, unit: string, unitPrice: number | null, amount: number | null, status = '', refs: string[] = []) => ({
+    code, item, group: code.startsWith('SMT-M') ? 'PLACEMENT' : 'PREP', basis: '', formula: '', amount, status, count, count_unit: unit,
+    unit_price: unitPrice, lot_once: false, lot_quantity: null, per_pcba_amount: null, is_custom: false, supply: '', refs, breakdown: [],
+  });
+  const lines = [
+    line('JIG-01', 'SMT 고정지그 제작', 0, 'SET', null, 0),
+    line('SMT-P01', '제조자료 검토', 1, 'LOT', 40000, 40000),
+    line('SMT-P03', '피더 작업비', null, '슬롯', null, null, 'UNKNOWN_INPUT'),
+    line('SMT-P04', '사급 컷테이프 피더 추가작업비', null, '종', null, null, 'UNKNOWN_INPUT'),
+    line('SMT-P05', '티칭 및 초도품 확인', 1, 'LOT', 50000, 50000),
+    line('SMT-P06', '릴 연장 작업', 4, '릴', 5000, 20000),
+    line('SMT-M01A', '칩 수동소자', 2, '점', 58, 580),
+    line('SMT-M01B', '일반 IC', 0, '점', 58, 0),
+    line('SMT-M01Q', 'QFN 표준피치', 1, '개', 958, 4790, 'ESTIMATED_PITCH', ['U1']),
+    line('SMT-M01C', 'BGA 표준피치', 0, '개', 958, 0),
+    line('SMT-M01F', 'BGA 미세피치', 0, '개', 1245, 0),
+    line('SMT-M01E', '이형부품', 1, '점', 58, 290),
+    line('SMT-MIN', '샘플 최소작업비 조정', 1, 'LOT', null, 294340),
+    line('SMT-M03', '질소(N₂) 리플로우 가산', 1, 'EA', null, 0),
+  ];
+  const codes = lines.map((entry) => entry.code);
+  const others = (quote.lines as { code: string }[]).filter((entry) => !codes.includes(entry.code));
+  const subtotals = (quote.subtotals as { label: string }[]).filter((entry) => entry.label !== 'SMT');
+  return {
+    ...envelope,
+    quote: {
+      ...quote,
+      unknown_lines: ['SMT-P03', 'SMT-P04'],
+      lines: [...others, ...lines],
+      subtotals: [...subtotals, { label: 'SMT', amount: null, known_amount: 410000, unknown_count: 2, codes }],
+      part_counts: { basis: 'per_pcb', groups: { chip: 2, odd_form: 1, ic: 0, qfn: 1, lga: 0, bga: 0, unknown: 0, total: 4 } },
+    },
+  };
 }
 
 /** 판 9 의 검토 필요 견적으로 바꾼다 — 실제로 받은 견적서의 칸 구성. */

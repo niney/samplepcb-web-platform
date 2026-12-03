@@ -57,6 +57,7 @@ const ORDER_E = `${PREFIX}E`;
 const ORDER_F = `${PREFIX}F`;
 const ORDER_G = `${PREFIX}G`;
 const ORDER_H = `${PREFIX}H`;
+const ORDER_I = `${PREFIX}I`;
 const QUOTE_A1 = `Q-E2E-${RUN_TAG}-A1`;
 const QUOTE_A2 = `Q-E2E-${RUN_TAG}-A2`;
 const QUOTE_C1 = `Q-E2E-${RUN_TAG}-C1`;
@@ -65,6 +66,7 @@ const QUOTE_E1 = `Q-E2E-${RUN_TAG}-E1`;
 const QUOTE_F1 = `Q-E2E-${RUN_TAG}-F1`;
 const QUOTE_G1 = `Q-E2E-${RUN_TAG}-G1`;
 const QUOTE_H1 = `Q-E2E-${RUN_TAG}-H1`;
+const QUOTE_I1 = `Q-E2E-${RUN_TAG}-I1`;
 const NON_MEMBER = `sim-e2e-nobody-${RUN_TAG.toLowerCase()}`;
 
 const FILE_SERVER_URL = process.env.FILE_SERVER_URL ?? readApiEnv('FILE_SERVER_URL') ?? 'https://file.samplepcb.kr';
@@ -110,6 +112,8 @@ interface SendOptions {
   blocked?: boolean;
   /** 실제로 받은 모양(envelope_version 9) — 확정 금액 미정 + 추정 금액. */
   version9?: boolean;
+  /** 판 13 모양의 SMT 줄(「SMT 조립」 카드). version9 와 함께. */
+  smtLines?: boolean;
 }
 
 /** SmartSMT 처럼 견적서를 보낸다 — multipart(envelope + 번호 + 파일) + SmartSMT 전용 토큰(iss=smartsmt, aud=samplepcb). */
@@ -125,6 +129,7 @@ async function sendQuote(secret: string, o: SendOptions): Promise<void> {
     blocked: o.blocked === true,
     quoteStatus: o.review === true ? 'REVIEW_REQUIRED' : 'CALCULATED',
     review: o.version9 === true,
+    smtLines: o.smtLines === true,
   };
   const { boundary, body } = buildSampleMultipart(buildSampleEnvelope(options), files, {
     quoteId: o.quoteId,
@@ -675,6 +680,49 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
 
   // ── 주문 삭제(하드) — §11 ───────────────────────────────────────────────────────────────────────
   // 확정한 주문도 막지 않고 확인창이 안내한다. 지워지는 것: 주문 · 견적 · 확정 · sp_file 행 · 파일서버 파일.
+  test('SMT 조립 카드 — smteyes 분류 표 · 작업 준비 · 소계 넷, 견적서로 셀 수 있는 어긋남', async () => {
+    const { page } = session;
+    await sendQuote(sharedSecret, {
+      orderId: ORDER_I,
+      quoteId: QUOTE_I1,
+      madeAt: new Date().toISOString(),
+      owner: { mbId: member, name: 'E2E 고객' },
+      withFiles: false,
+      version9: true,
+      smtLines: true,
+    });
+    await page.goto(`/app/admin/smt/quotes?q=${encodeURIComponent(ORDER_I)}`);
+    await orderRow(page, ORDER_I).click();
+    await page.getByTestId('smt-assembly').waitFor();
+
+    // 머리 — 미정 줄 둘(피더 · 사급 컷테이프)과 금액이 있는 줄의 합. 0원 줄(지그 · 질소)은 그 밖의 비용에서 뺀다.
+    expect((await page.getByTestId('smt-assembly-total').textContent()) ?? '').toContain('확인 필요 2건 + 410,000원');
+    const placement = (await page.getByTestId('smt-assembly-placement').innerText()).replace(/\s+/g, ' ');
+    for (const text of ['칩자재 일반 2 5 10점 58원 580원', '이형자재 1 5 5점 58원 290원', 'IC 1 5 5개 958원 4,790원', 'BGA(일반) 0 5 0개 — 0원', 'BGA(Fine 피치) 0 5 0개 — 0원']) {
+      expect(placement).toContain(text);
+    }
+    const prep = (await page.getByTestId('smt-assembly-prep').innerText()).replace(/\s+/g, ' ');
+    for (const text of ['티칭 및 초도품 확인 1LOT 50,000원 50,000원', '피더 작업비 — — 확인 필요', '릴 연장 작업 4릴 5,000원 20,000원']) expect(prep).toContain(text);
+    const others = (await page.getByTestId('smt-assembly-others').innerText()).replace(/\s+/g, ' ');
+    for (const text of ['제조자료 검토 40,000원', '사급 컷테이프 피더 추가작업비 확인 필요', '샘플 최소작업비 조정 294,340원']) expect(others).toContain(text);
+    expect(others).not.toContain('고정지그');
+    const sums = (await page.getByTestId('smt-assembly-sums').innerText()).replace(/\s+/g, ' ');
+    for (const text of ['부품 실장 소계 5,660원', '작업 준비 소계 확인 필요 1건 + 70,000원', '그 밖의 비용 소계 확인 필요 1건 + 334,340원', 'SMT 조립 합계 확인 필요 2건 + 410,000원']) {
+      expect(sums).toContain(text);
+    }
+    // 어긋남 — 릴 연장 · 실장 점수에 수삽 줄(J1)이 들어 있다, 사급이 없는데 사급 컷테이프가 미정. 피치를 모르는 줄은 따로.
+    const card = (await page.getByTestId('smt-assembly').textContent()) ?? '';
+    for (const text of [
+      '릴 연장 4릴은 부품 줄 수와 같습니다 — 수삽 줄 1줄이 들어 있습니다(SMT 줄 3)',
+      '실장 점수 4점에 수삽 부품 1개가 들어 있습니다(SMT 3점)',
+      '사급 부품이 없는데(도급만) 사급 컷테이프 피더 추가작업비가 미정입니다',
+      '피치를 모르는 줄(QFN 표준피치)은 표준 단가로 계산했습니다 — 피치 미확인 REF U1.',
+      '양면 · 장당 4점 · 5세트',
+    ]) {
+      expect(card).toContain(text);
+    }
+  });
+
   test('선택 삭제 — 취소하면 그대로, 확인하면 확정한 주문까지 견적 · 파일 행 · 파일서버 파일이 사라진다', async () => {
     const { page } = session;
     const prisma = getPrisma();
