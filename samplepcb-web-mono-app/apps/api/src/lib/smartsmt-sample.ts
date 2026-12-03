@@ -75,6 +75,17 @@ function withSmtLines(envelope: Record<string, unknown>): Record<string, unknown
   ];
   // 수삽 — 장당 16핀(라이브러리 추정) × 250원 × 5세트. SMT 묶음 밖(수삽 및 후공정).
   const handSolder = { ...line('POST-01', '수삽 및 수동 납땜', 16, 'Pin', 250, 20000), group: 'POST', formula: '16Pin × 250원 × 5 EA (라이브러리 추정)' };
+  // 추가 작업 · 검사 — 고른 줄은 식, 끈 줄은 "선택 안 함" 0원(API 문서), 세척은 요율이 없어 설명뿐(골랐는지 모른다). 질소는 머리의 N2.
+  const addon = (code: string, item: string, group: string, unitPrice: number | null, amount: number, formula: string) => ({
+    ...line(code, item, 1, '회/EA', unitPrice, amount), group, formula,
+  });
+  const addons = [
+    addon('POST-02', 'PCB 분할', 'POST', 1000, 0, '선택 안 함'),
+    addon('POST-05', '세척', 'POST', null, 0, '필요 여부 · 적용 공정 확인 후 산정'),
+    addon('QA-00', '육안검사', 'QA', 0, 0, '1회/EA × 0원 × 5 EA'),
+    addon('QA-01', 'AOI', 'QA', 4000, 20000, '1회/EA × 4,000원 × 5 EA'),
+    addon('QA-03', 'MCU 프로그램', 'QA', 3000, 0, '선택 안 함'),
+  ];
   const codes = lines.map((entry) => entry.code);
   const others = (quote.lines as { code: string }[])
     .filter((entry) => !codes.includes(entry.code))
@@ -84,15 +95,16 @@ function withSmtLines(envelope: Record<string, unknown>): Record<string, unknown
     .map((entry) => (entry.label === '메탈마스크' ? { ...entry, amount: 0, known_amount: 0 } : entry));
   return {
     ...envelope,
-    header: { ...(envelope.header as Record<string, unknown>), processes: ['pcb', 'parts', 'smt'], metal_mask_sets: 2 },
+    header: { ...(envelope.header as Record<string, unknown>), processes: ['pcb', 'parts', 'smt'], metal_mask_sets: 2, reflow_atmosphere: 'N2' },
     quote: {
       ...quote,
       unknown_lines: ['SMT-P03', 'SMT-P04'],
-      lines: [...others, ...lines, handSolder],
+      lines: [...others, ...lines, handSolder, ...addons],
       subtotals: [
         ...subtotals,
         { label: 'SMT', amount: null, known_amount: 410000, unknown_count: 2, codes },
-        { label: '수삽 및 후공정', amount: 20000, known_amount: 20000, unknown_count: 0, codes: ['POST-01'] },
+        { label: '수삽 및 후공정', amount: 20000, known_amount: 20000, unknown_count: 0, codes: ['POST-01', 'POST-02', 'POST-05'] },
+        { label: '검사 · 시험 · 프로그램', amount: 20000, known_amount: 20000, unknown_count: 0, codes: ['QA-00', 'QA-01', 'QA-03'] },
       ],
       part_counts: { basis: 'per_pcb', groups: { chip: 2, odd_form: 1, ic: 0, qfn: 1, lga: 0, bga: 0, unknown: 0, total: 4 } },
     },

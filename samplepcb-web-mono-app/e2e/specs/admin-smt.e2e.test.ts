@@ -750,6 +750,22 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     }
     expect((await page.getByTestId('smt-handsolder-surface').textContent()) ?? '').toContain('J1 USB-C 16P');
     expect((await page.getByTestId('smt-handsolder-rows').innerText()).replace(/\s+/g, ' ')).toContain('J1 USB-C 16P —');
+
+    // 추가 작업 · 검사 카드(§12.10) — 고른 것은 줄의 식으로(고객이 고른 목록은 견적서에 없다): 육안 · AOI 고름, 프로그램 안 고름(단가),
+    // 세척은 요율이 없어 알 수 없음, 질소는 머리의 N2. 카드 금액은 고른 줄의 합(질소는 SMT 조립 몫이라 뺀다).
+    expect((await page.getByTestId('smt-addons').textContent()) ?? '').toContain('육안 검사 · AOI · 질소 리플로우');
+    expect((await page.getByTestId('smt-addons-amount').textContent()) ?? '').toContain('20,000원');
+    const addonRows = (await page.getByTestId('smt-addons-rows').innerText()).replace(/\s+/g, ' ');
+    for (const text of [
+      '선택 육안검사 — 1회/EA × 0원 × 5 EA 0원',
+      '선택 AOI — 1회/EA × 4,000원 × 5 EA 20,000원',
+      '프로그램 입력 선택 안 함 MCU 프로그램 3,000원/EA —',
+      '알 수 없음 PCB 분할 1,000원/EA 세척 — 필요 여부 · 적용 공정 확인 후 산정 —',
+      '질소 리플로우 선택',
+    ]) {
+      expect(addonRows).toContain(text);
+    }
+    expect((await page.getByTestId('smt-basic-work').textContent()) ?? '').toContain('PCB 분할 · 세척 · 완충 및 외부포장 — 조립비에 포함');
   });
 
   test('선택 삭제 — 취소하면 그대로, 확인하면 확정한 주문까지 견적 · 파일 행 · 파일서버 파일이 사라진다', async () => {
