@@ -563,17 +563,24 @@ async function canRecreatePart(order: PartsOrder, kind: SmtPartKind, refId: bigi
  * 그때 만들지 못한 것(제조 파일 사본 실패 등)은 관리자가 화면에서 다시 누른다.
  * 그 트랙에서 Case 를 지웠으면(파트 줄만 남음) 다시 만들 수 있다 — 낡은 파트 줄은 여기서 치운다.
  * recreate — 새 견적으로 내용이 바뀐 파트를 다시 만든다: 옛 Case(협력사 견적 · 확정가째)를 지우고 지금 견적으로 새로 만든다.
+ * bomQuoteId — 부품 파트를 **지정한 BOM 견적**으로 만든다. 견적서가 가리키는 번호는 SmartSMT 가 붙은 환경의 것이라,
+ *   다른 환경의 SmartSMT 에서 가져온 견적은 이 환경에 그 번호가 없다(§13.10). 서비스 계정의 견적만 받는다.
  */
 export async function createSmtPart(
   orderRowId: bigint,
   kind: SmtPartKind,
   actor: string,
   log: FastifyBaseLogger,
-  options: { recreate?: boolean } = {},
+  options: { recreate?: boolean; bomQuoteId?: bigint } = {},
 ): Promise<SmtPartCreateResult> {
   const order = await prisma.spSmtOrder.findUnique({ where: { id: orderRowId }, select: ORDER_SELECT });
   if (order === null) return { ok: false, error: 'NOT_FOUND' };
-  const source = await loadPartSource(order);
+  let source = await loadPartSource(order);
+  if (kind === 'parts' && options.bomQuoteId !== undefined) {
+    const bom = await prisma.spBomQuote.findUnique({ where: { id: options.bomQuoteId }, select: { id: true, mbId: true } });
+    if (bom === null || !isServiceMbId(bom.mbId)) return { ok: false, error: 'NO_BOM_QUOTE' };
+    source = { ...source, bomQuoteId: bom.id };
+  }
   const view = (await buildPartViews(order, source)).find((part) => part.kind === kind);
   if (view === undefined) return { ok: false, error: 'NOT_FOUND' };
   if (view.refId !== null) {

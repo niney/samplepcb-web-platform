@@ -23,7 +23,7 @@ export const SMARTSMT_MAX_ENVELOPE_BYTES = 8 * 1024 * 1024;
 
 // 보관 종류(sp_file.fileType) — 아는 파트는 다른 모듈과 같은 이름을 쓰고, 모르는 파트는 파트 이름 그대로 둔다.
 const FILE_TYPE_BY_PART: Readonly<Record<string, string>> = { gerber_archive: 'gerber' };
-const fileTypeOf = (part: string): string => FILE_TYPE_BY_PART[part] ?? part;
+export const smartsmtFileTypeOf = (part: string): string => FILE_TYPE_BY_PART[part] ?? part;
 /** 번호 · 견적서 · 작업 상태 자리의 이름은 파일로 치지 않는다. 그 밖에는 이름 규칙만 본다(SmartSMT 가 파트를 늘려도 받는다). */
 const RESERVED_PARTS: readonly string[] = ['envelope', 'quote_id', 'order_id', 'state'];
 
@@ -429,7 +429,7 @@ export async function saveSmartsmtQuote(
             pathToken: stored.pathToken,
             size: BigInt(stored.size),
             writeDate: receivedAt,
-            fileType: fileTypeOf(file.part),
+            fileType: smartsmtFileTypeOf(file.part),
             uploadedBy: 'SMARTSMT',
             slot: file.part,
           },
