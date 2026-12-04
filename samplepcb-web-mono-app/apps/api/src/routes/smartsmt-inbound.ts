@@ -27,7 +27,8 @@ import {
 // 큰 파일을 메모리에 올리지 못한다.
 //
 // 보내는 쪽은 재시도가 없고 2xx 만 성공으로 본다. 그래서:
-//  · 거절은 인증·형식·번호 불일치·파일 대조 실패뿐이다. 모르는 코드나 모르는 칸으로는 거절하지 않는다.
+//  · 거절은 인증·형식·번호 불일치·파일 대조 실패, 그리고 이미 주문된 의뢰(409 ORDER_LOCKED, docs §13)뿐이다.
+//    모르는 코드나 모르는 칸으로는 거절하지 않는다.
 //  · 같은 quote_id 가 다시 오면 덮어쓰지 않고 2xx 로 답한다.
 //  · 수신 시도는 성공·실패 모두 sp_smt_receive_log 에 남긴다(보내는 쪽 화면에는 HTTP_<코드> 만 뜬다).
 
@@ -88,6 +89,7 @@ export const smartsmtInboundRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
           200: SmartsmtInboundAccepted,
           400: SmartsmtErrorBody,
           401: SmartsmtErrorBody,
+          409: SmartsmtErrorBody,
           413: SmartsmtErrorBody,
           502: SmartsmtErrorBody,
           503: SmartsmtErrorBody,
@@ -194,6 +196,10 @@ export const smartsmtInboundRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
         );
         if (!saved.saved) {
           if (saved.reason === 'duplicate') return await duplicate();
+          // 이미 주문된 의뢰 — 받지 않는다(docs §13). 보내는 쪽 화면에는 HTTP_409 가 뜬다.
+          if (saved.reason === 'order_locked') {
+            return await reply.status(409).send(await failure(request, 409, 'ORDER_LOCKED', ids));
+          }
           return await reply.status(502).send(await failure(request, 502, 'FILE_STORE_FAILED', ids));
         }
 

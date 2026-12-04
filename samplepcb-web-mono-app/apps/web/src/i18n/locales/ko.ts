@@ -141,6 +141,7 @@ export const ko = {
     },
     menu: {
       smtQuotes: '받은 견적',
+      smtOrders: '주문·결제',
       smtLink: '연동 상태',
 
       developHome: "진행현황",

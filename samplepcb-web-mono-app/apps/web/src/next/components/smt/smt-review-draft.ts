@@ -40,6 +40,11 @@ export interface SmtReviewDraftSource {
   quoteRowId: () => number | null;
   envelope: () => Readonly<Record<string, unknown>> | null;
   review: () => AdminSmtReviewType | null;
+  /**
+   * 고객이 주문한 견적인가(docs §13) — 주문 금액이 이 확정에 묶여 있어 저장 · 확정 · 되돌리기를 모두 잠근다.
+   * 서버도 409(ORDER_LOCKED)로 막는다. 주지 않으면 잠그지 않는다.
+   */
+  locked?: () => boolean;
 }
 
 /** 부품 줄에 넣을 값 — null 은 그 칸을 비운다(SmartSMT 값 그대로). */
@@ -184,16 +189,23 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
   const reset = useResetSmtReview();
   const saving = computed(() => save.isPending.value);
   const busy = computed(() => save.isPending.value || reset.isPending.value);
+  /** 고객이 주문한 견적 — 저장 · 확정 · 되돌리기를 잠근다(§13). */
+  const locked = computed(() => source.locked?.() ?? false);
   /** 확정할 수 있는가 — 빈 금액 · 잘못된 입력이 없고, 이미 확정한 것과 달라졌거나 아직 확정 전이다. */
   const canConfirm = computed(
-    () => !busy.value && invalidCount.value === 0 && totals.value.complete && (dirty.value || review.value?.status !== 'confirmed'),
+    () =>
+      !locked.value &&
+      !busy.value &&
+      invalidCount.value === 0 &&
+      totals.value.complete &&
+      (dirty.value || review.value?.status !== 'confirmed'),
   );
-  const canSave = computed(() => !busy.value && invalidCount.value === 0 && dirty.value);
-  const canRevert = computed(() => !busy.value && (review.value !== null || dirty.value));
+  const canSave = computed(() => !locked.value && !busy.value && invalidCount.value === 0 && dirty.value);
+  const canRevert = computed(() => !locked.value && !busy.value && (review.value !== null || dirty.value));
 
   async function submit(confirm: boolean): Promise<void> {
     const id = source.quoteRowId();
-    if (id === null || busy.value || invalidCount.value > 0) return;
+    if (id === null || locked.value || busy.value || invalidCount.value > 0) return;
     error.value = '';
     notice.value = '';
     try {
@@ -206,7 +218,7 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
 
   async function revert(): Promise<void> {
     const id = source.quoteRowId();
-    if (id === null || busy.value) return;
+    if (id === null || locked.value || busy.value) return;
     error.value = '';
     notice.value = '';
     try {
@@ -270,6 +282,7 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
     status,
     saving,
     busy,
+    locked,
     canConfirm,
     canSave,
     canRevert,

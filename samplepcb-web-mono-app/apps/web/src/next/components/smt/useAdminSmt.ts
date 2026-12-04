@@ -2,13 +2,17 @@ import { computed, type Ref } from 'vue';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import {
   AdminSmtLinkStatusResponse,
+  AdminOrderActionResponse,
   AdminSmtOrderDeleteResponse,
   AdminSmtOrderListResponse,
+  AdminSmtPaymentListResponse,
   AdminSmtPullResponse,
   AdminSmtQuoteDetailResponse,
   AdminSmtReceiveLogResponse,
   AdminSmtReviewResponse,
+  apiRoutes,
   type AdminSmtOrderTab,
+  type AdminSmtPaymentTab,
   type AdminSmtReviewBodyType,
   type SmartsmtReceiveResult,
 } from '@sp/api-contract';
@@ -43,6 +47,57 @@ export function useAdminSmtOrders(filters: Ref<AdminSmtOrderFilters>) {
     queryKey: [...SMT_KEY, 'orders', filters],
     queryFn: () => apiGet(orderListPath(filters.value), AdminSmtOrderListResponse),
     placeholderData: keepPreviousData,
+  });
+}
+
+// ── 주문 · 결제 큐(docs §13) — SMT 의뢰가 담긴 영카트 주문 ───────────────────────────────────
+
+export interface AdminSmtPaymentFilters {
+  page: number;
+  pageSize: number;
+  tab: AdminSmtPaymentTab;
+}
+
+const paymentListPath = (f: AdminSmtPaymentFilters): string =>
+  `${base}/order-payments?${new URLSearchParams({ page: String(f.page), pageSize: String(f.pageSize), tab: f.tab }).toString()}`;
+
+/** 주문 · 결제 — 영카트 주문 한 건이 한 줄. */
+export function useAdminSmtPayments(filters: Ref<AdminSmtPaymentFilters>) {
+  return useQuery({
+    queryKey: [...SMT_KEY, 'payments', 'list', filters],
+    queryFn: () => apiGet(paymentListPath(filters.value), AdminSmtPaymentListResponse),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** 메뉴 배지용 입금 대기 수 — counts 만 필요해 가장 작은 쪽으로 묻는다(스마트 BOM 주문 · 결제와 같은 방식). */
+export function useSmtPaymentsAwaitingCount(enabled: Ref<boolean>) {
+  return useQuery({
+    queryKey: [...SMT_KEY, 'payments', 'badge-counts'],
+    queryFn: () => apiGet(paymentListPath({ page: 1, pageSize: 1, tab: 'all' }), AdminSmtPaymentListResponse),
+    enabled,
+    select: (res) => res.data.counts.awaitingPayment,
+    refetchInterval: 60_000,
+  });
+}
+
+/**
+ * 입금확인 — 통합 주문의 전이(PATCH /api/admin/orders/status)를 그대로 쓴다(조작 경로 하나).
+ * 성공하면 SMT 모듈 전체를 다시 부른다 — 받은 견적 목록 · 상세의 주문 상태(입금)도 함께 바뀐다.
+ */
+export function useConfirmSmtReceipt() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ odId, sendMail }: { odId: string; sendMail: boolean }) =>
+      apiSend(
+        'PATCH',
+        `${apiRoutes.adminOrders}/status`,
+        { target: '입금', odIds: [odId], sendMail, sendSms: false },
+        AdminOrderActionResponse,
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: SMT_KEY });
+    },
   });
 }
 

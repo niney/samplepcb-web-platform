@@ -140,6 +140,7 @@ export const en = {
     },
     menu: {
       smtQuotes: 'Received quotes',
+      smtOrders: 'Orders & payment',
       smtLink: 'Link status',
 
       developHome: "Overview",

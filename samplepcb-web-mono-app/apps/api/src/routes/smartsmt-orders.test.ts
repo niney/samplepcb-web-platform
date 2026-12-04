@@ -4,30 +4,49 @@ import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import auth from '../plugins/auth';
 import { downloadFromFileServer } from '../lib/file-server';
-import { listSmtOrdersOf, loadSmtOrderOf } from '../lib/smartsmt-orders';
+import { selectCartRows } from '../lib/g5-db';
+import type * as G5Db from '../lib/g5-db';
+import { listSmtOrdersOf, loadSmtOrderForCart, loadSmtOrderOf } from '../lib/smartsmt-orders';
 import type * as SmartsmtOrders from '../lib/smartsmt-orders';
 import type { SmtOrderDetail, SmtOrderRow } from '../lib/smartsmt-orders';
+import { loadSmtShopLinks, orderSmtOrder } from '../lib/smartsmt-shop-order';
+import type * as SmartsmtShopOrder from '../lib/smartsmt-shop-order';
+import type { SmtShopLink } from '../lib/smartsmt-shop-order';
 import { SMARTSMT_PEER, SMARTSMT_SELF, signSmartsmtToken } from '../lib/smartsmt-token';
 import { smartsmtOrderRoutes } from './smartsmt-orders';
 import { smtOrderRoutes } from './smt-orders';
 
-// 의뢰 읽기 주소 — SmartSMT 서버용(/api/smartsmt/orders…)과 고객용(/api/smt/orders). 조회는 흉내로 바꾼다.
+// 의뢰 읽기 주소 — SmartSMT 서버용(/api/smartsmt/orders…)과 고객용(/api/smt/orders). 조회 · 카트는 흉내로 바꾼다.
 vi.mock('../lib/prisma', () => ({ prisma: {} }));
 vi.mock('../lib/file-server', () => ({ downloadFromFileServer: vi.fn(), uploadToFileServer: vi.fn(), deleteFromFileServer: vi.fn() }));
+vi.mock('../lib/g5-db', async (original) => ({ ...(await original<typeof G5Db>()), selectCartRows: vi.fn() }));
 vi.mock('../lib/smartsmt-orders', async (original) => ({
   ...(await original<typeof SmartsmtOrders>()),
   listSmtOrdersOf: vi.fn(),
   loadSmtOrderOf: vi.fn(),
+  loadSmtOrderForCart: vi.fn(),
+}));
+vi.mock('../lib/smartsmt-shop-order', async (original) => ({
+  ...(await original<typeof SmartsmtShopOrder>()),
+  loadSmtShopLinks: vi.fn(),
+  orderSmtOrder: vi.fn(),
 }));
 
 const list = vi.mocked(listSmtOrdersOf);
 const load = vi.mocked(loadSmtOrderOf);
+const loadForCart = vi.mocked(loadSmtOrderForCart);
+const shopLinks = vi.mocked(loadSmtShopLinks);
+const placeOrder = vi.mocked(orderSmtOrder);
+const selectRows = vi.mocked(selectCartRows);
 const download = vi.mocked(downloadFromFileServer);
 const SECRET = 'orders-test-secret-0123456789abcdefghijklmnopqrstu';
 const JWT_SECRET = 'orders-test-jwt-secret-0123456789abcdefghijklmnop';
 const app = Fastify();
 
 const row = (over: Partial<SmtOrderRow> = {}): SmtOrderRow => ({
+  rowId: 7n,
+  ctId: null,
+  orderBlock: 'NOT_CONFIRMED',
   orderId: 'a49af3b5fa9f',
   title: 'MULTI_MAIN_REV0',
   processes: ['pcb', 'parts', 'smt'],
@@ -68,6 +87,9 @@ beforeEach(() => {
   vi.stubEnv('SMARTSMT_OPEN_URL_TEMPLATE', '');
   list.mockResolvedValue({ total: 0, items: [] });
   load.mockResolvedValue(null);
+  loadForCart.mockResolvedValue(null);
+  shopLinks.mockResolvedValue(new Map());
+  selectRows.mockResolvedValue(undefined);
 });
 afterAll(async () => {
   await app.close();
@@ -249,7 +271,7 @@ describe('고객 본인의 SMT 의뢰 — GET /api/smt/orders', () => {
   });
 
   it('토큰의 회원 아이디로만 찾는다 — 주소로 남의 아이디를 넘겨도 무시한다', async () => {
-    list.mockResolvedValue({ total: 1, items: [row({ confirmed: true, confirmedTotal: 314116 })] });
+    list.mockResolvedValue({ total: 1, items: [row({ confirmed: true, confirmedTotal: 314116, orderBlock: null })] });
     const res = await app.inject({ method: 'GET', url: '/api/smt/orders?owner=someone-else&pageSize=10', headers: member('hong123') });
     expect(res.statusCode).toBe(200);
     expect(list).toHaveBeenCalledWith('hong123', 1, 10);
@@ -269,9 +291,58 @@ describe('고객 본인의 SMT 의뢰 — GET /api/smt/orders', () => {
             confirmedTotal: 314116,
             currency: 'KRW',
             openUrl: 'https://smteyes.samplepcb.co.kr/open?order=a49af3b5fa9f',
+            // 확정됐고 담은 적이 없다 — 주문할 수 있다.
+            orderState: 'none',
+            orderable: true,
+            odId: null,
           },
         ],
       },
+    });
+    // 담은 적이 없는 의뢰뿐이면 카트를 읽을 줄 번호가 없다.
+    expect(shopLinks).toHaveBeenCalledWith([]);
+  });
+
+  it('주문 상태는 카트 줄에서 읽는다 — 주문된 의뢰는 다시 주문할 수 없고, 취소된 의뢰는 다시 주문할 수 있다', async () => {
+    const link = (ctId: number, state: SmtShopLink['state'], odId: string | null): [number, SmtShopLink] => [
+      ctId,
+      { state, ctId, ctStatus: state === 'cart' ? '쇼핑' : state === 'ordered' ? '주문' : '취소', bucket: odId ?? '2026120500000001', odId },
+    ];
+    list.mockResolvedValue({
+      total: 6,
+      items: [
+        row({ orderId: 'ordered', ctId: 11, confirmed: true, confirmedTotal: 100, orderBlock: null }),
+        row({ orderId: 'canceled', ctId: 12, confirmed: true, confirmedTotal: 100, orderBlock: null }),
+        row({ orderId: 'cart', ctId: 13, confirmed: true, confirmedTotal: 100, orderBlock: null }),
+        // 카트 줄이 사라졌다(고객이 장바구니에서 뺐다) — 담지 않은 것과 같다.
+        row({ orderId: 'gone', ctId: 14, confirmed: true, confirmedTotal: 100, orderBlock: null }),
+        // 확정 전 · 원화가 아닌 견적은 주문할 수 없다.
+        row({ orderId: 'reviewing', orderBlock: 'NOT_CONFIRMED' }),
+        row({ orderId: 'usd', confirmed: true, confirmedTotal: 100, currency: 'USD', orderBlock: 'NOT_KRW' }),
+      ],
+    });
+    shopLinks.mockResolvedValue(new Map([link(11, 'ordered', '2026120512345678'), link(12, 'canceled', '2026120411111111'), link(13, 'cart', null)]));
+    const res = await app.inject({ method: 'GET', url: '/api/smt/orders', headers: member('hong123') });
+    expect(shopLinks).toHaveBeenCalledWith([11, 12, 13, 14]);
+    const items = res.json<{ data: { items: { orderId: string; orderState: string; orderable: boolean; odId: string | null }[] } }>().data.items;
+    expect(items.map((item) => [item.orderId, item.orderState, item.orderable, item.odId])).toEqual([
+      ['ordered', 'ordered', false, '2026120512345678'],
+      ['canceled', 'canceled', true, '2026120411111111'],
+      ['cart', 'cart', true, null],
+      ['gone', 'none', true, null],
+      ['reviewing', 'none', false, null],
+      ['usd', 'none', false, null],
+    ]);
+  });
+
+  it('카트를 읽지 못해도 목록은 뜬다 — 담지 않은 것으로 보인다', async () => {
+    list.mockResolvedValue({ total: 1, items: [row({ ctId: 11, confirmed: true, confirmedTotal: 100, orderBlock: null })] });
+    shopLinks.mockRejectedValue(new Error('g5 down'));
+    const res = await app.inject({ method: 'GET', url: '/api/smt/orders', headers: member('hong123') });
+    expect(res.statusCode).toBe(200);
+    expect(res.json<{ data: { items: { orderState: string; orderable: boolean }[] } }>().data.items[0]).toMatchObject({
+      orderState: 'none',
+      orderable: true,
     });
   });
 
@@ -289,5 +360,70 @@ describe('고객 본인의 SMT 의뢰 — GET /api/smt/orders', () => {
       openUrl: null,
       reviewStatus: 'reviewing',
     });
+  });
+});
+
+describe('고객 본인의 SMT 의뢰 주문 — POST /api/smt/orders/order', () => {
+  const CART = '2026120500000001';
+  const member = (mbId: string, cartId: string | null = CART) => ({
+    authorization: `Bearer ${app.jwt.sign({ mbId, mbNick: mbId, level: 2, isAdmin: false, ...(cartId === null ? {} : { cartId }) }, { expiresIn: '10m' })}`,
+  });
+  const forCart = (id: bigint) => ({
+    order: { id, ctId: null, orderedQuoteId: null, latestQuote: null },
+    title: `의뢰 ${String(id)}`,
+  });
+  const order = (orderIds: unknown, headers: Record<string, string> = member('hong123')) =>
+    app.inject({ method: 'POST', url: '/api/smt/orders/order', headers, payload: { orderIds } });
+
+  it('로그인하지 않으면 401, 장바구니 번호가 없는 토큰은 409 — 아무것도 담지 않는다', async () => {
+    expect((await app.inject({ method: 'POST', url: '/api/smt/orders/order', payload: { orderIds: ['o1'] } })).statusCode).toBe(401);
+    const noCart = await order(['o1'], member('hong123', null));
+    expect(noCart.statusCode).toBe(409);
+    expect(noCart.json()).toEqual({ result: false, error: 'NO_CART_ID' });
+    expect((await order([])).statusCode).toBe(400);
+    expect(loadForCart).not.toHaveBeenCalled();
+    expect(placeOrder).not.toHaveBeenCalled();
+  });
+
+  it('토큰의 회원 의뢰만 담는다 — 담긴 줄을 한 번에 고르고 주문서 주소를 준다', async () => {
+    loadForCart.mockImplementation((_owner, orderId) => Promise.resolve(orderId === 'o1' ? forCart(1n) : orderId === 'o2' ? forCart(2n) : null));
+    placeOrder.mockImplementation((target) => Promise.resolve({ ok: true, ctId: Number(target.id) + 100 }));
+    // 같은 주문 번호를 두 번 넘겨도 한 번만 담는다.
+    const res = await order(['o1', 'o2', 'o1']);
+    expect(res.statusCode).toBe(200);
+    expect(loadForCart.mock.calls.map((call) => call.slice(0, 2))).toEqual([['hong123', 'o1'], ['hong123', 'o2']]);
+    expect(placeOrder).toHaveBeenCalledTimes(2);
+    expect(placeOrder.mock.calls[0]?.[1]).toMatchObject({ title: '의뢰 1', mbId: 'hong123', cartId: CART });
+    expect(selectRows).toHaveBeenCalledWith(CART, [101, 102]);
+    expect(res.json()).toEqual({
+      result: true,
+      data: { orderedCtIds: [101, 102], redirectUrl: expect.stringMatching(/\/shop\/orderform\.php$/) as unknown },
+    });
+  });
+
+  it('못 담은 의뢰는 failed 로 알리고 담긴 것만 진행한다', async () => {
+    loadForCart.mockImplementation((_owner, orderId) => Promise.resolve(orderId === 'missing' ? null : forCart(orderId === 'ok' ? 1n : 2n)));
+    placeOrder.mockImplementation((target) =>
+      Promise.resolve(target.id === 1n ? { ok: true, ctId: 101 } : { ok: false, error: 'ALREADY_ORDERED' }),
+    );
+    const res = await order(['ok', 'ordered', 'missing']);
+    expect(res.statusCode).toBe(200);
+    expect(selectRows).toHaveBeenCalledWith(CART, [101]);
+    expect(res.json<{ data: unknown }>().data).toMatchObject({
+      orderedCtIds: [101],
+      failed: [
+        { orderId: 'ordered', error: 'ALREADY_ORDERED' },
+        { orderId: 'missing', error: 'NOT_FOUND' },
+      ],
+    });
+  });
+
+  it('하나도 못 담으면 409 — 주문서로 보내지 않는다', async () => {
+    loadForCart.mockResolvedValue(forCart(1n));
+    placeOrder.mockResolvedValue({ ok: false, error: 'NOT_CONFIRMED' });
+    const res = await order(['o1']);
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({ result: false, error: 'NO_ORDERABLE_ITEMS', failed: [{ orderId: 'o1', error: 'NOT_CONFIRMED' }] });
+    expect(selectRows).not.toHaveBeenCalled();
   });
 });

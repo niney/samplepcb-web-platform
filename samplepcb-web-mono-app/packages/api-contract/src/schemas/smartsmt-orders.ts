@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SMT_SHOP_ORDER_STATES } from './smartsmt-shop-order';
 
 // SmartSMT 의뢰 읽기 — samplepcb 가 보관한 의뢰를 내주는 주소의 계약 (docs/SMARTSMT_INTEGRATION.md §10).
 //
@@ -100,6 +101,12 @@ export const SmtMyOrder = z.object({
   currency: z.string().nullable(),
   /** SmartSMT 화면으로 가는 주소. 설정이 없으면 null(링크를 걸지 않는다). */
   openUrl: z.string().nullable(),
+  /** 영카트 주문 상태(§13) — 카트 줄에서 읽는다. 카트를 읽지 못하면 'none'. */
+  orderState: z.enum(SMT_SHOP_ORDER_STATES),
+  /** 지금 주문할 수 있는가 — 담당자 확정 · 원화 · 아직 주문되지 않음. */
+  orderable: z.boolean(),
+  /** 영카트 주문 번호 — 주문됨 · 주문 취소일 때만. */
+  odId: z.string().nullable(),
 });
 export type SmtMyOrderType = z.infer<typeof SmtMyOrder>;
 

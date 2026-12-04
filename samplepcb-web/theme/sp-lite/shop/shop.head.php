@@ -50,6 +50,8 @@ if ($sp_cur_script === 'orderform.php') {
     $sp_quote_vat_item_ids[] = 'sp-bom-parts';
     // 부품 BOM 추가결제(D43) — 차액도 VAT 포함 금액이라 같은 명세를 보인다(extend ⑦-2).
     $sp_quote_vat_item_ids[] = 'sp-bom-extra';
+    // SMT 의뢰 주문(docs/SMARTSMT_INTEGRATION.md §13) — 확정 합계도 VAT 포함 금액이다(extend ⑧).
+    $sp_quote_vat_item_ids[] = 'sp-smt-assy';
     $sp_quote_vat_config = array(
         'itemIds' => array_values(array_unique($sp_quote_vat_item_ids)),
     );

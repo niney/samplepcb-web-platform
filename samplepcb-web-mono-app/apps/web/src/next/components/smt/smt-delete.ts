@@ -42,6 +42,7 @@ export interface SmtDeleteOutcome {
 export function smtDeleteOutcome(data: AdminSmtOrderDeleteResponseType['data']): SmtDeleteOutcome {
   const protectedCount = data.skipped.filter((entry) => entry.reason === 'protected').length;
   const missingCount = data.skipped.filter((entry) => entry.reason === 'not_found').length;
+  const orderedCount = data.skipped.filter((entry) => entry.reason === 'ordered').length;
   const parts: string[] = [];
   if (data.deletedCount > 0) {
     parts.push(
@@ -49,6 +50,8 @@ export function smtDeleteOutcome(data: AdminSmtOrderDeleteResponseType['data']):
     );
   }
   if (protectedCount > 0) parts.push(`삭제할 수 없는 주문 ${String(protectedCount)}건은 건너뛰었습니다.`);
+  // 영카트에서 주문된 의뢰(docs §13) — 주문을 취소해야 지울 수 있다.
+  if (orderedCount > 0) parts.push(`고객이 주문한 의뢰 ${String(orderedCount)}건은 건너뛰었습니다 — 주문을 취소한 뒤 지울 수 있습니다.`);
   if (missingCount > 0) parts.push(`이미 없는 주문 ${String(missingCount)}건은 건너뛰었습니다.`);
   return {
     tone: data.skipped.length === 0 ? 'success' : 'warning',

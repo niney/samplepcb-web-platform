@@ -195,6 +195,10 @@
 //   • addOrderRefund — od_refund_price 원자 증가 + od_mod_history append + recomputeOrderMoney(⑭ updateOrderRefund
 //       의 증분판 — 정산 원장 한 건씩 닫을 때). 돈은 보내지 않는다(기록만).
 //   코어 정합성(규율 3): 영카트 부분취소(orderpartcancel)는 미수 음수일 때만 열리므로 감액이 먼저다.
+// ㉓ SmartSMT 의뢰 주문 전환(docs/SMARTSMT_INTEGRATION.md §13) — 앵커 1, 새 쓰기 함수 없음:
+//   • SMT_ANCHOR_IT_ID('sp-smt-assy')·getSmtAnchorItem — 확정한 의뢰의 카트행 앵커(⑲ 동형, read-only SELECT).
+//       옵션 행/카트 INSERT·갱신·삭제는 ①②⑥ insertQuoteOption/insertCartRow/updateCartQuoteRow/deleteCartRowIfUnordered 를
+//       io_id=`smt-{sp_smt_order.id}` 로 재사용한다. 상태는 getCartOrderLinks·getCartOrderAttemptsByIoIds·getOrderHeadersLite 로 읽는다.
 // 초기설치·마이그레이션 one-shot CLI 는 런타임 접근 일원화의 예외다. scripts/seed-initial-data.ts는
 // 자체 mysql2 풀을 즉시 닫고 g5_shop_item INSERT + g5_shop_default의 사업자정보 11컬럼과
 // de_bank_use/de_bank_account 2컬럼만 UPDATE한다(설치값/빈값만, 다른 운영값은 필드별 보존;
@@ -285,8 +289,13 @@ export const DEVELOP_ANCHOR_IT_ID = 'sp-develop-svc';
 //   scripts/seed-bom-extra-anchor-item.ts. 카트행 io_id = `bomx-{정산id}`(계약 bomSettlementChargeKey),
 //   io_price = 정산 순액(VAT 포함). PHP 사전 extend/sp_quote_cart.extend.php sp_bom_extra_it_ids() 와 수동 동기.
 export const BOM_EXTRA_ANCHOR_IT_ID = 'sp-bom-extra';
+// ㉓ SmartSMT 의뢰 주문 앵커(docs/SMARTSMT_INTEGRATION.md §13) — 확정한 의뢰 1건 = 카트 1행. 마켓 · 개발의뢰와 동형 · 별개 it_id.
+//   시드: scripts/seed-smt-anchor-item.ts(it_sc_type=1 무료배송 — 확정 합계에 배송 블록이 이미 들어 있다).
+//   카트행 io_id = `smt-{sp_smt_order.id}`, io_price = 확정 합계(VAT 포함). PHP 사전 extend/sp_quote_cart.extend.php sp_smt_it_ids() 와 수동 동기.
+export const SMT_ANCHOR_IT_ID = 'sp-smt-assy';
 
 export const getMarketAnchorItem = (): Promise<TemplateItem | null> => getAnchorItem(MARKET_ANCHOR_IT_ID);
+export const getSmtAnchorItem = (): Promise<TemplateItem | null> => getAnchorItem(SMT_ANCHOR_IT_ID);
 export const getDevelopAnchorItem = (): Promise<TemplateItem | null> => getAnchorItem(DEVELOP_ANCHOR_IT_ID);
 export const getBomExtraAnchorItem = (): Promise<TemplateItem | null> => getAnchorItem(BOM_EXTRA_ANCHOR_IT_ID);
 
@@ -2357,7 +2366,7 @@ export interface SearchOrdersResult {
 // cart_count는 신규 주문의 저장값만 믿지 않고 PHP sp_order_cart_count()와 같은 규칙으로
 // 실제 cart를 센다. 이로써 과거 다건 PCB/BOM/마켓 주문도 통합 관리자에서 소급 보정된다.
 const CUSTOM_CART_ROW_IT_IDS_SQL = sqlStatusList([
-  ...new Set([...Object.values(TEMPLATE_ITEMS), MARKET_ANCHOR_IT_ID]),
+  ...new Set([...Object.values(TEMPLATE_ITEMS), MARKET_ANCHOR_IT_ID, SMT_ANCHOR_IT_ID]),
 ]);
 const ORDER_LIST_COLUMNS = `od_id, od_name, mb_id, od_tel, od_hp, od_b_name, od_status, od_settle_case,
     (od_cart_price + od_send_cost + od_send_cost2) AS order_price,

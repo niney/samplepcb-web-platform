@@ -3,6 +3,8 @@ import { applySmartsmtReview, readSmartsmtPartLineEdits } from '@sp/api-contract
 import { prisma } from './prisma';
 import { SMARTSMT_FILE_REF_TYPE } from './smartsmt';
 import { smartsmtBaseUrl } from './smartsmt-pull';
+import { smtOrderBlockReason } from './smartsmt-shop-order';
+import type { SmtOrderCartRef, SmtQuoteForCart } from './smartsmt-shop-order';
 
 // SmartSMT 의뢰 읽기 — 보관한 의뢰를 주인(회원 아이디)에게만 내준다 (docs/SMARTSMT_INTEGRATION.md §10).
 // 두 곳이 쓴다: SmartSMT 서버가 부르는 읽기 주소(routes/smartsmt-orders.ts)와 고객 화면(routes/smt-orders.ts).
@@ -17,6 +19,7 @@ const LATEST_SELECT = {
   quoteId: true,
   receivedAt: true,
   currency: true,
+  quantity: true,
   processes: true,
   files: true,
   finalTotal: true,
@@ -26,6 +29,12 @@ const LATEST_SELECT = {
 type LatestRow = Prisma.SpSmtQuoteGetPayload<{ select: typeof LATEST_SELECT }>;
 
 export interface SmtOrderRow {
+  /** sp_smt_order.id — 주문 전환(카트 옵션 번호)에 쓴다. 밖으로 내보내지 않는다. */
+  rowId: bigint;
+  /** 카트 줄 번호(docs §13). 담은 적이 없으면 null. */
+  ctId: number | null;
+  /** 주문할 수 없는 이유(견적만 보고 아는 것 — 확정 전 · 원화 아님). 없으면 null. */
+  orderBlock: 'NOT_CONFIRMED' | 'NOT_KRW' | null;
   orderId: string;
   /** 의뢰 이름 — header.title, 없으면 올린 파일 이름, 그것도 없으면 주문 번호. */
   title: string;
@@ -76,9 +85,15 @@ export function smtOrderTitle(title: string | null, files: Prisma.JsonValue | nu
 const toNumber = (value: Prisma.Decimal | null | undefined): number | null =>
   value === null || value === undefined ? null : value.toNumber();
 
-const toRow = (order: { orderId: string; title: string | null }, latest: LatestRow): SmtOrderRow => {
+const toRow = (
+  order: { id: bigint; orderId: string; title: string | null; ctId: number | null },
+  latest: LatestRow,
+): SmtOrderRow => {
   const confirmed = latest.review?.status === 'confirmed';
   return {
+    rowId: order.id,
+    ctId: order.ctId,
+    orderBlock: smtOrderBlockReason(latest),
     orderId: order.orderId,
     title: smtOrderTitle(order.title, latest.files, order.orderId),
     processes: Array.isArray(latest.processes)
@@ -103,7 +118,7 @@ export async function listSmtOrdersOf(
   const [rows, total] = await Promise.all([
     prisma.spSmtOrder.findMany({
       where,
-      select: { orderId: true, title: true, latestQuote: { select: LATEST_SELECT } },
+      select: { id: true, orderId: true, title: true, ctId: true, latestQuote: { select: LATEST_SELECT } },
       orderBy: [{ lastReceivedAt: 'desc' }, { id: 'desc' }],
       skip: (page - 1) * pageSize,
       take: pageSize,
@@ -114,6 +129,29 @@ export async function listSmtOrdersOf(
     total,
     items: rows.flatMap((row) => (row.latestQuote === null ? [] : [toRow(row, row.latestQuote)])),
   };
+}
+
+/**
+ * 주문 전환용(docs §13) — 그 회원의 의뢰 한 건과 마지막 견적의 확정 · 통화 · 요약 칸. 없거나 주인이 다르면 null.
+ * 주문 금액은 언제나 **마지막 견적의 확정**이다 — 고객이 견적관리에서 보는 금액과 같은 값.
+ */
+export async function loadSmtOrderForCart(
+  owner: string,
+  orderId: string,
+): Promise<{ order: SmtOrderCartRef & { latestQuote: SmtQuoteForCart | null }; title: string } | null> {
+  const order = await prisma.spSmtOrder.findFirst({
+    where: { orderId, ownerMbId: owner },
+    select: {
+      id: true,
+      orderId: true,
+      title: true,
+      ctId: true,
+      orderedQuoteId: true,
+      latestQuote: { select: LATEST_SELECT },
+    },
+  });
+  if (order === null) return null;
+  return { order, title: smtOrderTitle(order.title, order.latestQuote?.files ?? null, order.orderId) };
 }
 
 /** 보관한 원본 파일 한 줄 — pathToken 은 응답에 싣지 않는다(파일서버 경유 내려받기에만 쓴다). */
@@ -192,6 +230,7 @@ export async function loadSmtOrderOf(owner: string, orderId: string): Promise<Sm
       id: true,
       orderId: true,
       title: true,
+      ctId: true,
       latestQuote: { select: { ...LATEST_SELECT, envelope: true, state: true, review: true } },
     },
   });

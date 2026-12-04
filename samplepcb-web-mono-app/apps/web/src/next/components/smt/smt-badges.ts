@@ -115,6 +115,37 @@ export const smtBlockCountedBadge = (reason: string | null): SmtBadge => {
   return { label: '알 수 없음', variant: 'outline' };
 };
 
+/**
+ * 영카트 주문 상태(docs §13) — 담지 않았으면 null(배지 없음). 주문된 의뢰는 결제까지 갈라 보인다:
+ * 입금 대기(warning — 관리자가 입금확인할 일) · 결제 완료(success, 주문 헤더의 상태를 그대로) · 장바구니 · 주문 취소.
+ */
+export const smtShopOrderBadge = (
+  shopOrder: { state: string; odStatus: string | null; isPaid: boolean } | null,
+): SmtBadge | null => {
+  if (shopOrder === null || shopOrder.state === 'none') return null;
+  if (shopOrder.state === 'cart') return { label: '장바구니 담김', variant: 'outline' };
+  if (shopOrder.state === 'canceled') return { label: '주문 취소', variant: 'secondary' };
+  if (!shopOrder.isPaid) return { label: '주문됨 · 입금 대기', variant: 'warning' };
+  const status = shopOrder.odStatus ?? '';
+  return { label: status === '' || status === '입금' ? '주문됨 · 결제 완료' : `주문됨 · ${status}`, variant: 'success' };
+};
+
+/** 주문 · 결제 큐의 주문 상태 — 주문 헤더의 상태(주문 · 입금 … 완료 · 취소)를 색으로 가른다. */
+export const smtPaymentStatusBadge = (item: { odStatus: string; isPaid: boolean }): SmtBadge => {
+  if (item.odStatus === '취소') return { label: '취소', variant: 'secondary' };
+  if (item.odStatus === '완료') return { label: '완료', variant: 'success' };
+  if (!item.isPaid) return { label: '입금 대기', variant: 'warning' };
+  return { label: item.odStatus === '입금' ? '결제 완료' : item.odStatus, variant: 'info' };
+};
+
+/** 주문 · 결제 큐의 SMT 줄 — 취소된 줄 · 지난 주문 시도는 흐리게 가른다. */
+export const smtPaymentLineBadge = (line: { ctStatus: string; isCanceled: boolean; isCurrentAttempt: boolean }): SmtBadge =>
+  line.isCanceled
+    ? { label: line.ctStatus, variant: 'secondary' }
+    : !line.isCurrentAttempt
+      ? { label: '지난 주문', variant: 'secondary' }
+      : { label: line.ctStatus === '주문' ? '입금 대기' : line.ctStatus, variant: line.ctStatus === '주문' ? 'warning' : 'outline' };
+
 /** 견적서의 owner_mb_id 가 우리 회원인가 — null 은 모름(아이디가 오지 않았거나 대조 실패), 표지를 달지 않는다. */
 export const smtMemberBadge = (isMember: boolean | null): SmtBadge | null =>
   isMember === false ? { label: '회원 아님', variant: 'warning' } : null;

@@ -9,15 +9,18 @@ if (!defined("_ORDERINQUIRY_")) exit; // 개별 페이지 접근 불가
 // ── 유형 탭(Figma 103:4507 — 전체/PCB/부품) ──────────────────────────────────
 // 판별키 = 주문 카트행의 템플릿 it_id (PCB 4종 · 부품 sp-bom-parts). PCB+부품 혼합 주문은
 // 정책(D17)상 없고 실데이터 16,346건에서도 0건이라 탭이 겹치지 않는다. 레거시 일반 상품
-// 주문(어느 쪽도 아님)은 '전체'에서만 보인다(사용자 결정 2026-08-25). 설계·SMT 탭은
-// 데이터 축이 없어 만들지 않는다.
+// 주문(어느 쪽도 아님)은 '전체'에서만 보인다(사용자 결정 2026-08-25). 설계 탭은
+// 데이터 축이 없어 만들지 않는다. SMT 탭(2026-12-05, docs/SMARTSMT_INTEGRATION.md §13)은 확정한
+// SMT 의뢰의 주문(앵커 sp-smt-assy) — 그 회원에게 SMT 주문이 있을 때만 보인다(견적관리의 [SMT] 필터와 같은 규칙).
 //
 // 탭·총건·페이지네이션은 **주문내역 페이지에서만**(isset($total_count) 마커 — 마이페이지의
 // 최근 주문 include 는 총건 없이 limit 만 넘긴다). 코어 orderinquiry.php 는 무수정:
 // get_paging 이 이 include **뒤에** 실행되므로 여기서 $total_count/$total_page/$qstr 를
 // 재계산해 덮으면 총건·페이지 수·페이지 링크(track 유지)까지 탭을 따라간다.
-$sp_oi_track = (isset($_GET['track']) && in_array($_GET['track'], array('pcb', 'bom'), true)) ? $_GET['track'] : '';
+$sp_oi_track = (isset($_GET['track']) && in_array($_GET['track'], array('pcb', 'bom', 'smt'), true)) ? $_GET['track'] : '';
 $sp_oi_pcb_items = "'sp-pcb-std','sp-mask','sp-pcb-adv','sp-pcb-flex'";
+$sp_oi_smt_exists = " exists (select 1 from {$g5['g5_shop_cart_table']} c
+                               where c.od_id = a.od_id and c.it_id = 'sp-smt-assy') ";
 $sp_oi_where = '';
 if ($sp_oi_track === 'pcb') {
     $sp_oi_where = " and exists (select 1 from {$g5['g5_shop_cart_table']} c
@@ -25,6 +28,8 @@ if ($sp_oi_track === 'pcb') {
 } else if ($sp_oi_track === 'bom') {
     $sp_oi_where = " and exists (select 1 from {$g5['g5_shop_cart_table']} c
                                   where c.od_id = a.od_id and c.it_id = 'sp-bom-parts') ";
+} else if ($sp_oi_track === 'smt') {
+    $sp_oi_where = " and {$sp_oi_smt_exists} ";
 }
 
 if (isset($total_count)) {
@@ -38,11 +43,21 @@ if (isset($total_count)) {
         $qstr = ($qstr ? $qstr . '&amp;' : '') . 'track=' . $sp_oi_track;
     }
     $sp_oi_url = G5_SHOP_URL . '/orderinquiry.php';
+    // SMT 탭은 SMT 주문이 있는 회원에게만 — 없는 회원에게 빈 탭을 늘리지 않는다(지금 그 탭에 있으면 그대로 보인다).
+    $sp_oi_has_smt = $sp_oi_track === 'smt';
+    if (!$sp_oi_has_smt) {
+        $tmp = sql_fetch(" select 1 as hit from {$g5['g5_shop_order_table']} a
+                            where a.mb_id = '{$member['mb_id']}' and {$sp_oi_smt_exists} limit 1 ", false);
+        $sp_oi_has_smt = !empty($tmp['hit']);
+    }
 ?>
 <div class="sp-quotes-tabs sp-oi-tabs" role="tablist">
     <a class="sp-quotes-tab<?php echo $sp_oi_track === '' ? ' is-active' : ''; ?>" href="<?php echo $sp_oi_url; ?>">전체</a>
     <a class="sp-quotes-tab<?php echo $sp_oi_track === 'pcb' ? ' is-active' : ''; ?>" href="<?php echo $sp_oi_url; ?>?track=pcb">PCB</a>
     <a class="sp-quotes-tab<?php echo $sp_oi_track === 'bom' ? ' is-active' : ''; ?>" href="<?php echo $sp_oi_url; ?>?track=bom">부품</a>
+    <?php if ($sp_oi_has_smt) { ?>
+    <a class="sp-quotes-tab<?php echo $sp_oi_track === 'smt' ? ' is-active' : ''; ?>" href="<?php echo $sp_oi_url; ?>?track=smt">SMT</a>
+    <?php } ?>
 </div>
 <?php } ?>
 

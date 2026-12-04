@@ -26,6 +26,8 @@ const rows = computed(() => {
 });
 const stateText = computed(() => {
   if (props.draft.invalidCount > 0) return '숫자가 아닌 입력이 있습니다';
+  // 주문된 견적(§13) — 고쳐 볼 수는 있지만 저장되지 않는다.
+  if (props.draft.locked) return props.draft.dirty ? '주문된 견적 — 고친 값은 저장되지 않습니다' : '주문된 견적';
   if (props.draft.dirty) return '저장하지 않은 변경이 있습니다';
   return props.draft.editCount === 0 ? '고친 항목 없음' : `고친 항목 ${String(props.draft.editCount)}개`;
 });
@@ -42,6 +44,9 @@ const stateText = computed(() => {
     </template>
     <!-- 띠 자리는 늘 둔다 — SectionCard 는 슬롯이 있는지를 처음 한 번만 본다(나중에 생긴 띠는 그려지지 않는다). -->
     <template #notice>
+      <NoticeBand v-if="draft.locked" tone="info" data-testid="smt-panel-locked">
+        고객이 이 견적으로 주문했습니다 — 주문 금액이 이 확정에 묶여 있어 고칠 수 없습니다. 바꾸려면 주문을 먼저 취소해 주세요.
+      </NoticeBand>
       <NoticeBand v-if="draft.error !== ''" tone="destructive" role="alert">{{ draft.error }}</NoticeBand>
       <NoticeBand v-else-if="draft.notice !== ''" tone="info" role="status" data-testid="smt-panel-notice">{{ draft.notice }}</NoticeBand>
       <NoticeBand v-if="draft.emptyItems.length > 0" tone="warning" data-testid="smt-panel-empty">

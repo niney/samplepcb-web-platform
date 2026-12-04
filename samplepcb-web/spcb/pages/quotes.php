@@ -11,9 +11,10 @@
 //   회신 완료+확정가 건만 체크 가능하고, 서버가 확정가×1.1(부가세 포함)로 담는다(D16).
 //   화면의 개별 금액과 선택 합계도 실제 장바구니 금액과 같은 부가세 포함 기준으로 표시한다.
 //   삭제 툴바는 PCB 전용(부품 BOM 삭제·수정은 /app/bom 담당).
-//   SMT : GET /api/smt/orders (목록 전용 — SmartSMT 에서 견적 요청한 의뢰, docs/SMARTSMT_INTEGRATION.md §10).
-//         작업 · 견적서는 SmartSMT 화면(행의 링크)에서 본다. 여기서 주문 · 삭제하지 않는다(체크 잠금).
-//         의뢰가 하나도 없으면 [SMT] 필터를 보이지 않는다.
+//   SMT : GET /api/smt/orders (SmartSMT 에서 견적 요청한 의뢰, docs/SMARTSMT_INTEGRATION.md §10) · 주문 POST /order(배치, §13).
+//         작업 · 견적서는 SmartSMT 화면(행의 링크)에서 본다. 담당자가 **확정한** 의뢰만 체크할 수 있고,
+//         서버가 확정 합계(부가세 포함)로 담는다 — 의뢰 하나 = 카트 1행. 삭제는 여기서 하지 않는다.
+//         SMT 도 같은 유형끼리만 주문한다(PCB · 부품과 섞지 않는다). 의뢰가 하나도 없으면 [SMT] 필터를 보이지 않는다.
 //
 // 독립 모델(장바구니와 분리): PCB 목록 API 가 순수 견적(ctId 없음)만 내려준다.
 // 장바구니에 담긴/주문된 건은 이 화면에 나오지 않고, 장바구니에서 삭제하면
@@ -178,7 +179,10 @@ foreach (array(
         TEMPLATE_ITEM_MISSING: '상품 설정 오류입니다. 관리자에게 문의해 주세요.',
         NOT_ANSWERED: '회신 완료된 견적만 주문할 수 있습니다.',
         NOT_CONFIRMED: '확정가 안내 전입니다. 담당자 회신(확정가) 후 주문할 수 있습니다.',
-        NO_CART_ID: '세션이 만료되었습니다. 새로고침 후 다시 시도해 주세요.'
+        NO_CART_ID: '세션이 만료되었습니다. 새로고침 후 다시 시도해 주세요.',
+        // SMT 의뢰 주문(§13)
+        NOT_KRW: '원화 견적만 주문할 수 있습니다. 담당자에게 문의해 주세요.',
+        ANCHOR_ITEM_MISSING: '상품 설정 오류입니다. 관리자에게 문의해 주세요.'
     };
 
     function fmtNum(n) { return n.toLocaleString('ko-KR'); }
@@ -349,8 +353,9 @@ foreach (array(
 
     // SMT 의뢰 행 — SmartSMT 에서 견적 요청한 의뢰. 제목 · 썸네일이 SmartSMT 화면으로 가는 링크(새 창).
     // 금액은 부가세 포함: 담당자가 확정했으면 확정 금액, 아니면 SmartSMT 의 가견적("예상").
-    // 주문 · 삭제 대상이 아니라 체크는 잠근다(.sp-smt__check — 요약 · 전체선택 선택자에 들지 않는다).
-    // 이름 · 주소 · 공정은 바깥(SmartSMT)에서 온 글자라 innerHTML 에 넣지 않는다(textContent · setAttribute).
+    // 체크는 주문 전용 — 담당자가 확정했고 아직 주문되지 않은 의뢰만 켜진다(서버가 orderable 로 알려 준다, §13).
+    // 주문된 의뢰는 잠기고 주문내역으로 가는 링크가 붙는다. 삭제는 여기서 하지 않는다.
+    // 이름 · 주소 · 공정 · 주문 번호는 바깥(SmartSMT)에서 온 글자라 innerHTML 에 넣지 않는다(textContent · setAttribute · value).
     var SMT_PROCESS_LABEL = { pcb: 'PCB', parts: '부품', stencil: '메탈마스크', smt: 'SMT' };
     function renderSmtRow(o, index) {
         var confirmed = o.reviewStatus === 'confirmed' && typeof o.confirmedTotal === 'number';
@@ -358,13 +363,16 @@ foreach (array(
         var payment = typeof amount === 'number' && amount > 0 ? vatIncludedBreakdown(amount) : null;
         var chkId = 'sp-smt-check-' + index;
         var href = /^https?:\/\//i.test(String(o.openUrl || '')) ? String(o.openUrl) : '';
+        var canOrder = o.orderable === true && confirmed && payment !== null;
+        var orderState = CART_LABEL.hasOwnProperty(o.orderState) ? o.orderState : 'none';
+        var odId = /^\d+$/.test(String(o.odId || '')) ? String(o.odId) : '';
 
         var li = document.createElement('li');
-        li.className = 'sp-cart-item sp-quotes__item sp-quotes__item--locked';
+        li.className = 'sp-cart-item sp-quotes__item' + (canOrder ? '' : ' sp-quotes__item--locked');
         li.dataset.type = 'smt';
         li.innerHTML =
             '<span class="sp-chk sp-cart-item-chk">' +
-                '<input type="checkbox" class="sp-smt__check selec_chk" id="' + chkId + '" disabled>' +
+                '<input type="checkbox" class="sp-smt__check selec_chk" id="' + chkId + '" data-price="' + (canOrder ? payment.total : '') + '"' + (canOrder ? '' : ' disabled') + '>' +
                 '<label for="' + chkId + '"><span></span><b class="sound_only">선택</b></label>' +
             '</span>' +
             '<a class="sp-cart-thumb sp-quotes__thumb--text" aria-label="SMT 견적 보기">SMT</a>' +
@@ -381,10 +389,18 @@ foreach (array(
                     ? '<strong class="sp-cart-sum">' + fmtNum(payment.total) + '원</strong>' + vatTip(payment, confirmed ? '확정 ' : '예상 ')
                     : '<span class="sp-quotes__pending">금액 산정 전</span>') +
                 (confirmed ? '' : '<span class="sp-quotes__note">' + (payment !== null ? '가견적 · 담당자 검토 중' : '담당자 검토 중') + '</span>') +
+                // 주문된 의뢰는 주문내역으로 — 진행 상황은 거기서 본다. 취소된 의뢰는 다시 주문할 수 있다.
+                (orderState === 'ordered' && odId
+                    ? '<span class="sp-quotes__note"><a class="sp-smt__order" href="<?php echo G5_SHOP_URL; ?>/orderinquiryview.php?od_id=' + odId + '">주문내역 보기</a></span>' : '') +
+                (orderState === 'canceled' && canOrder
+                    ? '<span class="sp-quotes__note">이전 주문 취소 — 다시 주문할 수 있습니다</span>' : '') +
                 '<div class="sp-quotes__badges">' +
                     badge(confirmed ? '견적 확정' : '검토 중', confirmed ? 'quoted' : 'reviewing') +
+                    badge(CART_LABEL[orderState], 'cart') +
                 '</div>' +
             '</div>';
+        // 주문 번호는 바깥에서 온 글자 — 속성 문자열에 끼우지 않고 값으로 넣는다.
+        li.querySelector('.sp-smt__check').value = String(o.orderId || '');
         li.querySelector('.sp-smt__name b').textContent = o.title || o.orderId || '';
         var proc = (Array.isArray(o.processes) ? o.processes : []).map(function (code) {
             return SMT_PROCESS_LABEL[code] || String(code);
@@ -451,7 +467,7 @@ foreach (array(
         if (btn) { applyFilter(btn.dataset.filter); }
     });
 
-    // 보이는(필터 통과) 행의 체크박스만 — PCB(.sp-quotes__check)·BOM(.sp-bom__check) 공용
+    // 보이는(필터 통과) 행의 체크박스만 — PCB(.sp-quotes__check)·BOM(.sp-bom__check)·SMT(.sp-smt__check) 공용
     function visibleChecks(selector) {
         return Array.prototype.filter.call(rowsEl.querySelectorAll(selector), function (cb) {
             return !cb.closest('li').hidden;
@@ -462,8 +478,8 @@ foreach (array(
     // PCB 체크는 주문·삭제 공용이라 가격 없는(rfq) 항목도 섞일 수 있음 —
     // 합계는 가격 있는 항목만 합산하고, 건수는 "선택 n건 (주문 가능 m건)" 으로 구분 표기.
     function updateSummary() {
-        var all = visibleChecks('.sp-quotes__check:not(:disabled), .sp-bom__check:not(:disabled)');
-        var checked = visibleChecks('.sp-quotes__check:checked, .sp-bom__check:checked');
+        var all = visibleChecks('.sp-quotes__check:not(:disabled), .sp-bom__check:not(:disabled), .sp-smt__check:not(:disabled)');
+        var checked = visibleChecks('.sp-quotes__check:checked, .sp-bom__check:checked, .sp-smt__check:checked');
         var total = 0;
         var orderableCnt = 0;
         checked.forEach(function (cb) {
@@ -518,7 +534,7 @@ foreach (array(
     // (부품 BOM 삭제·수정은 /app/bom 담당 — BOM 체크가 섞여 있으면 제외 안내).
     // 소프트 삭제(status='deleted' → "지난 견적" 보관함). 삭제 가능 = 보관(none) 상태만 —
     // 담김(cart)은 대상에서 제외하고 안내(서버 409 는 백스톱), 주문됨은 체크 자체가 잠김.
-    function deleteQuotes(checkboxes, emptyMsg, bomCheckedCnt) {
+    function deleteQuotes(checkboxes, emptyMsg, bomCheckedCnt, smtCheckedCnt) {
         var targets = [];
         var excludedCart = 0;
         Array.prototype.forEach.call(checkboxes, function (cb) {
@@ -527,6 +543,7 @@ foreach (array(
         });
         var notes = [];
         if (bomCheckedCnt > 0) { notes.push('부품 BOM 견적 ' + bomCheckedCnt + '건은 여기서 삭제할 수 없어 제외되었습니다(스마트 BOM에서 관리).'); }
+        if (smtCheckedCnt > 0) { notes.push('SMT 의뢰 ' + smtCheckedCnt + '건은 여기서 삭제할 수 없어 제외되었습니다.'); }
         if (excludedCart > 0) { notes.push('장바구니에 담긴 항목 ' + excludedCart + '건은 제외되었습니다.'); }
         if (targets.length === 0) {
             alert(notes.length > 0 ? notes.join('\n') : emptyMsg);
@@ -553,7 +570,8 @@ foreach (array(
         deleteQuotes(
             visibleChecks('.sp-quotes__check:checked'),
             '삭제하실 PCB 견적을 하나 이상 선택해 주십시오.',
-            visibleChecks('.sp-bom__check:checked').length
+            visibleChecks('.sp-bom__check:checked').length,
+            visibleChecks('.sp-smt__check:checked').length
         );
     });
 
@@ -561,13 +579,14 @@ foreach (array(
         deleteQuotes(
             visibleChecks('.sp-quotes__check:not(:disabled)'),
             '삭제할 수 있는 PCB 견적이 없습니다.',
+            0,
             0
         );
     });
 
     // 전체 선택 — 현재 필터에 보이는 행만
     document.getElementById('sp-quotes-check-all').addEventListener('change', function (ev) {
-        visibleChecks('.sp-quotes__check:not(:disabled), .sp-bom__check:not(:disabled)').forEach(function (cb) {
+        visibleChecks('.sp-quotes__check:not(:disabled), .sp-bom__check:not(:disabled), .sp-smt__check:not(:disabled)').forEach(function (cb) {
             cb.checked = ev.target.checked;
         });
         updateSummary();
@@ -575,27 +594,51 @@ foreach (array(
 
     // 개별 선택 → 요약 갱신
     rowsEl.addEventListener('change', function (ev) {
-        if (!ev.target.classList.contains('sp-quotes__check') && !ev.target.classList.contains('sp-bom__check')) { return; }
+        var list = ev.target.classList;
+        if (!list.contains('sp-quotes__check') && !list.contains('sp-bom__check') && !list.contains('sp-smt__check')) { return; }
         updateSummary();
     });
 
     function failedMsgs(failed) {
         return (failed || []).map(function (f) {
-            return '견적 ' + (f.projectId || f.quoteId || f.id) + ': ' + (ERROR_MSG[f.error] || f.error);
+            return '견적 ' + (f.projectId || f.quoteId || f.orderId || f.id) + ': ' + (ERROR_MSG[f.error] || f.error);
         }).join('\n');
     }
 
-    // ── 바로 주문 — 같은 유형끼리만(D17: PCB+BOM 혼합 결제 금지) ────────────────
-    // PCB: 배치 담기 + ct_select → 주문서. BOM: 배치 담기(각 견적 = 통째 1행) → 주문서.
+    // ── 바로 주문 — 같은 유형끼리만(D17: PCB+BOM 혼합 결제 금지, SMT 도 따로 — §13) ────────────────
+    // PCB: 배치 담기 + ct_select → 주문서. BOM · SMT: 배치 담기(각 견적 · 의뢰 = 통째 1행) → 주문서.
     function orderSelectedQuotes() {
         var pcbChecked = visibleChecks('.sp-quotes__check:checked');
         var bomChecked = visibleChecks('.sp-bom__check:checked');
-        if (pcbChecked.length === 0 && bomChecked.length === 0) {
+        var smtChecked = visibleChecks('.sp-smt__check:checked');
+        var kinds = (pcbChecked.length > 0 ? 1 : 0) + (bomChecked.length > 0 ? 1 : 0) + (smtChecked.length > 0 ? 1 : 0);
+        if (kinds === 0) {
             alert('주문할 견적을 선택해 주세요.');
             return;
         }
-        if (pcbChecked.length > 0 && bomChecked.length > 0) {
-            alert('PCB 견적과 부품 BOM 견적은 별도 주문으로 진행됩니다.\n같은 유형끼리만 선택해 주세요.');
+        if (kinds > 1) {
+            alert('PCB 견적 · 부품 BOM 견적 · SMT 의뢰는 각각 별도 주문으로 진행됩니다.\n같은 유형끼리만 선택해 주세요.');
+            return;
+        }
+
+        // SMT — 확정한 의뢰를 확정 합계로 담는다(의뢰 하나 = 1행).
+        if (smtChecked.length > 0) {
+            var smtIds = smtChecked.map(function (cb) { return String(cb.value); });
+            refreshToken().then(function () {
+                return callApi(SMT_API, 'POST', '/order', { orderIds: smtIds });
+            }).then(function (r) {
+                if (!r.ok) {
+                    var detail = failedMsgs(r.json && r.json.failed);
+                    alert(errMsg(r.json) + (detail ? '\n' + detail : ''));
+                    load();
+                    return;
+                }
+                var failed = r.json.data.failed;
+                if (failed && failed.length > 0) {
+                    alert('일부 의뢰는 주문에서 제외되었습니다:\n' + failedMsgs(failed));
+                }
+                location.href = r.json.data.redirectUrl;
+            });
             return;
         }
 

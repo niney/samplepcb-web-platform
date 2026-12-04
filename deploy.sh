@@ -23,6 +23,7 @@
 #     - 추가형(ADD COLUMN 등) → 무중단(N)  /  파괴적(DROP·NOT NULL·타입변경) → 중단(y)
 #   마이그레이션 뒤에는 시드가 따라간다(idempotent — 이미 있으면 skip):
 #     - 개발의뢰 영카트 앵커 상품 sp-develop-svc (develop:seed-anchor)
+#     - SMT 의뢰 주문 영카트 앵커 상품 sp-smt-assy (smartsmt:seed-anchor)
 #   sp-develop 첫 배포 체크리스트(스크립트 밖):
 #     - 운영 nginx: 로컬 보관본 ops/nginx-live/sites-enabled/centrafab(gitignore, 2026-09-05 /develop 블록·/rnd 제거 반영)을
 #       서버 /etc/nginx/sites-enabled/centrafab 에 그대로 올린 뒤 → 7)
@@ -74,6 +75,8 @@ build_market() { step "sp-market 빌드";        pnpm --filter market exec vite 
 build_develop(){ step "sp-develop 빌드";        pnpm --filter develop exec vite build; }
 # 마이그레이션 뒤 시드 — 개발의뢰 영카트 앵커 상품(sp-develop-svc). 있으면 skip 이라 매번 돌려도 된다.
 seed_develop() { step "개발의뢰 앵커 시드";     pnpm --filter api run develop:seed-anchor; }
+# SMT 의뢰 주문 앵커 상품(sp-smt-assy, docs/SMARTSMT_INTEGRATION.md §13). 있으면 skip 이라 매번 돌려도 된다.
+seed_smt()     { step "SMT 주문 앵커 시드";     pnpm --filter api run smartsmt:seed-anchor; }
 api_restart()  { step "sp-api 재시작";         sudo systemctl restart sp-api; }
 api_stop()     { step "sp-api 중단";           sudo systemctl stop sp-api; }
 api_start()    { step "sp-api 기동";           sudo systemctl start sp-api; }
@@ -97,9 +100,9 @@ case_1() {  # sp-api 만, DB 변경 없음
 case_2() {  # sp-api + DB 마이그레이션
   pull
   if ask_stop; then
-    api_stop; gen; migrate; seed_develop; build_api; api_start
+    api_stop; gen; migrate; seed_develop; seed_smt; build_api; api_start
   else
-    gen; migrate; seed_develop; build_api; api_restart
+    gen; migrate; seed_develop; seed_smt; build_api; api_restart
   fi
 }
 
@@ -114,9 +117,9 @@ case_4() {  # sp-market 만 — 정적
 case_5() {  # 풀 재배포 (api + web + market + develop + DB)
   pull
   if ask_stop; then
-    api_stop; gen; migrate; seed_develop; build_api; build_web; build_market; build_develop; api_start
+    api_stop; gen; migrate; seed_develop; seed_smt; build_api; build_web; build_market; build_develop; api_start
   else
-    gen; migrate; seed_develop; build_api; build_web; build_market; build_develop; api_restart
+    gen; migrate; seed_develop; seed_smt; build_api; build_web; build_market; build_develop; api_restart
   fi
 }
 

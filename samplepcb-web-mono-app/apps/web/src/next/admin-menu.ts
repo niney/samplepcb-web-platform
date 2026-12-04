@@ -74,7 +74,8 @@ export type NextMenuBadge =
   | 'bomPosAwaiting'
   | 'bomConfirmsNeedsAction'
   | 'bomShipmentPending'
-  | 'bomClaimsPending';
+  | 'bomClaimsPending'
+  | 'smtOrdersAwaiting';
 
 /** 메뉴 링크를 만들 때 필요한 셸 상태 — PCB 는 마지막 본 탭을 기억한다. */
 export interface NextMenuContext {
@@ -210,7 +211,7 @@ const smartbomModule: NextModule = {
   ],
 };
 
-// SmartSMT(docs/SMARTSMT_INTEGRATION.md §4.6) — 받은 견적(목록·상세) + 연동 상태. 배지는 두지 않는다.
+// SmartSMT(docs/SMARTSMT_INTEGRATION.md §4.6 · §13) — 받은 견적(목록·상세) + 주문·결제(입금 대기 배지) + 연동 상태.
 const smtModule: NextModule = {
   key: 'smt',
   labelKey: 'admin.modules.smt',
@@ -222,6 +223,14 @@ const smtModule: NextModule = {
       icon: ReceiptText,
       to: () => ({ name: NEXT_SMT_ROUTES.quotes }),
       activeRouteNames: [NEXT_SMT_ROUTES.quote],
+    },
+    {
+      key: 'smt-orders',
+      routeName: NEXT_SMT_ROUTES.orders,
+      labelKey: 'admin.menu.smtOrders',
+      icon: CreditCard,
+      to: () => ({ name: NEXT_SMT_ROUTES.orders }),
+      badge: 'smtOrdersAwaiting',
     },
     {
       key: 'smt-link',

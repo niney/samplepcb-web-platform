@@ -39,12 +39,14 @@ describe('업무 초기화 보존 정책', () => {
     }
   });
 
-  it('일반 상품을 지우면서 결제에 필요한 7개 앵커만 보존한다', () => {
+  it('일반 상품을 지우면서 결제에 필요한 8개 앵커만 보존한다', () => {
     expect(resetTableAction('g5_shop_item')).toBe('anchors');
-    expect(RESET_ANCHOR_ITEM_IDS).toHaveLength(7);
+    expect(RESET_ANCHOR_ITEM_IDS).toHaveLength(8);
     expect(RESET_ANCHOR_ITEM_IDS).toContain('sp-bom-parts');
     expect(RESET_ANCHOR_ITEM_IDS).toContain('sp-market-svc');
     expect(RESET_ANCHOR_ITEM_IDS).toContain('sp-develop-svc');
+    // SMT 의뢰 주문 앵커(docs/SMARTSMT_INTEGRATION.md §13)
+    expect(RESET_ANCHOR_ITEM_IDS).toContain('sp-smt-assy');
   });
 
   it('분류하지 못한 테이블과 SQL 식별자 삽입을 거부한다', () => {

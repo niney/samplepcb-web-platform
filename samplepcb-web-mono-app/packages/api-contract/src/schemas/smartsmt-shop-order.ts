@@ -1,0 +1,170 @@
+import { z } from 'zod';
+
+// SmartSMT 의뢰의 주문 · 결제 전환 (docs/SMARTSMT_INTEGRATION.md §13).
+//
+// 담당자가 확정한 의뢰 하나를 영카트 카트 1행으로 담아 주문 · 결제한다(부품 BOM 견적과 같은 방식).
+//   · 금액 = 확정 합계(부가세 포함) — 배송 블록이 이미 들어 있어 주문서에서 배송비를 더하지 않는다.
+//   · 주문 · 결제 상태는 저장하지 않는다 — sp_smt_order.ctId 로 카트 줄을 찾아 그때그때 읽는다.
+//   · 주문된 의뢰는 잠긴다: 그 견적의 확정을 바꿀 수 없고, 주문을 지울 수 없고, 새 견적을 받지 않는다.
+//     고치려면 주문을 먼저 취소한다(수량 · 사양이 바뀌면 새 의뢰).
+//
+// PCB · 부품 견적과 섞어 주문하지 않는다(같은 유형끼리만 — 견적관리 화면이 막는다).
+
+/** 카트 줄에서 읽은 주문 상태 — none 담지 않음 · cart 장바구니 · ordered 주문됨 · canceled 주문 취소(다시 주문할 수 있다). */
+export const SMT_SHOP_ORDER_STATES = ['none', 'cart', 'ordered', 'canceled'] as const;
+export type SmtShopOrderState = (typeof SMT_SHOP_ORDER_STATES)[number];
+
+export const SMT_SHOP_ORDER_STATE_LABELS: Readonly<Record<SmtShopOrderState, string>> = {
+  none: '',
+  cart: '장바구니 담김',
+  ordered: '주문됨',
+  canceled: '주문 취소',
+};
+
+/** 주문 금액을 받는 통화 — 영카트 주문은 원화뿐이다. */
+export const SMT_ORDER_CURRENCY = 'KRW';
+
+/**
+ * 고객이 주문할 수 없는 이유.
+ *  NOT_FOUND            없는 의뢰(또는 남의 의뢰)
+ *  NOT_CONFIRMED        담당자 확정 전 · 확정 합계가 0 이하
+ *  NOT_KRW              원화가 아닌 견적
+ *  ALREADY_ORDERED      이미 주문된 의뢰
+ *  ANCHOR_ITEM_MISSING  결제용 고정 상품이 없음(시드 누락)
+ *  CART_INSERT_FAILED   카트 담기 실패
+ */
+export const SMT_ORDER_ERRORS = [
+  'NOT_FOUND',
+  'NOT_CONFIRMED',
+  'NOT_KRW',
+  'ALREADY_ORDERED',
+  'ANCHOR_ITEM_MISSING',
+  'CART_INSERT_FAILED',
+] as const;
+export type SmtOrderError = (typeof SMT_ORDER_ERRORS)[number];
+
+/** 주문된 의뢰를 고치려 할 때의 오류 코드(관리자 확정 · 삭제, 견적서 수신 · 가져오기). */
+export const SMT_ORDER_LOCKED = 'ORDER_LOCKED';
+export const SMT_ORDER_LOCKED_MESSAGE =
+  '이미 주문된 의뢰입니다 — 견적을 바꾸려면 주문을 먼저 취소해 주세요 (수량 · 사양이 바뀌면 새 의뢰로 받습니다)';
+
+// ── 고객 — POST /api/smt/orders/order (본인 의뢰만) ──────────────────────────────────────
+
+/** 주문할 의뢰들(SmartSMT 주문 번호). 한 번에 담아 주문서로 간다. */
+export const SmtOrderBatchBody = z.object({
+  orderIds: z.array(z.string().trim().min(1).max(100)).min(1).max(20),
+});
+export type SmtOrderBatchBodyType = z.infer<typeof SmtOrderBatchBody>;
+
+export const SmtOrderBatchFailed = z.object({
+  orderId: z.string(),
+  /** SMT_ORDER_ERRORS */
+  error: z.string(),
+});
+export type SmtOrderBatchFailedType = z.infer<typeof SmtOrderBatchFailed>;
+
+/** 담긴 것만 진행한다 — 못 담은 의뢰는 failed 로 알린다(부품 BOM 배치 주문과 같은 모양). */
+export const SmtOrderBatchResponse = z.object({
+  result: z.literal(true),
+  data: z.object({
+    orderedCtIds: z.array(z.number().int()),
+    /** 영카트 주문서 주소 — 화면은 이 주소로 통째 이동한다. */
+    redirectUrl: z.string(),
+    failed: z.array(SmtOrderBatchFailed).optional(),
+  }),
+});
+export type SmtOrderBatchResponseType = z.infer<typeof SmtOrderBatchResponse>;
+
+export const SmtOrderBatchError = z.object({
+  result: z.literal(false),
+  /** NO_CART_ID · NO_ORDERABLE_ITEMS */
+  error: z.string(),
+  failed: z.array(SmtOrderBatchFailed).optional(),
+});
+export type SmtOrderBatchErrorType = z.infer<typeof SmtOrderBatchError>;
+
+// ── 관리자 — 의뢰의 주문 상태(목록 · 상세에 실린다) ──────────────────────────────────────
+
+export const AdminSmtShopOrder = z.object({
+  state: z.enum(SMT_SHOP_ORDER_STATES),
+  /** 카트에 담은(주문한) 견적의 행 번호(sp_smt_quote.id). 담은 적이 없으면 null. */
+  quoteRowId: z.number().nullable(),
+  ctId: z.number().nullable(),
+  /** 영카트 주문 번호 — 주문됨 · 주문 취소일 때만. */
+  odId: z.string().nullable(),
+  /** 주문 헤더의 상태(주문 · 입금 · 준비 … 완료 · 취소). 헤더를 못 읽으면 null. */
+  odStatus: z.string().nullable(),
+  /** 입금이 확인됐는가 — 카트 줄의 상태로 본다. */
+  isPaid: z.boolean(),
+  /** 주문된 의뢰 — 주문한 견적의 확정을 바꿀 수 없고 주문을 지울 수 없다. */
+  locked: z.boolean(),
+});
+export type AdminSmtShopOrderType = z.infer<typeof AdminSmtShopOrder>;
+
+// ── 관리자 — GET /api/admin/smt/order-payments (주문 · 결제 큐) ──────────────────────────
+// 영카트 주문 한 건이 한 줄이다. 한 주문에 SMT 의뢰가 여럿 담길 수 있다(같이 고른 의뢰).
+// 입금확인은 통합 주문의 전이(PATCH /api/admin/orders/status)를 그대로 쓴다.
+
+export const ADMIN_SMT_PAYMENT_TABS = ['all', 'awaiting_payment', 'paid', 'completed'] as const;
+export type AdminSmtPaymentTab = (typeof ADMIN_SMT_PAYMENT_TABS)[number];
+
+export const AdminSmtPaymentListQuery = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  tab: z.enum(ADMIN_SMT_PAYMENT_TABS).default('all'),
+});
+export type AdminSmtPaymentListQueryType = z.infer<typeof AdminSmtPaymentListQuery>;
+
+/** 그 주문에 담긴 SMT 의뢰 한 줄. */
+export const AdminSmtPaymentLine = z.object({
+  /** sp_smt_order.id */
+  orderRowId: z.number(),
+  orderId: z.string(),
+  title: z.string(),
+  /** 상세로 가는 견적 행 번호 — 주문한 견적, 없으면 마지막 견적. */
+  quoteRowId: z.number().nullable(),
+  ctId: z.number(),
+  ctStatus: z.string(),
+  /** 지금 그 의뢰가 가리키는 카트 줄인가(취소 뒤 다시 주문하면 옛 줄은 false). */
+  isCurrentAttempt: z.boolean(),
+  isCanceled: z.boolean(),
+});
+export type AdminSmtPaymentLineType = z.infer<typeof AdminSmtPaymentLine>;
+
+export const AdminSmtPaymentItem = z.object({
+  odId: z.string(),
+  /** 'YYYY-MM-DD HH:mm:ss'(한국 시각) */
+  orderedAt: z.string().nullable(),
+  mbId: z.string(),
+  customerName: z.string(),
+  odStatus: z.string(),
+  /** 지금 살아 있는 SMT 줄 가운데 입금이 확인된 줄이 있는가. */
+  isPaid: z.boolean(),
+  settleCase: z.string(),
+  /** 취소 · 쿠폰 · 배송비까지 반영한 주문 결제 대상액. */
+  orderPrice: z.number(),
+  receiptPrice: z.number(),
+  misu: z.number(),
+  lines: z.array(AdminSmtPaymentLine),
+});
+export type AdminSmtPaymentItemType = z.infer<typeof AdminSmtPaymentItem>;
+
+export const AdminSmtPaymentCounts = z.object({
+  all: z.number(),
+  awaitingPayment: z.number(),
+  paid: z.number(),
+  completed: z.number(),
+});
+export type AdminSmtPaymentCountsType = z.infer<typeof AdminSmtPaymentCounts>;
+
+export const AdminSmtPaymentListResponse = z.object({
+  result: z.literal(true),
+  data: z.object({
+    items: z.array(AdminSmtPaymentItem),
+    total: z.number(),
+    page: z.number(),
+    pageSize: z.number(),
+    counts: AdminSmtPaymentCounts,
+  }),
+});
+export type AdminSmtPaymentListResponseType = z.infer<typeof AdminSmtPaymentListResponse>;

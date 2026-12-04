@@ -377,6 +377,7 @@ const routes: RouteRecordRaw[] = [
         name: NEXT_SMT_ROUTES.quote,
         component: () => import('./next/pages/smt/SmtQuotePage.vue'),
       },
+      { path: 'smt/orders', name: NEXT_SMT_ROUTES.orders, component: () => import('./next/pages/smt/SmtOrdersPage.vue') },
       { path: 'smt/link', name: NEXT_SMT_ROUTES.link, component: () => import('./next/pages/smt/SmtLinkPage.vue') },
       // BOM 업로드·작업대는 옛 화면처럼 본문 여백 없이 전체 높이를 쓴다(adminContentFlush).
       {

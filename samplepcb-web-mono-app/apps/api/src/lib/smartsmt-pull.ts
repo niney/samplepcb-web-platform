@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger } from 'fastify';
-import { SmartsmtEnvelope } from '@sp/api-contract';
+import { SMT_ORDER_LOCKED, SMT_ORDER_LOCKED_MESSAGE, SmartsmtEnvelope } from '@sp/api-contract';
 import type { SmartsmtPullError } from '@sp/api-contract';
 import {
   SMARTSMT_MAX_ENVELOPE_BYTES,
@@ -156,6 +156,7 @@ export async function pullSmartsmtQuote(
   );
   if (saved.saved) return { ok: true, ...ids, duplicate: false };
   if (saved.reason === 'duplicate') return { ok: true, ...ids, duplicate: true };
+  if (saved.reason === 'order_locked') return fail(409, SMT_ORDER_LOCKED, SMT_ORDER_LOCKED_MESSAGE);
   // 파일이 없으므로 파일 저장 실패는 일어나지 않는다 — 타입을 닫기 위한 자리.
   return fail(502, 'SMARTSMT_BAD_RESPONSE', saved.message);
 }

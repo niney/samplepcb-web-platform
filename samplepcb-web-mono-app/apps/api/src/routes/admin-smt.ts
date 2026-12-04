@@ -8,6 +8,8 @@ import {
   AdminSmtOrderDeleteResponse,
   AdminSmtOrderListQuery,
   AdminSmtOrderListResponse,
+  AdminSmtPaymentListQuery,
+  AdminSmtPaymentListResponse,
   AdminSmtPullBody,
   AdminSmtPullResponse,
   AdminSmtQuoteDetailResponse,
@@ -16,6 +18,8 @@ import {
   AdminSmtReviewBody,
   AdminSmtReviewResponse,
   ApiError,
+  SMT_ORDER_LOCKED,
+  SMT_ORDER_LOCKED_MESSAGE,
   SmartsmtSheetTotals,
   computeSmartsmtSheet,
   pickSmartsmtSheetEdits,
@@ -29,6 +33,7 @@ import type {
   AdminSmtQuoteFileType,
   AdminSmtQuoteSummaryType,
   AdminSmtReviewType,
+  AdminSmtShopOrderType,
 } from '@sp/api-contract';
 import { downloadFromFileServer } from '../lib/file-server';
 import { getMembersByIds } from '../lib/g5-db';
@@ -37,11 +42,15 @@ import { SMARTSMT_FILE_REF_TYPE, SMARTSMT_FILE_SERVICE_TYPE } from '../lib/smart
 import { deleteSmartsmtOrders } from '../lib/smartsmt-delete';
 import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
 import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
+import { SMT_PAYMENT_TAB_FILTERS, countSmtPayments, loadSmtPaymentItems } from '../lib/smartsmt-payments';
 import { pullSmartsmtQuote, smartsmtBaseUrl, smartsmtTimeoutMs } from '../lib/smartsmt-pull';
+import { isSmtOrderedQuote, loadSmtShopOrders, releaseSmtCart, smtShopLinkOf } from '../lib/smartsmt-shop-order';
+import type { SmtOrderCartRef } from '../lib/smartsmt-shop-order';
 import { smartsmtSecret } from '../lib/smartsmt-token';
 
 // ── /api/admin/smt — SmartSMT 모듈의 관리자 API (docs/SMARTSMT_INTEGRATION.md §4.5) ──────────
-// 전 라우트 requireAdmin. 받은 견적 목록 · 주문 삭제 · 견적 상세 · 동봉 파일 내려받기 · 견적서 가져오기 · 수신 기록 · 연동 상태.
+// 전 라우트 requireAdmin. 받은 견적 목록 · 주문 삭제 · 견적 상세 · 동봉 파일 내려받기 · 견적서 가져오기 · 수신 기록 · 연동 상태 ·
+// 주문 · 결제 큐(§13).
 //
 // 여기서 내보내는 견적서(envelope)는 **관리자 전용**이다 — labor_charge · user_edits 처럼 고객에게 보이면 안 되는
 // 값이 들어 있다. 고객 화면을 붙일 때는 이 응답을 재사용하지 말고 고객용 응답을 따로 만든다.
@@ -138,6 +147,44 @@ async function existingMemberIds(mbIds: (string | null)[], log: FastifyBaseLogge
   }
 }
 
+/**
+ * 의뢰들의 영카트 주문 상태(§13). 카트(영카트 DB)를 읽지 못해도 화면은 뜨게 null 을 준다 —
+ * 잠금은 저장 · 삭제 때 서버가 다시 확인한다.
+ */
+async function shopOrdersOf(
+  orders: readonly SmtOrderCartRef[],
+  log: FastifyBaseLogger,
+): Promise<Map<bigint, AdminSmtShopOrderType> | null> {
+  try {
+    return await loadSmtShopOrders(orders);
+  } catch (err) {
+    log.warn({ err }, 'smartsmt: 주문 상태를 읽지 못했습니다');
+    return null;
+  }
+}
+
+const ORDER_CART_SELECT = { id: true, ctId: true, orderedQuoteId: true } satisfies Prisma.SpSmtOrderSelect;
+
+/**
+ * 이 견적이 카트에 담겼거나 주문된 견적인가 — 확정을 고치기 전에 본다.
+ * 'ordered' 주문됨(고칠 수 없다) · 'cart' 장바구니에 담김(고친 뒤 카트 줄을 뺀다) · 'none' 상관없음.
+ * 주문된 의뢰라도 주문한 견적이 아니면(이력의 옛 견적) 'none' 이다.
+ */
+async function cartedStateOf(quote: { id: bigint; order: SmtOrderCartRef }): Promise<'ordered' | 'cart' | 'none'> {
+  if (quote.order.ctId === null || !isSmtOrderedQuote(quote.order, quote.id)) return 'none';
+  const state = (await smtShopLinkOf(quote.order))?.state;
+  return state === 'ordered' || state === 'cart' ? state : 'none';
+}
+
+/** 담아 둔 카트 줄을 뺀다. 확정은 이미 저장됐으므로 실패해도 흐름을 막지 않는다 — 주문할 때 서버가 금액을 다시 맞춘다. */
+async function dropStaleCart(order: SmtOrderCartRef, log: FastifyBaseLogger): Promise<void> {
+  try {
+    if (await releaseSmtCart(order)) log.info({ orderRowId: Number(order.id) }, 'smartsmt: 확정이 바뀌어 담아 둔 카트 줄을 뺐습니다');
+  } catch (err) {
+    log.warn({ err, orderRowId: Number(order.id) }, 'smartsmt: 담아 둔 카트 줄을 빼지 못했습니다');
+  }
+}
+
 const TAB_WHERE: Record<AdminSmtOrderTab, Prisma.SpSmtOrderWhereInput> = {
   all: {},
   review: { latestQuote: { is: { quoteStatus: 'REVIEW_REQUIRED' } } },
@@ -201,13 +248,17 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         prisma.spSmtOrder.count({ where: TAB_WHERE.review }),
         prisma.spSmtOrder.count({ where: TAB_WHERE.undetermined }),
       ]);
-      const members = await existingMemberIds(rows.map((row) => row.ownerMbId), request.log);
+      const [members, shopOrders] = await Promise.all([
+        existingMemberIds(rows.map((row) => row.ownerMbId), request.log),
+        shopOrdersOf(rows, request.log),
+      ]);
       return {
         result: true as const,
         data: {
           items: rows.map((row) => ({
             ...toOrder(row, members),
             latest: row.latestQuote === null ? null : toQuoteSummary(row.latestQuote),
+            shopOrder: shopOrders?.get(row.id) ?? null,
           })),
           total,
           page: q.page,
@@ -229,6 +280,28 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
     }),
   );
 
+  // 주문 · 결제 큐(§13) — SMT 의뢰가 담긴 영카트 주문. 입금확인은 통합 주문의 PATCH /api/admin/orders/status 를 쓴다.
+  fastify.get(
+    '/smt/order-payments',
+    { schema: { querystring: AdminSmtPaymentListQuery, response: { 200: AdminSmtPaymentListResponse } } },
+    async (request, reply) => {
+      const { page, pageSize, tab } = request.query;
+      const all = await loadSmtPaymentItems();
+      const filtered = tab === 'all' ? all : all.filter(SMT_PAYMENT_TAB_FILTERS[tab]);
+      reply.header('cache-control', 'no-store');
+      return {
+        result: true as const,
+        data: {
+          items: filtered.slice((page - 1) * pageSize, page * pageSize),
+          total: filtered.length,
+          page,
+          pageSize,
+          counts: countSmtPayments(all),
+        },
+      };
+    },
+  );
+
   // 견적 상세 — 견적서 전체 + 동봉 파일 + 같은 주문의 견적 이력. :id 는 sp_smt_quote 의 행 번호.
   fastify.get(
     '/smt/quotes/:id',
@@ -241,7 +314,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       if (quote === null) return reply.notFound('견적을 찾을 수 없습니다');
 
       // 수신 · 공급자 — 견적서에 없는 통합 견적서 칸(smteyes 와 같은 규칙, lib/smartsmt-parties.ts).
-      const [history, stored, members, recipient, supplier] = await Promise.all([
+      const [history, stored, members, recipient, supplier, shopOrders] = await Promise.all([
         prisma.spSmtQuote.findMany({
           where: { orderRefId: quote.orderRefId },
           select: QUOTE_SUMMARY_SELECT,
@@ -254,7 +327,12 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         existingMemberIds([quote.order.ownerMbId], request.log),
         readSmtRecipient(quote.order.ownerMbId, request.log),
         readSmtSupplier(request.log),
+        shopOrdersOf([quote.order], request.log),
       ]);
+      // 잠금은 견적마다 다르다 — 주문된 의뢰라도 주문한 견적이 아니면(이력의 옛 견적) 잠그지 않는다.
+      const orderShop = shopOrders?.get(quote.order.id) ?? null;
+      const shopOrder: AdminSmtShopOrderType | null =
+        orderShop === null ? null : { ...orderShop, locked: orderShop.locked && isSmtOrderedQuote(quote.order, quote.id) };
 
       // 저장할 때 검증을 통과한 JSON 이지만, 읽지 못하면 빈 객체로 두고 화면은 뜨게 한다.
       let envelope: Record<string, unknown> = {};
@@ -291,6 +369,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
           recipient,
           supplier,
           partsBom,
+          shopOrder,
         },
       };
     },
@@ -312,9 +391,14 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
     async (request, reply) => {
       const quote = await prisma.spSmtQuote.findUnique({
         where: { id: request.params.id },
-        select: { id: true, quoteId: true, envelope: true },
+        select: { id: true, quoteId: true, envelope: true, order: { select: ORDER_CART_SELECT } },
       });
       if (quote === null) return reply.notFound('견적을 찾을 수 없습니다');
+      // 주문된 의뢰의 주문한 견적은 고칠 수 없다 — 주문 금액이 이 확정에 묶여 있다(§13).
+      const carted = await cartedStateOf(quote);
+      if (carted === 'ordered') {
+        return reply.status(409).send({ error: SMT_ORDER_LOCKED, message: SMT_ORDER_LOCKED_MESSAGE });
+      }
 
       let envelope: unknown = null;
       try {
@@ -360,6 +444,8 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         create: { quoteRefId: quote.id, ...data },
         update: data,
       });
+      // 고객이 장바구니에 담아 둔 견적이면 그 카트 줄을 뺀다 — 옛 금액(또는 확정이 풀린 견적)으로 주문되지 않게.
+      if (carted === 'cart') await dropStaleCart(quote.order, request.log);
       request.log.info(
         { quoteId: quote.quoteId, status: data.status, total: totals.total, by: request.user.mbId },
         'smartsmt: 견적 확정 저장',
@@ -368,12 +454,22 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
     },
   );
 
-  // 고친 금액을 버리고 SmartSMT 가 보낸 금액으로 되돌린다.
+  // 고친 금액을 버리고 SmartSMT 가 보낸 금액으로 되돌린다. 주문된 의뢰의 주문한 견적은 되돌릴 수 없다(§13).
   fastify.delete(
     '/smt/quotes/:id/review',
-    { schema: { params: IdParams, response: { 200: AdminSmtReviewResponse } } },
-    async (request) => {
+    { schema: { params: IdParams, response: { 200: AdminSmtReviewResponse, 409: ApiError } } },
+    async (request, reply) => {
+      const quote = await prisma.spSmtQuote.findUnique({
+        where: { id: request.params.id },
+        select: { id: true, order: { select: ORDER_CART_SELECT } },
+      });
+      // 없는 견적은 되돌릴 것도 없다 — 전과 같이 빈 확정으로 답한다.
+      const carted = quote === null ? 'none' : await cartedStateOf(quote);
+      if (carted === 'ordered') {
+        return reply.status(409).send({ error: SMT_ORDER_LOCKED, message: SMT_ORDER_LOCKED_MESSAGE });
+      }
       const removed = await prisma.spSmtReview.deleteMany({ where: { quoteRefId: request.params.id } });
+      if (quote !== null && carted === 'cart') await dropStaleCart(quote.order, request.log);
       if (removed.count > 0) {
         request.log.info({ quoteRowId: Number(request.params.id), by: request.user.mbId }, 'smartsmt: 견적 확정 되돌림');
       }

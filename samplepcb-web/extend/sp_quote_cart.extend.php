@@ -98,6 +98,22 @@ function sp_bom_extra_it_ids()
     return array('sp-bom-extra');
 }
 
+// ⑧ SmartSMT 의뢰 주문 앵커 상품 it_id(docs/SMARTSMT_INTEGRATION.md §13) — sp-node g5-db SMT_ANCHOR_IT_ID·
+//    seed-smt-anchor-item.ts 와 수동 동기화. 담당자가 확정한 SMT 의뢰 1건 = 카트 1행(io_id=smt-{의뢰 번호},
+//    io_price=확정 합계(VAT 포함), ct_price=0, ct_qty=1). 확정 합계에 배송 블록이 들어 있어 앵커 상품은 무료배송이다.
+//    sp_quote 목록(거버 견적 카드)에 합치지 않는다 — 그 카드는 sp_order_spec 을 읽는다(⑥ 같은 이유).
+function sp_smt_it_ids()
+{
+    return array('sp-smt-assy');
+}
+
+function sp_smt_it_ids_in()
+{
+    return implode(',', array_map(function ($x) {
+        return "'" . sql_real_escape_string($x) . "'";
+    }, sp_smt_it_ids()));
+}
+
 // 스마트 BOM 주문서 수량 표시 — 영카트 안에서는 "확정 견적 1건" 스냅샷이라
 // ct_qty=1을 유지해야 금액·재고·PG 계산이 맞다. 고객에게는 ct_option에 박제된
 // 제작+예비 수량을 "적용 N세트"로 표시하고, 내부 견적 건수는 보조 문구로만 남긴다.
@@ -130,7 +146,7 @@ function sp_custom_order_quantity_html($it_id, $ct_option, $ct_qty)
         .'</span>';
 }
 
-// ⑥⑦ 건별(ct_id) 렌더 대상 전체 = 거버 견적 ∪ 재능마켓 계약 ∪ 개발의뢰 마일스톤 ∪ 스마트 BOM — 주문서(pc·mobile
+// ⑥⑦⑧ 건별(ct_id) 렌더 대상 전체 = 거버 견적 ∪ 재능마켓 계약 ∪ 개발의뢰 마일스톤 ∪ 스마트 BOM ∪ SMT 의뢰 — 주문서(pc·mobile
 //    orderform.sub.php)의 "일반 상품 = it_id 집계 / 커스텀 행 = 건별(ct_id)" 이원
 //    렌더에서 '커스텀 행 전체'를 가리키는 IN 문자열. 일반 루프의 제외 조건과 건별
 //    루프의 포함 조건이 반드시 이 같은 union 을 써야 이중 렌더/누락이 없다.
@@ -138,7 +154,7 @@ function sp_custom_row_it_ids_in()
 {
     return implode(',', array_map(function ($x) {
         return "'" . sql_real_escape_string($x) . "'";
-    }, array_merge(sp_quote_it_ids(), sp_market_it_ids(), sp_develop_it_ids(), sp_bom_it_ids(), sp_bom_extra_it_ids())));
+    }, array_merge(sp_quote_it_ids(), sp_market_it_ids(), sp_develop_it_ids(), sp_bom_it_ids(), sp_bom_extra_it_ids(), sp_smt_it_ids())));
 }
 
 // 주문 헤더 od_cart_count 용 집계식. 영카트 기본 COUNT(DISTINCT it_id)는 같은 템플릿

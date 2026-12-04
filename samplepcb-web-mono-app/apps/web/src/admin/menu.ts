@@ -172,6 +172,7 @@ const pcbMenu: AdminMenuItem[] = [
 // 리뉴얼 셸(src/next)에만 화면이 있고 옛 화면은 없다 — 옛 셸 안에서도 이 이름 그대로 리뉴얼 화면으로 건다.
 const smtMenu: AdminMenuItem[] = [
   { to: { name: 'admin-smt-quotes' }, labelKey: 'admin.menu.smtQuotes', activeRouteNames: ['admin-smt-quote'] },
+  { to: { name: 'admin-smt-orders' }, labelKey: 'admin.menu.smtOrders' },
   { to: { name: 'admin-smt-link' }, labelKey: 'admin.menu.smtLink' },
 ];
 

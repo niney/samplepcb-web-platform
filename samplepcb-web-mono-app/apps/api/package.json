@@ -32,6 +32,7 @@
     "market:seed-anchor": "tsx --env-file=.env src/scripts/seed-market-anchor-item.ts",
     "develop:seed-anchor": "tsx --env-file=.env src/scripts/seed-develop-anchor-item.ts",
     "smartbom:seed-extra-anchor": "tsx --env-file=.env src/scripts/seed-bom-extra-anchor-item.ts",
+    "smartsmt:seed-anchor": "tsx --env-file=.env src/scripts/seed-smt-anchor-item.ts",
     "develop:g-rollback": "node --env-file=.env --import tsx src/scripts/develop-g-rollback.ts",
     "db:migrate": "prisma migrate dev",
     "clean": "rimraf dist .turbo",

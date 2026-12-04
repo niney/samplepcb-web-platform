@@ -10,7 +10,7 @@ import type { SmartsmtSampleFile } from '../lib/smartsmt-sample';
 import { SMARTSMT_PEER, SMARTSMT_SELF, signSmartsmtToken } from '../lib/smartsmt-token';
 import { smartsmtInboundRoutes } from './smartsmt-inbound';
 
-const { db, tx, upload, remove } = vi.hoisted(() => {
+const { db, tx, upload, remove, lock, release } = vi.hoisted(() => {
   const txMock = {
     spSmtOrder: { upsert: vi.fn(), update: vi.fn() },
     spSmtQuote: { create: vi.fn() },
@@ -25,10 +25,14 @@ const { db, tx, upload, remove } = vi.hoisted(() => {
     },
     upload: vi.fn(),
     remove: vi.fn(),
+    lock: vi.fn(),
+    release: vi.fn(),
   };
 });
 vi.mock('../lib/prisma', () => ({ prisma: db }));
 vi.mock('../lib/file-server', () => ({ uploadToFileServer: upload, deleteFromFileServer: remove }));
+// 그 주문 번호의 의뢰가 영카트에서 주문됐는지(docs §13) — 카트 조회는 흉내로 바꾼다.
+vi.mock('../lib/smartsmt-shop-order', () => ({ smtReceiveLock: lock, releaseSmtCart: release }));
 
 const SECRET = 'route-test-secret-0123456789abcdefghijklmnopqrstuv';
 const JWT_SECRET = 'route-test-jwt-secret-0123456789abcdefghijklmnop';
@@ -48,6 +52,8 @@ beforeEach(() => {
   vi.stubEnv('JWT_SECRET', JWT_SECRET);
   resetSmartsmtReceiveLogLimit();
   db.spSmtQuote.findUnique.mockResolvedValue(null);
+  lock.mockResolvedValue({ state: 'none', order: null });
+  release.mockResolvedValue(true);
   db.spSmtReceiveLog.create.mockResolvedValue({});
   db.$transaction.mockImplementation((run: (client: typeof tx) => Promise<unknown>) => run(tx));
   tx.spSmtOrder.upsert.mockResolvedValue({ id: 7n });
@@ -355,6 +361,55 @@ describe('SmartSMT 견적서 수신 — 거절', () => {
     expect(remove).toHaveBeenCalledExactlyOnceWith('token-first');
     expect(db.$transaction).not.toHaveBeenCalled();
     expect(lastLog()).toMatchObject({ result: 'failed', reason: 'FILE_STORE_FAILED', httpStatus: 502 });
+  });
+
+  it('이미 주문된 의뢰의 새 견적은 받지 않는다 (409 ORDER_LOCKED) — 파일을 올리지 않고 기록만 남긴다', async () => {
+    lock.mockResolvedValue({ state: 'ordered', order: { id: 7n, ctId: 501, orderedQuoteId: 70n } });
+    const res = await send();
+    expect(res.statusCode).toBe(409);
+    expect(reasonOf(res)).toBe('ORDER_LOCKED');
+    expect(lock).toHaveBeenCalledWith('123456789abc');
+    expect(upload).not.toHaveBeenCalled();
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(release).not.toHaveBeenCalled();
+    expect(lastLog()).toMatchObject({ result: 'rejected', reason: 'ORDER_LOCKED', httpStatus: 409, orderId: '123456789abc' });
+  });
+
+  it('주문된 의뢰라도 이미 받은 quote_id 는 duplicate 로 답한다 (같은 견적을 다시 보낸 것)', async () => {
+    lock.mockResolvedValue({ state: 'ordered', order: { id: 7n, ctId: 501, orderedQuoteId: 70n } });
+    db.spSmtQuote.findUnique.mockResolvedValue({ id: 70n });
+    const res = await send();
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ data: { duplicate: true } });
+  });
+
+  it('장바구니에만 담긴 의뢰의 새 견적은 받고, 담아 둔 카트 줄을 뺀다 (옛 금액으로 주문되지 않게)', async () => {
+    const order = { id: 7n, ctId: 501, orderedQuoteId: 70n };
+    lock.mockResolvedValue({ state: 'cart', order });
+    const res = await send();
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ data: { duplicate: false } });
+    expect(tx.spSmtQuote.create).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledExactlyOnceWith(order);
+  });
+
+  it('카트 줄을 빼지 못해도 받은 견적은 받은 것이다 (200)', async () => {
+    lock.mockResolvedValue({ state: 'cart', order: { id: 7n, ctId: 501, orderedQuoteId: 70n } });
+    release.mockRejectedValue(new Error('g5 down'));
+    const res = await send();
+    expect(res.statusCode).toBe(200);
+    expect(lastLog()).toMatchObject({ result: 'accepted' });
+  });
+
+  it('주문이 취소된 의뢰 · 담지 않은 의뢰는 그대로 받는다 — 카트를 건드리지 않는다', async () => {
+    for (const state of ['canceled', 'none']) {
+      vi.clearAllMocks();
+      db.spSmtQuote.findUnique.mockResolvedValue(null);
+      db.spSmtReceiveLog.create.mockResolvedValue({});
+      lock.mockResolvedValue({ state, order: { id: 7n, ctId: 501, orderedQuoteId: 70n } });
+      expect((await send()).statusCode).toBe(200);
+      expect(release).not.toHaveBeenCalled();
+    }
   });
 
   it('파일이 한도를 넘으면 413 TOO_LARGE', async () => {

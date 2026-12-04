@@ -1,5 +1,5 @@
 import type { DatabaseTarget } from '../../../lib/db-snapshot';
-import { DEVELOP_ANCHOR_IT_ID, MARKET_ANCHOR_IT_ID, TEMPLATE_ITEMS } from '../../../lib/g5-db';
+import { DEVELOP_ANCHOR_IT_ID, MARKET_ANCHOR_IT_ID, SMT_ANCHOR_IT_ID, TEMPLATE_ITEMS } from '../../../lib/g5-db';
 
 /** 회원·거래 행과 구분되는 사이트/업무 설정. 새 설정 테이블을 만들면 이 목록도 갱신한다. */
 export const RESET_PRESERVED_TABLES: Readonly<Record<string, string>> = {
@@ -28,7 +28,7 @@ export const RESET_PRESERVED_TABLES: Readonly<Record<string, string>> = {
 };
 
 export const RESET_ANCHOR_ITEM_IDS: readonly string[] = [
-  ...Object.values(TEMPLATE_ITEMS), MARKET_ANCHOR_IT_ID, DEVELOP_ANCHOR_IT_ID,
+  ...Object.values(TEMPLATE_ITEMS), MARKET_ANCHOR_IT_ID, DEVELOP_ANCHOR_IT_ID, SMT_ANCHOR_IT_ID,
 ];
 
 /** 결제용 고정 상품과 그 상품끼리의 표시 설정만 보존한다. */

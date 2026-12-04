@@ -10,6 +10,8 @@ import { queryString } from '@/next/lib/list-query';
 export const NEXT_SMT_ROUTES = {
   quotes: 'admin-smt-quotes',
   quote: 'admin-smt-quote',
+  /** 주문 · 결제 큐 — SMT 의뢰가 담긴 영카트 주문(docs §13). */
+  orders: 'admin-smt-orders',
   link: 'admin-smt-link',
 } as const;
 
@@ -36,9 +38,16 @@ export const smtQuoteTo = (id: number, returnTo?: string | null): RouteLocationR
 /** 받은 견적 목록 — 검색어(주문 번호 등)를 실어 연다. 수신 기록의 주문 번호 링크가 쓴다. */
 export const smtQuotesSearchTo = (q: string): RouteLocationRaw => ({ name: NEXT_SMT_ROUTES.quotes, query: { q } });
 
+/** 상세가 돌아갈 수 있는 목록 — 받은 견적 · 주문 · 결제. */
+const SMT_RETURN_PATHS: readonly string[] = [`${NEXT_SMT_BASE_PATH}/quotes`, `${NEXT_SMT_BASE_PATH}/orders`];
+
 /** returnTo 는 우리 목록 경로만 받는다(열린 리다이렉트 방지) — safePcbReturnTo 와 같은 생각. */
 export const safeSmtReturnTo = (value: MaybeQueryValue): string | null => {
   const target = queryString(value);
-  const path = target.split('?', 1)[0];
-  return path === `${NEXT_SMT_BASE_PATH}/quotes` ? target : null;
+  const path = target.split('?', 1)[0] ?? '';
+  return SMT_RETURN_PATHS.includes(path) ? target : null;
 };
+
+/** 떠나온 목록이 주문 · 결제인가 — 상세의 '돌아가기' 글을 가른다. */
+export const isSmtOrdersReturn = (target: string | null): boolean =>
+  target !== null && target.split('?', 1)[0] === `${NEXT_SMT_BASE_PATH}/orders`;

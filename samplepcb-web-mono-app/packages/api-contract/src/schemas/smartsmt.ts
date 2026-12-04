@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AdminCaseCustomer, AdminEstimateCompany } from './admin';
 import { AdminSmtReview } from './smartsmt-review';
+import { AdminSmtShopOrder } from './smartsmt-shop-order';
 
 // SmartSMT 연동 — 견적서 수신 계약 (docs/SMARTSMT_INTEGRATION.md).
 //
@@ -64,6 +65,8 @@ export const SMARTSMT_INBOUND_REASONS = [
   'FILE_MISMATCH',
   /** 파일서버 저장 실패(502) — 다시 보내면 된다. */
   'FILE_STORE_FAILED',
+  /** 이미 주문된 의뢰(409) — 새 견적을 받지 않는다. 바꾸려면 주문을 취소하거나 새 의뢰로 보낸다(§13). */
+  'ORDER_LOCKED',
 ] as const;
 export type SmartsmtInboundReason = (typeof SMARTSMT_INBOUND_REASONS)[number];
 
@@ -101,6 +104,7 @@ export type AdminSmtPullResponseType = z.infer<typeof AdminSmtPullResponse>;
  *  SMARTSMT_NOT_FOUND       404  주문 없음 또는 보관 기간(24시간) 만료
  *  SMARTSMT_NOT_READY       409  담당자 계산 전(NO_INPUTS) 또는 확정 전 견적(NOT_PUBLISHABLE)
  *  SMARTSMT_BAD_RESPONSE    502  견적서가 아닌 응답 · 다른 주문의 견적서 · 예상하지 못한 상태 코드
+ *  ORDER_LOCKED             409  이미 주문된 의뢰 — 새 견적을 받지 않는다(§13)
  */
 export const SMARTSMT_PULL_ERRORS = [
   'SMARTSMT_NOT_CONFIGURED',
@@ -109,6 +113,7 @@ export const SMARTSMT_PULL_ERRORS = [
   'SMARTSMT_NOT_FOUND',
   'SMARTSMT_NOT_READY',
   'SMARTSMT_BAD_RESPONSE',
+  'ORDER_LOCKED',
 ] as const;
 export type SmartsmtPullError = (typeof SMARTSMT_PULL_ERRORS)[number];
 
@@ -178,6 +183,8 @@ export type AdminSmtOrderType = z.infer<typeof AdminSmtOrder>;
 export const AdminSmtOrderItem = AdminSmtOrder.extend({
   /** 마지막에 받은 견적. */
   latest: AdminSmtQuoteSummary.nullable(),
+  /** 영카트 주문 상태(§13) — 담은 적이 없으면 state 'none'. 카트를 읽지 못하면 null(목록은 뜬다). */
+  shopOrder: AdminSmtShopOrder.nullable(),
 });
 export type AdminSmtOrderItemType = z.infer<typeof AdminSmtOrderItem>;
 
@@ -309,6 +316,11 @@ export const AdminSmtQuoteDetailResponse = z.object({
      * 읽지 못해도 화면은 뜨게 null. docs/SMARTSMT_INTEGRATION.md §12.17.
      */
     partsBom: AdminSmtPartsBom.nullable(),
+    /**
+     * 이 의뢰의 영카트 주문 상태(§13). locked 는 **이 견적**의 확정을 바꿀 수 없다는 뜻이다 — 주문된 의뢰의 주문한 견적.
+     * 카트를 읽지 못하면 null(화면은 뜬다 — 저장할 때 서버가 다시 본다).
+     */
+    shopOrder: AdminSmtShopOrder.nullable(),
   }),
 });
 export type AdminSmtQuoteDetailResponseType = z.infer<typeof AdminSmtQuoteDetailResponse>;
@@ -393,8 +405,8 @@ export const AdminSmtOrderDeleteBody = z.object({
 });
 export type AdminSmtOrderDeleteBodyType = z.infer<typeof AdminSmtOrderDeleteBody>;
 
-/** 건너뛴 이유 — not_found 이미 없음(다른 관리자가 먼저 지움) · protected 삭제 금지 주문. */
-export const ADMIN_SMT_ORDER_SKIP_REASONS = ['not_found', 'protected'] as const;
+/** 건너뛴 이유 — not_found 이미 없음(다른 관리자가 먼저 지움) · protected 삭제 금지 주문 · ordered 영카트에서 주문된 의뢰(§13). */
+export const ADMIN_SMT_ORDER_SKIP_REASONS = ['not_found', 'protected', 'ordered'] as const;
 export type AdminSmtOrderSkipReason = (typeof ADMIN_SMT_ORDER_SKIP_REASONS)[number];
 
 /** 일부만 지워질 수 있다 — 전체를 되돌리지 않고 지운 것과 건너뛴 것을 따로 알린다(BOM 일괄 삭제와 같은 모양). */

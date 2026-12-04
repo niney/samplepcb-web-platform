@@ -4,6 +4,7 @@ import type { AdminSmtOrderDeleteResponseType } from '@sp/api-contract';
 import { deleteFromFileServer } from './file-server';
 import { prisma } from './prisma';
 import { SMARTSMT_FILE_REF_TYPE } from './smartsmt';
+import { releaseSmtCart, smtShopLinkOf } from './smartsmt-shop-order';
 
 // SmartSMT 주문 삭제(관리자, 하드 삭제) — docs/SMARTSMT_INTEGRATION.md §11.
 // 주문 + 그 주문의 견적 · 확정(sp_smt_review) · 동봉 파일(sp_file 행 + 파일서버)을 통째로 지운다.
@@ -50,7 +51,12 @@ export async function deleteSmartsmtOrders(
   for (const id of uniqueIds) {
     const order = await prisma.spSmtOrder.findUnique({
       where: { id },
-      select: { id: true, orderId: true, quotes: { select: { id: true, review: { select: { status: true } } } } },
+      select: {
+        id: true,
+        orderId: true,
+        ctId: true,
+        quotes: { select: { id: true, review: { select: { status: true } } } },
+      },
     });
     if (order === null) {
       skipped.push({ id: Number(id), orderId: null, reason: 'not_found' });
@@ -58,6 +64,13 @@ export async function deleteSmartsmtOrders(
     }
     if (isSmartsmtProtectedOrder(order.orderId)) {
       skipped.push({ id: Number(id), orderId: order.orderId, reason: 'protected' });
+      continue;
+    }
+    // 영카트에서 주문된 의뢰는 지우지 않는다 — 주문 · 결제가 가리키는 견적이 사라진다(docs §13). 주문을 취소하면 지울 수 있다.
+    // 카트에만 담긴 의뢰는 그 카트 줄을 먼저 뺀다. 빼는 사이 주문이 됐으면(false) 주문된 것으로 보고 건너뛴다.
+    const shop = await smtShopLinkOf(order);
+    if (shop?.state === 'ordered' || (shop?.state === 'cart' && !(await releaseSmtCart(order)))) {
+      skipped.push({ id: Number(id), orderId: order.orderId, reason: 'ordered' });
       continue;
     }
 

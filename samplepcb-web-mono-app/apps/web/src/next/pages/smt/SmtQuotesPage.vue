@@ -31,6 +31,7 @@ import {
   smtBlockedBadge,
   smtMemberBadge,
   smtQuoteStatusBadge,
+  smtShopOrderBadge,
   smtSourceBadge,
 } from '@/next/components/smt/smt-badges';
 import { smtDeleteConfirmMessage, smtDeleteOutcome, type SmtDeleteOutcome } from '@/next/components/smt/smt-delete';
@@ -48,7 +49,7 @@ import {
 // 금액: **최종 금액 = 통합 합계(finalTotal)**, null 이면 '미정'(0원이 아니다) — 그때는 SMT 작업비(smtTotal)를 보조로 보인다.
 // 견적서 가져오기 = 전송을 놓쳤을 때 주문 번호로 SmartSMT 에서 당겨 오기(파일 없음, SmartSMT 보관 24시간).
 // 선택 삭제 = 현재 쪽의 주문을 체크해 통째로 지운다(하드 삭제, §11). 확정한 주문도 막지 않고 확인창이 안내한다.
-// 삭제 금지 주문(SMARTSMT_PROTECTED_ORDER_IDS)은 체크를 잠근다.
+// 삭제 금지 주문(SMARTSMT_PROTECTED_ORDER_IDS)과 고객이 주문한 의뢰(영카트 주문됨, §13)는 체크를 잠근다.
 
 const route = useRoute();
 const router = useRouter();
@@ -102,8 +103,12 @@ const viewRows = computed(() =>
     status: row.latest === null ? null : smtQuoteStatusBadge(row.latest.quoteStatus),
     blocked: row.latest === null ? null : smtBlockedBadge(row.latest.blockedBy),
     pulled: row.latest?.source === 'pull' ? smtSourceBadge(row.latest.source) : null,
+    // 영카트 주문 상태(§13) — 장바구니 · 주문됨(입금 대기 / 결제 완료) · 주문 취소. 담지 않았으면 배지가 없다.
+    shop: smtShopOrderBadge(row.shopOrder),
     // 삭제 금지 주문 — 체크를 잠근다(서버도 건너뛴다).
-    locked: isSmartsmtProtectedOrder(row.orderId),
+    protectedOrder: isSmartsmtProtectedOrder(row.orderId),
+    // 지울 수 없는 주문 — 삭제 금지 주문, 그리고 고객이 주문한 의뢰(주문을 취소해야 지울 수 있다).
+    locked: isSmartsmtProtectedOrder(row.orderId) || row.shopOrder?.state === 'ordered',
   })),
 );
 
@@ -318,7 +323,7 @@ function openPulledQuote(): void {
             </TableCell>
             <TableCell class="font-mono text-xs font-medium">
               {{ v.row.orderId }}
-              <Badge v-if="v.locked" variant="outline" class="ml-1" title="삭제할 수 없는 주문 — 왕복 시험 의뢰입니다">삭제 금지</Badge>
+              <Badge v-if="v.protectedOrder" variant="outline" class="ml-1" title="삭제할 수 없는 주문 — 왕복 시험 의뢰입니다">삭제 금지</Badge>
             </TableCell>
             <TableCell>
               <!-- 이름을 앞세우고 아이디를 작게. 아이디가 없으면 '—'(비회원이라 단정하지 않는다), 회원 대조에 실패한 아이디만 '회원 아님'. -->
@@ -366,6 +371,15 @@ function openPulledQuote(): void {
                 <Badge :variant="v.status.variant">{{ v.status.label }}</Badge>
                 <Badge v-if="v.blocked !== null" :variant="v.blocked.variant">{{ v.blocked.label }}</Badge>
                 <Badge v-if="v.pulled !== null" :variant="v.pulled.variant">{{ v.pulled.label }}</Badge>
+                <!-- 영카트 주문 상태(§13) — 주문된 의뢰는 지울 수 없어 체크가 잠긴다. -->
+                <Badge
+                  v-if="v.shop !== null"
+                  :variant="v.shop.variant"
+                  :title="v.row.shopOrder?.odId ? `주문 번호 ${v.row.shopOrder.odId}` : undefined"
+                  data-testid="smt-row-shop"
+                >
+                  {{ v.shop.label }}
+                </Badge>
               </span>
               <span v-else class="text-muted-foreground">견적 없음</span>
             </TableCell>

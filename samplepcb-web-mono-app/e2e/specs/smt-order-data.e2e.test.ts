@@ -248,7 +248,7 @@ describe.skipIf(!RUN)('SMT 의뢰 데이터 — 보관 · 읽기 주소 · 견�
       expect(await link.getAttribute('rel')).toBe('noopener');
     }
 
-    // 주문 · 삭제 대상이 아니다 — 체크는 잠겨 있고 전체선택 · 합계에 들지 않는다.
+    // 검토 중에는 주문할 수 없다 — 체크는 잠겨 있고 전체선택 · 합계에 들지 않는다(확정 뒤의 주문은 smt-order-flow 가 본다, §13).
     expect(await smtRow().locator('input[type=checkbox]').isDisabled()).toBe(true);
 
     // [SMT] 필터 — 의뢰가 있으니 보이고, 누르면 SMT 행만 남는다. [PCB] 로 가면 숨는다.

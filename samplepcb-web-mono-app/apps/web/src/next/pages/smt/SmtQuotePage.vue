@@ -26,7 +26,7 @@ import {
 } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
 import { confirmDialog } from '@/next/lib/dialog';
-import { NEXT_SMT_ROUTES, safeSmtReturnTo, smtQuoteTo } from '@/next/smt-navigation';
+import { NEXT_SMT_ROUTES, isSmtOrdersReturn, safeSmtReturnTo, smtQuoteTo } from '@/next/smt-navigation';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
 import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
@@ -59,6 +59,7 @@ import {
   smtFileCheckBadge,
   smtQuoteStatusBadge,
   smtSendStageBadge,
+  smtShopOrderBadge,
   smtSourceBadge,
 } from '@/next/components/smt/smt-badges';
 import { readSmtQuoteView, type SmtField } from '@/next/components/smt/smt-envelope';
@@ -168,6 +169,19 @@ const draft = useSmtReviewDraft({
   quoteRowId: () => quoteRowId.value,
   envelope: () => detail.value?.envelope ?? null,
   review: () => detail.value?.review ?? null,
+  // 고객이 주문한 견적은 확정을 잠근다(§13) — 서버도 409 로 막는다.
+  locked: () => detail.value?.shopOrder?.locked === true,
+});
+// 영카트 주문 상태(§13) — 장바구니 · 주문됨(입금 대기 / 결제 완료) · 주문 취소. 담지 않았으면 배지가 없다.
+const shopOrder = computed(() => detail.value?.shopOrder ?? null);
+const shopBadge = computed(() => smtShopOrderBadge(shopOrder.value));
+const shopTitle = computed(() => {
+  const shop = shopOrder.value;
+  if (shop === null) return '';
+  const parts = [shop.odId === null ? '' : `주문 번호 ${shop.odId}`];
+  // 같은 의뢰의 다른 견적으로 주문했을 때 — 이 견적은 주문 금액이 아니다.
+  if (shop.quoteRowId !== null && shop.quoteRowId !== quoteRowId.value) parts.push('이 의뢰의 다른 견적으로 주문했습니다');
+  return parts.filter((part) => part !== '').join(' · ');
 });
 // 추가 작업 · 검사 — 담당자가 넣은 줄 금액을 겹쳐 읽는다(체크를 켜고 끈 것이 카드에 바로 보인다).
 const addons = computed(() => (detail.value === null ? null : readSmtAddons(detail.value.envelope, draft.edits.lineAmounts)));
@@ -274,7 +288,17 @@ async function repull(): Promise<void> {
 // 확정한 주문도 막지 않는다 — 확인창이 고객 견적관리에서도 사라진다고 알린다. 삭제 금지 주문은 버튼을 잠근다.
 const del = useDeleteSmtOrders();
 const deleteError = ref('');
-const orderLocked = computed(() => detail.value !== null && isSmartsmtProtectedOrder(detail.value.order.orderId));
+const orderProtected = computed(() => detail.value !== null && isSmartsmtProtectedOrder(detail.value.order.orderId));
+// 고객이 주문한 의뢰는 지울 수 없다(§13) — 주문을 취소하면 지울 수 있다.
+const orderOrdered = computed(() => detail.value?.shopOrder?.state === 'ordered');
+const orderLocked = computed(() => orderProtected.value || orderOrdered.value);
+const deleteTitle = computed(() =>
+  orderProtected.value
+    ? '삭제할 수 없는 주문입니다 — 왕복 시험 의뢰'
+    : orderOrdered.value
+      ? '고객이 주문한 의뢰입니다 — 주문을 취소한 뒤 지울 수 있습니다'
+      : '이 주문을 견적 · 확정 · 동봉 파일까지 통째로 지웁니다',
+);
 
 async function deleteOrder(): Promise<void> {
   const d = detail.value;
@@ -342,7 +366,7 @@ async function copyRaw(): Promise<void> {
     <header class="flex flex-col gap-2">
       <RouterLink :to="backTo" class="text-muted-foreground hover:text-foreground inline-flex w-fit items-center gap-1 text-sm">
         <ArrowLeftIcon class="size-4" />
-        받은 견적으로
+        {{ isSmtOrdersReturn(returnTo) ? '주문·결제로' : '받은 견적으로' }}
       </RouterLink>
       <div class="flex flex-wrap items-center gap-2">
         <h1 class="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xl font-semibold tracking-tight">
@@ -355,6 +379,10 @@ async function copyRaw(): Promise<void> {
           <Badge v-if="sendStage !== null" :variant="sendStage.variant" :title="sendStageTitle" data-testid="smt-send-stage">{{ sendStage.label }}</Badge>
           <Badge :variant="smtSourceBadge(quote.source).variant">{{ smtSourceBadge(quote.source).label }}</Badge>
           <Badge v-if="!quote.isLatest" variant="warning" title="같은 주문에 더 나중에 받은 견적이 있습니다">최신 견적 아님</Badge>
+          <!-- 영카트 주문 상태(§13) — 주문 · 결제 큐로 간다. -->
+          <RouterLink v-if="shopBadge !== null" :to="{ name: NEXT_SMT_ROUTES.orders }" :title="shopTitle" data-testid="smt-shop-order">
+            <Badge :variant="shopBadge.variant">{{ shopBadge.label }}</Badge>
+          </RouterLink>
         </template>
         <div v-if="detail !== null" class="ml-auto flex items-center gap-2">
           <!-- smteyes Order 화면의 진입점과 같은 세 단추 — 모두 창으로 연다. -->
@@ -404,7 +432,7 @@ async function copyRaw(): Promise<void> {
             variant="outline"
             size="sm"
             :disabled="del.isPending.value || orderLocked"
-            :title="orderLocked ? '삭제할 수 없는 주문입니다 — 왕복 시험 의뢰' : '이 주문을 견적 · 확정 · 동봉 파일까지 통째로 지웁니다'"
+            :title="deleteTitle"
             data-testid="smt-delete-order"
             @click="void deleteOrder()"
           >

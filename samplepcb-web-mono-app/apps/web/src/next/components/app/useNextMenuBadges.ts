@@ -12,6 +12,7 @@ import { useBomQuotesRequestedCount, useBomShipmentPendingCount } from '@/admin/
 import { useBomOrdersAwaitingCount, useBomPosAwaitingCount } from '@/admin/useAdminBomOrders';
 import { useBomClaimsPendingCount } from '@/admin/useAdminBomClaims';
 import { useBomConfirmsNeedsActionCount } from '@/admin/useAdminBomConfirms';
+import { useSmtPaymentsAwaitingCount } from '@/next/components/smt/useAdminSmt';
 import type { NextMenuBadge } from '@/next/admin-menu';
 
 // 리뉴얼 셸 메뉴 배지 — 옛 AdminLayout 과 같은 훅·같은 합산식(옛 화면과 숫자가 어긋나면 안 된다).
@@ -47,6 +48,9 @@ export function useNextMenuBadges(): ComputedRef<Record<NextMenuBadge, number>> 
   const { data: bomShipmentPending } = useBomShipmentPendingCount(isAdminUser);
   const { data: bomClaimsPending } = useBomClaimsPendingCount(isAdminUser);
 
+  // SMT — 입금 대기(주문·결제, docs/SMARTSMT_INTEGRATION.md §13).
+  const { data: smtOrdersAwaiting } = useSmtPaymentsAwaitingCount(isAdminUser);
+
   return computed(() => ({
     rfqCount: rfqCount.value ?? 0,
     developReplyOverdue: developModule.value?.signals.replyOverdue ?? 0,
@@ -67,5 +71,6 @@ export function useNextMenuBadges(): ComputedRef<Record<NextMenuBadge, number>> 
     bomConfirmsNeedsAction: bomConfirmsNeedsAction.value ?? 0,
     bomShipmentPending: bomShipmentPending.value ?? 0,
     bomClaimsPending: bomClaimsPending.value ?? 0,
+    smtOrdersAwaiting: smtOrdersAwaiting.value ?? 0,
   }));
 }

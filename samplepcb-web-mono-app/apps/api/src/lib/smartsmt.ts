@@ -8,6 +8,7 @@ import type { SmartsmtEnvelopeType, SmartsmtInboundReason } from '@sp/api-contra
 import { deleteFromFileServer, uploadToFileServer } from './file-server';
 import type { UploadedFileType } from './file-server';
 import { prisma } from './prisma';
+import { releaseSmtCart, smtReceiveLock } from './smartsmt-shop-order';
 
 // SmartSMT 견적서 수신 — 읽기·대조·저장 (docs/SMARTSMT_INTEGRATION.md §4).
 //
@@ -40,6 +41,7 @@ export const SMARTSMT_REASON_MESSAGES: Record<SmartsmtInboundReason, string> = {
   NOT_FOUND: '의뢰를 찾을 수 없습니다',
   FILE_MISMATCH: '동봉 파일이 견적서의 파일 목록과 다릅니다',
   FILE_STORE_FAILED: '동봉 파일을 저장하지 못했습니다. 다시 보내 주십시오',
+  ORDER_LOCKED: '이미 주문된 의뢰라 새 견적을 받지 않습니다. 내용이 바뀌면 새 의뢰로 보내 주십시오',
 };
 const isFilePart = (name: string): boolean => !RESERVED_PARTS.includes(name) && SMARTSMT_FILE_PART_PATTERN.test(name);
 
@@ -311,6 +313,8 @@ export const smartsmtQuoteExists = async (quoteId: string): Promise<boolean> =>
 export type SmartsmtSaveResult =
   | { saved: true }
   | { saved: false; reason: 'duplicate' }
+  /** 이미 주문된 의뢰 — 새 견적을 받지 않는다(docs §13). */
+  | { saved: false; reason: 'order_locked' }
   | { saved: false; reason: 'file_store_failed'; message: string };
 
 const toDecimal = (value: number | null): Prisma.Decimal | null =>
@@ -346,6 +350,11 @@ export async function saveSmartsmtQuote(
   log: FastifyBaseLogger,
 ): Promise<SmartsmtSaveResult> {
   const { summary, files, receivedAt } = input;
+
+  // 주문된 의뢰는 새 견적을 받지 않는다 — 주문 금액은 확정본에 묶여 있다(docs §13). 파일을 올리기 전에 가린다.
+  // 카트에만 담긴 의뢰는 받되, 저장한 뒤 그 카트 줄을 뺀다(옛 금액으로 주문되지 않게).
+  const lock = await smtReceiveLock(summary.orderId);
+  if (lock.state === 'ordered') return { saved: false, reason: 'order_locked' };
 
   // 파일서버는 한 요청에 한 파일만 받는다. 하나씩 올려야 중간에 실패했을 때 앞의 것을 되돌릴 수 있다.
   const uploaded: UploadedFileType[] = [];
@@ -435,6 +444,12 @@ export async function saveSmartsmtQuote(
   for (let attempt = 0; ; attempt += 1) {
     try {
       await write();
+      if (lock.state === 'cart' && lock.order !== null) {
+        // 견적은 이미 저장됐다 — 카트 줄을 못 빼도 수신을 실패로 돌리지 않는다(주문할 때 서버가 금액을 다시 맞춘다).
+        await releaseSmtCart(lock.order).catch((err: unknown) => {
+          log.warn({ err, orderId: summary.orderId }, 'smartsmt: 새 견적을 받았지만 담아 둔 카트 줄을 빼지 못했습니다');
+        });
+      }
       return { saved: true };
     } catch (err) {
       const unique = err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
