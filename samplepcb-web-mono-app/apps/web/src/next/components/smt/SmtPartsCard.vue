@@ -5,7 +5,6 @@ import {
   SMARTSMT_VALUATION_LABELS,
   smartsmtLabel,
 } from '@sp/api-contract';
-import { Button } from '@/next/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
@@ -17,9 +16,10 @@ import type { SmtPartsCardView } from './smt-parts';
 // 머리 "141종 · 695개 부품 가격도급 (샘플피씨비 구매) - C1, C2 외 140종" · 금액, 본문 "부품 조달 방식 및 예비품" 표(도급 · 사급 · 예비품).
 // 관리자에게 더 보이는 것: 가격 없는 줄(금액에 안 들어 있다 — smteyes 는 표시가 없다), 머리 숫자의 내역(구매 · NC · 제외),
 // 부품 검색 결과 건수, 금액 근거(PartsEyes 견적 번호 · 세트 · 부품값 합 · NC 차감 · 환율).
-// 부품 줄을 고치는 곳은 견적서 표의 「부품 줄」 — [부품 줄 보기]가 그리로 데려간다.
+// 이 카드는 보기만 한다 — 부품 줄 전부는 「예상 견적」 창의 BOM 견적서가 보인다.
 const props = defineProps<{ parts: SmtPartsCardView }>();
-const emit = defineEmits<{ openParts: [] }>();
+// 머리(요약 · 금액)만 보이고 [상세보기]로 편다 — smteyes Order 화면의 카드와 같은 모양(docs §12.16). 화면이 v-model:open 으로 한꺼번에 편다.
+const open = defineModel<boolean>('open', { default: false });
 
 const won = (value: number | null): string => (value === null ? '—' : smtAmount(Math.round(value), props.parts.currency));
 
@@ -48,7 +48,7 @@ const fxText = computed(() => {
 </script>
 
 <template>
-  <SectionCard data-testid="smt-parts-card">
+  <SectionCard v-model:open="open" foldable data-testid="smt-parts-card">
     <template #title>부품 구매</template>
     <template #meta>
       <template v-if="!parts.ordered">이 주문에서 사지 않음 — {{ smtBlockReasonLabel(parts.reason) }}</template>
@@ -62,12 +62,9 @@ const fxText = computed(() => {
     </template>
     <template v-if="parts.ordered" #notice>
       <NoticeBand v-if="parts.unpriced.lines > 0" tone="warning" data-testid="smt-parts-card-unpriced">
-        <span class="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span>
-            가격이 없는 줄 {{ parts.unpriced.lines }}종({{ parts.unpriced.refs }}개)은 부품 금액에 들어 있지 않습니다<template v-if="parts.unpriced.names.length > 0">
-              — {{ parts.unpriced.names.join(', ') }}<template v-if="parts.unpriced.lines > parts.unpriced.names.length"> 외 {{ parts.unpriced.lines - parts.unpriced.names.length }}종</template></template>.
-          </span>
-          <Button variant="outline" size="xs" data-testid="smt-parts-card-open" @click="emit('openParts')">부품 줄에서 단가 넣기</Button>
+        <span>
+          가격이 없는 줄 {{ parts.unpriced.lines }}종({{ parts.unpriced.refs }}개)은 부품 금액에 들어 있지 않습니다<template v-if="parts.unpriced.names.length > 0">
+            — {{ parts.unpriced.names.join(', ') }}<template v-if="parts.unpriced.lines > parts.unpriced.names.length"> 외 {{ parts.unpriced.lines - parts.unpriced.names.length }}종</template></template>.
         </span>
       </NoticeBand>
       <NoticeBand v-if="splitText !== null" tone="muted">{{ splitText }}</NoticeBand>

@@ -1,7 +1,7 @@
 import { asRecord, asText } from './smt-envelope';
 
 // 견적 상세의 「예상 견적 — 통합 견적서」 카드 — smteyes [예상 견적] 창(통합 견적서)의 머리 · Remark 를 견적서에서 읽는다
-// (docs/SMARTSMT_INTEGRATION.md §12.13). 표(구분 · 항목 · 수량 · 단가 · 금액)는 아래 견적서 표가 같은 순서로 보인다.
+// (docs/SMARTSMT_INTEGRATION.md §12.13). 표(구분 · 항목 · 수량 · 단가 · 금액)는 smt-estimate.ts 가 만든다(「예상 견적」 창).
 //
 // smteyes 머리: 의뢰 이름 · 견적번호 · 견적일자 · 유효기간 / 수신 · 공급자 / Remark: 납기 · 비고 · 출고예정일 · 결제계좌.
 // 견적서에 있는 것: title(의뢰 이름) · quote_id · made_at(견적일자) · due_date(고객 희망 납품일 — smteyes 는 "출고예정일"·"납기")

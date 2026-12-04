@@ -58,14 +58,22 @@ export interface SmtCheckGroup {
 
 export interface SmtAnalysisView {
   rows: SmtSummaryRow[];
-  /** 공급가액 · 부가세 · 최종합계 — 확정 값, 없으면 추정 값(estimated=true). */
+  /** 공급가액 · 부가세 · 최종합계 — 확정 값, 없으면 추정 값(estimated=true). 둘 다 없으면 null(미정). */
   supply: number | null;
   vat: number | null;
   total: number | null;
   estimated: boolean;
+  /** 확정 금액이 있는가(integrated.totals.supply_price). 없으면 가견적이다 — "확정 견적은 담당자 검토 후 안내됩니다". */
+  confirmed: boolean;
   /** 줄의 합(금액이 있는 줄만) — 공급가액과 다르면 화면이 알린다. */
   rowsSum: number;
   groups: SmtCheckGroup[];
+  /** 합계를 막은 블록(integrated.blocked_by) — 비어 있지 않으면 확정 금액이 없다. */
+  blockedBy: string[];
+  /** 추정 합계에 든 블록(integrated.totals.estimated_blocks). */
+  estimatedBlocks: string[];
+  /** 예시 요율로 계산된 견적인가(policy_is_default). */
+  policyIsDefault: boolean;
 }
 
 // quote.checks 칸 → 묶음. 적지 않은 칸(새 칸 포함)은 SMT 로.
@@ -339,8 +347,12 @@ export function readSmtAnalysis(envelope: Readonly<Record<string, unknown>>): Sm
     supply,
     vat: asNumber(totals.vat) ?? asNumber(totals.estimated_vat),
     total: asNumber(totals.total) ?? asNumber(totals.estimated_total),
-    estimated: confirmed === null,
+    estimated: confirmed === null && supply !== null,
+    confirmed: confirmed !== null,
     rowsSum: rows.reduce((sum, row) => sum + (row.amount ?? 0), 0),
     groups,
+    blockedBy: texts(integrated.blocked_by),
+    estimatedBlocks: texts(totals.estimated_blocks),
+    policyIsDefault: (asRecord(envelope.header).policy_is_default ?? quote.policy_is_default) === true,
   };
 }

@@ -2,7 +2,7 @@ import { SMARTSMT_PARTS_BLOCK } from '@sp/api-contract';
 import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
 
 // 견적 상세의 「부품 구매」 카드 — smteyes Order 화면의 부품 구매 카드(조달 방식 · 예비품)와 같은 것을 견적서에서 읽는다
-// (docs/SMARTSMT_INTEGRATION.md §12.6). 부품 줄을 고치는 곳은 견적서 표의 「부품 줄」이다 — 이 카드는 보기만 한다.
+// (docs/SMARTSMT_INTEGRATION.md §12.6). 이 카드는 보기만 한다 — 부품 줄 전부는 「예상 견적」 창의 BOM 견적서가 보인다(부품 줄 편집은 2026-12-04 에 걷어냈다 — §9.6).
 //
 // smteyes 머리의 "141종 · 695개"는 부품 줄 전부(NC 줄 · PCB 행 포함)와 그 REF 수다 — 같은 숫자를 보이고,
 // 실제로 사는 것(실장 줄)이 몇 종 · 몇 개인지를 따로 나눠 보인다(§12.2: 141 = 구매 125 + NC 15 + PCB 행 1).

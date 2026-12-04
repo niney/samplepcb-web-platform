@@ -20,6 +20,8 @@ import { smtAmount } from './smt-format';
 // 블록 · 출처 · 요청 상태 · 금액 성격 · 완전성은 실제 견적서(판 9)에서 본 값에 우리가 이름을 붙였다(계약 사전).
 // 코드는 마우스를 올리면 보인다(title). 사전에 없는 값은 코드 그대로.
 // SMT 작업비(DETAIL)는 이 표에 줄이 없다 — 위 '견적 줄'이 그 내용이다.
+// 상세 화면이 접어 둔다(확인할 때만 편다) — v-model:open.
+const open = defineModel<boolean>('open', { default: true });
 defineProps<{
   blocks: readonly SmtBlock[];
   known: SmtKnown | null;
@@ -31,7 +33,8 @@ const includedText = (included: boolean | null): string =>
 </script>
 
 <template>
-  <SectionCard title="통합 합계 블록" flush>
+  <SectionCard v-model:open="open" title="통합 합계 블록" collapsible flush>
+    <template #collapsed>통합 합계 블록 — 블록별 금액 · 출처 · 사유 {{ blocks.length }}개</template>
     <template #meta>
       <span v-if="known !== null && known.sum !== null">
         참고: 금액이 확인된 블록의 합 {{ smtAmount(known.sum, currency) }}<template v-if="known.blocks.length > 0">

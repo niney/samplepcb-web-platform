@@ -9,6 +9,8 @@ import { smtAmount } from './smt-format';
 // (docs/SMARTSMT_INTEGRATION.md §12.10). 고른 것은 견적 줄의 식으로 가린다(고객이 고른 목록은 견적서에 없다 — smt-addons.ts).
 // 관리자에게 더 보이는 것: 줄마다의 식 · 금액, 고르지 않은 작업의 단가(골랐다면 얼마인지), 골랐는지 알 수 없는 작업.
 const props = defineProps<{ addons: SmtAddonsView; currency: string | null }>();
+// 머리(요약 · 금액)만 보이고 [상세보기]로 편다 — smteyes Order 화면의 카드와 같은 모양(docs §12.16). 화면이 v-model:open 으로 한꺼번에 편다.
+const open = defineModel<boolean>('open', { default: false });
 
 const STATE: Readonly<Record<SmtAddonState, { label: string; variant: 'success' | 'secondary' | 'outline' }>> = {
   selected: { label: '선택', variant: 'success' },
@@ -30,7 +32,7 @@ const lineText = (line: SmtAddonLine): string => {
 </script>
 
 <template>
-  <SectionCard data-testid="smt-addons">
+  <SectionCard v-model:open="open" foldable data-testid="smt-addons">
     <template #title>추가 작업 · 검사</template>
     <template #meta>{{ addons.selectedLabels.length === 0 ? '고른 작업 없음' : addons.selectedLabels.join(' · ') }}</template>
     <template #actions>

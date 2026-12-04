@@ -2,7 +2,7 @@ import { SMARTSMT_PARTS_BLOCK } from '@sp/api-contract';
 import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
 
 // 견적 상세의 「SMT 조립」 카드 — smteyes Order 화면의 SMT 조립 카드("SMT 산출 상세내역")와 같은 것을 견적서에서 읽는다
-// (docs/SMARTSMT_INTEGRATION.md §12.7). 금액을 고치는 곳은 아래 견적서 표다 — 이 카드는 보기만 한다.
+// (docs/SMARTSMT_INTEGRATION.md §12.7). 이 카드는 보기만 한다(금액 수정 · 확정 화면은 2026-12-04 에 걷어냈다 — §9).
 //
 // smteyes 는 SMT 묶음(quote.subtotals 의 label 'SMT')의 줄을 세 덩어리로 보인다(2026-12-04 실측):
 //   부품 실장 비용 — 분류 표(칩자재 일반 · 이형자재 · IC · BGA(일반) · BGA(Fine 피치)): 수량(BOM) · 세트 · 총 실장 · 단가 · 금액
@@ -214,7 +214,7 @@ export function readSmtAssembly(envelope: Readonly<Record<string, unknown>>): Sm
   const cutTape = byCode.get('SMT-P04');
   const customerLines = asNumber(partsDetail.customer_line_count);
   if (cutTape?.amount === null && header.parts_supply === 'TURNKEY' && (customerLines ?? 0) === 0) {
-    warnings.push(`사급 부품이 없는데(도급만) ${cutTape.item}가 미정입니다 — 견적서 표에서 0원으로 넣으면 됩니다.`);
+    warnings.push(`사급 부품이 없는데(도급만) ${cutTape.item}가 미정입니다 — 사급이 없으니 0원이 맞습니다.`);
   }
 
   return {

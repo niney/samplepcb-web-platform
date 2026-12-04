@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { SMARTSMT_ASSEMBLY_SIDES_LABELS, smartsmtLabel } from '@sp/api-contract';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
+import { Badge } from '@/next/components/ui/badge';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
 import type { SmtAmountSum, SmtAssemblyView } from './smt-assembly';
@@ -10,8 +11,10 @@ import { smtAmount, smtCount } from './smt-format';
 // 「SMT 조립」 카드 — smteyes Order 화면의 SMT 조립 카드("SMT 산출 상세내역")와 같은 표(docs/SMARTSMT_INTEGRATION.md §12.7):
 // 부품 실장 비용(분류 표) · 작업 준비 비용 · 소계 넷. 관리자에게 더 보이는 것: 그 밖의 비용의 줄(smteyes 는 "견적 미리보기 확인"),
 // IC 처럼 합친 줄의 내역, 피치를 모르는 줄, 견적서로 셀 수 있는 어긋남(릴 연장 · 실장 점수에 수삽 · 사급 없는 사급 컷테이프).
-// 금액을 고치는 곳은 아래 견적서 표다 — 이 카드는 보기만 한다.
+// 이 카드는 보기만 한다(금액 수정 · 확정 화면은 2026-12-04 에 걷어냈다 — §9).
 const props = defineProps<{ assembly: SmtAssemblyView; currency: string | null }>();
+// 머리(요약 · 금액)만 보이고 [상세보기]로 편다 — smteyes Order 화면의 카드와 같은 모양(docs §12.16). 화면이 v-model:open 으로 한꺼번에 편다.
+const open = defineModel<boolean>('open', { default: false });
 
 const money = (value: number | null): string => smtAmount(value, props.currency);
 /** 소계 — 미정 줄이 있으면 smteyes 처럼 '확인 필요 N건 + 금액'. */
@@ -36,10 +39,11 @@ const subtotals = computed(() => [
 </script>
 
 <template>
-  <SectionCard data-testid="smt-assembly">
+  <SectionCard v-model:open="open" foldable data-testid="smt-assembly">
     <template #title>SMT 조립</template>
     <template #meta>부품별 실장 비용 + 작업 준비 비용(수량에 따라 자동 계산)</template>
     <template #actions>
+      <Badge v-if="assembly.warnings.length > 0" variant="warning" data-testid="smt-assembly-warn">확인 {{ assembly.warnings.length }}</Badge>
       <span
         class="text-base font-semibold whitespace-nowrap tabular-nums"
         :class="assembly.total.unknown > 0 ? 'text-warning' : ''"

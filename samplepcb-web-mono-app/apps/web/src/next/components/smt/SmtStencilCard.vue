@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { SMARTSMT_ASSEMBLY_SIDES_LABELS, SMARTSMT_SUPPLY_LABELS, smartsmtLabel } from '@sp/api-contract';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
+import { Badge } from '@/next/components/ui/badge';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
 import { smtAmount, smtCount } from './smt-format';
@@ -11,6 +12,8 @@ import type { SmtStencilView } from './smt-stencil';
 // 머리 "TOP/BOTTOM 2개 · 미적용 (안 시킨 공정)" · 금액, 본문 "재료비" 표 한 줄.
 // 관리자에게 더 보이는 것: 조달 · SET 수 · 주문 공정에 있는지 · 요율, 메탈마스크 없이 SMT 를 시킨 주문의 경고.
 const props = defineProps<{ stencil: SmtStencilView; currency: string | null }>();
+// 머리(요약 · 금액)만 보이고 [상세보기]로 편다 — smteyes Order 화면의 카드와 같은 모양(docs §12.16). 화면이 v-model:open 으로 한꺼번에 편다.
+const open = defineModel<boolean>('open', { default: false });
 
 const metaText = computed(() => {
   const { sidesText, sets, formula } = props.stencil;
@@ -27,10 +30,11 @@ const unitText = computed(() =>
 </script>
 
 <template>
-  <SectionCard data-testid="smt-stencil">
+  <SectionCard v-model:open="open" foldable data-testid="smt-stencil">
     <template #title>메탈마스크</template>
     <template #meta>{{ metaText }}</template>
     <template #actions>
+      <Badge v-if="stencil.warnings.length > 0" variant="warning" data-testid="smt-stencil-warn">확인 {{ stencil.warnings.length }}</Badge>
       <span class="text-base font-semibold whitespace-nowrap tabular-nums" data-testid="smt-stencil-amount">
         {{ smtAmount(stencil.amount, currency) }}
       </span>

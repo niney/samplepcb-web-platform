@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { SMARTSMT_PART_MOUNT_LABELS, smartsmtLabel } from '@sp/api-contract';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
+import { Badge } from '@/next/components/ui/badge';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
 import { smtAmount } from './smt-format';
@@ -10,6 +11,8 @@ import { smtRefsHeadline, type SmtNcView } from './smt-nc';
 // 관리자에게 더 보이는 것: 공급처 견적이 있어 부품비에서 뺀 금액(줄마다 · 합계, 차감 전 → 후),
 // BOM 값 끝에 미실장 표기가 있는데 실장으로 잡힌 부품(띠). REF 는 smteyes 처럼 앞 셋만 — 마우스를 올리면 전부.
 const props = defineProps<{ nc: SmtNcView }>();
+// 머리(요약 · 금액)만 보이고 [상세보기]로 편다 — smteyes Order 화면의 카드와 같은 모양(docs §12.16). 화면이 v-model:open 으로 한꺼번에 편다.
+const open = defineModel<boolean>('open', { default: false });
 
 const won = (value: number): string => smtAmount(Math.round(value), 'KRW');
 const removedText = (): string => {
@@ -28,9 +31,10 @@ const markedText = (): string =>
 </script>
 
 <template>
-  <SectionCard title="NC" flush data-testid="smt-nc">
+  <SectionCard v-model:open="open" title="NC" foldable flush data-testid="smt-nc">
     <template #meta>{{ nc.headline }} (구매 · 실장비 제외)</template>
     <template #actions>
+      <Badge v-if="nc.markedButMounted.length > 0" variant="warning" data-testid="smt-nc-warn">확인 {{ nc.markedButMounted.length }}</Badge>
       <span class="text-muted-foreground text-sm tabular-nums">{{ nc.rows.length }}줄 · {{ nc.refCount }}개</span>
     </template>
     <template #notice>

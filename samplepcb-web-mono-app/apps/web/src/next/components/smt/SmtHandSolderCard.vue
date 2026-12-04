@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
+import { Badge } from '@/next/components/ui/badge';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
 import { smtAmount, smtCount } from './smt-format';
@@ -11,6 +12,8 @@ import type { SmtHandSolderView } from './smt-handsolder';
 // 부품별 핀 수는 견적서에 없어 '—' — 합(장당 핀 · 세트 · 총 핀)과 계산식은 POST-01 줄에서.
 // 관리자에게 더 보이는 것: spec 에 '표면 실장'이 있는데 수삽으로 잡힌 부품(실견적의 CON1 microSD).
 const props = defineProps<{ solder: SmtHandSolderView; currency: string | null }>();
+// 머리(요약 · 금액)만 보이고 [상세보기]로 편다 — smteyes Order 화면의 카드와 같은 모양(docs §12.16). 화면이 v-model:open 으로 한꺼번에 편다.
+const open = defineModel<boolean>('open', { default: false });
 
 const metaText = computed(() => {
   const { partCount, headline, totalPins } = props.solder;
@@ -34,10 +37,11 @@ const pinsText = computed(() => {
 </script>
 
 <template>
-  <SectionCard data-testid="smt-handsolder">
+  <SectionCard v-model:open="open" foldable data-testid="smt-handsolder">
     <template #title>수삽</template>
     <template #meta>{{ metaText }}</template>
     <template #actions>
+      <Badge v-if="surfaceRows.length > 0" variant="warning" data-testid="smt-handsolder-warn">확인 {{ surfaceRows.length }}</Badge>
       <span class="text-base font-semibold whitespace-nowrap tabular-nums" data-testid="smt-handsolder-amount">
         {{ smtAmount(solder.amount, currency) }}
       </span>

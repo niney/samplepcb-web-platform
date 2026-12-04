@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router';
 import {
   ArrowLeftIcon,
   CheckIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
   CircleCheckIcon,
   CopyIcon,
   DownloadIcon,
   FileTextIcon,
   InfoIcon,
+  ListChecksIcon,
+  ReceiptTextIcon,
   RefreshCwIcon,
   RotateCwIcon,
   Trash2Icon,
@@ -39,17 +43,15 @@ import SmtAddonsCard from '@/next/components/smt/SmtAddonsCard.vue';
 import SmtAnalysisCard from '@/next/components/smt/SmtAnalysisCard.vue';
 import SmtAssemblyCard from '@/next/components/smt/SmtAssemblyCard.vue';
 import SmtBasicWorkCard from '@/next/components/smt/SmtBasicWorkCard.vue';
-import SmtDocumentCard from '@/next/components/smt/SmtDocumentCard.vue';
+import SmtEstimateDialog from '@/next/components/smt/SmtEstimateDialog.vue';
 import SmtHandSolderCard from '@/next/components/smt/SmtHandSolderCard.vue';
 import SmtNcCard from '@/next/components/smt/SmtNcCard.vue';
 import SmtPartsCard from '@/next/components/smt/SmtPartsCard.vue';
 import SmtPcbCard from '@/next/components/smt/SmtPcbCard.vue';
-import SmtPcbaCard from '@/next/components/smt/SmtPcbaCard.vue';
+import SmtPcbaDialog from '@/next/components/smt/SmtPcbaDialog.vue';
 import SmtStencilCard from '@/next/components/smt/SmtStencilCard.vue';
-import SmtQuoteSheet from '@/next/components/smt/SmtQuoteSheet.vue';
 import SmtReportDialog from '@/next/components/smt/SmtReportDialog.vue';
 import {
-  smtBlockNames,
   smtBlockedBadge,
   smtFileCheckBadge,
   smtQuoteStatusBadge,
@@ -59,7 +61,6 @@ import { readSmtQuoteView, type SmtField } from '@/next/components/smt/smt-envel
 import { readSmtAddons } from '@/next/components/smt/smt-addons';
 import { readSmtAnalysis } from '@/next/components/smt/smt-analysis';
 import { readSmtAssembly } from '@/next/components/smt/smt-assembly';
-import { readSmtDocument } from '@/next/components/smt/smt-document';
 import { readSmtHandSolder } from '@/next/components/smt/smt-handsolder';
 import { readSmtNc } from '@/next/components/smt/smt-nc';
 import { readSmtPartsCard } from '@/next/components/smt/smt-parts';
@@ -76,10 +77,11 @@ import {
   usePullSmtQuote,
 } from '@/next/components/smt/useAdminSmt';
 
-// SMT 견적 상세 — docs/SMARTSMT_INTEGRATION.md §4.6 · §9. 받은 견적서 한 건을 위에서 아래로:
-// 머리 → 금액(최종 금액 = 통합 합계) → 분석 결과(smteyes 오른쪽 패널) → 주문 내용(smteyes Order 화면의 카드 순서, §12 — PCB 제작부터 하나씩) →
-// 견적서(항목별로 금액을 고쳐 확정) → 주문 정보 → 통합 합계 블록 → 경고 → 고객 요청 →
-// 동봉 파일 → 견적 이력 → 요율·제어값(접힘) → 원문(접힘).
+// SMT 견적 상세 — docs/SMARTSMT_INTEGRATION.md §4.6 · §12.16. 받은 견적서 한 건을 smteyes Order 화면과 같은 짜임으로 보인다:
+// 머리(주문 번호 · 상태 · 단추 [PCBA Details][예상 견적][검토서]) → 왼쪽 주문 내용 카드(smteyes 카드 순서 — 머리만 보이고 [상세보기]로 편다)
+// + 오른쪽 분석 결과 패널(주문 정보 · 확인 필요 · 합계, 스크롤을 따라온다) → 관리자 전용: 고객 요청 · 동봉 파일 · 견적 이력 →
+// 접힌 구획: 견적서 정보 · 통합 합계 블록 · 경고 · 요율 · 제어값 · 원문.
+// 이 화면은 보기만 한다 — 항목별 금액 수정 · 확정 화면(§9)은 2026-12-04 에 걷어냈다(다시 넣을 예정, 저장 API · DB · 읽기 주소는 그대로).
 // 견적서(envelope)는 바깥 JSON 이라 칸이 없거나 모양이 달라도 죽지 않게 smt-envelope.ts 가 타입 가드로 읽는다.
 // 견적서의 글자는 글자로만 넣는다(v-html 없음). 이 화면은 관리자 전용 값(labor_charge·user_edits)을 담은
 // 원문까지 보인다 — 고객 화면에 재사용하지 않는다.
@@ -122,16 +124,28 @@ const assembly = computed(() => (detail.value === null ? null : readSmtAssembly(
 const stencil = computed(() => (detail.value === null ? null : readSmtStencil(detail.value.envelope)));
 const handSolder = computed(() => (detail.value === null ? null : readSmtHandSolder(detail.value.envelope)));
 const addons = computed(() => (detail.value === null ? null : readSmtAddons(detail.value.envelope)));
-// 분석 결과 — smteyes 오른쪽 패널(주문 정보 · 확인 필요). 금액 바로 아래에 둔다(smteyes 도 늘 보이는 패널).
+// 분석 결과 — smteyes 오른쪽 패널(주문 정보 · 확인 필요 · 합계). 화면 오른쪽에 붙어 스크롤을 따라온다.
 const analysis = computed(() => (detail.value === null ? null : readSmtAnalysis(detail.value.envelope)));
-// PCBA Details — smteyes [PCBA Details] 창. 주문 내용 카드 끝, 견적서 표 바로 위.
+// PCBA Details — smteyes [PCBA Details] 창.
 const pcba = computed(() => (detail.value === null ? null : readSmtPcba(detail.value.envelope)));
-// 예상 견적 — smteyes 통합 견적서의 머리 · 수신 · 공급자 · Remark. 견적서 표 바로 위(둘이 한 장의 통합 견적서).
-const documentView = computed(() => (detail.value === null ? null : readSmtDocument(detail.value.envelope)));
-// 부품 구매 카드의 [부품 줄에서 단가 넣기] — 견적서 표의 부품 줄을 펴고 그리로(숫자가 바뀔 때마다).
-const openPartsSignal = ref(0);
-// 검토서 — smteyes 「제조 분석 리포트」와 같은 짜임의 A4 문서를 받은 견적서로 만들어 미리보기 · 인쇄(§12.15). 열 때만 마운트한다.
-const reportOpen = ref(false);
+
+// 창 — smteyes 의 진입점과 같은 세 단추. 열 때만 마운트한다(인쇄 규칙의 수명 = 창의 수명).
+type SmtDialog = 'pcba' | 'estimate' | 'report';
+const dialog = ref<SmtDialog | null>(null);
+
+// 주문 내용 카드 — 머리(요약 · 금액)만 보이고 [상세보기]로 편다(smteyes 와 같은 모양). [모두 펼치기]가 한꺼번에 편다.
+const cardOpen = reactive({ pcb: false, nc: false, parts: false, assembly: false, stencil: false, handSolder: false, addons: false });
+const allCardsOpen = computed(() => Object.values(cardOpen).every((open) => open));
+function toggleAllCards(): void {
+  const next = !allCardsOpen.value;
+  for (const key of Object.keys(cardOpen) as (keyof typeof cardOpen)[]) cardOpen[key] = next;
+}
+
+// 접힌 구획 — 견적서 정보 · 통합 합계 블록 · 경고(확인할 때만 편다).
+const infoOpen = ref(false);
+const blocksOpen = ref(false);
+const warningsOpen = ref(false);
+const warningCount = computed(() => (view.value?.warnings ?? []).reduce((sum, group) => sum + group.items.length, 0));
 
 // ── 주문 정보 — 견적서 머리(header)에서 읽은 칸 + 서버가 대조한 주인(회원 여부) ──────────────────────
 const memberText = (isMember: boolean | null): string =>
@@ -165,7 +179,7 @@ watch(quoteRowId, () => {
   pullError.value = '';
   fileError.value = '';
   deleteError.value = '';
-  reportOpen.value = false;
+  dialog.value = null;
 });
 
 async function repull(): Promise<void> {
@@ -269,12 +283,34 @@ async function copyRaw(): Promise<void> {
           <Badge v-if="!quote.isLatest" variant="warning" title="같은 주문에 더 나중에 받은 견적이 있습니다">최신 견적 아님</Badge>
         </template>
         <div v-if="detail !== null" class="ml-auto flex items-center gap-2">
+          <!-- smteyes Order 화면의 진입점과 같은 세 단추 — 모두 창으로 연다. -->
+          <Button
+            v-if="pcba !== null"
+            variant="outline"
+            size="sm"
+            title="제작 형태 · 수량 · 핀 수와 항목별 금액(PCBA 표)"
+            data-testid="smt-pcba-open"
+            @click="dialog = 'pcba'"
+          >
+            <ListChecksIcon />
+            PCBA Details
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            title="통합 견적서와 별첨(PCB · BOM · 메탈마스크 · SMT 견적서)을 보고 인쇄합니다"
+            data-testid="smt-estimate-open"
+            @click="dialog = 'estimate'"
+          >
+            <ReceiptTextIcon />
+            예상 견적
+          </Button>
           <Button
             variant="outline"
             size="sm"
             title="받은 견적서로 만든 관리자 검토서(A4)를 미리 보고 인쇄합니다"
             data-testid="smt-report-open"
-            @click="reportOpen = true"
+            @click="dialog = 'report'"
           >
             <FileTextIcon />
             검토서
@@ -306,13 +342,25 @@ async function copyRaw(): Promise<void> {
       </div>
     </header>
 
-    <SmtReportDialog
-      v-if="reportOpen && detail !== null"
-      :envelope="detail.envelope"
-      :files="detail.files"
-      :review="detail.review"
-      @close="reportOpen = false"
-    />
+    <template v-if="detail !== null">
+      <SmtPcbaDialog v-if="dialog === 'pcba' && pcba !== null" :pcba="pcba" :currency="currency" @close="dialog = null" />
+      <SmtEstimateDialog
+        v-if="dialog === 'estimate'"
+        :envelope="detail.envelope"
+        :recipient="detail.recipient"
+        :supplier="detail.supplier"
+        :owner-name="detail.order.ownerName"
+        :review="detail.review"
+        @close="dialog = null"
+      />
+      <SmtReportDialog
+        v-if="dialog === 'report'"
+        :envelope="detail.envelope"
+        :files="detail.files"
+        :review="detail.review"
+        @close="dialog = null"
+      />
+    </template>
 
     <Alert v-if="pullError !== ''" variant="destructive" size="sm" role="alert">
       <TriangleAlertIcon />
@@ -358,118 +406,33 @@ async function copyRaw(): Promise<void> {
     </Alert>
 
     <template v-else-if="detail !== null && quote !== null && view !== null">
-      <!-- 금액 — 최종 금액은 통합 합계(null = 미정, 0원이 아니다). SMT 작업비는 그 일부다. -->
-      <SectionCard title="금액">
-        <template #notice>
-          <NoticeBand v-if="quote.blockedBy.length > 0" tone="destructive">
-            합계가 막혔습니다: {{ smtBlockNames(quote.blockedBy) }} — 최종 금액이 정해지지 않았습니다. 아래 통합 합계 블록의 사유를 보세요.
-          </NoticeBand>
-          <NoticeBand v-if="view.policyIsDefault" tone="warning">
-            예시 요율로 계산된 견적입니다 — SmartSMT 의 실제 요율이 아니라 기본값으로 계산됐습니다.
-          </NoticeBand>
-        </template>
-        <dl class="flex flex-wrap items-stretch gap-y-3 divide-x" data-testid="smt-amounts">
-          <div class="pr-6">
-            <dt class="text-muted-foreground text-xs whitespace-nowrap">최종 금액 <span class="font-normal">(통합 합계)</span></dt>
-            <dd
-              class="text-xl font-semibold whitespace-nowrap tabular-nums"
-              :class="quote.finalTotal === null ? 'text-warning' : 'text-success'"
-            >
-              {{ smtAmount(quote.finalTotal, currency) }}
-            </dd>
+      <!-- 본문 — smteyes Order 화면과 같은 두 칸: 왼쪽 주문 내용 카드, 오른쪽 분석 결과 패널(좁은 화면에서는 패널이 위로). -->
+      <div class="grid items-start gap-4 xl:grid-cols-3">
+        <div class="order-last flex min-w-0 flex-col gap-3 xl:order-none xl:col-span-2" data-testid="smt-cards">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold">주문 내용</h2>
+            <Button variant="ghost" size="xs" data-testid="smt-cards-toggle" @click="toggleAllCards()">
+              <ChevronsDownUpIcon v-if="allCardsOpen" />
+              <ChevronsUpDownIcon v-else />
+              {{ allCardsOpen ? '모두 접기' : '모두 펼치기' }}
+            </Button>
           </div>
-          <div class="px-6">
-            <dt class="text-muted-foreground text-xs whitespace-nowrap">공급가</dt>
-            <dd class="text-base font-semibold whitespace-nowrap tabular-nums">{{ smtAmount(quote.finalSupplyPrice, currency) }}</dd>
-          </div>
-          <div class="px-6">
-            <dt class="text-muted-foreground text-xs whitespace-nowrap">부가세</dt>
-            <dd class="text-base font-semibold whitespace-nowrap tabular-nums">{{ smtAmount(quote.finalVat, currency) }}</dd>
-          </div>
-          <div class="px-6">
-            <dt class="text-muted-foreground text-xs whitespace-nowrap">SMT 작업비</dt>
-            <dd class="text-base font-semibold whitespace-nowrap tabular-nums">{{ smtAmount(quote.smtTotal, currency) }}</dd>
-          </div>
-          <div class="pl-6">
-            <dt class="text-muted-foreground text-xs whitespace-nowrap">통화</dt>
-            <dd class="font-mono text-base font-semibold whitespace-nowrap">{{ currency ?? '—' }}</dd>
-          </div>
-        </dl>
-        <!-- 추정 금액 — 확정 금액이 미정일 때 SmartSMT 가 따로 싣는 가견적. 고객은 SmartSMT 화면에서 이 합계를 본다. -->
-        <div v-if="view.estimates !== null" class="mt-4 flex flex-col gap-2 border-t pt-3" data-testid="smt-estimates">
-          <p class="text-muted-foreground text-xs">
-            추정 금액 — SmartSMT 가 고객 화면에 가견적으로 보이는 값입니다. 확정 금액이 아닙니다.
-            <template v-if="view.estimates.finalBlocks.length > 0">추정에 든 블록: {{ smtBlockNames(view.estimates.finalBlocks) }}</template>
-          </p>
-          <dl class="flex flex-wrap items-stretch gap-y-3 divide-x">
-            <div v-for="cost in view.estimates.final" :key="cost.key" class="px-6 first:pl-0">
-              <dt class="text-muted-foreground text-xs whitespace-nowrap" :title="`integrated.totals.${cost.key}`">{{ cost.label }}</dt>
-              <dd class="text-base font-semibold whitespace-nowrap tabular-nums">{{ smtAmount(cost.amount, currency) }}</dd>
-            </div>
-            <div class="pl-6">
-              <dt class="text-muted-foreground text-xs whitespace-nowrap" title="quote.estimated_total">SMT 작업비 추정</dt>
-              <dd class="text-base font-semibold whitespace-nowrap tabular-nums">{{ smtAmount(quote.smtEstimatedTotal, currency) }}</dd>
-            </div>
-          </dl>
+          <!-- smteyes 카드 순서(§12.1). 카드는 보기만 한다. -->
+          <SmtPcbCard v-if="pcb !== null" v-model:open="cardOpen.pcb" :pcb="pcb" />
+          <SmtNcCard v-if="nc !== null" v-model:open="cardOpen.nc" :nc="nc" />
+          <SmtPartsCard v-if="partsCard !== null" v-model:open="cardOpen.parts" :parts="partsCard" />
+          <SmtAssemblyCard v-if="assembly !== null" v-model:open="cardOpen.assembly" :assembly="assembly" :currency="currency" />
+          <SmtStencilCard v-if="stencil !== null" v-model:open="cardOpen.stencil" :stencil="stencil" :currency="currency" />
+          <SmtHandSolderCard v-if="handSolder !== null" v-model:open="cardOpen.handSolder" :solder="handSolder" :currency="currency" />
+          <SmtAddonsCard v-if="addons !== null" v-model:open="cardOpen.addons" :addons="addons" :currency="currency" />
+          <!-- 기본 제공 작업 — smteyes 도 고정 문구(견적서에 칸 없음). SMT 를 시킨 주문에만. -->
+          <SmtBasicWorkCard v-if="assembly !== null" />
         </div>
-      </SectionCard>
-
-      <SmtAnalysisCard v-if="analysis !== null" :analysis="analysis" :currency="currency" />
-
-      <!-- 주문 내용 — smteyes Order 화면의 카드 순서(§12.1). 카드는 보기만 한다 — 금액은 아래 견적서에서 고친다. -->
-      <SmtPcbCard v-if="pcb !== null" :pcb="pcb" />
-      <SmtNcCard v-if="nc !== null" :nc="nc" />
-      <SmtPartsCard v-if="partsCard !== null" :parts="partsCard" @open-parts="openPartsSignal += 1" />
-      <SmtAssemblyCard v-if="assembly !== null" :assembly="assembly" :currency="currency" />
-      <SmtStencilCard v-if="stencil !== null" :stencil="stencil" :currency="currency" />
-      <SmtHandSolderCard v-if="handSolder !== null" :solder="handSolder" :currency="currency" />
-      <SmtAddonsCard v-if="addons !== null" :addons="addons" :currency="currency" />
-      <!-- 기본 제공 작업 — smteyes 도 고정 문구(견적서에 칸 없음). SMT 를 시킨 주문에만. -->
-      <SmtBasicWorkCard v-if="assembly !== null" />
-      <SmtPcbaCard v-if="pcba !== null" :pcba="pcba" :currency="currency" />
-      <SmtDocumentCard
-        v-if="documentView !== null"
-        :doc="documentView"
-        :recipient="detail.recipient"
-        :supplier="detail.supplier"
-        :owner-mb-id="detail.order.ownerMbId"
-        :owner-name="detail.order.ownerName"
-      />
-
-      <!-- 견적서 — SmartSMT 통합 견적서와 같은 순서. 항목의 금액을 고치면 합계가 다시 계산된다. -->
-      <SmtQuoteSheet
-        v-if="quoteRowId !== null"
-        :quote-row-id="quoteRowId"
-        :envelope="detail.envelope"
-        :review="detail.review"
-        :currency="currency"
-        :open-parts-signal="openPartsSignal"
-      />
-
-      <SectionCard title="주문 정보">
-        <SmtFieldGrid title="고객 · 시각" :fields="customerFields" />
-        <SmtFieldGrid title="요율 판" :fields="view.versions" />
-        <SmtFieldGrid title="조건" :fields="view.conditions" />
-        <SmtFieldGrid title="수량" :fields="view.quantities" />
-      </SectionCard>
-
-      <SmtBlocksSection :blocks="view.blocks" :known="view.known" :currency="currency" />
-
-      <!-- 경고 — SmartSMT 가 계산하며 남긴 것. 있을 때만. -->
-      <SectionCard v-if="view.warnings.length > 0" title="경고">
-        <template #notice>
-          <NoticeBand tone="warning">SmartSMT 가 계산하며 남긴 경고입니다 — 금액을 쓰기 전에 확인하세요.</NoticeBand>
-        </template>
-        <div v-for="group in view.warnings" :key="group.key" class="flex flex-col gap-1">
-          <h3 class="text-muted-foreground text-xs font-medium" :title="group.key">
-            {{ group.label }} <span class="tabular-nums">({{ group.items.length }})</span>
-          </h3>
-          <ul class="list-disc pl-5 text-sm">
-            <li v-for="(item, index) in group.items" :key="index" class="break-words">{{ item }}</li>
-          </ul>
-        </div>
-      </SectionCard>
-
+        <!-- 분석 결과 — 큰 화면에서는 머리 띠(h-14) 아래에 붙어 따라온다. 화면보다 길면 패널 안에서 스크롤한다. -->
+        <aside class="min-w-0 xl:sticky xl:top-18 xl:max-h-svh xl:overflow-y-auto xl:pb-18">
+          <SmtAnalysisCard v-if="analysis !== null" :analysis="analysis" :currency="currency" />
+        </aside>
+      </div>
       <!-- 고객 요청 — 고객이 SmartSMT 에 쓴 것. 있을 때만. -->
       <SectionCard v-if="view.request.length > 0" title="고객 요청">
         <dl class="flex flex-col gap-3 text-sm">
@@ -582,6 +545,33 @@ async function copyRaw(): Promise<void> {
             </TableRow>
           </TableBody>
         </Table>
+      </SectionCard>
+
+      <!-- 견적서 정보 — 견적서 머리에서 읽은 칸(고객 · 시각 · 요율 판 · 조건 · 수량). 확인할 때만 편다. -->
+      <SectionCard v-model:open="infoOpen" title="견적서 정보" collapsible>
+        <template #collapsed>견적서 정보 — 고객 · 시각 · 요율 판 · 조건 · 수량</template>
+        <SmtFieldGrid title="고객 · 시각" :fields="customerFields" />
+        <SmtFieldGrid title="요율 판" :fields="view.versions" />
+        <SmtFieldGrid title="조건" :fields="view.conditions" />
+        <SmtFieldGrid title="수량" :fields="view.quantities" />
+      </SectionCard>
+
+      <SmtBlocksSection v-model:open="blocksOpen" :blocks="view.blocks" :known="view.known" :currency="currency" />
+
+      <!-- 경고 — SmartSMT 가 계산하며 남긴 것. 있을 때만(주문 내용 카드가 같은 것을 풀어 보인다). -->
+      <SectionCard v-if="view.warnings.length > 0" v-model:open="warningsOpen" title="경고" collapsible>
+        <template #collapsed>경고 — SmartSMT 가 계산하며 남긴 것 {{ warningCount }}건</template>
+        <template #notice>
+          <NoticeBand tone="warning">SmartSMT 가 계산하며 남긴 경고입니다 — 금액을 쓰기 전에 확인하세요.</NoticeBand>
+        </template>
+        <div v-for="group in view.warnings" :key="group.key" class="flex flex-col gap-1">
+          <h3 class="text-muted-foreground text-xs font-medium" :title="group.key">
+            {{ group.label }} <span class="tabular-nums">({{ group.items.length }})</span>
+          </h3>
+          <ul class="list-disc pl-5 text-sm">
+            <li v-for="(item, index) in group.items" :key="index" class="break-words">{{ item }}</li>
+          </ul>
+        </div>
       </SectionCard>
 
       <!-- 요율 · 제어값 — 계산에 쓴 값 그대로(% 는 숫자 그대로 10 = 10%, 피치는 nm). 확인할 때만 편다. -->
