@@ -13,19 +13,24 @@ import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
 import { smtBlockReasonLabel, smtBomAttentionReasons, smtBomReviewBadge } from './smt-badges';
 import { smtAmount } from './smt-format';
-import type { SmtPartsBomLine, SmtPartsBomView, SmtPartsCardView } from './smt-parts';
+import type { SmtPartsBomLine, SmtPartsBomView, SmtPartsCardView, SmtPartsPriceImport } from './smt-parts';
 
 // 「부품 구매」 카드 — smteyes Order 화면의 부품 구매 카드와 같은 내용(docs/SMARTSMT_INTEGRATION.md §12.6):
 // 머리 "141종 · 695개 부품 가격도급 (샘플피씨비 구매) - C1, C2 외 140종" · 금액, 본문 "부품 조달 방식 및 예비품" 표(도급 · 사급 · 예비품).
 // 관리자에게 더 보이는 것: 가격 없는 줄(금액에 안 들어 있다 — smteyes 는 표시가 없다), 머리 숫자의 내역(구매 · NC · 제외),
 // 부품 검색 결과 건수, 금액 근거(PartsEyes 견적 번호 · 세트 · 부품값 합 · NC 차감 · 환율).
-// 이 카드는 보기만 한다 — 부품 줄 전부는 「예상 견적」 창의 BOM 견적서가 보인다.
+// 부품 줄 전부는 「예상 견적」 창의 BOM 견적서가 보이고, 줄별 수량 · 단가는 「견적 확정」 표의 「부품 줄」에서 고친다([부품 줄 열기]).
 //
 // 부품 블록의 견적 번호(PartsEyes 견적)는 우리 BOM 견적 번호다(§12.17) — 그 견적으로 가는 링크와, 가격 없는 줄마다 BOM 쪽의
 // 검토 상태 · 후보 수를 붙인다. [품목 확인 열기] · [후보·근거]는 화면 아래의 「부품 품목 확인」(BOM 상세와 같은 표 · 후보 서랍, §12.18)을
 // 연다 — 확인 기록 · 부품 변경은 거기서 한다(emit review · candidates). 이 카드는 그 결과를 요약해 보인다.
-const props = defineProps<{ parts: SmtPartsCardView; bom: SmtPartsBomView }>();
-const emit = defineEmits<{ candidates: [line: SmtPartsBomLine]; review: [] }>();
+//
+// BOM 에서 부품을 고쳐도 받은 견적서의 금액은 그대로다 — [BOM 단가 가져오기](emit import)가 BOM 견적의 지금 수량 · 단가를
+// 확정 금액의 부품 줄에 넣는다(§12.21 — 저장은 「견적 확정」의 [임시 저장] · [확정]). priceImport 는 화면이 센 건수다(부품 줄이 없는 견적서는 null).
+const props = withDefaults(defineProps<{ parts: SmtPartsCardView; bom: SmtPartsBomView; priceImport?: SmtPartsPriceImport | null }>(), {
+  priceImport: null,
+});
+const emit = defineEmits<{ candidates: [line: SmtPartsBomLine]; review: []; import: []; lines: [] }>();
 // 머리(요약 · 금액)만 보이고 [상세보기]로 편다 — smteyes Order 화면의 카드와 같은 모양(docs §12.16). 화면이 v-model:open 으로 한꺼번에 편다.
 const open = defineModel<boolean>('open', { default: false });
 
@@ -93,6 +98,20 @@ const reviewText = computed(() => {
   if (!known) return '';
   if (required === 0) return '확인 대상 없음';
   return `확인 대상 ${String(required)}건 중 ${String(required - pending)}건 확인`;
+});
+// BOM 단가 가져오기 — 견적서와 다른 줄이 몇 줄인지, 넣었는지.
+const importText = computed(() => {
+  const value = props.priceImport;
+  if (value === null) return '';
+  if (!value.linked) return '부품별 수량 · 단가는 「견적 확정」의 부품 줄에서 고칩니다.';
+  if (value.total === 0) return 'BOM 견적의 수량 · 단가가 견적서와 같습니다.';
+  const detail = [
+    value.priced > 0 ? `가격이 붙은 줄 ${String(value.priced)}` : '',
+    value.changed > 0 ? `수량 · 단가가 바뀐 줄 ${String(value.changed)}` : '',
+  ].filter((part) => part !== '');
+  const done = value.total - value.pending;
+  const tail = value.pending === 0 ? ' — 확정 금액에 넣었습니다' : done > 0 ? ` — ${String(done)}줄은 넣었습니다` : '';
+  return `BOM 견적과 다른 줄 ${String(value.total)}줄(${detail.join(' · ')})${tail}`;
 });
 const refsText = (refs: readonly string[]): string =>
   refs.length === 0 ? '—' : `${refs.slice(0, 3).join(', ')}${refs.length > 3 ? ` 외 ${String(refs.length - 3)}` : ''}`;
@@ -183,6 +202,29 @@ const unitWon = (value: number | null): string =>
         </Button>
       </div>
 
+      <!-- BOM 단가 → 확정 금액 — BOM 견적의 지금 수량 · 단가를 확정의 부품 줄에 넣는다(§12.21) -->
+      <div
+        v-if="priceImport !== null"
+        class="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t pt-3"
+        data-testid="smt-parts-import-bar"
+      >
+        <h3 class="text-muted-foreground text-xs font-medium">확정 금액 — 부품 줄</h3>
+        <span class="text-muted-foreground text-xs" data-testid="smt-parts-import-text">{{ importText }}</span>
+        <span class="ml-auto flex flex-wrap items-center gap-2">
+          <Button variant="ghost" size="xs" data-testid="smt-parts-lines-open" @click="emit('lines')">부품 줄 열기</Button>
+          <Button
+            v-if="priceImport.linked"
+            variant="outline"
+            size="xs"
+            :disabled="priceImport.pending === 0"
+            data-testid="smt-parts-import"
+            @click="emit('import')"
+          >
+            BOM 단가 가져오기
+          </Button>
+        </span>
+      </div>
+
       <!-- 가격 없는 부품 — 줄마다 BOM 견적의 검토 상태 · 후보 수, [후보·근거]는 「부품 품목 확인」의 후보 서랍을 연다 -->
       <div v-if="bom.unpriced.length > 0" class="flex flex-col gap-1.5 border-t pt-3">
         <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -255,7 +297,7 @@ const unitWon = (value: number | null): string =>
           </TableBody>
         </Table>
         <p v-if="linked" class="text-muted-foreground text-xs">
-          검토 상태 · 후보는 BOM 견적의 지금 값입니다. [후보·근거]에서 부품을 고르면 BOM 견적에 저장되고, 받은 견적서의 금액은 바뀌지 않습니다.
+          검토 상태 · 후보는 BOM 견적의 지금 값입니다. [후보·근거]에서 부품을 고르면 BOM 견적에 저장되고, 받은 견적서의 금액은 바뀌지 않습니다 — 확정 금액에 넣으려면 [BOM 단가 가져오기]를 누릅니다.
         </p>
       </div>
 

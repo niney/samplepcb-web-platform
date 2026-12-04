@@ -49,6 +49,8 @@ import SmtNcCard from '@/next/components/smt/SmtNcCard.vue';
 import SmtPartsCard from '@/next/components/smt/SmtPartsCard.vue';
 import SmtPcbCard from '@/next/components/smt/SmtPcbCard.vue';
 import SmtPcbaDialog from '@/next/components/smt/SmtPcbaDialog.vue';
+import SmtQuoteSheet from '@/next/components/smt/SmtQuoteSheet.vue';
+import SmtReviewPanel from '@/next/components/smt/SmtReviewPanel.vue';
 import SmtStencilCard from '@/next/components/smt/SmtStencilCard.vue';
 import SmtReportDialog from '@/next/components/smt/SmtReportDialog.vue';
 import SmtPartsReview from './quote/SmtPartsReview.vue';
@@ -64,9 +66,15 @@ import { readSmtAnalysis } from '@/next/components/smt/smt-analysis';
 import { readSmtAssembly } from '@/next/components/smt/smt-assembly';
 import { readSmtHandSolder } from '@/next/components/smt/smt-handsolder';
 import { readSmtNc } from '@/next/components/smt/smt-nc';
-import { readSmtPartsBom, readSmtPartsCard, type SmtPartsBomLine } from '@/next/components/smt/smt-parts';
+import {
+  readSmtBomPriceImports,
+  readSmtPartsBom,
+  readSmtPartsCard,
+  type SmtPartsBomLine,
+} from '@/next/components/smt/smt-parts';
 import { readSmtPcb } from '@/next/components/smt/smt-pcb';
 import { readSmtPcba } from '@/next/components/smt/smt-pcba';
+import { useSmtReviewDraft } from '@/next/components/smt/smt-review-draft';
 import { readSmtStencil } from '@/next/components/smt/smt-stencil';
 import { smtDeleteConfirmMessage, smtDeleteOutcome } from '@/next/components/smt/smt-delete';
 import { smtAmount, smtBytes, smtDateTime, smtEstimate } from '@/next/components/smt/smt-format';
@@ -80,9 +88,10 @@ import {
 
 // SMT 견적 상세 — docs/SMARTSMT_INTEGRATION.md §4.6 · §12.16. 받은 견적서 한 건을 smteyes Order 화면과 같은 짜임으로 보인다:
 // 머리(주문 번호 · 상태 · 단추 [PCBA Details][예상 견적][검토서]) → 왼쪽 주문 내용 카드(smteyes 카드 순서 — 머리만 보이고 [상세보기]로 편다)
-// + 오른쪽 분석 결과 패널(주문 정보 · 확인 필요 · 합계, 스크롤을 따라온다) → 관리자 전용: 고객 요청 · 동봉 파일 · 견적 이력 →
+// + 오른쪽 분석 결과 패널(주문 정보 · 확인 필요 · 합계) · 견적 확정 패널(스크롤을 따라온다) → 견적 확정 표 → 관리자 전용: 고객 요청 · 동봉 파일 · 견적 이력 →
 // 접힌 구획: 견적서 정보 · 통합 합계 블록 · 경고 · 요율 · 제어값 · 원문.
-// 이 화면은 보기만 한다 — 항목별 금액 수정 · 확정 화면(§9)은 2026-12-04 에 걷어냈다(다시 넣을 예정, 저장 API · DB · 읽기 주소는 그대로).
+// 견적 확정(§9 · §12.21) — 항목별 금액을 고쳐 [임시 저장] · [확정]. 입력 상태 한 벌(useSmtReviewDraft)을 세 곳이 고친다:
+// 「견적 확정」 표, 「추가 작업 · 검사」 카드의 체크, 「부품 구매」 카드의 [BOM 단가 가져오기]. 주문 내용 카드의 나머지는 받은 견적서를 보기만 한다.
 // 견적서(envelope)는 바깥 JSON 이라 칸이 없거나 모양이 달라도 죽지 않게 smt-envelope.ts 가 타입 가드로 읽는다.
 // 견적서의 글자는 글자로만 넣는다(v-html 없음). 이 화면은 관리자 전용 값(labor_charge·user_edits)을 담은
 // 원문까지 보인다 — 고객 화면에 재사용하지 않는다.
@@ -140,11 +149,45 @@ async function openPartsReview(line: SmtPartsBomLine | null): Promise<void> {
 watch(quoteRowId, () => {
   partsReviewOpen.value = false;
   partsReviewFocus.value = null;
+  sheetOpen.value = false;
 });
 const assembly = computed(() => (detail.value === null ? null : readSmtAssembly(detail.value.envelope)));
 const stencil = computed(() => (detail.value === null ? null : readSmtStencil(detail.value.envelope)));
 const handSolder = computed(() => (detail.value === null ? null : readSmtHandSolder(detail.value.envelope)));
-const addons = computed(() => (detail.value === null ? null : readSmtAddons(detail.value.envelope)));
+// ── 견적 확정 — 담당자가 고치는 항목 금액 한 벌(§9 · §12.21). 표 · 추가 작업 카드 · BOM 단가 가져오기가 같은 값을 고친다. ──
+const draft = useSmtReviewDraft({
+  quoteRowId: () => quoteRowId.value,
+  envelope: () => detail.value?.envelope ?? null,
+  review: () => detail.value?.review ?? null,
+});
+// 추가 작업 · 검사 — 담당자가 넣은 줄 금액을 겹쳐 읽는다(체크를 켜고 끈 것이 카드에 바로 보인다).
+const addons = computed(() => (detail.value === null ? null : readSmtAddons(detail.value.envelope, draft.edits.lineAmounts)));
+// 「견적 확정」 표 — 머리(상태 · 확정 합계)만 보이고 [상세보기]로 편다. 패널의 [견적서 표] · 부품 구매 카드가 펴고 그리로 옮긴다.
+const sheetOpen = ref(false);
+const sheetEl = ref<HTMLElement | null>(null);
+const openPartsSignal = ref(0);
+async function openSheet(): Promise<void> {
+  sheetOpen.value = true;
+  await nextTick();
+  sheetEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+// BOM 견적의 지금 단가 · 수량이 견적서 부품 줄과 다른 줄 — [BOM 단가 가져오기]가 확정의 부품 줄에 넣는다(12.18 의 3단계).
+const bomImports = computed(() => (detail.value === null ? [] : readSmtBomPriceImports(detail.value.envelope, detail.value.partsBom)));
+const partsImport = computed(() => {
+  if (draft.partRows.length === 0) return null;
+  const list = bomImports.value;
+  return {
+    linked: detail.value?.partsBom?.state === 'linked',
+    total: list.length,
+    priced: list.filter((entry) => entry.kind === 'priced').length,
+    changed: list.filter((entry) => entry.kind === 'changed').length,
+    pending: list.filter((entry) => !draft.hasPartPatch(entry)).length,
+  };
+});
+function importBomPrices(): void {
+  draft.patchParts(bomImports.value);
+  openPartsSignal.value += 1;
+}
 // 분석 결과 — smteyes 오른쪽 패널(주문 정보 · 확인 필요 · 합계). 화면 오른쪽에 붙어 스크롤을 따라온다.
 const analysis = computed(() => (detail.value === null ? null : readSmtAnalysis(detail.value.envelope)));
 // PCBA Details — smteyes [PCBA Details] 창.
@@ -438,7 +481,7 @@ async function copyRaw(): Promise<void> {
               {{ allCardsOpen ? '모두 접기' : '모두 펼치기' }}
             </Button>
           </div>
-          <!-- smteyes 카드 순서(§12.1). 카드는 보기만 한다. -->
+          <!-- smteyes 카드 순서(§12.1). 추가 작업 · 검사(체크) · 부품 구매([BOM 단가 가져오기])는 견적 확정의 금액을 고친다. -->
           <SmtPcbCard v-if="pcb !== null" v-model:open="cardOpen.pcb" :pcb="pcb" />
           <SmtNcCard v-if="nc !== null" v-model:open="cardOpen.nc" :nc="nc" />
           <SmtPartsCard
@@ -446,18 +489,31 @@ async function copyRaw(): Promise<void> {
             v-model:open="cardOpen.parts"
             :parts="partsCard"
             :bom="partsBom"
+            :price-import="partsImport"
             @candidates="(line) => void openPartsReview(line)"
             @review="void openPartsReview(null)"
+            @import="importBomPrices()"
+            @lines="openPartsSignal += 1"
           />
           <SmtAssemblyCard v-if="assembly !== null" v-model:open="cardOpen.assembly" :assembly="assembly" :currency="currency" />
           <SmtStencilCard v-if="stencil !== null" v-model:open="cardOpen.stencil" :stencil="stencil" :currency="currency" />
           <SmtHandSolderCard v-if="handSolder !== null" v-model:open="cardOpen.handSolder" :solder="handSolder" :currency="currency" />
-          <SmtAddonsCard v-if="addons !== null" v-model:open="cardOpen.addons" :addons="addons" :currency="currency" />
+          <SmtAddonsCard
+            v-if="addons !== null"
+            v-model:open="cardOpen.addons"
+            :addons="addons"
+            :currency="currency"
+            :draft="draft"
+            :reset-key="quoteRowId"
+          />
           <!-- 기본 제공 작업 — smteyes 도 고정 문구(견적서에 칸 없음). SMT 를 시킨 주문에만. -->
           <SmtBasicWorkCard v-if="assembly !== null" />
         </div>
-        <!-- 분석 결과 — 큰 화면에서는 머리 띠(h-14) 아래에 붙어 따라온다. 화면보다 길면 패널 안에서 스크롤한다. -->
-        <aside class="min-w-0 xl:sticky xl:top-18 xl:max-h-svh xl:overflow-y-auto xl:pb-18">
+        <!-- 견적 확정 · 분석 결과 — 큰 화면에서는 머리 띠(h-14) 아래에 붙어 따라온다. 화면보다 길면 패널 안에서 스크롤한다.
+             견적 확정을 위에 둔다 — 왼쪽 카드에서 고칠 때 합계와 [임시 저장] · [확정]이 늘 보이게.
+             카드는 줄어들지 않게 한다(shrink-0) — 높이가 모자라면 카드가 잘리는 대신 패널이 스크롤된다. -->
+        <aside class="flex min-w-0 flex-col gap-3 *:shrink-0 xl:sticky xl:top-18 xl:max-h-svh xl:overflow-y-auto xl:pb-18">
+          <SmtReviewPanel v-if="draft.allRows.length > 0" :draft="draft" :currency="currency" @sheet="void openSheet()" />
           <SmtAnalysisCard v-if="analysis !== null" :analysis="analysis" :currency="currency" />
         </aside>
       </div>
@@ -472,6 +528,11 @@ async function copyRaw(): Promise<void> {
           @changed="void detailQuery.refetch()"
           @close="partsReviewOpen = false"
         />
+      </div>
+
+      <!-- 견적 확정 표 — 통합 견적서와 같은 순서의 표에서 항목별 금액을 고친다(§9). 머리만 보이고 [상세보기]로 편다. -->
+      <div v-if="draft.allRows.length > 0" ref="sheetEl" class="scroll-mt-20">
+        <SmtQuoteSheet v-model:open="sheetOpen" :draft="draft" :currency="currency" :open-parts-signal="openPartsSignal" />
       </div>
 
       <!-- 고객 요청 — 고객이 SmartSMT 에 쓴 것. 있을 때만. -->

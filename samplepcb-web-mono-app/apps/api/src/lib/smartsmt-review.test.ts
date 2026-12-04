@@ -6,6 +6,7 @@ import {
   pickSmartsmtSheetEdits,
   readSmartsmtPartLineEdits,
   readSmartsmtSheetInput,
+  smartsmtAddonDefault,
   smartsmtPartLineAmount,
 } from '@sp/api-contract';
 import type { SmartsmtSheetInput } from '@sp/api-contract';
@@ -371,6 +372,59 @@ describe('SmartSMT 견적서에 확정 금액 채우기', () => {
     }) as unknown as { quote: { integrated: { blocks: { amount: number; display_only_unit_price: number; detail: { lines: { amount: number }[] } }[] } } };
     expect(filled.quote.integrated.blocks[1]).toMatchObject({ amount: 20000, display_only_unit_price: 4000 });
     expect(filled.quote.integrated.blocks[1]?.detail.lines[0]?.amount).toBe(720);
+  });
+
+  // 추가 작업 · 검사(§12.19) — 견본(판 13 모양, 5세트): 프로그램 입력(QA-03) 끔 · 3,000원, AOI(QA-01) 켬 20,000, 세척(POST-05) 끔 · 요율 없음, 지그(JIG-01) 0 SET.
+  describe('추가 작업 줄', () => {
+    const withRates = (): Record<string, unknown> => {
+      const envelope = buildSampleEnvelope({ review: true, smtLines: true }) as { header: { rates: Record<string, unknown>; controls: Record<string, unknown> } };
+      envelope.header.rates = { ...envelope.header.rates, 'reflow.nitrogen_per_ea': 1500, 'tooling.fixture_unit_price': 250000 };
+      envelope.header.controls = { ...envelope.header.controls, 'reflow.nitrogen_minimum': 50000 };
+      return envelope;
+    };
+
+    it('켰을 때의 금액 — 수량 × 단가 × 세트 수, 질소는 최소 금액, 지그는 1 SET, 요율이 없으면 null', () => {
+      const plain = buildSampleEnvelope({ review: true, smtLines: true });
+      expect(smartsmtAddonDefault(plain, 'QA-03')).toEqual({ amount: 15000, formula: '1회/EA × 3,000원 × 5 EA' });
+      expect(smartsmtAddonDefault(plain, 'POST-02')).toEqual({ amount: 5000, formula: '1회/EA × 1,000원 × 5 EA' });
+      for (const code of ['POST-05', 'SMT-M03', 'JIG-01', 'QA-99']) expect(smartsmtAddonDefault(plain, code)).toBeNull();
+      const rated = withRates();
+      expect(smartsmtAddonDefault(rated, 'SMT-M03')).toEqual({ amount: 50000, formula: 'MAX(5 EA × 1,500원, 최소 50,000원)' });
+      expect(smartsmtAddonDefault(rated, 'JIG-01')).toEqual({ amount: 250000, formula: '1SET × 250,000원 × 1회' });
+      for (const broken of [null, 'x', { quote: { lines: 3 } }]) expect(smartsmtAddonDefault(broken, 'QA-03')).toBeNull();
+    });
+
+    it('금액으로 켜고 끈 줄은 확정 견적서의 식도 바뀐다 — 다른 줄의 식은 그대로', () => {
+      interface Line { code: string; amount: number; formula: string; count: number | null; unit_price: number | null }
+      const original = withRates();
+      const filled = applySmartsmtReview(original, {
+        ...review,
+        lineAmounts: { 'SMT-P03': 0, 'SMT-P04': 0, 'SMT-P06': 10000, 'QA-03': 15000, 'QA-01': 0, 'POST-02': 7000, 'POST-05': 9000, 'JIG-01': 250000 },
+      }) as unknown as { quote: { lines: Line[] } };
+      const line = (code: string): Line => {
+        const found = filled.quote.lines.find((entry) => entry.code === code);
+        if (found === undefined) throw new Error(`견본에 ${code} 줄이 없습니다`);
+        return found;
+      };
+      expect(line('QA-03')).toMatchObject({ amount: 15000, formula: '1회/EA × 3,000원 × 5 EA' }); // 켬 — SmartSMT 와 같은 금액
+      expect(line('QA-01')).toMatchObject({ amount: 0, formula: '선택 안 함' }); // 끔
+      expect(line('POST-02')).toMatchObject({ amount: 7000, formula: '담당자 확정 금액' }); // 켬 — 기본 금액(5,000)과 다르다
+      expect(line('POST-05')).toMatchObject({ amount: 9000, formula: '담당자 확정 금액' }); // 요율이 없는 줄
+      expect(line('JIG-01')).toMatchObject({ amount: 250000, formula: '1SET × 250,000원 × 1회', count: 1, unit_price: 250000 });
+      // 추가 작업이 아닌 줄 · 금액만 고친 줄은 식을 건드리지 않는다.
+      expect(line('SMT-P06').formula).toBe('');
+      expect(line('SMT-P03').formula).toBe('');
+      expect(original).toEqual(withRates());
+    });
+
+    it('금액 없이 켜져 온 줄(세척 — 요율 미정)에 금액을 넣으면 식이 바뀐다', () => {
+      const envelope = buildSampleEnvelope({ review: true, smtLines: true }) as { quote: { lines: Record<string, unknown>[] } };
+      const wash = envelope.quote.lines.find((entry) => entry.code === 'POST-05');
+      if (wash === undefined) throw new Error('견본에 세척 줄이 없습니다');
+      Object.assign(wash, { amount: null, status: 'UNKNOWN_RATE', formula: '요율 미정 (post.wash)' });
+      const filled = applySmartsmtReview(envelope, { ...review, lineAmounts: { 'POST-05': 6000 } }) as unknown as { quote: { lines: { code: string; amount: number; formula: string; status: string }[] } };
+      expect(filled.quote.lines.find((entry) => entry.code === 'POST-05')).toMatchObject({ amount: 6000, formula: '담당자 확정 금액', status: '' });
+    });
   });
 
   it('견적서를 읽을 수 없어도 죽지 않는다', () => {

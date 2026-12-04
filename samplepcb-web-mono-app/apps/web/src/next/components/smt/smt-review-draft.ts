@@ -1,0 +1,291 @@
+import { computed, reactive, ref, watch } from 'vue';
+import {
+  SMARTSMT_PARTS_BLOCK,
+  SMARTSMT_REVIEW_STATUS_LABELS,
+  computeSmartsmtParts,
+  computeSmartsmtSheet,
+  readSmartsmtSheetInput,
+  smartsmtLabel,
+  type AdminSmtReviewType,
+  type SmartsmtPartLineEdit,
+} from '@sp/api-contract';
+import { ApiRequestError } from '@sp/shared';
+import { smtBlockNames } from './smt-badges';
+import {
+  parseSheetAmount,
+  parseSheetPrice,
+  parseSheetQty,
+  partPriceKey,
+  partQtyKey,
+  readSmtPartRows,
+  readSmtSheet,
+  type SmtSheetRow,
+} from './smt-sheet';
+import { useResetSmtReview, useSaveSmtReview } from './useAdminSmt';
+
+// 견적 확정의 입력 상태 — 담당자가 고치는 항목 금액 한 벌(docs/SMARTSMT_INTEGRATION.md §9 · §12.21).
+//
+// 화면의 세 곳이 같은 값을 고친다: 「견적 확정」 표(SmtQuoteSheet — 줄 · 블록 · 부품 줄), 「추가 작업 · 검사」 카드(체크로 줄을 켜고 끈다),
+// 「부품 구매」 카드([BOM 단가 가져오기] — 부품 줄). 그래서 상태를 화면(SmtQuotePage)이 한 벌 들고 내려 준다.
+//
+//   · 입력칸의 글자를 그대로 든다 — 줄은 'line:코드', 블록은 'block:이름', 부품 줄은 'part:번호:qty' · 'part:번호:price'.
+//     비워 두면 SmartSMT 값 그대로. 숫자가 아닌 글자는 저장을 막는다.
+//   · 합계는 입력하지 않는다 — 계약의 computeSmartsmtSheet 가 낸다(서버가 저장할 때 같은 계산을 다시 한다).
+//   · 저장된 확정(review)이 바뀌거나 다른 견적으로 옮기면 저장된 값으로 다시 채운다.
+//   · 빈 금액(미정)이 하나도 없어야 확정할 수 있다. 0원은 정한 금액이다.
+
+const NONE = { lineAmounts: {}, blockAmounts: {}, partLines: {} };
+
+export interface SmtReviewDraftSource {
+  quoteRowId: () => number | null;
+  envelope: () => Readonly<Record<string, unknown>> | null;
+  review: () => AdminSmtReviewType | null;
+}
+
+/** 부품 줄에 넣을 값 — null 은 그 칸을 비운다(SmartSMT 값 그대로). */
+export interface SmtPartPatch {
+  key: string;
+  qty: number | null;
+  unitPrice: number | null;
+}
+
+const rowKey = (row: SmtSheetRow): string => `${row.kind}:${row.key}`;
+const lineKey = (code: string): string => `line:${code}`;
+
+const sameAmounts = (a: Readonly<Record<string, number>>, b: Readonly<Record<string, number>>): boolean => {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+};
+const sameParts = (
+  a: Readonly<Record<string, SmartsmtPartLineEdit>>,
+  b: Readonly<Record<string, SmartsmtPartLineEdit>>,
+): boolean => {
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => key in b && a[key]?.qty === b[key]?.qty && a[key]?.unitPrice === b[key]?.unitPrice)
+  );
+};
+
+export function useSmtReviewDraft(source: SmtReviewDraftSource) {
+  const envelope = computed<Readonly<Record<string, unknown>>>(() => source.envelope() ?? {});
+  const review = computed(() => source.review());
+  const sheet = computed(() => readSmtSheet(envelope.value));
+  const input = computed(() => readSmartsmtSheetInput(envelope.value));
+  const partRows = computed(() => readSmtPartRows(envelope.value));
+
+  const texts = reactive<Record<string, string>>({});
+  const note = ref('');
+  const error = ref('');
+  const notice = ref('');
+
+  function fill(): void {
+    for (const key of Object.keys(texts)) Reflect.deleteProperty(texts, key);
+    const saved = review.value;
+    for (const [code, amount] of Object.entries(saved?.lineAmounts ?? {})) texts[lineKey(code)] = String(amount);
+    for (const [name, amount] of Object.entries(saved?.blockAmounts ?? {})) texts[`block:${name}`] = String(amount);
+    for (const [key, edit] of Object.entries(saved?.partLines ?? {})) {
+      if (edit.qty !== null) texts[partQtyKey(key)] = String(edit.qty);
+      if (edit.unitPrice !== null) texts[partPriceKey(key)] = String(edit.unitPrice);
+    }
+    note.value = saved?.customerNote ?? '';
+  }
+  watch(() => [source.quoteRowId(), review.value?.updatedAt ?? null], fill, { immediate: true });
+  // 다른 견적으로 옮기면 앞 견적의 알림은 지운다.
+  watch(
+    () => source.quoteRowId(),
+    () => {
+      error.value = '';
+      notice.value = '';
+    },
+  );
+
+  const allRows = computed<SmtSheetRow[]>(() => [
+    ...sheet.value.blocks,
+    ...sheet.value.groups.flatMap((group) => group.rows),
+    ...sheet.value.extras,
+  ]);
+  const parsed = computed(() => new Map(allRows.value.map((row) => [rowKey(row), parseSheetAmount(texts[rowKey(row)] ?? '')])));
+  // 부품 줄의 입력 — 수량(정수) · 단가(소수 가능).
+  const partParsed = computed(() =>
+    partRows.value.map((row) => ({
+      key: row.key,
+      qty: parseSheetQty(texts[partQtyKey(row.key)] ?? ''),
+      unitPrice: parseSheetPrice(texts[partPriceKey(row.key)] ?? ''),
+    })),
+  );
+  const invalidCount = computed(
+    () =>
+      [...parsed.value.values()].filter((value) => value === undefined).length +
+      partParsed.value.filter((part) => part.qty === undefined || part.unitPrice === undefined).length,
+  );
+
+  const edits = computed(() => {
+    const lineAmounts: Record<string, number> = {};
+    const blockAmounts: Record<string, number> = {};
+    for (const row of allRows.value) {
+      const value = parsed.value.get(rowKey(row));
+      if (typeof value !== 'number') continue;
+      if (row.kind === 'line') lineAmounts[row.key] = value;
+      else blockAmounts[row.key] = value;
+    }
+    const partLines: Record<string, SmartsmtPartLineEdit> = {};
+    for (const part of partParsed.value) {
+      const qty = typeof part.qty === 'number' ? part.qty : null;
+      const unitPrice = typeof part.unitPrice === 'number' ? part.unitPrice : null;
+      if (qty !== null || unitPrice !== null) partLines[part.key] = { qty, unitPrice };
+    }
+    return { lineAmounts, blockAmounts, partLines };
+  });
+  const editCount = computed(
+    () =>
+      Object.keys(edits.value.lineAmounts).length +
+      Object.keys(edits.value.blockAmounts).length +
+      Object.keys(edits.value.partLines).length,
+  );
+
+  /** SmartSMT 금액 그대로의 계산(가견적)과, 고친 금액을 넣은 계산. */
+  const base = computed(() => computeSmartsmtSheet(input.value, NONE));
+  const totals = computed(() => computeSmartsmtSheet(input.value, edits.value));
+  /** 부품 줄의 합 — 줄마다의 금액과, 줄에서 계산한 부품 금액. */
+  const parts = computed(() => computeSmartsmtParts(input.value, edits.value));
+  const partsOverridden = computed(() => typeof parsed.value.get(`block:${SMARTSMT_PARTS_BLOCK}`) === 'number');
+
+  // 저장된 것과 달라졌는가 — 고친 금액과 안내 글.
+  const dirty = computed(() => {
+    const saved = review.value;
+    if (saved === null) return editCount.value > 0 || note.value.trim() !== '';
+    return (
+      !sameAmounts(edits.value.lineAmounts, saved.lineAmounts) ||
+      !sameAmounts(edits.value.blockAmounts, saved.blockAmounts) ||
+      !sameParts(edits.value.partLines, saved.partLines) ||
+      note.value.trim() !== saved.customerNote
+    );
+  });
+
+  /** 금액이 비어 있는 항목의 이름 — 모두 채워야 확정할 수 있다. */
+  const emptyItems = computed(() => {
+    const lineNames = totals.value.unknownLines.map(
+      (code) => allRows.value.find((row) => row.kind === 'line' && row.key === code)?.item ?? code,
+    );
+    return [...lineNames, ...(totals.value.unknownBlocks.length > 0 ? [smtBlockNames(totals.value.unknownBlocks)] : [])];
+  });
+
+  const status = computed<{ label: string; variant: 'secondary' | 'success' | 'warning' }>(() => {
+    const saved = review.value;
+    if (saved === null) return { label: '고치지 않음', variant: 'secondary' };
+    return {
+      label: smartsmtLabel(SMARTSMT_REVIEW_STATUS_LABELS, saved.status),
+      variant: saved.status === 'confirmed' ? 'success' : 'warning',
+    };
+  });
+
+  const save = useSaveSmtReview();
+  const reset = useResetSmtReview();
+  const saving = computed(() => save.isPending.value);
+  const busy = computed(() => save.isPending.value || reset.isPending.value);
+  /** 확정할 수 있는가 — 빈 금액 · 잘못된 입력이 없고, 이미 확정한 것과 달라졌거나 아직 확정 전이다. */
+  const canConfirm = computed(
+    () => !busy.value && invalidCount.value === 0 && totals.value.complete && (dirty.value || review.value?.status !== 'confirmed'),
+  );
+  const canSave = computed(() => !busy.value && invalidCount.value === 0 && dirty.value);
+  const canRevert = computed(() => !busy.value && (review.value !== null || dirty.value));
+
+  async function submit(confirm: boolean): Promise<void> {
+    const id = source.quoteRowId();
+    if (id === null || busy.value || invalidCount.value > 0) return;
+    error.value = '';
+    notice.value = '';
+    try {
+      await save.mutateAsync({ id, body: { ...edits.value, customerNote: note.value.trim(), confirm } });
+      notice.value = confirm ? '확정했습니다.' : '임시 저장했습니다.';
+    } catch (e) {
+      error.value = e instanceof ApiRequestError && e.message !== '' ? e.message : '저장하지 못했습니다. 잠시 후 다시 시도해 주세요.';
+    }
+  }
+
+  async function revert(): Promise<void> {
+    const id = source.quoteRowId();
+    if (id === null || busy.value) return;
+    error.value = '';
+    notice.value = '';
+    try {
+      // 저장된 것이 있으면 지운다(상세를 다시 읽어 오면 위 watch 가 비운다). 없었으면 review 가 그대로(null)라 직접 비운다.
+      if (review.value !== null) await reset.mutateAsync(id);
+      else fill();
+      notice.value = 'SmartSMT 가 보낸 금액으로 되돌렸습니다.';
+    } catch (e) {
+      error.value = e instanceof ApiRequestError && e.message !== '' ? e.message : '되돌리지 못했습니다. 잠시 후 다시 시도해 주세요.';
+    }
+  }
+
+  function setText(key: string, value: string | number): void {
+    texts[key] = String(value);
+  }
+  function setNote(value: string): void {
+    note.value = value;
+  }
+  /** 줄 금액을 한꺼번에 넣는다 — null 은 넣은 금액을 지운다(SmartSMT 값 그대로). 「추가 작업 · 검사」 카드의 체크. */
+  function patchLines(patch: Readonly<Record<string, number | null>>): void {
+    for (const [code, amount] of Object.entries(patch)) {
+      if (amount === null) Reflect.deleteProperty(texts, lineKey(code));
+      else texts[lineKey(code)] = String(amount);
+    }
+  }
+  /** 부품 줄의 수량 · 단가를 한꺼번에 넣는다 — 「부품 구매」 카드의 [BOM 단가 가져오기]. */
+  function patchParts(patches: readonly SmtPartPatch[]): void {
+    for (const patch of patches) {
+      if (patch.qty === null) Reflect.deleteProperty(texts, partQtyKey(patch.key));
+      else texts[partQtyKey(patch.key)] = String(patch.qty);
+      if (patch.unitPrice === null) Reflect.deleteProperty(texts, partPriceKey(patch.key));
+      else texts[partPriceKey(patch.key)] = String(patch.unitPrice);
+    }
+  }
+  /** 그 부품 줄에 지금 들어 있는 값이 이 값과 같은가. */
+  function hasPartPatch(patch: SmtPartPatch): boolean {
+    const edit = edits.value.partLines[patch.key];
+    return (edit?.qty ?? null) === patch.qty && (edit?.unitPrice ?? null) === patch.unitPrice;
+  }
+
+  // reactive 로 싸서 내준다 — 받는 쪽(카드 · 표)이 .value 없이 읽는다.
+  return reactive({
+    review,
+    sheet,
+    partRows,
+    allRows,
+    texts,
+    note,
+    error,
+    notice,
+    parsed,
+    invalidCount,
+    edits,
+    editCount,
+    base,
+    totals,
+    parts,
+    partsOverridden,
+    dirty,
+    emptyItems,
+    status,
+    saving,
+    busy,
+    canConfirm,
+    canSave,
+    canRevert,
+    submit,
+    revert,
+    setText,
+    setNote,
+    patchLines,
+    patchParts,
+    hasPartPatch,
+  });
+}
+
+export type SmtReviewDraft = ReturnType<typeof useSmtReviewDraft>;
+
+/** 표의 줄(견적 줄 · 블록)의 입력칸 이름. */
+export const smtSheetRowKey = rowKey;
+/** 견적 줄의 입력칸 이름 — 코드로. */
+export const smtSheetLineKey = lineKey;

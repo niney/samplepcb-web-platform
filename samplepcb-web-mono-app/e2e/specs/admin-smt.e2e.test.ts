@@ -9,6 +9,9 @@
 //   ⑦ 부품 블록 ↔ BOM 견적(§12.17 · §12.18): 견적서의 부품 견적 번호가 서비스 계정의 BOM 견적이면 부품 구매 카드가 그 견적으로 잇고,
 //      가격 없는 줄에 BOM 의 검토 상태 · 후보 수를 붙인다. 「부품 품목 확인」(BOM 상세와 같은 표 · 후보 서랍)에서 확인을 기록하고 부품을 고른다 —
 //      작성 중(draft)인 서비스 계정 견적이라도 되고 상태는 그대로다. 고객의 작성 중 견적은 막힌다. 줄이 어긋나거나 견적이 없으면 알린다
+//   ⑧ 견적 확정(§9 · §12.21): 화면에서 항목 금액을 고쳐 임시 저장 · 확정 · 되돌리기(총액은 계산돼 나온다), 부품 줄의 수량 · 단가,
+//      「추가 작업 · 검사」 카드의 체크(켜면 단가 × 세트 수가 확정 금액에 든다 — X-ray · FCT 는 둘 중 하나 · 지그 제작비 · 요율 없는 세척은 금액 입력),
+//      「부품 구매」 카드의 [BOM 단가 가져오기](BOM 에서 고른 수량 · 단가를 확정의 부품 줄로)
 //   ⑥ 주문 삭제(하드, §11): 목록의 선택 삭제 · 상세의 한 건 삭제 — 확정한 주문도 안내만 하고 지운다,
 //      견적 · 확정 · sp_file 행 · 파일서버 파일까지 사라진다(취소하면 그대로)
 //
@@ -62,6 +65,7 @@ const ORDER_G = `${PREFIX}G`;
 const ORDER_H = `${PREFIX}H`;
 const ORDER_I = `${PREFIX}I`;
 const ORDER_J = `${PREFIX}J`;
+const ORDER_K = `${PREFIX}K`;
 const QUOTE_A1 = `Q-E2E-${RUN_TAG}-A1`;
 const QUOTE_A2 = `Q-E2E-${RUN_TAG}-A2`;
 const QUOTE_C1 = `Q-E2E-${RUN_TAG}-C1`;
@@ -72,6 +76,7 @@ const QUOTE_G1 = `Q-E2E-${RUN_TAG}-G1`;
 const QUOTE_H1 = `Q-E2E-${RUN_TAG}-H1`;
 const QUOTE_I1 = `Q-E2E-${RUN_TAG}-I1`;
 const QUOTE_J1 = `Q-E2E-${RUN_TAG}-J1`;
+const QUOTE_K1 = `Q-E2E-${RUN_TAG}-K1`;
 // 부품 블록이 가리킬 BOM 견적(서비스 계정 소유) — 이 실행이 만들고 지운다.
 const BOM_TITLE = `[SMT e2e] 부품 견적 ${RUN_TAG}`;
 const SERVICE_MB_ID = process.env.SVC_BOM_MB_ID ?? readApiEnv('SVC_BOM_MB_ID') ?? 'apibot';
@@ -122,6 +127,8 @@ interface SendOptions {
   version9?: boolean;
   /** 판 13 모양의 SMT 줄(「SMT 조립」 카드). version9 와 함께. */
   smtLines?: boolean;
+  /** 추가 작업을 켜고 끄는 시험용 줄 · 요율(X-ray · FCT 줄, 질소 · 지그 요율). smtLines 와 함께(§12.21). */
+  addons?: boolean;
   /** 검토서 그림 한 장(report_board_top, 1×1 PNG)을 파일 파트로 함께 보낸다 — 검토서의 그림 자리(§12.15). */
   reportImage?: boolean;
   /** 부품 블록의 quote_ref — SmartSMT 가 사내 BOM API 로 낸 견적의 번호(§12.17). version9 와 함께. */
@@ -148,6 +155,7 @@ async function sendQuote(secret: string, o: SendOptions): Promise<void> {
     quoteStatus: o.review === true ? 'REVIEW_REQUIRED' : 'CALCULATED',
     review: o.version9 === true,
     smtLines: o.smtLines === true,
+    addons: o.addons === true,
     ...(o.partsQuoteRef === undefined ? {} : { partsQuoteRef: o.partsQuoteRef }),
   };
   const { boundary, body } = buildSampleMultipart(buildSampleEnvelope(options), files, {
@@ -577,7 +585,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     expect(marked).not.toContain('R9');
 
     // 부품 구매 카드(§12.6) — smteyes 머리 숫자(줄 · REF 전부) · 조달 방식 표, 가격 없는 줄(J1) 경고 · 머리 숫자의 내역,
-    // 부품 검색 건수 · 세트당 금액. 부품 줄 편집은 걷어냈다 — 줄은 예상 견적 창의 BOM 견적서가 보인다.
+    // 부품 검색 건수 · 세트당 금액. 부품 줄은 예상 견적 창의 BOM 견적서가 보이고, 수량 · 단가는 「견적 확정」 표의 부품 줄에서 고친다.
     const partsText = (await page.getByTestId('smt-parts-card').textContent()) ?? '';
     for (const text of [
       '5종 · 8개 · 도급 (샘플피씨비 구매) — R1 외 4종', '가격 없음 1종 별도', '15,360원', 'USB-C 16P',
@@ -586,7 +594,9 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     ]) {
       expect(partsText).toContain(text);
     }
-    expect(await page.getByTestId('smt-parts-card-open').count()).toBe(0);
+    // 부품 줄은 「견적 확정」 표에서 고친다 — BOM 견적 번호가 없는 견적서라 [BOM 단가 가져오기]는 없다.
+    expect((await page.getByTestId('smt-parts-import-text').textContent()) ?? '').toContain('「견적 확정」의 부품 줄에서 고칩니다');
+    expect(await page.getByTestId('smt-parts-import').count()).toBe(0);
 
     // 메탈마스크 카드(§12.8) — 시킨 주문: 머리 "TOP/BOTTOM 1개 · 식" · 재료비 한 줄, 양면인데 1 SET 이면 경고.
     const stencilText = (await page.getByTestId('smt-stencil').textContent()) ?? '';
@@ -628,22 +638,70 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
 
     await snapTop(page, 'admin-smt-detail-v9');
 
-    // ── 금액 수정 · 확정 화면은 걷어냈다(§9 — 다시 넣을 예정). 확정 저장 API 는 그대로라, 확정한 견적은 목록 · 예상 견적 · 검토서에
-    //    확정 합계로 보인다. 빈 항목 둘(피더 작업비 30,000 · 배송 5,000)을 API 로 채워 확정한다 —
-    //    줄 150,000 → 간접비 12,000 · 이윤 16,200, + PCB 87,000 + 부품 15,360 + 배송 5,000 = 285,560 → 부가세 28,556 → 314,116.
-    const quoteE = (await getPrisma().spSmtQuote.findUnique({ where: { quoteId: QUOTE_E1 }, select: { id: true } })) as { id: bigint } | null;
-    if (quoteE === null) throw new Error('견적 E1 이 저장되지 않았습니다');
-    const confirmedE = await api(signJwt(ADMIN), 'PUT', `/api/admin/smt/quotes/${String(quoteE.id)}/review`, {
-      lineAmounts: { 'SMT-P03': 30000 },
-      blockAmounts: { SHIPPING: 5000 },
-      confirm: true,
-    });
-    expect(confirmedE.status, JSON.stringify(confirmedE.json)).toBe(200);
-    await page.goto(`/app/admin/smt/quotes?q=${encodeURIComponent(ORDER_E)}`);
-    await orderRow(page, ORDER_E).waitFor();
-    expect((await orderRow(page, ORDER_E).getByTestId('smt-row-confirmed').textContent()) ?? '').toContain('확정 314,116원');
-    await orderRow(page, ORDER_E).click();
-    await page.getByTestId('smt-analysis').waitFor();
+    // ── 견적 확정(§9 · §12.21) — 항목별로 금액을 고친다. 총액은 입력하지 않고 계산돼 나온다 ─────────────────────────
+    // 오른쪽 「견적 확정」 패널이 SmartSMT 금액과 확정 금액을 나란히 보인다(스크롤을 따라온다). 표는 접혀 있다 — 패널의 [견적서 표]가 편다.
+    const panelTotal = async (): Promise<string> => ((await page.getByTestId('smt-panel-total').textContent()) ?? '').trim();
+    const panelStatus = async (): Promise<string> => (await page.getByTestId('smt-panel-status').textContent()) ?? '';
+    // SmartSMT 금액 그대로: 줄 120,000 → 간접비 9,600 · 이윤 12,960, + PCB 87,000 + 부품 15,360 = 244,920 → 합계 269,412.
+    expect(await panelTotal()).toBe('269,412원');
+    expect(await panelStatus()).toContain('고치지 않음');
+    const emptyE = (await page.getByTestId('smt-panel-empty').textContent()) ?? '';
+    for (const text of ['2건', '피더 작업비', '배송']) expect(emptyE).toContain(text);
+    expect(await page.getByTestId('smt-panel-confirm').isDisabled()).toBe(true);
+    expect(await page.getByTestId('smt-lines').count()).toBe(0);
+    await page.getByTestId('smt-panel-sheet').click();
+    await page.getByTestId('smt-lines').waitFor();
+    const lines = (await page.getByTestId('smt-lines').textContent()) ?? '';
+    for (const text of ['메탈마스크', 'SMT', '피더 작업비', '입력값 없음', '배송', '관리자가 정합니다']) expect(lines).toContain(text);
+    const totalText = async (): Promise<string> => ((await page.getByTestId('smt-review-total').textContent()) ?? '').trim();
+    const confirm = page.getByTestId('smt-review-confirm');
+    expect(await totalText()).toBe('269,412원');
+    expect(await confirm.isDisabled()).toBe(true);
+
+    // 빈 항목 둘을 채운다 — 피더 작업비 30,000 · 배송 5,000. 패널의 합계가 같이 바뀐다.
+    await page.getByTestId('smt-row-SMT-P03').getByRole('textbox').fill('30,000');
+    await expect.poll(totalText).toBe('308,616원');
+    await page.getByTestId('smt-row-SHIPPING').getByRole('textbox').fill('5000');
+    // 줄 150,000 → 간접비 12,000 · 이윤 16,200, + 87,000 + 15,360 + 5,000 = 285,560 → 부가세 28,556 → 314,116.
+    await expect.poll(totalText).toBe('314,116원');
+    expect(await panelTotal()).toBe('314,116원');
+    expect((await page.getByTestId('smt-row-indirect').textContent()) ?? '').toContain('12,000원');
+    expect((await page.getByTestId('smt-row-profit').textContent()) ?? '').toContain('16,200원');
+    expect(await page.getByTestId('smt-sheet-empty').count()).toBe(0);
+    expect(await page.getByTestId('smt-panel-empty').count()).toBe(0);
+    expect(await confirm.isDisabled()).toBe(false);
+    expect((await page.getByTestId('smt-panel-state').textContent()) ?? '').toContain('저장하지 않은 변경');
+
+    // 숫자가 아니면 저장할 수 없다(표 · 패널 둘 다).
+    await page.getByTestId('smt-row-STN-01').getByRole('textbox').fill('십만원');
+    await page.getByText('0 이상의 숫자로 넣어 주세요').waitFor();
+    expect(await page.getByTestId('smt-review-save').isDisabled()).toBe(true);
+    expect(await page.getByTestId('smt-panel-save').isDisabled()).toBe(true);
+    await page.getByTestId('smt-row-STN-01').getByRole('textbox').fill('');
+
+    // 임시 저장 → 새로 불러와도 남아 있다. 접힌 표의 머리에도 상태와 확정 합계가 보인다.
+    await page.locator('#smt-review-note').fill('피더 작업비와 배송비를 반영했습니다.');
+    await page.getByTestId('smt-review-save').click();
+    await expect.poll(async () => (await page.getByTestId('smt-review-status').textContent()) ?? '').toContain('임시 저장');
+    expect((await page.getByTestId('smt-panel-notice').textContent()) ?? '').toContain('임시 저장했습니다.');
+    await page.reload();
+    await page.getByTestId('smt-review-panel').waitFor();
+    expect(await panelTotal()).toBe('314,116원');
+    expect(await panelStatus()).toContain('임시 저장');
+    expect(((await page.getByTestId('smt-sheet-total').textContent()) ?? '').trim()).toBe('314,116원');
+    expect((await page.getByTestId('smt-review-status').textContent()) ?? '').toContain('임시 저장');
+    await page.getByTestId('smt-panel-sheet').click();
+    await page.getByTestId('smt-lines').waitFor();
+    expect(await page.getByTestId('smt-row-SMT-P03').getByRole('textbox').inputValue()).toBe('30000');
+    expect(await page.getByTestId('smt-row-SHIPPING').getByRole('textbox').inputValue()).toBe('5000');
+    expect(await page.locator('#smt-review-note').inputValue()).toBe('피더 작업비와 배송비를 반영했습니다.');
+    expect(await totalText()).toBe('314,116원');
+
+    // 확정(패널의 단추) → 예상 견적 · 검토서 · 목록에 확정 합계가 보인다.
+    await page.getByTestId('smt-panel-confirm').click();
+    await expect.poll(panelStatus).toContain('확정');
+    expect((await page.getByTestId('smt-panel-notice').textContent()) ?? '').toContain('확정했습니다.');
+    expect(await page.getByTestId('smt-panel-confirm').isDisabled()).toBe(true); // 확정한 그대로면 다시 누를 것이 없다
     await page.getByTestId('smt-estimate-open').click();
     expect((await page.getByTestId('smt-estimate-confirmed').innerText()).replace(/\s+/g, ' ')).toContain('관리자 확정 합계 314,116원');
     await page.getByTestId('smt-estimate-close').click();
@@ -652,9 +710,76 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     expect((await page.getByTestId('smt-report-confirmed').textContent()) ?? '').toContain('314,116원');
     await page.getByTestId('smt-report-close').click();
     await page.getByTestId('smt-report-dialog').waitFor({ state: 'detached' });
-    // 되돌린다(SmartSMT 금액으로) — 목록의 확정 표시가 사라진다.
-    const revertedE = await api(signJwt(ADMIN), 'DELETE', `/api/admin/smt/quotes/${String(quoteE.id)}/review`);
-    expect(revertedE.status, JSON.stringify(revertedE.json)).toBe(200);
+    await page.goto(`/app/admin/smt/quotes?q=${encodeURIComponent(ORDER_E)}`);
+    await orderRow(page, ORDER_E).waitFor();
+    expect((await orderRow(page, ORDER_E).getByTestId('smt-row-confirmed').textContent()) ?? '').toContain('확정 314,116원');
+
+    // 되돌리기 → SmartSMT 금액으로.
+    await orderRow(page, ORDER_E).click();
+    await page.getByTestId('smt-review-panel').waitFor();
+    await page.getByTestId('smt-panel-revert').click();
+    await expect.poll(panelStatus).toContain('고치지 않음');
+    expect((await page.getByTestId('smt-panel-notice').textContent()) ?? '').toContain('SmartSMT 가 보낸 금액으로 되돌렸습니다.');
+    await expect.poll(panelTotal).toBe('269,412원');
+
+    // ── 부품 줄 — 부품별 수량 · 단가를 고치면 부품 금액과 합계가 따라 바뀐다(§9.6) ─────────────────────────────
+    // 견본의 부품 줄: R1 50×12=600 · C1 100×27.6=2,760 · U1 5×2,400=12,000 · J1 가격 없음 · R9 미실장(접어 둠).
+    // 「부품 구매」 카드의 [부품 줄 열기]가 표를 펴고 부품 줄을 연다.
+    const partsBox = page.getByTestId('smt-row-PARTS').getByRole('textbox');
+    const summary = async (): Promise<string> => ((await page.getByTestId('smt-parts-summary').textContent()) ?? '').replace(/\s+/g, ' ');
+    expect(await page.getByTestId('smt-part-lines').count()).toBe(0);
+    await page.getByTestId('smt-parts-card').getByRole('button', { name: '상세보기' }).click();
+    await page.getByTestId('smt-parts-lines-open').click();
+    await page.getByTestId('smt-part-lines').waitFor();
+    expect(await summary()).toContain('5종 · 가격 없음 1종 · 고친 줄 0');
+    expect(await page.getByTestId('smt-part-0').count()).toBe(1);
+    expect(await page.getByTestId('smt-part-4').count()).toBe(0);
+    expect((await page.getByTestId('smt-part-amount-3').textContent()) ?? '').toContain('가격 없음');
+
+    // R1 수량 50 → 60(+120), J1 단가 800(+4,000) → 부품 15,360 → 19,480.
+    await page.getByTestId('smt-part-qty-0').fill('60');
+    await expect.poll(async () => (await page.getByTestId('smt-part-amount-0').textContent()) ?? '').toContain('720원');
+    await page.getByTestId('smt-part-price-3').fill('800');
+    await expect.poll(async () => (await page.getByTestId('smt-part-amount-3').textContent()) ?? '').toContain('4,000원');
+    // 공급가액 244,920 + 4,120 = 249,040 → 부가세 24,904 → 273,944. 간접비 · 기업이윤은 그대로(부품은 직접공정비가 아니다).
+    await expect.poll(totalText).toBe('273,944원');
+    expect(await panelTotal()).toBe('273,944원');
+    expect((await page.getByTestId('smt-row-indirect').textContent()) ?? '').toContain('9,600원');
+    expect(await partsBox.getAttribute('placeholder')).toBe('19,480원');
+    expect(await page.getByTestId('smt-parts-applied').count()).toBe(1);
+    expect(await summary()).toContain('가격 없음 0종 · 고친 줄 2');
+
+    // 부품 금액을 직접 넣으면 그 값이 앞선다 — 244,920 − 15,360 + 20,000 = 249,560 → 274,516. 비우면 줄에서 계산한 값으로 돌아온다.
+    await partsBox.fill('20000');
+    await expect.poll(totalText).toBe('274,516원');
+    await page.getByTestId('smt-parts-overridden').waitFor();
+    await partsBox.fill('');
+    await expect.poll(totalText).toBe('273,944원');
+    expect(await page.getByTestId('smt-parts-overridden').count()).toBe(0);
+
+    // 단가가 숫자가 아니면 저장할 수 없다.
+    await page.getByTestId('smt-part-price-0').fill('십원');
+    await page.getByText('0 이상의 숫자로 넣어 주세요').waitFor();
+    expect(await page.getByTestId('smt-review-save').isDisabled()).toBe(true);
+    await page.getByTestId('smt-part-price-0').fill('');
+
+    // 임시 저장 → 새로 불러와도 남아 있고, 표를 펴면 고친 부품 줄이 펼쳐져 있다.
+    await page.getByTestId('smt-review-save').click();
+    await expect.poll(panelStatus).toContain('임시 저장');
+    await page.reload();
+    await page.getByTestId('smt-review-panel').waitFor();
+    await page.getByTestId('smt-panel-sheet').click();
+    await page.getByTestId('smt-part-lines').waitFor();
+    expect(await page.getByTestId('smt-part-qty-0').inputValue()).toBe('60');
+    expect(await page.getByTestId('smt-part-price-3').inputValue()).toBe('800');
+    expect(await totalText()).toBe('273,944원');
+    await snapTop(page, 'admin-smt-detail-parts');
+
+    // 되돌리기 → 부품 줄도 SmartSMT 값으로. 목록의 확정 표시도 없다.
+    await page.getByTestId('smt-review-revert').click();
+    await expect.poll(panelStatus).toContain('고치지 않음');
+    await expect.poll(async () => page.getByTestId('smt-part-qty-0').inputValue()).toBe('');
+    await expect.poll(totalText).toBe('269,412원');
     await page.goto(`/app/admin/smt/quotes?q=${encodeURIComponent(ORDER_E)}`);
     await orderRow(page, ORDER_E).waitFor();
     expect(await orderRow(page, ORDER_E).getByTestId('smt-row-confirmed').count()).toBe(0);
@@ -663,6 +788,169 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
 
   // ── 주문 삭제(하드) — §11 ───────────────────────────────────────────────────────────────────────
   // 확정한 주문도 막지 않고 확인창이 안내한다. 지워지는 것: 주문 · 견적 · 확정 · sp_file 행 · 파일서버 파일.
+  // ── 추가 작업 · 검사 — 체크를 켜고 끄면 확정 금액에 든다(§12.21) ───────────────────────────────────────────────
+  // smteyes 카드처럼 켜면 단가 × 세트 수가 바로 합계에 든다. 값은 우리 확정(§9)의 줄 금액이다 — smteyes 주문의 체크는 바뀌지 않는다.
+  // 견본(5세트): 프로그램 입력 끔(3,000원) · AOI 켬(20,000) · X-ray/FCT 끔(5,000 · 6,000원) · 분할 끔(1,000원) · 세척 끔(요율 없음) ·
+  // 질소 켬(머리 N2, 가산 0원) · 지그 0 SET(250,000원). SmartSMT 금액: 줄 450,000 → 간접비 36,000 · 이윤 48,600,
+  // + PCB 87,000 + 부품 15,360 = 636,960 → 부가세 63,696 → 700,656(피더 · 컷테이프 · 배송은 미정).
+  test('추가 작업 · 검사 — 체크를 켜고 끄면 단가 × 세트 수가 확정 금액에 들고, 저장 · 확정된다', async () => {
+    const { page } = session;
+    await sendQuote(sharedSecret, {
+      orderId: ORDER_K,
+      quoteId: QUOTE_K1,
+      madeAt: new Date().toISOString(),
+      owner: { mbId: member, name: 'E2E 고객' },
+      withFiles: false,
+      version9: true,
+      smtLines: true,
+      addons: true,
+    });
+    await page.goto(`/app/admin/smt/quotes?q=${encodeURIComponent(ORDER_K)}`);
+    await orderRow(page, ORDER_K).click();
+    await page.getByTestId('smt-review-panel').waitFor();
+    const panelTotal = async (): Promise<string> => ((await page.getByTestId('smt-panel-total').textContent()) ?? '').trim();
+    const panelStatus = async (): Promise<string> => (await page.getByTestId('smt-panel-status').textContent()) ?? '';
+    const check = (key: string) => page.getByTestId(`smt-addon-check-${key}`);
+    const row = async (key: string): Promise<string> => ((await page.getByTestId(`smt-addon-${key}`).innerText()) ?? '').replace(/\s+/g, ' ');
+    const cardAmount = async (): Promise<string> => ((await page.getByTestId('smt-addons-amount').textContent()) ?? '').trim();
+    const openCard = async (): Promise<void> => {
+      await page.getByTestId('smt-addons').getByRole('button', { name: '상세보기' }).click();
+      await page.getByTestId('smt-addons-rows').waitFor();
+    };
+
+    expect(await panelTotal()).toBe('700,656원');
+    await openCard();
+    expect(await cardAmount()).toBe('20,000원');
+    expect(await page.getByTestId('smt-addons-edited').count()).toBe(0);
+    // 금액 줄이 없는 선택(육안 검사 0원)은 여기서 바꿀 수 없다 — 켜진 채 잠겨 있다.
+    expect(await check('visual').isDisabled()).toBe(true);
+    expect(await check('visual').getAttribute('data-state')).toBe('checked');
+    expect(await check('program').getAttribute('data-state')).toBe('unchecked');
+    expect(await check('aoi').getAttribute('data-state')).toBe('checked');
+
+    // ① 프로그램 입력을 켠다 — 3,000원 × 5 = 15,000. 줄 465,000 → 간접비 37,200 · 이윤 50,220 → 654,780 → 720,258.
+    await check('program').click();
+    await expect.poll(panelTotal).toBe('720,258원');
+    expect(await cardAmount()).toBe('35,000원');
+    const program = await row('program');
+    for (const text of ['선택', '고침', 'MCU 프로그램 — 1회/EA × 3,000원 × 5 EA', '15,000원']) expect(program).toContain(text);
+    expect(program).not.toContain('선택 안 함');
+    expect(await page.getByTestId('smt-addon-amount-QA-03').inputValue()).toBe('15000');
+    expect(((await page.getByTestId('smt-addons-edited').textContent()) ?? '').trim()).toBe('담당자 변경 1');
+    expect((await page.getByTestId('smt-addons').textContent()) ?? '').toContain('육안 검사 · 프로그램 입력 · AOI · 질소 리플로우');
+    // 금액은 줄 옆 칸에서 고칠 수 있다 — 기본 금액과 다르면 식 대신 "담당자 확정 금액". 줄 468,000 → 724,178.
+    await page.getByTestId('smt-addon-amount-QA-03').fill('18000');
+    await expect.poll(panelTotal).toBe('724,178원');
+    expect(await row('program')).toContain('MCU 프로그램 — 담당자 확정 금액');
+    await page.getByTestId('smt-addon-amount-QA-03').fill('15000');
+    await expect.poll(panelTotal).toBe('720,258원');
+
+    // ② 받은 견적서에서 켜져 있던 AOI 를 끈다 — 0원. 줄 445,000 → 694,122. 다시 켜면 받은 값으로 돌아간다(고친 것이 없다).
+    await check('aoi').click();
+    await expect.poll(panelTotal).toBe('694,122원');
+    for (const text of ['선택 안 함', '고침', 'AOI 4,000원/EA']) expect(await row('aoi')).toContain(text);
+    expect(await cardAmount()).toBe('15,000원');
+    await check('aoi').click();
+    await expect.poll(panelTotal).toBe('720,258원');
+    expect(await row('aoi')).not.toContain('고침');
+
+    // ③ X-ray · FCT — 켜면 X-ray(5,000 × 5 = 25,000 → 752,928), 둘 중 하나라 FCT 를 고르면 X-ray 가 꺼진다(6,000 × 5 = 30,000 → 759,462).
+    await check('exam').click();
+    await expect.poll(panelTotal).toBe('752,928원');
+    expect(await page.getByTestId('smt-addon-pick-QA-02').getAttribute('data-state')).toBe('checked');
+    await page.getByTestId('smt-addon-pick-QA-04').click();
+    await expect.poll(panelTotal).toBe('759,462원');
+    const exam = await row('exam');
+    for (const text of ['둘 중 하나 — 기능시험 FCT', '기능시험 FCT — 1회/EA × 6,000원 × 5 EA', 'X-ray 5,000원/EA', '30,000원']) expect(exam).toContain(text);
+    // 딸린 체크 「지그 제작비」 — 250,000원 × 1 SET(→ 1,086,162). SMT 조립 몫이라 이 카드 금액에는 안 든다.
+    await page.getByTestId('smt-addon-extra-exam').click();
+    await expect.poll(panelTotal).toBe('1,086,162원');
+    expect(await cardAmount()).toBe('65,000원');
+    expect(await row('exam')).toContain('SMT 고정지그 제작 — 1SET × 250,000원 × 1회 = 250,000원 (SMT 조립에 포함)');
+
+    // ④ 특수 분할 · 세척 — 분할은 1,000 × 5 = 5,000(→ 1,092,696), 세척은 요율이 없어 금액을 넣어야 켜진다(7,000 → 1,101,844).
+    await check('depanel').click();
+    await expect.poll(panelTotal).toBe('1,092,696원');
+    expect(await page.getByTestId('smt-addon-amount-POST-05').getAttribute('placeholder')).toBe('금액 입력');
+    await page.getByTestId('smt-addon-amount-POST-05').fill('7000');
+    await expect.poll(panelTotal).toBe('1,101,844원');
+    const depanel = await row('depanel');
+    for (const text of ['PCB 분할 — 1회/EA × 1,000원 × 5 EA', '세척 — 담당자 확정 금액', '12,000원']) expect(depanel).toContain(text);
+
+    // ⑤ 질소 리플로우 — 머리(N2)로 켜져 온 것을 끄면 0원으로 적힌다(이 견본은 가산이 0원이라 합계는 그대로). 다시 켠다.
+    await check('reflow').click();
+    await expect.poll(() => row('reflow')).toContain('선택 안 함');
+    await check('reflow').click();
+    await expect.poll(() => row('reflow')).not.toContain('선택 안 함');
+    expect(await panelTotal()).toBe('1,101,844원');
+    await snapTop(page, 'smt-addons-edit');
+
+    // 임시 저장(패널) — 켠 줄만 금액으로 저장된다. 피더 · 컷테이프 · 배송이 비어 있어 확정은 아직 못 한다.
+    expect(await page.getByTestId('smt-panel-confirm').isDisabled()).toBe(true);
+    await page.getByTestId('smt-panel-save').click();
+    await expect.poll(panelStatus).toContain('임시 저장');
+    const quoteK = (await getPrisma().spSmtQuote.findUnique({ where: { quoteId: QUOTE_K1 }, select: { id: true } })) as { id: bigint } | null;
+    if (quoteK === null) throw new Error('견적 K1 이 저장되지 않았습니다');
+    const savedK = await api(signJwt(ADMIN), 'GET', `/api/admin/smt/quotes/${String(quoteK.id)}`);
+    expect(savedK.json?.data?.review?.lineAmounts).toEqual({ 'QA-03': 15000, 'QA-04': 30000, 'JIG-01': 250000, 'POST-02': 5000, 'POST-05': 7000 });
+
+    // 새로 불러와도 카드가 같은 모양이다 — 접힌 머리의 고른 것 · 금액 · 담당자 변경 수, 펴면 체크 · 고른 검사 · 금액 칸.
+    await page.reload();
+    await page.getByTestId('smt-review-panel').waitFor();
+    expect(await panelTotal()).toBe('1,101,844원');
+    expect((await page.getByTestId('smt-addons').textContent()) ?? '').toContain(
+      '육안 검사 · 프로그램 입력 · X-ray · FCT · AOI · 특수 분할 · 세척 · 질소 리플로우',
+    );
+    expect(await cardAmount()).toBe('77,000원');
+    expect(((await page.getByTestId('smt-addons-edited').textContent()) ?? '').trim()).toBe('담당자 변경 3');
+    await openCard();
+    for (const key of ['program', 'exam', 'aoi', 'depanel', 'reflow']) expect(await check(key).getAttribute('data-state'), key).toBe('checked');
+    expect(await page.getByTestId('smt-addon-pick-QA-04').getAttribute('data-state')).toBe('checked');
+    expect(await page.getByTestId('smt-addon-extra-exam').getAttribute('data-state')).toBe('checked');
+    expect(await page.getByTestId('smt-addon-amount-QA-04').inputValue()).toBe('30000');
+
+    // 빈 금액을 표에서 채우고 확정한다 — 피더 0 · 컷테이프 0 · 배송 5,000. 1,001,676 + 5,000 = 1,006,676 → 부가세 100,668 → 1,107,344.
+    // 표의 추가 작업 줄 칸은 카드의 칸과 같은 값이다.
+    await page.getByTestId('smt-panel-sheet').click();
+    await page.getByTestId('smt-lines').waitFor();
+    expect(await page.getByTestId('smt-row-QA-03').getByRole('textbox').inputValue()).toBe('15000');
+    await page.getByTestId('smt-row-SMT-P03').getByRole('textbox').fill('0');
+    await page.getByTestId('smt-row-SMT-P04').getByRole('textbox').fill('0');
+    await page.getByTestId('smt-row-SHIPPING').getByRole('textbox').fill('5000');
+    await expect.poll(panelTotal).toBe('1,107,344원');
+    await page.getByTestId('smt-panel-confirm').click();
+    await expect.poll(panelStatus).toContain('확정');
+
+    // SmartSMT 가 읽어 가는 확정 견적서 — 켠 줄에는 식이 실린다("선택 안 함"이 남지 않는다). 받은 견적서는 그대로다.
+    const token = signSmartsmtToken(sharedSecret, { iss: SMARTSMT_PEER, aud: SMARTSMT_SELF });
+    const read = await fetch(`${API_URL}/api/smartsmt/orders/${encodeURIComponent(ORDER_K)}?owner=${encodeURIComponent(member)}`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(read.status).toBe(200);
+    interface Line { code: string; amount: number | null; formula: string; count: number | null }
+    const body = (await read.json()) as {
+      data: { review_status: string; envelope: { quote: { lines: Line[] } }; confirmed_envelope: { quote: { lines: Line[]; integrated: { totals: { total: number } } } } };
+    };
+    expect(body.data.review_status).toBe('CONFIRMED');
+    const confirmedLine = (code: string): Line | undefined => body.data.confirmed_envelope.quote.lines.find((line) => line.code === code);
+    expect(confirmedLine('QA-03')).toMatchObject({ amount: 15000, formula: '1회/EA × 3,000원 × 5 EA' });
+    expect(confirmedLine('QA-04')).toMatchObject({ amount: 30000, formula: '1회/EA × 6,000원 × 5 EA' });
+    expect(confirmedLine('QA-02')).toMatchObject({ amount: 0, formula: '선택 안 함' });
+    expect(confirmedLine('JIG-01')).toMatchObject({ amount: 250000, formula: '1SET × 250,000원 × 1회', count: 1 });
+    expect(confirmedLine('POST-05')).toMatchObject({ amount: 7000, formula: '담당자 확정 금액' });
+    expect(body.data.confirmed_envelope.quote.integrated.totals.total).toBe(1107344);
+    expect(body.data.envelope.quote.lines.find((line) => line.code === 'QA-03')).toMatchObject({ amount: 0, formula: '선택 안 함' });
+
+    // 되돌리기 → 카드도 받은 견적서 그대로.
+    await page.getByTestId('smt-panel-revert').click();
+    await expect.poll(panelStatus).toContain('고치지 않음');
+    await expect.poll(panelTotal).toBe('700,656원');
+    expect(await cardAmount()).toBe('20,000원');
+    expect(await check('program').getAttribute('data-state')).toBe('unchecked');
+    expect(await page.getByTestId('smt-addons-edited').count()).toBe(0);
+    expect(session.pageErrors).toEqual([]);
+  });
+
   test('SMT 조립 카드 — smteyes 분류 표 · 작업 준비 · 소계 넷, 견적서로 셀 수 있는 어긋남', async () => {
     const { page } = session;
     await sendQuote(sharedSecret, {
@@ -1207,6 +1495,36 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     expect(after.rows[3]?.offer).not.toBeNull();
     expect(after.rows[2]?.review).toMatchObject({ required: true, completed: true });
     await snapTop(page, 'smt-parts-review-picked');
+
+    // BOM 단가 가져오기(§12.21 — 12.18 의 3단계) — BOM 에서 고른 J1 의 수량 · 단가를 확정 금액의 부품 줄에 넣는다.
+    // 다른 줄(R1 · C1 · U1)은 견적서와 같아 건드리지 않고, 사지 않는 줄(R9 — NC)은 BOM 에 가격이 있어도 가져오지 않는다.
+    const pickedRow = after.rows[3] as unknown as { orderQty: number; offer: { unitPriceKrw: number } };
+    const importedPrice = Math.round(pickedRow.offer.unitPriceKrw * 1_000_000) / 1_000_000;
+    const importedQty = pickedRow.orderQty === 5 ? '' : String(pickedRow.orderQty); // 견적서의 J1 수량은 5 — 같으면 수량 칸은 비워 둔다
+    const importedAmount = Math.round(pickedRow.orderQty * importedPrice);
+    const panelTotal = async (): Promise<string> => ((await page.getByTestId('smt-panel-total').textContent()) ?? '').trim();
+    expect(await flat('smt-parts-import-text')).toContain('BOM 견적과 다른 줄 1줄(가격이 붙은 줄 1)');
+    expect(await page.getByTestId('smt-part-lines').count()).toBe(0);
+    const totalBefore = await panelTotal();
+    await page.getByTestId('smt-parts-import').click();
+    await page.getByTestId('smt-part-lines').waitFor(); // 「견적 확정」 표가 펴지고 부품 줄이 열린다
+    expect(await page.getByTestId('smt-part-price-3').inputValue()).toBe(String(importedPrice));
+    expect(await page.getByTestId('smt-part-qty-3').inputValue()).toBe(importedQty);
+    expect(await page.getByTestId('smt-part-price-0').inputValue()).toBe('');
+    expect((await page.getByTestId('smt-part-amount-3').textContent()) ?? '').toContain(`${importedAmount.toLocaleString('ko-KR')}원`);
+    await expect.poll(() => flat('smt-parts-import-text')).toContain('확정 금액에 넣었습니다');
+    expect(await page.getByTestId('smt-parts-import').isDisabled()).toBe(true);
+    expect(await panelTotal()).not.toBe(totalBefore);
+    expect((await page.getByTestId('smt-parts-card-amount').textContent()) ?? '').toContain('15,360원'); // 받은 견적서의 금액은 그대로
+    // 임시 저장 → 확정의 부품 줄로 남는다. 되돌려 둔다(아래 단언은 받은 견적서 기준이다).
+    await page.getByTestId('smt-panel-save').click();
+    await expect.poll(async () => (await page.getByTestId('smt-panel-status').textContent()) ?? '').toContain('임시 저장');
+    const savedJ = await api(admin, 'GET', `/api/admin/smt/quotes/${String(quoteJ.id)}`);
+    expect(savedJ.json?.data?.review?.partLines).toEqual({ 3: { qty: importedQty === '' ? null : pickedRow.orderQty, unitPrice: importedPrice } });
+    await snapTop(page, 'smt-parts-bom-import');
+    await page.getByTestId('smt-panel-revert').click();
+    await expect.poll(async () => (await page.getByTestId('smt-panel-status').textContent()) ?? '').toContain('고치지 않음');
+    await expect.poll(panelTotal).toBe(totalBefore);
 
     // 닫기 — 구획이 사라진다.
     await review.getByTestId('smt-parts-review-close').click();

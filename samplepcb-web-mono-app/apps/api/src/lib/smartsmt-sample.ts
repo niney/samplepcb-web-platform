@@ -27,6 +27,8 @@ export interface SmartsmtSampleOptions {
   review?: boolean;
   /** true 면 판 13 모양의 SMT 줄(실장 분류 · 작업 준비 · 그 밖)을 싣는다 — review 와 함께 쓴다(관리자 「SMT 조립」 카드 시험). */
   smtLines?: boolean;
+  /** true 면 추가 작업을 켜고 끄는 시험용 줄 · 요율을 더 싣는다 — X-ray · FCT 줄(둘 다 끔)과 질소 · 지그 요율. smtLines 와 함께 쓴다(docs §12.21). */
+  addons?: boolean;
   /** review 모양의 부품 블록에 실을 BOM 견적 번호(quote_ref) — SmartSMT 가 사내 BOM API 로 낸 견적의 번호(docs §12.17). 없으면 null. */
   partsQuoteRef?: string;
   ownerMbId?: string;
@@ -44,7 +46,36 @@ export const sampleFiles = (): SmartsmtSampleFile[] => [
 export function buildSampleEnvelope(options: SmartsmtSampleOptions = {}): Record<string, unknown> {
   const envelope = buildBaseEnvelope(options);
   const shaped = options.review === true ? asReviewEnvelope(envelope, options) : envelope;
-  return options.smtLines === true ? withSmtLines(shaped) : shaped;
+  const lined = options.smtLines === true ? withSmtLines(shaped) : shaped;
+  return options.smtLines === true && options.addons === true ? withAddonLines(lined) : lined;
+}
+
+/**
+ * 추가 작업을 켜고 끄는 시험용(값은 지어낸 것, 모양은 2026-12-04 실견적 — docs §12.19): X-ray(QA-02) · FCT(QA-04) 줄을 끈 채로 싣고,
+ * 질소 리플로우(장당 1,500원 · 최소 50,000원)와 지그 제작비(250,000원/SET) 요율을 머리에 싣는다.
+ */
+function withAddonLines(envelope: Record<string, unknown>): Record<string, unknown> {
+  const header = envelope.header as Record<string, unknown>;
+  const quote = envelope.quote as Record<string, unknown>;
+  const off = (code: string, item: string, rateKey: string, unitPrice: number) => ({
+    code, item, group: 'QA', basis: 'PER_PCBA', formula: '선택 안 함', amount: 0, status: '', rate_key: rateKey, count: 1, count_unit: '회/EA',
+    unit_price: unitPrice, lot_once: false, lot_quantity: null, per_pcba_amount: 0, is_custom: false, supply: '', refs: [], breakdown: [],
+  });
+  return {
+    ...envelope,
+    header: {
+      ...header,
+      rates: { ...(header.rates as Record<string, unknown>), 'qa.xray': 5000, 'qa.fct': 6000, 'reflow.nitrogen_per_ea': 1500, 'tooling.fixture_unit_price': 250000 },
+      controls: { ...(header.controls as Record<string, unknown>), 'reflow.nitrogen_minimum': 50000 },
+    },
+    quote: {
+      ...quote,
+      lines: [...(quote.lines as unknown[]), off('QA-02', 'X-ray', 'qa.xray', 5000), off('QA-04', '기능시험 FCT', 'qa.fct', 6000)],
+      subtotals: (quote.subtotals as { label: string; codes: string[] }[]).map((entry) =>
+        entry.label === '검사 · 시험 · 프로그램' ? { ...entry, codes: [...entry.codes, 'QA-02', 'QA-04'] } : entry,
+      ),
+    },
+  };
 }
 
 /**

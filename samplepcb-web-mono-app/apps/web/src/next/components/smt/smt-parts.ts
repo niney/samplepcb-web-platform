@@ -7,7 +7,7 @@ import {
 import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
 
 // 견적 상세의 「부품 구매」 카드 — smteyes Order 화면의 부품 구매 카드(조달 방식 · 예비품)와 같은 것을 견적서에서 읽는다
-// (docs/SMARTSMT_INTEGRATION.md §12.6). 이 카드는 보기만 한다 — 부품 줄 전부는 「예상 견적」 창의 BOM 견적서가 보인다(부품 줄 편집은 2026-12-04 에 걷어냈다 — §9.6).
+// (docs/SMARTSMT_INTEGRATION.md §12.6). 부품 줄 전부는 「예상 견적」 창의 BOM 견적서가 보이고, 줄별 수량 · 단가는 「견적 확정」 표의 부품 줄에서 고친다(§9.6 · §12.21).
 //
 // smteyes 머리의 "141종 · 695개"는 부품 줄 전부(NC 줄 · PCB 행 포함)와 그 REF 수다 — 같은 숫자를 보이고,
 // 실제로 사는 것(실장 줄)이 몇 종 · 몇 개인지를 따로 나눠 보인다(§12.2: 141 = 구매 125 + NC 15 + PCB 행 1).
@@ -251,4 +251,65 @@ export function readSmtPartsBom(
       pending: [...rows.values()].filter((row) => row.review.required && !row.review.completed).length,
     },
   };
+}
+
+// ── BOM 견적의 단가를 확정 금액으로(docs/SMARTSMT_INTEGRATION.md §12.21 — 12.18 의 3단계) ───────────────────────
+// 받은 견적서의 부품 줄은 견적서를 만들 때의 BOM 견적 값이다(수량 = BOM 의 주문 수량, 단가 = 선정 구매 조건의 원화 단가 — 2026-12-04 실견적
+// 141줄 대조: 가격 있는 89줄이 소수 자리까지 같다). 그 뒤 담당자가 BOM 에서 부품을 고르면 BOM 견적만 바뀐다 — 여기서 달라진 줄을 찾아
+// 확정(§9.6 부품 줄 고침)에 넣을 값을 낸다. 화면이 확정 입력(smt-review-draft.ts)에 넣고, 저장은 [임시 저장] · [확정]이 한다.
+
+export interface SmtBomPriceImport {
+  /** 부품 줄 번호(0부터) — 확정의 부품 줄 키. */
+  key: string;
+  /** 넣을 수량 · 단가 — 견적서와 같은 칸은 null(SmartSMT 값 그대로). */
+  qty: number | null;
+  unitPrice: number | null;
+  /** priced = 견적서에는 가격이 없던 줄, changed = 수량 · 단가가 달라진 줄. */
+  kind: 'priced' | 'changed';
+}
+
+/** 「부품 구매」 카드의 [BOM 단가 가져오기] 줄에 보일 건수 — 화면이 센다. */
+export interface SmtPartsPriceImport {
+  /** BOM 견적과 줄이 이어졌는가 — 아니면 가져올 수 없다. */
+  linked: boolean;
+  /** 견적서와 수량 · 단가가 다른 줄 — 그중 견적서에 가격이 없던 줄 · 값이 바뀐 줄 · 아직 확정 입력에 넣지 않은 줄. */
+  total: number;
+  priced: number;
+  changed: number;
+  pending: number;
+}
+
+/** BOM 견적의 지금 값(주문 수량 · 원화 단가)이 견적서 부품 줄과 다른 줄. 줄 대조가 안 된 견적이면 빈 목록. */
+export function readSmtBomPriceImports(
+  envelope: Readonly<Record<string, unknown>>,
+  partsBom: AdminSmtPartsBomType | null,
+): SmtBomPriceImport[] {
+  if (partsBom?.state !== 'linked') return [];
+  const block = asArray(asRecord(asRecord(envelope.quote).integrated).blocks).find(
+    (entry) => isRecord(entry) && entry.block === SMARTSMT_PARTS_BLOCK && entry.included === true,
+  );
+  const lines = asArray(asRecord(asRecord(block).detail).lines);
+  const rows = new Map(partsBom.rows.map((row) => [row.line, row]));
+  return lines.flatMap((line, index): SmtBomPriceImport[] => {
+    const row = rows.get(index);
+    // 사지 않는 줄(NC · 검색 제외 · 수량 0)은 BOM 에 가격이 있어도 가져오지 않는다 — SmartSMT 가 부품비에서 뺀 줄이다.
+    if (!isRecord(line) || row === undefined || line.mount === 'NC' || line.match === 'EXCLUDED') return [];
+    const qty = asNumber(line.qty);
+    const bomPrice = row.offer?.unitPriceKrw ?? null;
+    if (qty === null || qty === 0 || !row.included || bomPrice === null) return [];
+    // 입력칸이 받는 자리수(소수 여섯째 자리 — smt-sheet.ts parseSheetPrice)로 맞춘다.
+    const price = Math.round(bomPrice * 1_000_000) / 1_000_000;
+    const quotedPrice = asNumber(line.unit_price);
+    const samePrice = quotedPrice !== null && Math.abs(quotedPrice - price) < 0.000_000_5;
+    const sameQty = !Number.isInteger(row.orderQty) || row.orderQty < 0 || row.orderQty === qty;
+    if (samePrice && sameQty) return [];
+    return [
+      {
+        key: String(index),
+        qty: sameQty ? null : row.orderQty,
+        unitPrice: samePrice ? null : price,
+        kind: quotedPrice === null ? 'priced' : 'changed',
+      },
+    ];
+  });
 }

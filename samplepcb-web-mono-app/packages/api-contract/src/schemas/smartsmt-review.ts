@@ -305,6 +305,95 @@ export function computeSmartsmtSheet(input: SmartsmtSheetInput, edits: SmartsmtS
   };
 }
 
+// ── 추가 작업 · 검사 줄 ──────────────────────────────────────────────────────────────────
+//
+// smteyes 「추가 작업 · 검사」 카드의 체크가 켜고 끄는 견적 줄(docs/SMARTSMT_INTEGRATION.md §12.19, 2026-12-04 실측):
+//   켠 줄  금액 = 수량 × 단가 × 세트 수, 식 "1회/EA × 3,000원 × 6 EA"        끈 줄  0원, 식 "선택 안 함"(단가는 실려 온다)
+//   질소 리플로우(SMT-M03)  MAX(세트 수 × reflow.nitrogen_per_ea, reflow.nitrogen_minimum)
+//   지그 제작비(JIG-01)     tooling.fixture_unit_price × 1 SET          세척(POST-05)  요율이 없다 — 금액을 사람이 넣는다
+// 관리자는 이 줄을 금액으로 켜고 끈다(lineAmounts): 0 보다 크면 켠 것, 0 이면 끈 것. 화면과 확정 견적서가 같은 식을 쓴다.
+
+/** 끈 줄의 식. */
+export const SMARTSMT_LINE_OFF_FORMULA = '선택 안 함';
+
+/** 켜고 끄는 추가 작업 · 검사 줄의 코드. 육안 검사(QA-00)는 0원이라 금액으로 가를 수 없어 뺀다. */
+export const SMARTSMT_ADDON_LINE_CODES: readonly string[] = [
+  'QA-SPI', 'QA-01', 'QA-02', 'QA-03', 'QA-04',
+  'ASSY-01', 'ASSY-02',
+  'POST-02', 'POST-03', 'POST-04', 'POST-05',
+  'PACK-01', 'PACK-02',
+  'SMT-M03', 'JIG-01',
+];
+const NITROGEN_LINE = 'SMT-M03';
+const FIXTURE_LINE = 'JIG-01';
+
+const wonText = (value: number): string => value.toLocaleString('ko-KR');
+
+/** 세트 수 — 줄의 식 "× 6 EA" 에 쓰는 수. */
+function readSmartsmtSetQty(root: Json): number | null {
+  const sets =
+    asAmount(asRecord(root.quote).quantity) ?? asAmount(asRecord(asRecord(root.header).quantities).total_set_qty);
+  return sets !== null && sets > 0 ? sets : null;
+}
+
+export interface SmartsmtAddonDefault {
+  amount: number;
+  formula: string;
+}
+
+/**
+ * 추가 작업 줄을 켰을 때 SmartSMT 가 내는 금액과 식 — 견적서에 실려 온 단가 · 요율로 낸다.
+ * 줄이 없거나 요율이 없으면(세척, 요율 표가 없는 옛 견적서) null — 금액을 담당자가 넣는다.
+ */
+export function smartsmtAddonDefault(envelope: unknown, code: string): SmartsmtAddonDefault | null {
+  const root = asRecord(envelope);
+  const header = asRecord(root.header);
+  const rates = asRecord(header.rates);
+  const line = asList(asRecord(root.quote).lines).map(asRecord).find((entry) => entry.code === code);
+  if (line === undefined) return null;
+
+  if (code === FIXTURE_LINE) {
+    const unit = asAmount(rates['tooling.fixture_unit_price']) ?? asAmount(line.unit_price);
+    return unit === null || unit <= 0 ? null : { amount: Math.round(unit), formula: `1SET × ${wonText(unit)}원 × 1회` };
+  }
+  const sets = readSmartsmtSetQty(root);
+  if (sets === null) return null;
+  if (code === NITROGEN_LINE) {
+    const perEa = asAmount(rates['reflow.nitrogen_per_ea']);
+    if (perEa === null || perEa <= 0) return null;
+    const minimum = asAmount(asRecord(header.controls)['reflow.nitrogen_minimum']) ?? 0;
+    const formula =
+      minimum > 0
+        ? `MAX(${String(sets)} EA × ${wonText(perEa)}원, 최소 ${wonText(minimum)}원)`
+        : `${String(sets)} EA × ${wonText(perEa)}원`;
+    return { amount: Math.max(Math.round(sets * perEa), minimum), formula };
+  }
+  const unit = asAmount(line.unit_price) ?? (typeof line.rate_key === 'string' ? asAmount(rates[line.rate_key]) : null);
+  if (unit === null || unit <= 0) return null;
+  const count = asAmount(line.count);
+  const times = count !== null && count > 0 ? count : 1;
+  const unitName = typeof line.count_unit === 'string' ? line.count_unit : '';
+  return {
+    amount: Math.round(times * unit * sets),
+    formula: `${String(times)}${unitName} × ${wonText(unit)}원 × ${String(sets)} EA`,
+  };
+}
+
+/** 확정 견적서에서, 담당자가 금액으로 켜거나 끈 추가 작업 줄의 식 · 수량을 금액에 맞춘다(끈 줄에 "선택 안 함"이 남지 않게). */
+function applyAddonChoice(line: Json, amount: number, fallback: SmartsmtAddonDefault | null, sets: number | null): void {
+  const perPcba = typeof line.per_pcba_amount === 'number';
+  if (amount === 0) {
+    line.formula = SMARTSMT_LINE_OFF_FORMULA;
+    if (perPcba) line.per_pcba_amount = 0;
+    return;
+  }
+  line.formula = fallback !== null && fallback.amount === amount ? fallback.formula : '담당자 확정 금액';
+  // 지그는 안 만들 때 0 SET 으로 온다 — 켜면 1 SET.
+  if (asAmount(line.count) === 0) line.count = 1;
+  if (line.code === FIXTURE_LINE && asAmount(line.unit_price) === null) line.unit_price = amount;
+  if (perPcba && sets !== null) line.per_pcba_amount = Math.round((amount / sets) * 100) / 100;
+}
+
 // ── 확정 금액을 견적서에 채우기 ───────────────────────────────────────────────────────────
 
 export interface SmartsmtReviewToApply extends SmartsmtSheetEdits {
@@ -319,6 +408,7 @@ export interface SmartsmtReviewToApply extends SmartsmtSheetEdits {
  *
  * 바뀌는 칸:
  *   quote.lines[].amount · status("")                          줄 금액(고친 값, 없으면 받은 값)
+ *   quote.lines[] 가운데 담당자가 켜거나 끈 추가 작업 줄        formula(켠 줄은 식 · 끈 줄은 "선택 안 함") · per_pcba_amount, 지그는 count 1 · unit_price
  *   quote.subtotals[].amount · known_amount · unknown_count(0)  묶음별 합
  *   quote.integrated.blocks[] (이 주문에서 사는 것)             amount, reason=null, request_status=DONE, valuation=CONFIRMED, completeness=COMPLETE
  *                                                              display_only_unit_price(금액이 바뀌었을 때 — 금액 ÷ 수량)
@@ -339,10 +429,19 @@ export function applySmartsmtReview(envelope: unknown, review: SmartsmtReviewToA
   const quote = isJson(root.quote) ? root.quote : {};
   root.quote = quote;
   const amountOf = new Map<string, number>();
+  const sets = readSmartsmtSetQty(root);
   if (Array.isArray(quote.lines)) {
     for (const entry of quote.lines as unknown[]) {
       if (!isJson(entry) || typeof entry.code !== 'string') continue;
-      const amount = review.lineAmounts[entry.code] ?? asAmount(entry.amount) ?? 0;
+      const received = asAmount(entry.amount);
+      const edited = review.lineAmounts[entry.code];
+      const amount = edited ?? received ?? 0;
+      // 추가 작업 줄을 금액으로 켜거나 껐으면(0 ↔ 금액), 또는 금액 없이 켜져 온 줄(세척 — 요율 미정)에 금액을 넣었으면 식도 맞춘다.
+      // 기본 금액은 받은 견적서(바꾸기 전)로 낸다.
+      const switched = edited !== undefined && (received === null || (edited === 0) !== (received === 0));
+      if (switched && SMARTSMT_ADDON_LINE_CODES.includes(entry.code)) {
+        applyAddonChoice(entry, edited, smartsmtAddonDefault(envelope, entry.code), sets);
+      }
       entry.amount = amount;
       entry.status = '';
       amountOf.set(entry.code, amount);
