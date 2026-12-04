@@ -153,3 +153,4 @@ BOM 파일을 올리면 부품을 추출하고 공급사 후보를 선정해 **�
 - **참조번호 개수와 수량이 다르면 자동 선정하지 않는다.** 예: `R1` 하나에 수량 10 → `sourceRow.quantityResolution=conflict`, `procurementDisposition=quantity_confirmation_required`, `matchStatus=none`, `included=false` 로 합계에서 빠진다. 오류가 아니라 사람 확인이 필요하다는 뜻이며, 후보는 `candidates` 로 조회해 수동 선정할 수 있다.
 - `partDataStatus=preparing` 은 후보 비교 API 준비 상태다. 견적 완료 판정에 넣지 말 것.
 - 응답 필드는 앞으로 추가될 수 있다. **모르는 필드는 무시하도록** 파싱할 것.
+- **이 API 로 만든 견적은 샘플피씨비 담당자가 품목을 확인하고 부품을 고를 수 있다**(SMT 주문의 부품 견적 — 2026-12-04). 담당자가 고른 행은 `selectionSource=admin` · `matchStatus=manual` 로 바뀌고 합계가 다시 계산된다. 견적 상태는 `draft` 그대로다. 견적을 다시 읽으면 바뀐 값이 온다.

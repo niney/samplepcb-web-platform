@@ -884,7 +884,7 @@ smteyes 부품 구매 카드: 머리 "141종 · 695개 부품 가격도급 (샘�
 | 승인 대체품 | 견적서에 칸이 없다 — 카드에 "보이지 않습니다"라고 적고 12.4 에 올렸다 |
 | 시험 | e2e `admin-smt`(판 9 견본: 머리 "5종 · 8개 — R1 외 4종" · 가격 없음 J1 · 내역 · 검색 건수 · 세트당 · [부품 줄에서 단가 넣기]가 부품 줄을 편다) · 실견적 판 13 · 판 11 · 판 9 · 사지 않음을 `shot-pcb-real.cjs`(`CARDS=parts-card`)로 확인 |
 
-- BOM 견적 연결(12.17) — 카드의 「BOM 견적 (PartsEyes)」가 그 견적으로 가는 링크이고, 가격 없는 줄마다 BOM 쪽의 검토 상태 · 후보 수 · [후보·근거]가 붙는다.
+- BOM 견적 연결(12.17 · 12.18) — 카드의 「BOM 견적 (PartsEyes)」가 그 견적으로 가는 링크이고, 가격 없는 줄마다 BOM 쪽의 검토 상태 · 후보 수 · [후보·근거]가 붙는다. 「BOM 품목 확인」 줄의 [품목 확인 열기]가 화면 아래에 BOM 상세와 같은 품목 표를 편다.
 - "검색 제외" — 부품 줄의 `match=EXCLUDED` 인 실장 줄(판 13 은 PCB 행 하나, 판 11 의 8f02810503a5 는 SMT 부품 16줄). 사지 않는 줄로 센다.
 
 ### 12.7 SMT 조립 — 「SMT 조립」 카드 (2026-12-04 구현)
@@ -1059,10 +1059,29 @@ PCB 견적서 = 표 1줄(파일 이름 · "TG130-140 / 6L / 10pcs") + PCB 사양
 | 줄별 요약(`rows[]`) | 줄 번호 · BOM 행 번호 · 품번 · 선정 구매 조건(공급사 · 원화 단가 · 구간 · 재고) · 후보 수(공급사 중복을 묶은 `groupedCandidateCount` — 후보 서랍에 보이는 수와 같다) · **검토 상태**(관리자 BOM 상세와 같은 판정 `bomQuoteAdminAttention` — 즉시 처리 · 구매 확인 · 기술 검토 …) · 사유. q19: 141행 42KB |
 | 응답 | `GET /api/admin/smt/quotes/:id` 의 `data.partsBom`(계약 `AdminSmtPartsBom`). DB 변경 없음 · BOM 견적에 쓰지 않는다 |
 | 카드 | `SmtPartsCard.vue` — ① 근거 줄의 「BOM 견적 (PartsEyes)」 = `#번호` 링크(새 탭, `/app/admin/smartbom/cases/:id`) + 견적 상태 ② **가격 없는 부품 표**(REF · 부품 · 실장 · 수량 · 부품 검색 · BOM 검토 상태 배지 + 사유 · BOM 후보 수 · [후보·근거]) + "BOM 견적 기준 — 후보 있음 N종 · 후보 없음 N종" ③ 띠: 연결 안 됨(없음 · 서비스 계정 아님 · 줄 어긋남) · **부품값 합이 견적서 뒤에 바뀜**(견적서 `items_total_krw` ≠ BOM `itemsTotal`). 번호가 없는 견적서는 표만(BOM 칸 없이) 보인다 |
-| 후보 서랍 | [후보·근거] → BOM 의 `CandidateDrawer`(Case 상세 · BOM 작업대와 같은 부품)를 **읽기 전용**으로 — 관리자 BOM 후보 조회(`/api/admin/bom-quotes/:id/items/:itemId/candidates`, 견적 상태와 무관하게 읽힌다)를 그대로 쓴다. 띠 "검색·비교는 가능합니다 · SMT 견적 상세에서는 후보를 보기만 합니다". 고르는 동작은 연결하지 않았다 |
+| 후보 서랍 | [후보·근거] → BOM 의 후보 서랍. 1단계에서는 읽기 전용이었고, 2단계(12.18)부터 「부품 품목 확인」의 서랍을 열어 **고를 수 있다** |
 | 읽기(웹) | `smt-parts.ts` `readSmtPartsBom(envelope, partsBom)` — 가격 없는 실장 줄(NC · 제외 줄을 뺀 것)에 같은 줄 번호의 BOM 행을 붙인다. 배지 · 사유 글은 SmartBOM 사전(`smartbom-badges.ts`)을 그대로(`smt-badges.ts` `smtBomAttentionBadge` · `smtBomAttentionReasons`) |
-| 지금 안 되는 것 | 「확인 완료」 기록 · 부품 변경 · RFQ — BOM 견적이 초안(`draft`)이라 관리자 BOM API 가 막는다(품목 확인 · RFQ 는 견적요청/검토 중만, 부품 변경은 강제 경로만). BOM 상세(`/app/admin/smartbom/cases/:id`)는 열리지만 목록에는 없고 고객 칸에 서비스 계정이 나온다. BOM 에서 부품을 바꿔도 **받은 견적서의 금액은 그대로**다 |
-| 다음 단계의 결정 | 초안 견적을 어떻게 다룰지 — (가) 초안 그대로 두고 서비스 계정 견적만 품목 확인 · 변경 허용(권장: SmartSMT 쪽 동작이 안 바뀐다, RFQ 는 뒤로) (나) BOM 견적을 검토 중으로 올려 BOM 상세의 전체 흐름(RFQ 포함) — smteyes 의 부품 수정이 잠길 수 있고 회신 메일이 서비스 계정으로 나간다. SmartSMT 에 물을 것 3건은 12.4 |
+| 지금 안 되는 것 | RFQ · 부품 추가 · 수동 행 제거(12.18 에서도 막아 둔다). 「확인 완료」 기록 · 부품 변경은 2단계(12.18)에서 열었다. BOM 에서 부품을 바꿔도 **받은 견적서의 금액은 그대로**다(3단계) |
+| 다음 단계의 결정 | 초안 견적을 어떻게 다룰지 → **(가) 초안 그대로 두고 서비스 계정 견적만 품목 확인 · 변경 허용**으로 결정(사용자, 2026-12-04 "권장안으로 진행") — 12.18. (나) 검토 중으로 올려 BOM 전체 흐름(RFQ 포함)은 하지 않는다 |
 | 시험 | 단위 `smartsmt-parts-bom.test.ts` 14 · `admin-smt.test.ts`(응답에 `partsBom`). e2e `admin-smt` ⑦ — 서비스 계정 BOM 견적 픽스처(견본 견적서의 부품 줄과 같은 순서 · REF, J1 가격 없음)로: 링크 · 상태 · 가격 없는 줄의 검토 상태 · 후보 수, [후보·근거] 서랍(후보 조회 200 · 읽기 전용 · BOM 행 그대로), 부품값 합 바뀜 띠, REF 어긋남 · 서비스 계정 아님 · 견적 없음. 견본 견적서 옵션 `partsQuoteRef`. 실견적 대조 도구 `.tmp/smteyes/try-partsbom.ts`(q19 + BOM 1740 응답) |
 
 > ⚠ 확인하다 본 것 — 개발 서버의 `/api/svc` 가 바깥(이 개발 PC)에서 인증 없이 읽힌다(2026-12-04). 접근 통제는 nginx `allow/deny` 로 하기로 한 자리다(docs/BOM_SERVICE_API.md). 허용 목록에 넣은 것이 아니라면 아직 열려 있는 것이다.
+
+### 12.18 부품 품목 확인 — 2단계: SMT 상세에서 확인 기록 · 부품 변경 (2026-12-04 구현)
+
+**결정(사용자)** — 초안(`draft`) BOM 견적을 그대로 두고, **서비스 계정(SmartSMT)의 견적만** 작성 중에도 관리자가 품목을 확인 · 변경한다. 견적을 검토 중으로 올리지 않는다(RFQ · 회신 흐름은 쓰지 않는다).
+
+| | |
+|---|---|
+| 규칙 | `@sp/utils` `isBomQuoteAdminEditable({ status, serviceOwned })` — 견적요청 · 검토 중이면 참, **작성 중은 서비스 계정의 견적일 때만 참**. 서버 가드와 화면이 같은 식을 쓴다. 고객의 작성 중 견적은 지금처럼 막힌다(409 `INVALID_QUOTE_STATUS`) |
+| 서버 | ① 품목 확인 저장 `PUT /api/admin/bom-quotes/:id/item-reviews` — 상태 가드를 위 식으로 ② 부품 변경 `POST …/items/:itemId/selection` — 정책 `adminQuoteSelectionBlockReason` 에 `serviceOwned`(부품 변경만 넘긴다) ③ 관리자 BOM 상세 응답에 `serviceOwned` ④ SMT 상세 `partsBom` — `bom.editable`, 행마다 `review { required, completed, stale }`(관리자 BOM 상세와 같은 조회 `loadBomQuoteItemReviewStates`). DB 변경 없음 |
+| 왜 강제 변경이 아닌가 | 강제(`force`) 경로는 견적요청 · 검토 중이 아닌 견적을 **검토 중으로 되돌린다**(`status: reviewing`, 회신 문구 해제) — 초안 견적에 쓰면 상태가 바뀌어 smteyes 쪽 흐름을 건드린다. 그래서 서비스 계정의 초안은 보통 경로로 받는다(e2e 가 상태가 `draft` 그대로인지 본다) |
+| 막아 둔 것 | **부품 추가 · 수동 행 제거**(행 수가 바뀌면 견적서 부품 줄과 어긋나 12.17 의 `line_mismatch` 가 된다 — 정책에 `serviceOwned` 를 넘기지 않아 작성 중에는 계속 막힌다) · **RFQ**(발송은 검토 중 상태에서만) · 회신 확정 |
+| 화면 — 구획 | `pages/smt/quote/SmtPartsReview.vue` 「부품 품목 확인」 — 주문 내용 카드 묶음 아래. **BOM Case 상세의 상태 묶음을 그대로 쓴다**: `provideSmartbomCase({ quoteId })`(주소 대신 받은 견적 번호) → 품목 표 `ItemsSection`(`parts-only`) · 후보 서랍 `CaseCandidateDrawer`(Case 상세의 `CaseExternals` 에서 떼어 냄) · 부품 변경 확인 창 `PartSelectionConfirmDialog`. 열 때만 마운트한다(BOM 견적 전체 — q19 는 450KB — 를 읽는다) |
+| 화면 — 품목 표 | 관리자 BOM 상세의 「관리자 품목 확인」과 같은 표: 필터(확인 필요 · 즉시 처리 · 구매 확인 · 기술 검토 …) · 검색 · [표시된 N건 확인 완료] · 행의 [확인 완료]/[재검토] · [후보·근거]/[검토하기] · [부품 검색·변경]. `parts-only` 는 RFQ 행 선택 줄 · 협력사 RFQ 열 · 부품 추가 · 수동 행 제거를 감추고 부품 칸에 REF 를 보인다 |
+| 화면 — 카드 | 부품 구매 카드: 머리 배지 "확인 N"(접혀 있어도 보인다) · 「BOM 품목 확인」 줄("N건 남음 · 확인 대상 N건 중 M건 확인" + [품목 확인 열기]) · 가격 없는 부품 표의 배지가 확인 기록을 반영(확인 완료 · 미매칭 확인 · 재확인 필요). [후보·근거]는 구획을 펴면서 그 행의 후보 서랍을 바로 띄운다 |
+| 다시 읽기 | 구획이 본 BOM 견적의 판(`updatedAt`)이 SMT 상세가 아는 판과 다르면 SMT 상세를 다시 읽는다 — 확인 · 부품 변경 뒤, 또는 그사이 SmartSMT 가 고쳤을 때. 저장은 `expectedQuoteUpdatedAt` 으로 맞물려 오래된 화면은 409 `STALE_QUOTE` |
+| 부품을 고르면 | BOM 견적의 그 행이 `selectionSource: admin` · `matchStatus: manual` 로 바뀌고 **견적 전체를 지금 환율로 다시 계산**한다(고객 선택 경로 — SmartSMT 가 쓰는 `/api/svc` 선택 — 와 같은 계산). 그래서 부품값 합이 견적서 때와 달라지고 카드에 "부품값 합이 견적서를 만든 뒤 바뀌었습니다" 띠가 뜬다. **받은 견적서의 부품 금액은 그대로**다 — 금액 반영은 3단계 |
+| BOM 상세에서도 | `/app/admin/smartbom/cases/:id` 로 연 서비스 계정 견적도 같은 식이라 품목 확인 · 부품 변경이 된다(강제 변경 안내 없이). 고객의 작성 중 견적의 강제 변경 안내 글은 "고객이 아직 작성 중인 견적입니다"로 바로잡았다(전에는 "이미 고객 회신 확정 …") |
+| 남은 것(3단계) | BOM 에서 고른 단가를 우리 확정 금액(§9.6 부품 줄 덮어쓰기)으로 가져오기 — 걷어낸 수정 · 확정 화면을 다시 넣을 때 같이. SmartSMT 에 물을 것(12.4): 줄에 BOM 행 번호 · 견적서를 보낸 뒤 BOM 견적을 고치는지 · BOM 변경 뒤 재계산 길 |
+| 시험 | 단위 — 정책(서비스 계정 초안만 허용, 주문 · RFQ 연결은 그대로 막음) · `isBomQuoteAdminEditable` · `partsBom` 의 `review` · `editable`. e2e `admin-smt` ⑦ — 카드 "확인 2 · 2건 남음" → [품목 확인 열기] 표(RFQ · 부품 추가 없음, REF) → U1 [확인 완료](기록 1행, "1건 확인") → 카드 [후보·근거] → 후보 서랍(잠금 · 강제 안내 없음) → [구매 조건으로 선택] → 확인 창 → [변경 적용] → BOM 행 `admin` · `manual`, **견적은 `draft` 그대로**, 카드에 고른 구매 조건 · 부품값 합 바뀜 띠 · 견적서 금액 그대로. 고객(서비스 계정 아님)의 초안은 확인 기록 · 부품 변경 모두 409. 회귀: e2e `bom-rfq-scope-add`(BOM 상세 품목 표 · RFQ 행 선택) 통과. ⚠ BOM 상세의 후보 서랍 · 부품 검색을 타는 `journey:bom:3` 은 sp-engine 이 꺼져 있어 돌리지 못했다 — 서랍은 같은 컴포넌트(`CaseCandidateDrawer`)를 SMT e2e 가 탄다 |
