@@ -11,7 +11,7 @@ import { Button } from '@/next/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
-import { smtBlockReasonLabel, smtBomAttentionBadge, smtBomAttentionReasons } from './smt-badges';
+import { smtBlockReasonLabel, smtBomAttentionReasons, smtBomReviewBadge } from './smt-badges';
 import { smtAmount } from './smt-format';
 import type { SmtPartsBomLine, SmtPartsBomView, SmtPartsCardView } from './smt-parts';
 
@@ -22,9 +22,10 @@ import type { SmtPartsBomLine, SmtPartsBomView, SmtPartsCardView } from './smt-p
 // 이 카드는 보기만 한다 — 부품 줄 전부는 「예상 견적」 창의 BOM 견적서가 보인다.
 //
 // 부품 블록의 견적 번호(PartsEyes 견적)는 우리 BOM 견적 번호다(§12.17) — 그 견적으로 가는 링크와, 가격 없는 줄마다 BOM 쪽의
-// 검토 상태 · 후보 수를 붙이고 [후보·근거]로 BOM 의 후보 서랍을 읽기 전용으로 연다(서랍은 화면이 띄운다 — emit candidates).
+// 검토 상태 · 후보 수를 붙인다. [품목 확인 열기] · [후보·근거]는 화면 아래의 「부품 품목 확인」(BOM 상세와 같은 표 · 후보 서랍, §12.18)을
+// 연다 — 확인 기록 · 부품 변경은 거기서 한다(emit review · candidates). 이 카드는 그 결과를 요약해 보인다.
 const props = defineProps<{ parts: SmtPartsCardView; bom: SmtPartsBomView }>();
-const emit = defineEmits<{ candidates: [line: SmtPartsBomLine] }>();
+const emit = defineEmits<{ candidates: [line: SmtPartsBomLine]; review: [] }>();
 // 머리(요약 · 금액)만 보이고 [상세보기]로 편다 — smteyes Order 화면의 카드와 같은 모양(docs §12.16). 화면이 v-model:open 으로 한꺼번에 편다.
 const open = defineModel<boolean>('open', { default: false });
 
@@ -86,6 +87,13 @@ const bomStatusText = computed(() => {
   const status = link.value?.bomStatus ?? null;
   return status === null ? '' : (BOM_STATUS[status] ?? status);
 });
+// 품목 확인 요약 — 줄 대조가 된 견적만 건수를 안다.
+const reviewText = computed(() => {
+  const { known, required, pending } = props.bom.review;
+  if (!known) return '';
+  if (required === 0) return '확인 대상 없음';
+  return `확인 대상 ${String(required)}건 중 ${String(required - pending)}건 확인`;
+});
 const refsText = (refs: readonly string[]): string =>
   refs.length === 0 ? '—' : `${refs.slice(0, 3).join(', ')}${refs.length > 3 ? ` 외 ${String(refs.length - 3)}` : ''}`;
 const unitWon = (value: number | null): string =>
@@ -101,6 +109,7 @@ const unitWon = (value: number | null): string =>
     </template>
     <template v-if="parts.ordered" #actions>
       <span class="flex items-baseline gap-2">
+        <Badge v-if="bom.review.pending > 0" variant="warning" data-testid="smt-parts-warn">확인 {{ bom.review.pending }}</Badge>
         <span v-if="parts.unpriced.lines > 0" class="text-warning text-xs">가격 없음 {{ parts.unpriced.lines }}종 별도</span>
         <span class="text-base font-semibold whitespace-nowrap tabular-nums" data-testid="smt-parts-card-amount">{{ smtAmount(parts.amount, parts.currency) }}</span>
       </span>
@@ -158,7 +167,23 @@ const unitWon = (value: number | null): string =>
         </p>
       </div>
 
-      <!-- 가격 없는 부품 — 줄마다 BOM 견적의 검토 상태 · 후보 수, [후보·근거]로 후보 서랍(읽기 전용) -->
+      <!-- BOM 품목 확인 — 남은 건수와 [품목 확인 열기](화면 아래의 「부품 품목 확인」) -->
+      <div
+        v-if="link !== null && link.bomId !== null"
+        class="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t pt-3"
+        data-testid="smt-parts-review-bar"
+      >
+        <h3 class="text-muted-foreground text-xs font-medium">BOM 품목 확인</h3>
+        <Badge v-if="bom.review.known && bom.review.required > 0" :variant="bom.review.pending > 0 ? 'warning' : 'success'">
+          {{ bom.review.pending > 0 ? `${String(bom.review.pending)}건 남음` : '확인 완료' }}
+        </Badge>
+        <span v-if="reviewText !== ''" class="text-muted-foreground text-xs">{{ reviewText }}</span>
+        <Button variant="outline" size="xs" class="ml-auto" data-testid="smt-parts-review-open" @click="emit('review')">
+          품목 확인 열기
+        </Button>
+      </div>
+
+      <!-- 가격 없는 부품 — 줄마다 BOM 견적의 검토 상태 · 후보 수, [후보·근거]는 「부품 품목 확인」의 후보 서랍을 연다 -->
       <div v-if="bom.unpriced.length > 0" class="flex flex-col gap-1.5 border-t pt-3">
         <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h3 class="text-muted-foreground text-xs font-medium">가격 없는 부품 {{ bom.unpriced.length }}종</h3>
@@ -194,9 +219,7 @@ const unitWon = (value: number | null): string =>
               <template v-if="linked">
                 <template v-if="line.bom !== null">
                   <TableCell class="align-top whitespace-normal">
-                    <Badge :variant="smtBomAttentionBadge(line.bom.attention.kind).variant">
-                      {{ smtBomAttentionBadge(line.bom.attention.kind).label }}
-                    </Badge>
+                    <Badge :variant="smtBomReviewBadge(line.bom).variant">{{ smtBomReviewBadge(line.bom).label }}</Badge>
                     <p
                       v-if="line.bom.attention.reasons.length > 0"
                       class="text-muted-foreground mt-1 max-w-44 text-xs"
@@ -232,7 +255,7 @@ const unitWon = (value: number | null): string =>
           </TableBody>
         </Table>
         <p v-if="linked" class="text-muted-foreground text-xs">
-          여기서는 보기만 합니다 — 검토 상태 · 후보는 BOM 견적의 지금 값이고, 부품을 골라도 받은 견적서의 금액은 바뀌지 않습니다.
+          검토 상태 · 후보는 BOM 견적의 지금 값입니다. [후보·근거]에서 부품을 고르면 BOM 견적에 저장되고, 받은 견적서의 금액은 바뀌지 않습니다.
         </p>
       </div>
 

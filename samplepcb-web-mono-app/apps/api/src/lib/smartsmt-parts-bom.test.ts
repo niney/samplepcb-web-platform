@@ -2,10 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyBaseLogger } from 'fastify';
 import type { QuoteItemRow } from './bom-quote';
 import { buildSampleEnvelope } from './smartsmt-sample';
+import { loadBomQuoteItemReviewStates } from './bom-admin-review';
 import { buildSmtPartsBom, readSmtPartsBom, readSmtPartsRef, type SmtPartsBomQuote } from './smartsmt-parts-bom';
 
 const { db } = vi.hoisted(() => ({ db: { spBomQuote: { findUnique: vi.fn() } } }));
 vi.mock('./prisma', () => ({ prisma: db }));
+vi.mock('./bom-admin-review', () => ({ loadBomQuoteItemReviewStates: vi.fn() }));
+const reviewStates = vi.mocked(loadBomQuoteItemReviewStates);
 const log = { warn: vi.fn() } as unknown as FastifyBaseLogger;
 
 // 가격 없는 행의 선정 근거 — 실견적(BOM 1740, 2026-12-03)의 것을 줄였다: 후보는 4개 찾았지만 살 수 있다고 본 것은 없다.
@@ -126,6 +129,7 @@ const refOf = (partsQuoteRef = '1740') => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  reviewStates.mockResolvedValue(new Map());
 });
 
 describe('readSmtPartsRef — 부품 블록의 BOM 견적 번호', () => {
@@ -154,6 +158,8 @@ describe('buildSmtPartsBom — 연결 상태와 줄별 요약', () => {
       setQty: 5,
       usdKrwRateUsed: 1352.62,
       updatedAt: '2026-12-03T20:40:57.127Z',
+      // 서비스 계정의 견적은 작성 중에도 관리자가 품목을 확인 · 변경한다(§12.18).
+      editable: true,
     });
     expect(result.rows.map((row) => row.line)).toEqual([0, 1, 2, 3, 4]);
     // 가격 있는 행 — 선정 구매 조건의 요약만.
@@ -175,6 +181,24 @@ describe('buildSmtPartsBom — 연결 상태와 줄별 요약', () => {
     });
     expect(result.rows[3]?.attention.reasons).toEqual(expect.arrayContaining(['uncosted', 'engine_review', 'requirement_missing']));
     expect(result.rows[3]?.attention.kind).not.toBe('ready');
+    // 확인 기록이 없으면 — 확인 대상인 행은 남은 것, 아닌 행은 끝난 것.
+    expect(result.rows[3]?.review).toEqual({ required: true, completed: false, stale: false });
+    expect(result.rows[0]?.review).toEqual({ required: false, completed: true, stale: false });
+  });
+
+  it('관리자 품목 확인 기록을 행에 싣는다 — 확인 완료 · 행이 바뀌어 다시 볼 것', () => {
+    const reviews = new Map([
+      ['9003', { required: true, completed: true, stale: false }],
+      ['9002', { required: true, completed: false, stale: true }],
+    ]);
+    const result = buildSmtPartsBom(refOf(), bomQuote(), reviews);
+    expect(result.rows[3]?.review).toEqual({ required: true, completed: true, stale: false });
+    expect(result.rows[2]?.review).toEqual({ required: true, completed: false, stale: true });
+  });
+
+  it('회신 뒤 상태로 넘어간 견적은 editable 이 아니다', () => {
+    expect(buildSmtPartsBom(refOf(), bomQuote({ status: 'answered' })).bom?.editable).toBe(false);
+    expect(buildSmtPartsBom(refOf(), bomQuote({ status: 'reviewing' })).bom?.editable).toBe(true);
   });
 
   it('행은 rowIdx 순서로 맞춘다 — 고르지 않은 시트의 행은 뺀다', () => {
@@ -225,6 +249,19 @@ describe('readSmtPartsBom — 견적서에서 BOM 견적 찾기', () => {
     const result = await readSmtPartsBom(envelope('1740'), log);
     expect(result?.state).toBe('linked');
     expect(db.spBomQuote.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 1740n } }));
+  });
+
+  it('서비스 계정의 견적이면 관리자 품목 확인 기록을 읽어 싣는다 — 남의 견적이면 읽지 않는다', async () => {
+    db.spBomQuote.findUnique.mockResolvedValue(bomQuote());
+    reviewStates.mockResolvedValue(new Map([['9003', { required: true, completed: true, stale: false, reviewedBy: 'admin', reviewedAt: '2026-12-04T00:00:00.000Z', reason: null }]]));
+    const result = await readSmtPartsBom(envelope('1740'), log);
+    expect(result?.rows[3]?.review).toEqual({ required: true, completed: true, stale: false });
+    expect(reviewStates).toHaveBeenCalledTimes(1);
+
+    reviewStates.mockClear();
+    db.spBomQuote.findUnique.mockResolvedValue(bomQuote({ mbId: 'hong123' }));
+    await expect(readSmtPartsBom(envelope('1740'), log)).resolves.toMatchObject({ state: 'not_service', rows: [] });
+    expect(reviewStates).not.toHaveBeenCalled();
   });
 
   it('번호가 없으면 찾지 않고 null', async () => {

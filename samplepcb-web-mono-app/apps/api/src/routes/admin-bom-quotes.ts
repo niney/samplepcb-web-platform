@@ -81,6 +81,8 @@ import {
   bomQuoteItemReviewFingerprint,
   loadBomQuoteItemReviewStates,
 } from '../lib/bom-admin-review';
+import { isBomQuoteAdminEditable } from '@sp/utils';
+import { isServiceMbId } from '../lib/service-actor';
 
 // ── /api/admin/bom-quotes — 고객 BOM 견적요청 검토 (requireAdmin) ─────────────
 // 1차 범위: 목록·상세·상태 전이·확정가(운송료/관리비/총액)·메모·원본 다운로드.
@@ -441,7 +443,8 @@ export const adminBomQuoteRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
         message: '견적 내용이 변경되었습니다. 최신 품목 상태를 확인한 뒤 다시 검토해 주세요.',
       });
     }
-    if (quote.status !== 'requested' && quote.status !== 'reviewing') {
+    // 서비스 계정(SmartSMT)의 견적은 작성 중에도 확인을 기록한다(§12.18).
+    if (!isBomQuoteAdminEditable({ status: quote.status, serviceOwned: isServiceMbId(quote.mbId) })) {
       return reply.status(409).send({
         error: 'INVALID_QUOTE_STATUS',
         message: statusGuardMessage(
@@ -469,7 +472,8 @@ export const adminBomQuoteRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
         const touched = await tx.spBomQuote.updateMany({
           where: {
             id: quote.id,
-            status: { in: ['requested', 'reviewing'] },
+            // 위에서 확인한 상태 그대로일 때만(그사이 상태가 바뀌었으면 오래된 화면이다).
+            status: quote.status,
             updatedAt: quote.updatedAt,
           },
           data: { updatedAt: nextUpdatedAt },

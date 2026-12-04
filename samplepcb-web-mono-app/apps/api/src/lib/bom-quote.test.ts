@@ -271,6 +271,17 @@ describe('관리자 견적 부품 교체 정책', () => {
     expect(adminQuoteSelectionBlockReason({ ...allowed, rfqTargetsItem: true })).toBe('rfq-sent');
   });
 
+  // 사내 서비스(/api/svc — SmartSMT)의 견적은 견적요청 단계가 없어 늘 작성 중이다 — 그 견적만 작성 중에도 부품을 바꾼다(§12.18).
+  it('작성 중 견적은 서비스 계정의 것일 때만 허용한다 — 고객의 작성 중 견적은 막는다', () => {
+    expect(adminQuoteSelectionBlockReason({ ...allowed, status: 'draft' })).toBe('invalid-status');
+    expect(adminQuoteSelectionBlockReason({ ...allowed, status: 'draft', serviceOwned: false })).toBe('invalid-status');
+    expect(adminQuoteSelectionBlockReason({ ...allowed, status: 'draft', serviceOwned: true })).toBeNull();
+    // 서비스 계정의 견적이어도 회신 이후 상태 · 주문 · 발주 · RFQ 연결은 그대로 막는다.
+    expect(adminQuoteSelectionBlockReason({ ...allowed, status: 'answered', serviceOwned: true })).toBe('invalid-status');
+    expect(adminQuoteSelectionBlockReason({ ...allowed, status: 'draft', serviceOwned: true, ctId: 123 })).toBe('order-started');
+    expect(adminQuoteSelectionBlockReason({ ...allowed, status: 'draft', serviceOwned: true, rfqTargetsItem: true })).toBe('rfq-sent');
+  });
+
   it('관리자 강제 변경은 업무 상태를 우회하되 오래된 화면과 진행 중 계산은 우회하지 않는다', () => {
     const forced = {
       ...allowed,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, nextTick, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router';
 import {
   ArrowLeftIcon,
@@ -25,7 +25,6 @@ import {
   type AdminSmtQuoteFileType,
 } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
-import { useAdminBomQuoteCandidates } from '@/admin/useAdminBomQuotes';
 import { confirmDialog } from '@/next/lib/dialog';
 import { NEXT_SMT_ROUTES, safeSmtReturnTo, smtQuoteTo } from '@/next/smt-navigation';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
@@ -38,7 +37,6 @@ import Panel from '@/next/components/common/Panel.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
 import TableCard from '@/next/components/common/TableCard.vue';
 import TableEmptyRow from '@/next/components/common/TableEmptyRow.vue';
-import CandidateDrawer from '@/next/components/bom/CandidateDrawer.vue';
 import SmtBlocksSection from '@/next/components/smt/SmtBlocksSection.vue';
 import SmtFieldGrid from '@/next/components/smt/SmtFieldGrid.vue';
 import SmtAddonsCard from '@/next/components/smt/SmtAddonsCard.vue';
@@ -53,6 +51,7 @@ import SmtPcbCard from '@/next/components/smt/SmtPcbCard.vue';
 import SmtPcbaDialog from '@/next/components/smt/SmtPcbaDialog.vue';
 import SmtStencilCard from '@/next/components/smt/SmtStencilCard.vue';
 import SmtReportDialog from '@/next/components/smt/SmtReportDialog.vue';
+import SmtPartsReview from './quote/SmtPartsReview.vue';
 import {
   smtBlockedBadge,
   smtFileCheckBadge,
@@ -122,17 +121,25 @@ const blockedBadge = computed(() => (quote.value === null ? null : smtBlockedBad
 const pcb = computed(() => (detail.value === null ? null : readSmtPcb(detail.value.envelope)));
 const nc = computed(() => (detail.value === null ? null : readSmtNc(detail.value.envelope)));
 const partsCard = computed(() => (detail.value === null ? null : readSmtPartsCard(detail.value.envelope)));
-// 부품 블록이 가리키는 우리 BOM 견적(§12.17) — 가격 없는 줄에 BOM 쪽의 검토 상태 · 후보 수를 붙인다. [후보·근거]는 BOM 의 후보 서랍을
-// 읽기 전용으로 연다(관리자 BOM 후보 조회 그대로 — 견적 상태와 무관하게 읽힌다). 이 화면에서는 부품을 바꾸지 않는다.
+// 부품 블록이 가리키는 우리 BOM 견적(§12.17) — 가격 없는 줄에 BOM 쪽의 검토 상태 · 후보 수를 붙인다.
 const partsBom = computed(() => (detail.value === null ? null : readSmtPartsBom(detail.value.envelope, detail.value.partsBom)));
-const candidateLine = ref<SmtPartsBomLine | null>(null);
-const candidateQuoteId = computed(() => partsBom.value?.link?.bomId ?? null);
-const candidateItemId = computed(() => candidateLine.value?.bom?.itemId ?? null);
-const candidateQuery = useAdminBomQuoteCandidates(candidateQuoteId, candidateItemId);
-const candidateContext = computed(() => candidateQuery.data.value?.data ?? null);
-// 다른 견적으로 옮겨 가면(이력) 서랍을 닫는다.
+// 「부품 품목 확인」(§12.18) — 그 BOM 견적을 관리자 BOM 상세와 같은 표 · 후보 서랍으로 본다. 열 때만 마운트한다(BOM 견적 전체를 읽는다).
+// 부품 구매 카드의 [품목 확인 열기]는 구획을 펴 그리로 옮기고, [후보·근거]는 구획을 펴면서 그 행의 후보 서랍을 바로 띄운다.
+const partsReviewOpen = ref(false);
+const partsReviewFocus = ref<string | null>(null);
+const partsReviewEl = ref<HTMLElement | null>(null);
+const partsReviewBomId = computed(() => partsBom.value?.link?.bomId ?? null);
+async function openPartsReview(line: SmtPartsBomLine | null): Promise<void> {
+  partsReviewFocus.value = line?.bom?.itemId ?? null;
+  partsReviewOpen.value = true;
+  if (line !== null) return;
+  await nextTick();
+  partsReviewEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+// 다른 견적으로 옮겨 가면(이력) 닫는다.
 watch(quoteRowId, () => {
-  candidateLine.value = null;
+  partsReviewOpen.value = false;
+  partsReviewFocus.value = null;
 });
 const assembly = computed(() => (detail.value === null ? null : readSmtAssembly(detail.value.envelope)));
 const stencil = computed(() => (detail.value === null ? null : readSmtStencil(detail.value.envelope)));
@@ -374,21 +381,6 @@ async function copyRaw(): Promise<void> {
         :review="detail.review"
         @close="dialog = null"
       />
-      <!-- 부품 구매 카드의 [후보·근거] — BOM 견적의 후보 서랍, 읽기 전용(§12.17) -->
-      <CandidateDrawer
-        :open="candidateLine !== null"
-        :context="candidateContext"
-        :loading="candidateQuery.isLoading.value"
-        :failed="candidateQuery.isError.value"
-        read-only
-        selection-locked-reason="SMT 견적 상세에서는 후보를 보기만 합니다."
-        :search-refresh-enabled="false"
-        :search-initial-query="candidateLine?.bom?.mpn ?? ''"
-        :current-part-id="candidateLine?.bom?.partId ?? null"
-        :needed="candidateContext?.neededQty ?? 1"
-        :usd-krw-rate="partsBom?.link?.usdKrwRate ?? null"
-        @close="candidateLine = null"
-      />
     </template>
 
     <Alert v-if="pullError !== ''" variant="destructive" size="sm" role="alert">
@@ -454,7 +446,8 @@ async function copyRaw(): Promise<void> {
             v-model:open="cardOpen.parts"
             :parts="partsCard"
             :bom="partsBom"
-            @candidates="(line) => (candidateLine = line)"
+            @candidates="(line) => void openPartsReview(line)"
+            @review="void openPartsReview(null)"
           />
           <SmtAssemblyCard v-if="assembly !== null" v-model:open="cardOpen.assembly" :assembly="assembly" :currency="currency" />
           <SmtStencilCard v-if="stencil !== null" v-model:open="cardOpen.stencil" :stencil="stencil" :currency="currency" />
@@ -468,6 +461,19 @@ async function copyRaw(): Promise<void> {
           <SmtAnalysisCard v-if="analysis !== null" :analysis="analysis" :currency="currency" />
         </aside>
       </div>
+
+      <!-- 부품 품목 확인 — 부품 블록이 가리키는 BOM 견적을 BOM 상세와 같은 표 · 후보 서랍으로(§12.18). 부품 구매 카드가 연다. -->
+      <div v-if="partsReviewOpen && partsReviewBomId !== null" ref="partsReviewEl" class="scroll-mt-20">
+        <SmtPartsReview
+          :bom-id="partsReviewBomId"
+          :focus-item-id="partsReviewFocus"
+          :synced-at="partsBom?.link?.updatedAt ?? null"
+          @focused="partsReviewFocus = null"
+          @changed="void detailQuery.refetch()"
+          @close="partsReviewOpen = false"
+        />
+      </div>
+
       <!-- 고객 요청 — 고객이 SmartSMT 에 쓴 것. 있을 때만. -->
       <SectionCard v-if="view.request.length > 0" title="고객 요청">
         <dl class="flex flex-col gap-3 text-sm">

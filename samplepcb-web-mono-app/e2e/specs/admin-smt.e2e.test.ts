@@ -6,8 +6,9 @@
 //   ③ 이력에서 이전 견적으로 옮겨 가고 '최신 견적 아님'이 붙는다, 목록 복귀가 검색을 지킨다
 //   ④ 연동 상태에 수신 기록이 보인다(SmartSMT 가 보낸 시도)
 //   ⑤ 가져오기 대화상자가 실패하면 입력을 둔 채 서버 문장을 보인다
-//   ⑦ 부품 블록 ↔ BOM 견적(§12.17): 견적서의 부품 견적 번호가 서비스 계정의 BOM 견적이면 부품 구매 카드가 그 견적으로 잇고,
-//      가격 없는 줄에 BOM 의 검토 상태 · 후보 수를 붙이며 [후보·근거]가 후보 서랍을 읽기 전용으로 연다. 줄이 어긋나거나 견적이 없으면 알린다
+//   ⑦ 부품 블록 ↔ BOM 견적(§12.17 · §12.18): 견적서의 부품 견적 번호가 서비스 계정의 BOM 견적이면 부품 구매 카드가 그 견적으로 잇고,
+//      가격 없는 줄에 BOM 의 검토 상태 · 후보 수를 붙인다. 「부품 품목 확인」(BOM 상세와 같은 표 · 후보 서랍)에서 확인을 기록하고 부품을 고른다 —
+//      작성 중(draft)인 서비스 계정 견적이라도 되고 상태는 그대로다. 고객의 작성 중 견적은 막힌다. 줄이 어긋나거나 견적이 없으면 알린다
 //   ⑥ 주문 삭제(하드, §11): 목록의 선택 삭제 · 상세의 한 건 삭제 — 확정한 주문도 안내만 하고 지운다,
 //      견적 · 확정 · sp_file 행 · 파일서버 파일까지 사라진다(취소하면 그대로)
 //
@@ -930,11 +931,12 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     await report.waitFor({ state: 'detached' });
   });
 
-  test('부품 블록 ↔ BOM 견적 — 링크 · 가격 없는 줄의 검토 상태 · 후보 서랍(읽기 전용), 어긋나면 알린다', async () => {
+  test('부품 블록 ↔ BOM 견적 — 링크 · 검토 상태, 품목 확인 기록 · 후보 선택(작성 중인 서비스 견적), 어긋나면 알린다', async () => {
     const { page } = session;
     const prisma = getPrisma();
+    const admin = signJwt(ADMIN);
     // 서비스 계정의 BOM 견적 — 견본 견적서(review 모양)의 부품 줄 R1 · C1 · U1 · J1 · R9~R12 와 같은 순서 · 같은 REF.
-    // J1 은 가격이 없다(후보는 4개 찾았지만 살 수 있다고 본 것이 없다 — 실견적 BOM 1740 의 근거를 줄인 것).
+    // J1 은 가격이 없다(후보는 찾았지만 자동 선정이 안 됨 — 실견적 BOM 1740 의 근거를 줄인 것), U1 은 가격은 있지만 엔진이 확인을 요구한다.
     const evidence = {
       policyVersion: 'engine-procurement-projection-v13', componentId: 'e2e-usb', componentStatus: 'spec_partial',
       selectionApplicationState: 'not_selected', confirmationRequired: false, procurementUnavailabilityReason: 'other',
@@ -944,6 +946,12 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
       corroboratingSuppliers: ['mouser'], groupedCandidateCount: 4, alternativeCandidateCount: 0, recommendedCandidateKey: null,
       selectedCandidateKey: null, selectedTechnicalRank: null, recommendationType: 'none', decisionReasonCodes: ['engine-procurement-unavailable'],
       verifiedRequirementCount: 3, requiredRequirementCount: 7, priceEvidence: null,
+    };
+    const reviewEvidence = {
+      ...evidence, componentId: 'e2e-mcu', componentStatus: 'spec_compatible', selectionApplicationState: 'provisional_selected',
+      confirmationRequired: true, procurementUnavailabilityReason: null, identityFallback: false, candidateStatus: 'spec_compatible',
+      candidateCount: 2, eligibleCandidateCount: 1, groupedCandidateCount: 2, selectedMpn: 'STM32G030F6P6', selectedManufacturer: 'ST',
+      selectedSupplier: 'digikey', selectedSupplierSku: 'U1-ND', missingRequirements: [], decisionReasonCodes: [],
     };
     const offer = (sku: string, unitPrice: number, breakQty: number) => ({
       offerKey: `ok2:e2e-${sku}`, supplier: 'digikey', supplierSku: sku, packaging: 'Cut Tape', breakQty, unitPrice, currency: 'KRW',
@@ -967,7 +975,8 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
             { rowIdx: 1, mpn: 'CL10B104KB8NNNC', manufacturerName: 'Samsung', bomQty: 20, orderQty: 100, matchStatus: 'auto', selectionSource: 'auto',
               selectedOffer: offer('C1-ND', 27.6, 100), lineTotalKrw: 2760, sourceRow: source(['C1'], 'CL10B104KB8NNNC'), sourceSheetIndex: 0, sourceSheetName: 'BOM' },
             { rowIdx: 2, mpn: 'STM32G030F6P6', manufacturerName: 'ST', bomQty: 1, orderQty: 5, matchStatus: 'auto', selectionSource: 'auto',
-              selectedOffer: offer('U1-ND', 2400, 1), lineTotalKrw: 12000, sourceRow: source(['U1'], 'STM32G030F6P6'), sourceSheetIndex: 0, sourceSheetName: 'BOM' },
+              matchEvidence: reviewEvidence, selectedOffer: offer('U1-ND', 2400, 1), lineTotalKrw: 12000, sourceRow: source(['U1'], 'STM32G030F6P6'),
+              sourceSheetIndex: 0, sourceSheetName: 'BOM' },
             { rowIdx: 3, mpn: 'USB-C-16P-E2E', manufacturerName: null, bomQty: 1, orderQty: 1, matchStatus: 'none', selectionSource: 'none',
               matchEvidence: evidence, sourceRow: source(['J1'], 'USB-C-16P-E2E'), sourceSheetIndex: 0, sourceSheetName: 'BOM' },
             { rowIdx: 4, mpn: 'RC0603JR-070RL', manufacturerName: 'Yageo', bomQty: 4, orderQty: 0, matchStatus: 'auto', selectionSource: 'auto',
@@ -978,8 +987,59 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
       include: { items: { orderBy: { rowIdx: 'asc' } } },
     })) as { id: bigint; items: { id: bigint }[] };
     const bomId = String(bom.id);
-    const j1 = bom.items[3];
-    if (j1 === undefined) throw new Error('BOM 견적의 J1 행이 없습니다');
+    const [, c1, u1, j1] = bom.items;
+    if (c1 === undefined || u1 === undefined || j1 === undefined) throw new Error('BOM 견적의 행이 모자랍니다');
+
+    // J1 의 엔진 후보 하나 — 관리자가 고를 수 있는 후보(구매 조건 1개, 필요 수량 5).
+    const candMpn = `E2E-USBC-${RUN_TAG}`;
+    const candKey = `ik1:e2e-smt-${RUN_TAG.toLowerCase()}`;
+    const candOfferKey = `ok2:e2e-smt-${RUN_TAG.toLowerCase()}`;
+    const componentDecision = {
+      procurement_policy_version: 'supplier-procurement-decision-v1', selection_application_policy_version: 'supplier-selection-application-v3',
+      status: 'automatic_recommended', selection_application_state: 'automatic_selected', confirmation_required: false,
+      unavailability_reason_policy_version: 'supplier-procurement-unavailability-v1', primary_unavailability_reason: null,
+      required_quantity: 5, target_currency: 'KRW', currency_rate_snapshot_id: `e2e-smt-${RUN_TAG}`,
+      currency_rate_as_of: '2026-08-11T09:00:00+09:00', currency_rate_source: 'e2e-fixture',
+      technical_preselection_identity_key: candKey, technical_preselection_evidence_key: candKey.replace('ik1:', 'ek1:'),
+      application_candidate_identity_key: candKey, application_candidate_evidence_key: candKey.replace('ik1:', 'ek1:'),
+      technical_fallback_used: false, price_optimization_used: false, automatic_offer_key: candOfferKey, review_offer_key: null,
+      recommendation_reason_codes: ['fixture-automatic'],
+    };
+    const candidatePayload = {
+      candidateKey: candKey, identityKey: candKey, technicalRank: 1, technicalReviewRank: null, selectionRecommendation: 'preselect',
+      reviewRecommended: false, status: 'verified_exact', selectionMode: 'exact', safety: 'safe', selectionEligibility: 'automatic',
+      autoEligible: true, manualSelectable: true, selectionReasonCodes: ['verified_exact'], mpn: candMpn, manufacturerName: 'E2E Molex',
+      description: 'USB-C 리셉터클 16P (e2e 후보)', category: 'connector', packageCode: null, lifecycleStatus: 'Active', lifecycleState: 'active',
+      lifecycleCode: 'active', lastBuyDate: null,
+      lifecycleSources: [{ supplier: 'mouser', code: 'active', status: 'Active', lastBuyDate: null, fetchedAt: '2026-08-11T00:00:00.000Z' }],
+      replacementSources: [], replacementForMpn: null, replacementType: null, datasheetUrl: null, imageUrl: null,
+      identityConfidence: 1, specificationConfidence: 1, conflicts: [], missingRequirements: [], reasons: ['품번과 제조사가 정확히 일치합니다.'],
+      corroboratingSuppliers: ['mouser'], verifiedRequirementCount: 3, requiredRequirementCount: 3, requirementAssessments: [],
+      verificationComplete: true, strictCategoryCoverage: true, technicalEvidenceKey: candKey.replace('ik1:', 'ek1:'),
+      normalizedSpecs: {}, specComparisons: {}, packageComparison: { status: 'match' },
+      offers: [
+        {
+          offerKey: candOfferKey, supplier: 'mouser', offerKind: 'supplier_offer', supplierSku: `E2E-SMT-${RUN_TAG}`, packaging: 'Cut Tape',
+          stock: 5000, moq: 1, orderMultiple: 1, productUrl: null, leadTime: null, fetchedAt: '2026-08-11T00:00:00.000Z',
+          priceBreaks: [{ qty: 1, price: 0.5, currency: 'USD' }],
+          procurementDecision: {
+            procurement_policy_version: 'supplier-procurement-decision-v1', procurement_mode: 'sample', offer_key_version: 'supplier-offer-key-v2',
+            rank_scope: 'identity_and_technical_evidence', offer_key: candOfferKey, calculation_status: 'calculated', required_quantity: 5,
+            order_quantity: 5, applied_price_break_quantity: 1, source_unit_price: 0.5, source_currency: 'USD', exchange_rate: 1400,
+            target_currency: 'KRW', converted_unit_price: 700, line_total: 3500, stock_short: false, stock_short_quantity: 0, surplus_quantity: 0,
+            excessive_order: false, price_rank: 1, purchase_fit_rank: 1, purchasable: true, recommendation: 'automatic', reason_codes: [],
+          },
+        },
+      ],
+      procurementDecision: componentDecision, engineCandidates: [], procurementDisposition: 'eligible', quantityResolution: 'verified',
+      dispositionReasonCodes: [],
+    };
+    await prisma.spBomQuoteCandidate.create({
+      data: {
+        quoteId: bom.id, quoteItemId: j1.id, candidateKey: candKey, technicalRank: 1, status: 'verified_exact', selectionMode: 'exact',
+        safety: 'safe', autoEligible: true, mpn: candMpn, manufacturerName: 'E2E Molex', payload: candidatePayload,
+      },
+    });
 
     await sendQuote(sharedSecret, {
       orderId: ORDER_J,
@@ -999,18 +1059,28 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
       await page.getByTestId('smt-parts-card').getByRole('button', { name: '상세보기' }).click();
       await page.getByTestId('smt-parts-unpriced').waitFor();
     };
+    const flat = async (testId: string): Promise<string> => ((await page.getByTestId(testId).innerText()) ?? '').replace(/\s+/g, ' ');
+    interface PartsBom {
+      state: string;
+      bom: Record<string, unknown> | null;
+      rows: { line: number; itemId: string; candidateCount: number; offer: unknown; review: { required: boolean; completed: boolean; stale: boolean } }[];
+    }
+    const readPartsBom = async (): Promise<PartsBom> => {
+      const res = await api(admin, 'GET', `/api/admin/smt/quotes/${String(quoteJ.id)}`);
+      expect(res.status, JSON.stringify(res.json)).toBe(200);
+      return res.json?.data?.partsBom as PartsBom;
+    };
 
-    // 상세 API — 연결 상태와 줄별 요약(가격 없는 줄 J1 = 줄 3).
-    const detail = await api(signJwt(ADMIN), 'GET', `/api/admin/smt/quotes/${String(quoteJ.id)}`);
-    expect(detail.status, JSON.stringify(detail.json)).toBe(200);
-    const partsBom = detail.json?.data?.partsBom as { state: string; bom: { id: string; itemCount: number } | null; rows: { line: number; itemId: string; candidateCount: number }[] };
-    // 후보 수는 공급사 중복을 묶은 수(근거의 groupedCandidateCount 4) — 후보 서랍에 보이는 수와 같다(묶기 전은 5).
-    expect(partsBom.state).toBe('linked');
-    expect(partsBom.bom).toMatchObject({ id: bomId, itemCount: 5, status: 'draft', itemsTotal: 15360 });
-    expect(partsBom.rows.map((row) => row.line)).toEqual([0, 1, 2, 3, 4]);
-    expect(partsBom.rows[3]).toMatchObject({ itemId: String(j1.id), candidateCount: 4, offer: null });
+    // 상세 API — 연결 상태와 줄별 요약. 후보 수는 공급사 중복을 묶은 수(근거의 groupedCandidateCount 4 — 묶기 전은 5).
+    // 서비스 계정의 견적이라 작성 중에도 관리자가 고칠 수 있다(editable). 확인 대상은 U1(엔진 확인 요구) · J1(가격 없음) 둘.
+    const before = await readPartsBom();
+    expect(before.state).toBe('linked');
+    expect(before.bom).toMatchObject({ id: bomId, itemCount: 5, status: 'draft', itemsTotal: 15360, editable: true });
+    expect(before.rows.map((row) => row.line)).toEqual([0, 1, 2, 3, 4]);
+    expect(before.rows[3]).toMatchObject({ itemId: String(j1.id), candidateCount: 4, offer: null, review: { required: true, completed: false } });
+    expect(before.rows.filter((row) => row.review.required).map((row) => row.line)).toEqual([2, 3]);
 
-    // 화면 — BOM 견적으로 가는 링크(새 탭) · 상태, 가격 없는 줄에 BOM 의 검토 상태 · 후보 수.
+    // 화면 — BOM 견적으로 가는 링크(새 탭) · 상태, 가격 없는 줄에 BOM 의 검토 상태 · 후보 수, 품목 확인 요약.
     await openParts('linked');
     const link = page.getByTestId('smt-parts-bom-link');
     expect(((await link.textContent()) ?? '').trim()).toBe(`#${bomId}`);
@@ -1019,14 +1089,44 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     expect((await page.getByTestId('smt-parts-bom-status').textContent()) ?? '').toContain('작성 중');
     expect(await page.getByTestId('smt-parts-bom-notice').count()).toBe(0);
     expect(await page.getByTestId('smt-parts-bom-drift').count()).toBe(0);
-    expect(((await page.getByTestId('smt-parts-bom-summary').textContent()) ?? '').replace(/\s+/g, ' ')).toContain('후보 있음 1종 · 후보 없음 0종');
-    const rowJ1 = ((await page.getByTestId('smt-parts-unpriced-3').innerText()) ?? '').replace(/\s+/g, ' ');
+    expect(await flat('smt-parts-bom-summary')).toContain('후보 있음 1종 · 후보 없음 0종');
+    const rowJ1 = await flat('smt-parts-unpriced-3');
     for (const text of ['J1', 'USB-C 16P', 'THT', '재고 없음', '기술 검토', '금액 미산출', '후보 4개', '후보·근거']) expect(rowJ1).toContain(text);
-    // 가격 있는 줄은 이 표에 없다.
-    expect(await page.getByTestId('smt-parts-unpriced-0').count()).toBe(0);
+    expect(await page.getByTestId('smt-parts-unpriced-0').count()).toBe(0); // 가격 있는 줄은 이 표에 없다
+    expect(((await page.getByTestId('smt-parts-warn').textContent()) ?? '').trim()).toBe('확인 2');
+    for (const text of ['2건 남음', '확인 대상 2건 중 0건 확인']) expect(await flat('smt-parts-review-bar')).toContain(text);
+    expect(await page.getByTestId('smt-parts-review').count()).toBe(0); // 열기 전에는 BOM 견적 전체를 읽지 않는다
     await snapTop(page, 'smt-parts-bom-linked');
 
-    // [후보·근거] — BOM 의 후보 서랍이 읽기 전용으로 열린다(관리자 BOM 후보 조회 그대로).
+    // [품목 확인 열기] — BOM 상세와 같은 품목 표가 뜬다. RFQ 행 선택 · 협력사 RFQ 열 · 부품 추가는 없고 부품 칸에 REF 가 보인다.
+    await page.getByTestId('smt-parts-review-open').click();
+    const review = page.getByTestId('smt-parts-review');
+    const items = review.getByTestId('bom-items-section');
+    await items.waitFor();
+    const itemsText = ((await items.innerText()) ?? '').replace(/\s+/g, ' ');
+    for (const text of ['품목 확인 · 부품 변경', '2건 남음', '확인 필요 2', 'STM32G030F6P6', 'REF U1', 'REF R9, R10, R11, R12', '후보·근거', '부품 검색·변경']) {
+      expect(itemsText).toContain(text);
+    }
+    for (const text of ['다음 RFQ 발송 행 선택', '협력사 RFQ', '부품 추가', '수동 행 제거']) expect(itemsText).not.toContain(text);
+    expect((await review.getByTestId('smt-parts-review-bom').getAttribute('href')) ?? '').toContain(`/app/admin/smartbom/cases/${bomId}`);
+    await snapTop(page, 'smt-parts-review');
+
+    // U1 [확인 완료] — 작성 중인 서비스 견적에 확인 기록이 남고, 부품 구매 카드의 남은 건수가 줄어든다.
+    const reviewed = page.waitForResponse(
+      (response) => response.request().method() === 'PUT' && response.url().endsWith(`/api/admin/bom-quotes/${bomId}/item-reviews`),
+    );
+    await review.getByTestId(`bom-item-${String(u1.id)}`).getByRole('button', { name: '확인 완료', exact: true }).click();
+    expect((await reviewed).status(), '품목 확인 저장').toBe(200);
+    await expect.poll(() => flat('smt-parts-review-bar')).toContain('확인 대상 2건 중 1건 확인');
+    expect(((await page.getByTestId('smt-parts-warn').textContent()) ?? '').trim()).toBe('확인 1');
+    const records = (await prisma.spBomQuoteItemReview.findMany({ where: { quoteId: bom.id }, select: { quoteItemId: true, action: true, actorMbId: true } })) as {
+      quoteItemId: bigint;
+      action: string;
+      actorMbId: string;
+    }[];
+    expect(records).toEqual([{ quoteItemId: u1.id, action: 'confirmed', actorMbId: ADMIN.mbId }]);
+
+    // 카드의 [후보·근거] — 그 행의 후보 서랍이 바로 뜬다(잠금 · 강제 변경 안내 없이 고를 수 있다).
     const candidates = page.waitForResponse(
       (response) => response.request().method() === 'GET' && response.url().endsWith(`/api/admin/bom-quotes/${bomId}/items/${String(j1.id)}/candidates`),
     );
@@ -1034,41 +1134,94 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     expect((await candidates).status(), '후보 조회').toBe(200);
     const drawer = page.getByRole('dialog', { name: '부품 선택', exact: true });
     await drawer.waitFor();
-    await drawer.getByText('SMT 견적 상세에서는 후보를 보기만 합니다.').waitFor();
+    const candidateCard = drawer.locator('article').filter({ hasText: candMpn }).first();
+    await candidateCard.waitFor();
     const drawerText = ((await drawer.innerText()) ?? '').replace(/\s+/g, ' ');
-    for (const text of ['Excel 원본 USB-C-16P-E2E', '검색·비교는 가능합니다']) expect(drawerText).toContain(text);
+    expect(drawerText).toContain('Excel 원본 USB-C-16P-E2E');
+    for (const text of ['현재 견적에는 적용할 수 없습니다', '관리자 강제 변경']) expect(drawerText).not.toContain(text);
     await snap(page, 'smt-parts-bom-drawer');
-    await page.keyboard.press('Escape');
+
+    // 후보를 고른다 — 확인 창(강제 변경 아님) → 저장. BOM 견적의 행이 바뀌고 견적은 작성 중 그대로다.
+    await candidateCard.getByRole('button', { name: '구매 조건으로 선택', exact: true }).click();
+    const confirm = page.getByRole('dialog', { name: '이 부품으로 변경할까요?', exact: true });
+    await confirm.waitFor();
+    const confirmText = ((await confirm.innerText()) ?? '').replace(/\s+/g, ' ');
+    for (const text of ['USB-C-16P-E2E', candMpn, 'E2E Molex', '5개']) expect(confirmText).toContain(text);
+    expect(confirmText).not.toContain('관리자 강제 변경');
+    const selected = page.waitForResponse(
+      (response) => response.request().method() === 'POST' && response.url().endsWith(`/api/admin/bom-quotes/${bomId}/items/${String(j1.id)}/selection`),
+    );
+    await confirm.getByRole('button', { name: '변경 적용', exact: true }).click();
+    expect((await selected).status(), '부품 변경').toBe(200);
     await drawer.waitFor({ state: 'detached' });
-    // 읽기만 했다 — BOM 견적 행은 그대로.
-    const after = (await prisma.spBomQuoteItem.findUnique({ where: { id: j1.id }, select: { selectedOffer: true, matchStatus: true } })) as { selectedOffer: unknown; matchStatus: string };
-    expect(after).toEqual({ selectedOffer: null, matchStatus: 'none' });
+    const picked = (await prisma.spBomQuoteItem.findUnique({
+      where: { id: j1.id },
+      select: { mpn: true, matchStatus: true, selectionSource: true, selectedCandidateKey: true, selectedOffer: true, lineTotalKrw: true },
+    })) as { mpn: string; matchStatus: string; selectionSource: string; selectedCandidateKey: string | null; selectedOffer: unknown; lineTotalKrw: unknown };
+    expect(picked).toMatchObject({ mpn: candMpn, matchStatus: 'manual', selectionSource: 'admin', selectedCandidateKey: candKey });
+    expect(picked.selectedOffer).not.toBeNull();
+    expect(picked.lineTotalKrw).not.toBeNull();
+    const quoteAfter = (await prisma.spBomQuote.findUnique({ where: { id: bom.id }, select: { status: true, mbId: true, itemsTotal: true } })) as {
+      status: string;
+      mbId: string;
+      itemsTotal: number;
+    };
+    expect(quoteAfter).toMatchObject({ status: 'draft', mbId: SERVICE_MB_ID }); // 검토 중으로 넘어가지 않는다(강제 변경이 아니다)
+    expect(quoteAfter.itemsTotal).toBeGreaterThan(15360);
 
-    // 견적서를 만든 뒤 BOM 견적의 부품값 합이 바뀌면 알린다(줄 대조는 그대로).
-    await prisma.spBomQuote.update({ where: { id: bom.id }, data: { itemsTotal: 17000 } });
-    await openParts('drift');
-    const drift = ((await page.getByTestId('smt-parts-bom-drift').textContent()) ?? '').replace(/\s+/g, ' ');
-    for (const text of ['부품값 합이 견적서를 만든 뒤 바뀌었습니다', '15,360원', '17,000원']) expect(drift).toContain(text);
-    expect(await page.getByTestId('smt-parts-candidates-3').count()).toBe(1);
-    await prisma.spBomQuote.update({ where: { id: bom.id }, data: { itemsTotal: 15360 } });
+    // SMT 상세가 다시 읽는다 — 가격 없는 줄에 BOM 에서 고른 구매 조건, 부품값 합이 견적서 뒤에 바뀌었다는 알림(견적서 금액은 그대로).
+    await expect.poll(() => flat('smt-parts-unpriced-3')).toContain('견적서를 만든 뒤 BOM 에서 고른 것');
+    expect(await flat('smt-parts-unpriced-3')).toContain('mouser');
+    expect(await flat('smt-parts-bom-summary')).toContain('BOM 에서는 가격이 붙음 1종');
+    const drift = await flat('smt-parts-bom-drift');
+    for (const text of ['부품값 합이 견적서를 만든 뒤 바뀌었습니다', '15,360원']) expect(drift).toContain(text);
+    expect((await page.getByTestId('smt-parts-card-amount').textContent()) ?? '').toContain('15,360원');
+    const after = await readPartsBom();
+    expect(after.state).toBe('linked');
+    expect(after.rows[3]?.offer).not.toBeNull();
+    expect(after.rows[2]?.review).toMatchObject({ required: true, completed: true });
+    await snapTop(page, 'smt-parts-review-picked');
 
-    // REF 가 어긋나면 견적은 잇되 줄 대조는 하지 않는다 — 표에 BOM 칸이 없다.
-    const c1 = bom.items[1];
-    if (c1 === undefined) throw new Error('BOM 견적의 C1 행이 없습니다');
+    // 닫기 — 구획이 사라진다.
+    await review.getByTestId('smt-parts-review-close').click();
+    await review.waitFor({ state: 'detached' });
+
+    // REF 가 어긋나면 견적은 잇되 줄 대조는 하지 않는다 — 표에 BOM 칸이 없다(품목 확인은 BOM 견적으로 열 수 있다).
     await prisma.spBomQuoteItem.update({ where: { id: c1.id }, data: { sourceRow: source(['C7'], 'CL10B104KB8NNNC') } });
     await openParts('mismatch');
     expect((await page.getByTestId('smt-parts-bom-notice').textContent()) ?? '').toContain('줄별 대조는 하지 않습니다');
     expect(await page.getByTestId('smt-parts-bom-link').count()).toBe(1);
     expect(await page.getByTestId('smt-parts-candidates-3').count()).toBe(0);
     expect(await page.getByTestId('smt-parts-bom-summary').count()).toBe(0);
+    expect(await page.getByTestId('smt-parts-warn').count()).toBe(0);
+    expect(await page.getByTestId('smt-parts-review-open').count()).toBe(1);
     expect((await page.getByTestId('smt-parts-unpriced-3').textContent()) ?? '').toContain('USB-C 16P');
 
-    // 서비스 계정의 견적이 아니면(다른 환경의 번호가 남의 견적과 겹친 것) 잇지 않는다 — 그 견적의 내용도 보이지 않는다.
+    // 서비스 계정의 견적이 아니면(다른 환경의 번호가 남의 견적과 겹친 것) 잇지 않는다 — 그 견적의 내용도, 품목 확인도 없다.
     await prisma.spBomQuote.update({ where: { id: bom.id }, data: { mbId: `sim-e2e-other-${RUN_TAG.toLowerCase()}` } });
     await openParts('not-service');
     expect((await page.getByTestId('smt-parts-bom-notice').textContent()) ?? '').toContain('서비스 계정의 견적이 아닙니다');
     expect(await page.getByTestId('smt-parts-bom-link').count()).toBe(0);
     expect(await page.getByTestId('smt-parts-bom-status').count()).toBe(0);
+    expect(await page.getByTestId('smt-parts-review-bar').count()).toBe(0);
+    // 고객(서비스 계정이 아닌 회원)의 작성 중 견적은 관리자 API 가 그대로 막는다 — 확인 기록도, 부품 변경도.
+    const stamp = ((await prisma.spBomQuote.findUnique({ where: { id: bom.id }, select: { updatedAt: true } })) as { updatedAt: Date }).updatedAt.toISOString();
+    const blockedReview = await api(admin, 'PUT', `/api/admin/bom-quotes/${bomId}/item-reviews`, {
+      itemIds: [String(u1.id)],
+      completed: false,
+      expectedQuoteUpdatedAt: stamp,
+    });
+    expect(blockedReview.status, JSON.stringify(blockedReview.json)).toBe(409);
+    expect(blockedReview.json?.error).toBe('INVALID_QUOTE_STATUS');
+    const blockedSelection = await api(admin, 'POST', `/api/admin/bom-quotes/${bomId}/items/${String(j1.id)}/selection`, {
+      kind: 'candidate',
+      candidateKey: candKey,
+      offerKey: null,
+      expectedQuoteUpdatedAt: stamp,
+      force: false,
+    });
+    expect(blockedSelection.status, JSON.stringify(blockedSelection.json)).toBe(409);
+    expect(blockedSelection.json?.error).toBe('INVALID_QUOTE_STATUS');
 
     // BOM 견적이 없으면(지워짐) 알린다 — 카드의 나머지는 그대로 뜬다.
     await prisma.spBomQuote.deleteMany({ where: { id: bom.id } });

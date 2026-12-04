@@ -71,7 +71,9 @@ import {
   toKrw,
   type BomOfferInput,
   type OfferPick,
+  isBomQuoteAdminEditable,
 } from '@sp/utils';
+import { isServiceMbId } from './service-actor';
 import { prisma } from './prisma';
 import { getCanceledQuoteRetentionDays } from './bom-quote-retention-config';
 import { deriveBomQuoteOrderProgress } from './order-progress';
@@ -4795,6 +4797,11 @@ export interface AdminQuoteSelectionPolicyInput {
   quoteUpdatedAt: string;
   expectedQuoteUpdatedAt: string;
   force: boolean;
+  /**
+   * 서비스 계정(/api/svc — SmartSMT)의 견적인가 — 그 견적은 작성 중(draft)에도 부품을 바꿀 수 있다(§12.18).
+   * 부품 변경만 넘긴다: 행을 늘리거나 줄이는 추가 · 제거는 넘기지 않아 작성 중에는 계속 막힌다(견적서 부품 줄과 행 순서가 맞아야 한다).
+   */
+  serviceOwned?: boolean;
 }
 
 export type AdminQuoteMutationBlockReason =
@@ -4812,7 +4819,7 @@ export function adminQuoteSelectionBlockReason(
   if (input.quoteUpdatedAt !== input.expectedQuoteUpdatedAt) return 'stale-quote';
   if (input.buildStatus !== 'ready' || input.enrichStatus === 'searching') return 'quote-busy';
   if (input.force) return null;
-  if (input.status !== 'requested' && input.status !== 'reviewing') return 'invalid-status';
+  if (!isBomQuoteAdminEditable({ status: input.status, serviceOwned: input.serviceOwned === true })) return 'invalid-status';
   if (input.ctId !== null) return 'order-started';
   if (input.poCount > 0) return 'po-issued';
   if (input.rfqTargetsItem) return 'rfq-sent';
@@ -5091,6 +5098,7 @@ export async function applyAdminQuoteItemSelection(
       quoteUpdatedAt: quote.updatedAt.toISOString(),
       expectedQuoteUpdatedAt: body.expectedQuoteUpdatedAt,
       force: body.force,
+      serviceOwned: isServiceMbId(quote.mbId),
     });
     if (blocked !== null) return blocked;
 
@@ -7665,6 +7673,7 @@ export async function toAdminDetailDto(
   const reviewStates = await loadBomQuoteItemReviewStates(activeRows, detail.items);
   return {
     ...detail,
+    serviceOwned: isServiceMbId(quote.mbId),
     // 관리자는 검토 중 저장한 고객 회신 초안과 확정가를 계속 편집할 수 있어야 한다.
     confirmedShippingFee: quote.confirmedShippingFee,
     confirmedManagementFee: quote.confirmedManagementFee,

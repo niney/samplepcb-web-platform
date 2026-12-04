@@ -166,6 +166,10 @@ export interface SmtPartsBomLink {
   bomStatus: string | null;
   bomItems: number | null;
   usdKrwRate: number | null;
+  /** BOM 견적의 판(updatedAt) — 「부품 품목 확인」이 본 판과 다르면 상세를 다시 읽는다. */
+  updatedAt: string | null;
+  /** 관리자가 이 BOM 견적의 품목을 확인 · 변경할 수 있는가. */
+  editable: boolean;
   /** 견적서를 만든 뒤 BOM 견적의 부품값 합이 바뀌었으면 { 견적서 때 값, 지금 값 } — 같으면 null. */
   drift: { quoted: number; now: number } | null;
 }
@@ -181,6 +185,11 @@ export interface SmtPartsBomView {
   withCandidates: number;
   withoutCandidates: number;
   pricedInBom: number;
+  /**
+   * 관리자 품목 확인 — 줄 대조가 된 견적만(known). required 확인 대상 행 수 · pending 그중 아직 확인하지 않은 행 수.
+   * 가격 없는 줄뿐 아니라 BOM 견적의 모든 행을 센다(가격이 있어도 검토 대상인 행이 있다).
+   */
+  review: { known: boolean; required: number; pending: number };
 }
 
 /** 가격 없는 부품 줄 + 같은 줄의 BOM 행. PARTS 블록이 없으면 빈 목록. */
@@ -227,6 +236,8 @@ export function readSmtPartsBom(
             bomStatus: bom?.status ?? null,
             bomItems: bom?.itemCount ?? null,
             usdKrwRate: bom?.usdKrwRateUsed ?? null,
+            updatedAt: bom?.updatedAt ?? null,
+            editable: bom?.editable ?? false,
             drift: bom === null || quoted === null || Math.round(quoted) === bom.itemsTotal ? null : { quoted, now: bom.itemsTotal },
           },
     lineCount: lines.length,
@@ -234,5 +245,10 @@ export function readSmtPartsBom(
     withCandidates: joined.filter((row) => row.offer === null && row.candidateCount > 0).length,
     withoutCandidates: joined.filter((row) => row.offer === null && row.candidateCount === 0).length,
     pricedInBom: joined.filter((row) => row.offer !== null).length,
+    review: {
+      known: rows.size > 0,
+      required: [...rows.values()].filter((row) => row.review.required).length,
+      pending: [...rows.values()].filter((row) => row.review.required && !row.review.completed).length,
+    },
   };
 }

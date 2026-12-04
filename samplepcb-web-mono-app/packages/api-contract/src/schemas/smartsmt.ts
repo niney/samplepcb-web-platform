@@ -240,6 +240,8 @@ export const AdminSmtPartsBomRow = z.object({
   candidateCount: z.number().int().min(0),
   /** 관리자 BOM 상세 「검토 상태」와 같은 판정(@sp/utils bomQuoteAdminAttention) — kind · reasons 의 값은 그쪽 것 그대로. */
   attention: z.object({ kind: z.string(), reasons: z.array(z.string()) }),
+  /** 관리자 품목 확인 — required 확인 대상인가 · completed 확인을 마쳤는가 · stale 확인한 뒤 행이 바뀌어 다시 봐야 하는가. */
+  review: z.object({ required: z.boolean(), completed: z.boolean(), stale: z.boolean() }),
   partId: z.string().nullable(),
 });
 export type AdminSmtPartsBomRowType = z.infer<typeof AdminSmtPartsBomRow>;
@@ -262,6 +264,8 @@ export const AdminSmtPartsBom = z.object({
       setQty: z.number(),
       usdKrwRateUsed: z.number().nullable(),
       updatedAt: z.string(),
+      /** 관리자가 이 견적의 품목을 확인 · 변경할 수 있는가(@sp/utils isBomQuoteAdminEditable — 서비스 계정의 작성 중 견적 포함). */
+      editable: z.boolean(),
     })
     .nullable(),
   rows: z.array(AdminSmtPartsBomRow),

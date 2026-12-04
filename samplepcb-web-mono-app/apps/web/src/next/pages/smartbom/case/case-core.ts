@@ -1,4 +1,4 @@
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch, type Ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { apiGet, apiGetBlob, ApiRequestError } from '@sp/shared';
 import { BomQuotePrintResponse, apiRoutes } from '@sp/api-contract';
@@ -24,10 +24,19 @@ const INITIAL_COLLAPSED: Partial<Record<SmartbomSection, CaseSection[]>> = {
   confirms: ['rfq', 'items'], // 부품 확인(D43) — 확인 요청 패널+발주 현황(패널은 접지 않는다)
 };
 
-export function useCaseCore() {
+export interface CaseCoreOptions {
+  /**
+   * 볼 견적 번호 — 주면 주소(:id) 대신 이 값을 쓴다. Case 상세가 아닌 화면이 품목 표 · 후보 서랍을 끼워 쓸 때
+   * (SMT 견적 상세의 「부품 품목 확인」 — 주소의 번호는 SMT 견적의 것이다, docs/SMARTSMT_INTEGRATION.md §12.18).
+   */
+  quoteId?: Ref<string | null>;
+}
+
+export function useCaseCore(options: CaseCoreOptions = {}) {
   const route = useRoute();
   const router = useRouter();
   const detailId = computed(() => {
+    if (options.quoteId !== undefined) return options.quoteId.value;
     const raw = route.params.id;
     return typeof raw === 'string' && raw !== '' ? raw : null;
   });
@@ -68,7 +77,8 @@ export function useCaseCore() {
     await router.push({ name: NEXT_SMARTBOM_ROUTES.cases });
   }
 
-  const fromSection = smartbomSectionOf(route.query.from);
+  // 끼워 쓰는 화면의 주소(?from=)는 이 Case 의 진입 컨텍스트가 아니다.
+  const fromSection = options.quoteId === undefined ? smartbomSectionOf(route.query.from) : null;
   const collapsed = ref<Set<CaseSection>>(
     new Set(fromSection === null ? [] : (INITIAL_COLLAPSED[fromSection] ?? [])),
   );

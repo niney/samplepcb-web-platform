@@ -33,6 +33,17 @@ export type BomQuoteAdminAttentionReason =
   | 'supplier_search_limited'
   | 'catalog_inquiry';
 
+/**
+ * 관리자가 품목 확인을 기록하고 부품을 바꿀 수 있는 견적인가 — 서버 가드와 화면이 같은 식을 쓴다.
+ * 고객 견적은 견적요청 · 검토 중일 때만. 사내 서비스(/api/svc — SmartSMT)가 만든 견적은 고객이 "견적요청"을 누르는 단계가 없어
+ * 늘 작성 중(draft)에 머문다 — 그 견적은 작성 중에도 관리자가 확인 · 변경한다(docs/SMARTSMT_INTEGRATION.md §12.18).
+ * 행을 늘리거나 줄이는 일(부품 추가 · 수동 행 제거)과 RFQ 는 여기에 들지 않는다.
+ */
+export function isBomQuoteAdminEditable(quote: { status: string; serviceOwned?: boolean }): boolean {
+  if (quote.status === 'requested' || quote.status === 'reviewing') return true;
+  return quote.status === 'draft' && quote.serviceOwned === true;
+}
+
 export interface BomQuoteAdminAttention {
   kind: BomQuoteAdminAttentionKind;
   reasons: BomQuoteAdminAttentionReason[];

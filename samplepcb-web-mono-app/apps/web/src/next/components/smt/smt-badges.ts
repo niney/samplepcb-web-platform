@@ -129,3 +129,15 @@ export const smtBomAttentionReasons = (reasons: readonly string[], max = 2): str
   const labels = reasons.slice(0, max).map((reason) => BOM_ATTENTION_REASON[reason] ?? reason);
   return labels.join(' · ') + (reasons.length > max ? ` 외 ${String(reasons.length - max)}` : '');
 };
+
+/** BOM 견적 행의 검토 상태 배지 — 관리자 확인 기록을 반영한다(BOM 상세 품목 표와 같은 글: 확인 완료 · 미매칭 확인 · 재확인 필요). */
+export const smtBomReviewBadge = (row: {
+  attention: { kind: string; reasons: readonly string[] };
+  review: { required: boolean; completed: boolean; stale: boolean };
+}): SmtBadge => {
+  if (row.review.required && row.review.completed) {
+    return { label: row.attention.reasons.includes('unmatched') ? '미매칭 확인' : '확인 완료', variant: 'success' };
+  }
+  const badge = smtBomAttentionBadge(row.attention.kind);
+  return row.review.stale ? { label: '재확인 필요', variant: badge.variant } : badge;
+};

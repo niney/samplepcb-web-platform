@@ -1380,6 +1380,11 @@ export type AdminBomQuoteItemType = z.infer<typeof AdminBomQuoteItem>;
 export const AdminBomQuoteDetail = BomQuoteDetail.omit({ items: true }).extend({
   items: z.array(AdminBomQuoteItem),
   mbId: z.string(),
+  /**
+   * 사내 서비스(/api/svc — SmartSMT)가 서비스 계정으로 만든 견적인가. 이 견적은 작성 중(draft)에도 관리자가 품목을 확인 · 변경한다
+   * (@sp/utils isBomQuoteAdminEditable, docs/SMARTSMT_INTEGRATION.md §12.18).
+   */
+  serviceOwned: z.boolean(),
   /** 관리자 Case 상단 공용 고객 카드. 주문 뒤에는 영카트 주문자 스냅샷이 우선한다. */
   customer: AdminCaseCustomer.nullable(),
   /** 고객 회원정보의 기본 회신 이메일 — 관리자에게만 제공한다. */

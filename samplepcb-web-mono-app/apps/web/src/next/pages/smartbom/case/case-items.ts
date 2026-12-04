@@ -11,7 +11,13 @@ import type {
   BomQuoteItemType,
   PartHitType,
 } from '@sp/api-contract';
-import { bomQuoteAdminAttention, neededQty, type BomQuoteAdminAttention, type OfferPick } from '@sp/utils';
+import {
+  bomQuoteAdminAttention,
+  isBomQuoteAdminEditable,
+  neededQty,
+  type BomQuoteAdminAttention,
+  type OfferPick,
+} from '@sp/utils';
 import {
   useAddAdminBomQuoteItem,
   useAdminBomQuoteCandidates,
@@ -359,8 +365,11 @@ export function useCaseItems(core: CaseCore) {
   function partChangeForceReason(item: BomQuoteItemType): string | null {
     const quote = detail.value;
     if (quote === null) return null;
-    if (quote.status !== 'requested' && quote.status !== 'reviewing') {
-      return '이미 고객 회신 확정 또는 마감 단계에 진입한 견적입니다';
+    // 서비스 계정(SmartSMT)의 견적은 작성 중에도 바꾼다 — 서버 가드와 같은 식(isBomQuoteAdminEditable).
+    if (!isBomQuoteAdminEditable(quote)) {
+      return quote.status === 'draft'
+        ? '고객이 아직 작성 중인 견적입니다'
+        : '이미 고객 회신 확정 또는 마감 단계에 진입한 견적입니다';
     }
     if (quote.orderState !== 'none' || quote.orderInfo !== null) return '장바구니 또는 주문으로 전환된 견적입니다';
     if (pos.value.length > 0) return '발주서가 생성된 견적입니다';
@@ -392,7 +401,7 @@ export function useCaseItems(core: CaseCore) {
       invalidatedReplyCount: badges.filter((badge) => badge.unitPrice !== null).length,
       poCount: pos.value.length,
       hasOrderSnapshot: quote !== null && (quote.orderState !== 'none' || quote.orderInfo !== null),
-      reopensQuote: quote !== null && quote.status !== 'requested' && quote.status !== 'reviewing',
+      reopensQuote: quote !== null && !isBomQuoteAdminEditable(quote),
     };
   }
 
@@ -779,9 +788,7 @@ export function useCaseItems(core: CaseCore) {
     visibleAdminItemViews.value.filter((view) => view.pending).map((view) => view.item.id),
   );
 
-  const canUpdateItemReview = computed(
-    () => detail.value?.status === 'requested' || detail.value?.status === 'reviewing',
-  );
+  const canUpdateItemReview = computed(() => detail.value !== null && isBomQuoteAdminEditable(detail.value));
 
   const adminReviewSummaryLabel = computed(() => {
     if (adminReviewPendingCount.value === 0) return '확인 완료';

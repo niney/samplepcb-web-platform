@@ -41,6 +41,12 @@ import { useSmartbomCaseContext } from './useSmartbomCase';
 // 품목·검토 표 — 관리자 확인 대기열(엔진 판정은 그대로 두고 업무 우선순위·완료 이력만 투영) +
 // 다음 RFQ 발송 행 선택(§6.13 — 체크는 이 표에서, 발송 대화상자는 확인만) + 행별 후보·검색·교체·제거.
 // 옛 화면은 확인 대상 행을 바탕·왼쪽 막대로 칠했지만, 리뉴얼은 '검토 상태' 배지 하나로만 말한다.
+//
+// partsOnly — 품목 확인 · 부품 변경만 남긴다: RFQ 행 선택 · 협력사 RFQ 열 · 부품 추가 · 수동 행 제거를 감추고 부품 칸에 REF 를 보인다.
+// SMT 견적 상세가 그 주문의 BOM 견적을 끼워 쓸 때다(docs/SMARTSMT_INTEGRATION.md §12.18) — 행이 견적서 부품 줄과 같은 순서여야 해서
+// 행을 늘리거나 줄이지 않고, 작성 중인 견적이라 RFQ 를 보내지 않는다.
+const props = withDefaults(defineProps<{ partsOnly?: boolean; title?: string }>(), { partsOnly: false, title: '관리자 품목 확인' });
+
 const {
   detail,
   scopeItems,
@@ -122,6 +128,13 @@ function toggleReview(view: AdminItemView): void {
   else void completeItemReviews([view.item.id]);
 }
 
+/** 부품 칸의 REF(partsOnly) — 원본 BOM 행의 참조번호. 길면 앞의 몇 개만. */
+function itemRefs(item: AdminItemView['item']): string {
+  const raw = item.sourceRow?.referenceDesignators;
+  const refs = Array.isArray(raw) ? raw.filter((ref): ref is string => typeof ref === 'string' && ref !== '') : [];
+  return refs.length <= 4 ? refs.join(', ') : `${refs.slice(0, 4).join(', ')} 외 ${String(refs.length - 4)}`;
+}
+
 // 좁은 화면 — 표가 카드 안에서 가로로 스크롤한다. 이동 버튼은 표 컨테이너를 움직인다.
 const tableWrap = ref<HTMLElement | null>(null);
 function moveTable(direction: -1 | 1): void {
@@ -133,7 +146,7 @@ function moveTable(direction: -1 | 1): void {
 </script>
 
 <template>
-  <SectionCard v-if="detail !== null" title="관리자 품목 확인" flush>
+  <SectionCard v-if="detail !== null" :title="props.title" flush data-testid="bom-items-section">
     <template #meta>
       <Badge
         :variant="adminReviewSummaryVariant"
@@ -193,6 +206,7 @@ function moveTable(direction: -1 | 1): void {
     <!-- 다음 RFQ 발송 행 선택(§6.13) — 체크는 이 표에서, 발송 대화상자는 확인만. 선택이 없으면 전체 발송.
          발송 대화상자 [품목 표에서 고르기]가 이 줄로 데려와 잠깐 테두리를 칠한다. -->
     <div
+      v-if="!props.partsOnly"
       :id="RFQ_ROW_PICKER_ID"
       tabindex="-1"
       class="bg-muted/40 text-muted-foreground flex min-h-10 flex-wrap items-center gap-2 border-b px-4 py-1.5 text-xs outline-none transition-shadow"
@@ -276,7 +290,7 @@ function moveTable(direction: -1 | 1): void {
       </span>
     </div>
     <NoticeBand v-if="partRemoveError !== ''" tone="destructive" class="font-medium">{{ partRemoveError }}</NoticeBand>
-    <NoticeBand tone="info" class="flex items-center gap-2 text-xs min-[1760px]:hidden">
+    <NoticeBand v-if="!props.partsOnly" tone="info" class="flex items-center gap-2 text-xs min-[1760px]:hidden">
       <span class="min-w-0 flex-1">좌우로 이동해 협력사 RFQ, 주문수량, 합계와 작업 버튼을 확인할 수 있습니다.</span>
       <Button variant="outline" size="icon-xs" aria-label="품목표 왼쪽으로 이동" @click="moveTable(-1)">
         <ChevronLeftIcon />
@@ -287,10 +301,10 @@ function moveTable(direction: -1 | 1): void {
     </NoticeBand>
 
     <div ref="tableWrap">
-      <Table class="min-w-260">
+      <Table :class="props.partsOnly ? 'min-w-200' : 'min-w-260'">
         <TableHeader>
           <TableRow>
-            <TableHead class="w-12 text-center" title="다음 협력사 RFQ에 포함할 품목 선택">
+            <TableHead v-if="!props.partsOnly" class="w-12 text-center" title="다음 협력사 RFQ에 포함할 품목 선택">
               <span class="inline-flex flex-col items-center gap-0.5">
                 <RowCheckbox
                   :checked="allRfqRowsSelected ? true : rfqItemSelection.size > 0 ? 'indeterminate' : false"
@@ -304,15 +318,15 @@ function moveTable(direction: -1 | 1): void {
             <TableHead>Excel 위치</TableHead>
             <TableHead>부품</TableHead>
             <TableHead>선정 구매 조건</TableHead>
-            <TableHead>협력사 RFQ</TableHead>
+            <TableHead v-if="!props.partsOnly">협력사 RFQ</TableHead>
             <TableHead class="text-right">주문수량</TableHead>
             <TableHead class="text-right">합계</TableHead>
             <TableHead class="text-right">작업</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          <TableRow v-for="view in visibleAdminItemViews" :key="view.item.id">
-            <TableCell class="text-center">
+          <TableRow v-for="view in visibleAdminItemViews" :key="view.item.id" :data-testid="`bom-item-${view.item.id}`">
+            <TableCell v-if="!props.partsOnly" class="text-center">
               <RowCheckbox
                 v-if="rfqSelectable(view.item)"
                 :checked="rfqItemSelection.has(view.item.id)"
@@ -347,6 +361,7 @@ function moveTable(direction: -1 | 1): void {
                 </Badge>
               </div>
               <div class="text-muted-foreground text-xs">{{ view.item.manufacturerName }}</div>
+              <div v-if="props.partsOnly && itemRefs(view.item) !== ''" class="text-muted-foreground text-xs">REF {{ itemRefs(view.item) }}</div>
             </TableCell>
             <TableCell class="whitespace-normal">
               <template v-if="view.item.selectedOffer !== null">
@@ -363,7 +378,7 @@ function moveTable(direction: -1 | 1): void {
                 협력사 보유 · {{ itemPartnerHolders(view.item.id).map((h) => h.partnerName).join(', ') }}
               </div>
             </TableCell>
-            <TableCell class="min-w-52">
+            <TableCell v-if="!props.partsOnly" class="min-w-52">
               <div v-if="rfqBadgesFor(view.item.id).length > 0" class="flex flex-wrap gap-1">
                 <Button
                   v-for="badge in rfqBadgesFor(view.item.id)"
@@ -412,7 +427,7 @@ function moveTable(direction: -1 | 1): void {
                   부품 검색·변경
                 </Button>
                 <Button
-                  v-if="isManualQuoteItem(view.item)"
+                  v-if="!props.partsOnly && isManualQuoteItem(view.item)"
                   variant="outline"
                   size="xs"
                   :disabled="partRemove.isPending.value || partMutationUnavailableReason() !== null"
@@ -425,7 +440,7 @@ function moveTable(direction: -1 | 1): void {
               </div>
             </TableCell>
           </TableRow>
-          <TableEmptyRow v-if="visibleAdminItemViews.length === 0" :colspan="9" text="검색·필터 조건에 맞는 품목이 없습니다." />
+          <TableEmptyRow v-if="visibleAdminItemViews.length === 0" :colspan="props.partsOnly ? 7 : 9" text="검색·필터 조건에 맞는 품목이 없습니다." />
         </TableBody>
       </Table>
     </div>

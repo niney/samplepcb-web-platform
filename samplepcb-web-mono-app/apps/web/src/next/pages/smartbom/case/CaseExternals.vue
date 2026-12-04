@@ -1,7 +1,5 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { neededQty } from '@sp/utils';
-import CandidateDrawer from '@/next/components/bom/CandidateDrawer.vue';
 import CaseDeleteDialog from '@/next/components/smartbom/CaseDeleteDialog.vue';
 import EstimateDialog from '@/next/components/smartbom/EstimateDialog.vue';
 import PartAddDialog from '@/next/components/smartbom/PartAddDialog.vue';
@@ -11,6 +9,7 @@ import RfqCompareDialog from '@/next/components/smartbom/RfqCompareDialog.vue';
 import RfqSendDialog from '@/next/components/smartbom/RfqSendDialog.vue';
 import ShipmentDialog from '@/next/components/smartbom/ShipmentDialog.vue';
 import ShortageRecoveryDialog from '@/next/components/smartbom/ShortageRecoveryDialog.vue';
+import CaseCandidateDrawer from './CaseCandidateDrawer.vue';
 import { useSmartbomCaseContext } from './useSmartbomCase';
 
 // 다른 화면과 함께 쓰는 대화상자·서랍 — 옛 Case 화면과 같은 props·emits 로 연결한다(부품은 각 담당이 옮겼다).
@@ -43,25 +42,8 @@ const {
   partAddUnavailableReason,
   requestPartAdd,
   closePartAdd,
-  candidateItemId,
-  candidateQuery,
-  candidateItem,
-  candidateSelection,
-  candidateSelectionError,
-  candidateSelectionUnavailableReason,
-  candidateSelectionNotice,
-  candidateForceSelectionAllowed,
-  candidateDrawerView,
-  requestCandidateSelection,
-  requestCatalogSelection,
-  closePartSelection,
 } = useSmartbomCaseContext();
 
-const candidateNeeded = computed(() => {
-  const item = candidateItem.value;
-  const quote = detail.value;
-  return item === null || quote === null ? 1 : neededQty(item.bomQty, quote.setQty, quote.spareQty);
-});
 const selectedItemIds = computed(() => [...rfqItemSelection.value]);
 
 // 발송 대화상자 → 품목 표의 행 선택 자리로. 대화상자가 다 닫힌 뒤에 온다(RfqSendDialog onCloseAutoFocus).
@@ -107,28 +89,7 @@ function pickRfqRows(): void {
   />
 
   <!-- 후보·근거 / 부품 검색·변경 서랍 — 고르면 확인 대화상자(PartSelectionConfirmDialog)가 위에 뜬다 -->
-  <CandidateDrawer
-    :open="candidateItemId !== null"
-    :context="candidateQuery.data.value?.data ?? null"
-    :loading="candidateQuery.isLoading.value"
-    :failed="candidateQuery.isError.value"
-    :read-only="candidateSelectionUnavailableReason !== null"
-    :selecting="candidateSelection.isPending.value"
-    :catalog-selecting="candidateSelection.isPending.value"
-    :selection-error="candidateSelectionError"
-    :selection-locked-reason="candidateSelectionNotice ?? ''"
-    :force-selection-allowed="candidateForceSelectionAllowed"
-    :interaction-locked="candidateSelection.isPending.value"
-    :initial-view="candidateDrawerView"
-    :search-initial-query="candidateItem?.mpn ?? ''"
-    :current-part-id="candidateItem?.partId ?? null"
-    :needed="candidateNeeded"
-    :usd-krw-rate="detail?.usdKrwRateUsed ?? null"
-    :search-refresh-enabled="false"
-    @select="requestCandidateSelection"
-    @catalog-select="requestCatalogSelection"
-    @close="closePartSelection"
-  />
+  <CaseCandidateDrawer />
 
   <template v-if="detail !== null && detailId !== null">
     <RfqSendDialog

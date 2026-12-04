@@ -4,6 +4,7 @@ import {
   bomQuoteAdminAttention,
   bomQuoteItemMatchGroup,
   hasBomQuotePurchasableOffer,
+  isBomQuoteAdminEditable,
   isBomQuoteAlternativePendingReview,
   isBomQuotePendingReview,
   isBomQuoteStockShort,
@@ -436,5 +437,22 @@ describe('BOM 견적 화면 표시 집계', () => {
       reasons: [],
       reviewRequired: false,
     });
+  });
+});
+
+// 서버 가드(품목 확인 저장 · 부품 변경)와 화면이 같은 식을 쓴다 — docs/SMARTSMT_INTEGRATION.md §12.18.
+describe('isBomQuoteAdminEditable — 관리자가 품목을 확인 · 변경할 수 있는 견적', () => {
+  it('고객 견적은 견적요청 · 검토 중일 때만', () => {
+    expect(isBomQuoteAdminEditable({ status: 'requested' })).toBe(true);
+    expect(isBomQuoteAdminEditable({ status: 'reviewing', serviceOwned: false })).toBe(true);
+    for (const status of ['draft', 'answered', 'closed', 'canceled']) {
+      expect(isBomQuoteAdminEditable({ status, serviceOwned: false })).toBe(false);
+    }
+  });
+
+  it('사내 서비스(SmartSMT)의 견적은 작성 중에도 — 회신 뒤 상태는 그대로 막는다', () => {
+    expect(isBomQuoteAdminEditable({ status: 'draft', serviceOwned: true })).toBe(true);
+    expect(isBomQuoteAdminEditable({ status: 'answered', serviceOwned: true })).toBe(false);
+    expect(isBomQuoteAdminEditable({ status: 'canceled', serviceOwned: true })).toBe(false);
   });
 });
