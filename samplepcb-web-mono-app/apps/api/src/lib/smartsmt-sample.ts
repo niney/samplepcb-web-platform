@@ -27,6 +27,8 @@ export interface SmartsmtSampleOptions {
   review?: boolean;
   /** true 면 판 13 모양의 SMT 줄(실장 분류 · 작업 준비 · 그 밖)을 싣는다 — review 와 함께 쓴다(관리자 「SMT 조립」 카드 시험). */
   smtLines?: boolean;
+  /** review 모양의 부품 블록에 실을 BOM 견적 번호(quote_ref) — SmartSMT 가 사내 BOM API 로 낸 견적의 번호(docs §12.17). 없으면 null. */
+  partsQuoteRef?: string;
   ownerMbId?: string;
   ownerName?: string;
   madeAt?: string;
@@ -230,7 +232,7 @@ function asReviewEnvelope(envelope: Record<string, unknown>, options: SmartsmtSa
             },
           },
           {
-            block: 'PARTS', source: 'PARTSEYES', quote_ref: null, included: true, reason: 'QTY_UNVERIFIED',
+            block: 'PARTS', source: 'PARTSEYES', quote_ref: options.partsQuoteRef ?? null, included: true, reason: 'QTY_UNVERIFIED',
             amount: 15360, amount_currency: 'KRW', source_currency: null, source_qty: 5, source_qty_unit: 'SET',
             display_only_unit_price: 3072, request_status: 'DONE', valuation: 'ESTIMATED', completeness: 'PARTIAL',
             value_source: null,

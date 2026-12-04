@@ -206,6 +206,68 @@ export const AdminSmtQuoteFile = z.object({
 });
 export type AdminSmtQuoteFileType = z.infer<typeof AdminSmtQuoteFile>;
 
+/**
+ * 부품 블록이 가리키는 우리 BOM 견적(docs/SMARTSMT_INTEGRATION.md §12.17). SmartSMT 는 부품 견적을 사내 BOM API(/api/svc)로 내고
+ * 그 견적 번호를 PARTS 블록의 quote_ref 로 싣는다 — 그래서 받은 견적서의 부품 줄은 그 BOM 견적의 행과 같은 순서다.
+ *   linked        찾았고 서비스 계정의 견적이며 행 수가 부품 줄 수와 같다 — rows 가 줄 순서대로 온다(부품 줄이 없는 옛 견적서는 rows 가 비어 온다)
+ *   line_mismatch 찾았지만 행 수가 부품 줄 수와 다르다(견적서를 만든 뒤 BOM 견적이 바뀌었다) — 줄 대조를 하지 않는다(rows 비어 있음)
+ *   not_found     그 번호의 BOM 견적이 없다(지워졌거나 다른 환경의 번호)
+ *   not_service   그 번호가 서비스 계정의 견적이 아니다(다른 환경의 번호가 이 환경의 남의 견적과 겹쳤다) — 그 견적의 내용은 싣지 않는다
+ */
+export const SMARTSMT_PARTS_BOM_STATES = ['linked', 'line_mismatch', 'not_found', 'not_service'] as const;
+export type SmartsmtPartsBomState = (typeof SMARTSMT_PARTS_BOM_STATES)[number];
+
+export const AdminSmtPartsBomRow = z.object({
+  /** 견적서 부품 줄 번호(0부터) — PARTS 블록 detail.lines 의 순서. */
+  line: z.number().int().min(0),
+  /** BOM 견적 행(sp_bom_quote_item) 번호 — 후보 조회(/api/admin/bom-quotes/:id/items/:itemId/candidates)에 쓴다. */
+  itemId: z.string(),
+  mpn: z.string(),
+  manufacturerName: z.string().nullable(),
+  included: z.boolean(),
+  orderQty: z.number(),
+  lineTotalKrw: z.number().nullable(),
+  /** 지금 선정된 구매 조건 — 없으면 null(가격 없는 행). */
+  offer: z
+    .object({
+      supplier: z.string(),
+      unitPriceKrw: z.number().nullable(),
+      breakQty: z.number(),
+      stock: z.number().nullable(),
+    })
+    .nullable(),
+  /** 엔진이 찾은 부품 후보 수(공급사 중복을 제조사+품번으로 묶은 수 — 후보 서랍에 보이는 수와 같다). 선정 근거가 없는 행은 0. */
+  candidateCount: z.number().int().min(0),
+  /** 관리자 BOM 상세 「검토 상태」와 같은 판정(@sp/utils bomQuoteAdminAttention) — kind · reasons 의 값은 그쪽 것 그대로. */
+  attention: z.object({ kind: z.string(), reasons: z.array(z.string()) }),
+  partId: z.string().nullable(),
+});
+export type AdminSmtPartsBomRowType = z.infer<typeof AdminSmtPartsBomRow>;
+
+export const AdminSmtPartsBom = z.object({
+  /** PARTS 블록의 quote_ref(= BOM 견적 번호). */
+  quoteRef: z.string(),
+  state: z.enum(SMARTSMT_PARTS_BOM_STATES),
+  /** 이어진 BOM 견적 — linked · line_mismatch 일 때만. */
+  bom: z
+    .object({
+      id: z.string(),
+      status: z.string(),
+      title: z.string(),
+      /** 계산에 든 행 수(고른 시트의 행). */
+      itemCount: z.number(),
+      /** 부품값 합(원) — 견적서의 detail.items_total_krw 와 다르면 견적서를 만든 뒤 BOM 견적이 바뀐 것이다. */
+      itemsTotal: z.number(),
+      uncostedCount: z.number(),
+      setQty: z.number(),
+      usdKrwRateUsed: z.number().nullable(),
+      updatedAt: z.string(),
+    })
+    .nullable(),
+  rows: z.array(AdminSmtPartsBomRow),
+});
+export type AdminSmtPartsBomType = z.infer<typeof AdminSmtPartsBom>;
+
 export const AdminSmtQuoteDetailResponse = z.object({
   result: z.literal(true),
   data: z.object({
@@ -236,6 +298,11 @@ export const AdminSmtQuoteDetailResponse = z.object({
     recipient: AdminCaseCustomer.nullable(),
     /** 통합 견적서의 「공급자」 · 결제계좌 — 쇼핑몰 기본환경설정(g5_shop_default, 관리자 견적서 공통). 읽지 못하면 null. */
     supplier: AdminEstimateCompany.nullable(),
+    /**
+     * 부품 블록이 가리키는 우리 BOM 견적과 줄별 요약(읽기만) — 부품 블록에 견적 번호(quote_ref)가 없으면 null.
+     * 읽지 못해도 화면은 뜨게 null. docs/SMARTSMT_INTEGRATION.md §12.17.
+     */
+    partsBom: AdminSmtPartsBom.nullable(),
   }),
 });
 export type AdminSmtQuoteDetailResponseType = z.infer<typeof AdminSmtQuoteDetailResponse>;

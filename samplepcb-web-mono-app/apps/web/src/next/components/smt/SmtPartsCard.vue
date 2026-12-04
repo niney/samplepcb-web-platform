@@ -5,19 +5,26 @@ import {
   SMARTSMT_VALUATION_LABELS,
   smartsmtLabel,
 } from '@sp/api-contract';
+import { smartbomCaseTo } from '@/next/smartbom-navigation';
+import { Badge } from '@/next/components/ui/badge';
+import { Button } from '@/next/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
-import { smtBlockReasonLabel } from './smt-badges';
+import { smtBlockReasonLabel, smtBomAttentionBadge, smtBomAttentionReasons } from './smt-badges';
 import { smtAmount } from './smt-format';
-import type { SmtPartsCardView } from './smt-parts';
+import type { SmtPartsBomLine, SmtPartsBomView, SmtPartsCardView } from './smt-parts';
 
 // 「부품 구매」 카드 — smteyes Order 화면의 부품 구매 카드와 같은 내용(docs/SMARTSMT_INTEGRATION.md §12.6):
 // 머리 "141종 · 695개 부품 가격도급 (샘플피씨비 구매) - C1, C2 외 140종" · 금액, 본문 "부품 조달 방식 및 예비품" 표(도급 · 사급 · 예비품).
 // 관리자에게 더 보이는 것: 가격 없는 줄(금액에 안 들어 있다 — smteyes 는 표시가 없다), 머리 숫자의 내역(구매 · NC · 제외),
 // 부품 검색 결과 건수, 금액 근거(PartsEyes 견적 번호 · 세트 · 부품값 합 · NC 차감 · 환율).
 // 이 카드는 보기만 한다 — 부품 줄 전부는 「예상 견적」 창의 BOM 견적서가 보인다.
-const props = defineProps<{ parts: SmtPartsCardView }>();
+//
+// 부품 블록의 견적 번호(PartsEyes 견적)는 우리 BOM 견적 번호다(§12.17) — 그 견적으로 가는 링크와, 가격 없는 줄마다 BOM 쪽의
+// 검토 상태 · 후보 수를 붙이고 [후보·근거]로 BOM 의 후보 서랍을 읽기 전용으로 연다(서랍은 화면이 띄운다 — emit candidates).
+const props = defineProps<{ parts: SmtPartsCardView; bom: SmtPartsBomView }>();
+const emit = defineEmits<{ candidates: [line: SmtPartsBomLine] }>();
 // 머리(요약 · 금액)만 보이고 [상세보기]로 편다 — smteyes Order 화면의 카드와 같은 모양(docs §12.16). 화면이 v-model:open 으로 한꺼번에 편다.
 const open = defineModel<boolean>('open', { default: false });
 
@@ -45,6 +52,44 @@ const fxText = computed(() => {
   const where = [fx.source, fx.at ?? '기준 시각 없음'].filter((part): part is string => part !== null).join(', ');
   return `${fx.currency} ${String(fx.rate)} (${where})`;
 });
+
+// ── 부품 블록이 가리키는 BOM 견적 ──
+const link = computed(() => props.bom.link);
+const linked = computed(() => link.value?.state === 'linked' && props.bom.unpriced.some((line) => line.bom !== null));
+// 연결이 안 됐거나 견적서를 만든 뒤 BOM 견적이 바뀐 것 — 띠로 알린다.
+const linkNotice = computed<string | null>(() => {
+  const value = link.value;
+  if (value === null) return null;
+  if (value.state === 'not_found') return `견적서가 가리키는 BOM 견적 ${value.quoteRef} 을(를) 찾을 수 없습니다 — 지워졌거나 다른 환경의 번호입니다.`;
+  if (value.state === 'not_service') {
+    return `견적서의 BOM 견적 번호 ${value.quoteRef} 은(는) 이 환경에서 SmartSMT 서비스 계정의 견적이 아닙니다 — 다른 환경의 번호로 보고 잇지 않습니다.`;
+  }
+  if (value.state === 'line_mismatch') {
+    return `BOM 견적의 행 수(${String(value.bomItems ?? 0)})나 REF 가 견적서 부품 줄(${String(props.bom.lineCount)})과 다릅니다 — 견적서를 만든 뒤 BOM 견적이 바뀌었습니다. 줄별 대조는 하지 않습니다.`;
+  }
+  return null;
+});
+const driftNotice = computed<string | null>(() => {
+  const drift = link.value?.drift ?? null;
+  if (drift === null) return null;
+  return `BOM 견적의 부품값 합이 견적서를 만든 뒤 바뀌었습니다 — 견적서 ${won(drift.quoted)} → 지금 ${won(drift.now)}. 받은 견적서의 부품 금액은 그대로입니다.`;
+});
+const BOM_STATUS: Readonly<Record<string, string>> = {
+  draft: '작성 중',
+  requested: '견적요청',
+  reviewing: '검토 중',
+  answered: '회신',
+  closed: '마감',
+  canceled: '취소',
+};
+const bomStatusText = computed(() => {
+  const status = link.value?.bomStatus ?? null;
+  return status === null ? '' : (BOM_STATUS[status] ?? status);
+});
+const refsText = (refs: readonly string[]): string =>
+  refs.length === 0 ? '—' : `${refs.slice(0, 3).join(', ')}${refs.length > 3 ? ` 외 ${String(refs.length - 3)}` : ''}`;
+const unitWon = (value: number | null): string =>
+  value === null ? '단가 미환산' : `${value.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원`;
 </script>
 
 <template>
@@ -68,6 +113,8 @@ const fxText = computed(() => {
         </span>
       </NoticeBand>
       <NoticeBand v-if="splitText !== null" tone="muted">{{ splitText }}</NoticeBand>
+      <NoticeBand v-if="linkNotice !== null" tone="warning" data-testid="smt-parts-bom-notice">{{ linkNotice }}</NoticeBand>
+      <NoticeBand v-if="driftNotice !== null" tone="warning" data-testid="smt-parts-bom-drift">{{ driftNotice }}</NoticeBand>
     </template>
 
     <template v-if="parts.ordered" #default>
@@ -111,6 +158,84 @@ const fxText = computed(() => {
         </p>
       </div>
 
+      <!-- 가격 없는 부품 — 줄마다 BOM 견적의 검토 상태 · 후보 수, [후보·근거]로 후보 서랍(읽기 전용) -->
+      <div v-if="bom.unpriced.length > 0" class="flex flex-col gap-1.5 border-t pt-3">
+        <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h3 class="text-muted-foreground text-xs font-medium">가격 없는 부품 {{ bom.unpriced.length }}종</h3>
+          <p v-if="linked" class="text-muted-foreground text-xs" data-testid="smt-parts-bom-summary">
+            BOM 견적 기준 — 후보 있음 {{ bom.withCandidates }}종 · 후보 없음 {{ bom.withoutCandidates }}종<template v-if="bom.pricedInBom > 0"> · BOM 에서는 가격이 붙음 {{ bom.pricedInBom }}종</template>
+          </p>
+        </div>
+        <Table data-testid="smt-parts-unpriced">
+          <TableHeader>
+            <TableRow>
+              <TableHead>REF</TableHead>
+              <TableHead>부품</TableHead>
+              <TableHead>실장</TableHead>
+              <TableHead class="text-right">수량</TableHead>
+              <TableHead>부품 검색</TableHead>
+              <template v-if="linked">
+                <TableHead>BOM 검토 상태</TableHead>
+                <TableHead>BOM 후보</TableHead>
+                <TableHead class="text-right">근거</TableHead>
+              </template>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            <TableRow v-for="line in bom.unpriced" :key="line.line" :data-testid="`smt-parts-unpriced-${String(line.line)}`">
+              <TableCell class="whitespace-nowrap" :title="line.refs.join(', ')">{{ refsText(line.refs) }}</TableCell>
+              <TableCell class="whitespace-normal">
+                <span class="block font-medium">{{ line.name === '' ? '품명 없음' : line.name }}</span>
+                <span v-if="line.spec !== ''" class="text-muted-foreground block text-xs">{{ line.spec }}</span>
+              </TableCell>
+              <TableCell>{{ line.mount ?? '—' }}</TableCell>
+              <TableCell class="text-right tabular-nums">{{ line.qty === null ? '—' : line.qty.toLocaleString('ko-KR') }}</TableCell>
+              <TableCell>{{ smartsmtLabel(SMARTSMT_PART_MATCH_LABELS, line.match) }}</TableCell>
+              <template v-if="linked">
+                <template v-if="line.bom !== null">
+                  <TableCell class="align-top whitespace-normal">
+                    <Badge :variant="smtBomAttentionBadge(line.bom.attention.kind).variant">
+                      {{ smtBomAttentionBadge(line.bom.attention.kind).label }}
+                    </Badge>
+                    <p
+                      v-if="line.bom.attention.reasons.length > 0"
+                      class="text-muted-foreground mt-1 max-w-44 text-xs"
+                      :title="smtBomAttentionReasons(line.bom.attention.reasons, 99)"
+                    >
+                      {{ smtBomAttentionReasons(line.bom.attention.reasons) }}
+                    </p>
+                  </TableCell>
+                  <TableCell class="whitespace-normal">
+                    <template v-if="line.bom.offer !== null">
+                      {{ line.bom.offer.supplier }} · {{ unitWon(line.bom.offer.unitPriceKrw) }} @{{ line.bom.offer.breakQty }}+
+                      <span class="text-muted-foreground block text-xs">견적서를 만든 뒤 BOM 에서 고른 것</span>
+                    </template>
+                    <template v-else-if="line.bom.candidateCount > 0">
+                      후보 {{ line.bom.candidateCount }}개
+                    </template>
+                    <span v-else class="text-warning">후보 없음</span>
+                  </TableCell>
+                  <TableCell class="text-right">
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      :data-testid="`smt-parts-candidates-${String(line.line)}`"
+                      @click="emit('candidates', line)"
+                    >
+                      후보·근거
+                    </Button>
+                  </TableCell>
+                </template>
+                <TableCell v-else colspan="3" class="text-muted-foreground">BOM 견적에 같은 줄이 없습니다</TableCell>
+              </template>
+            </TableRow>
+          </TableBody>
+        </Table>
+        <p v-if="linked" class="text-muted-foreground text-xs">
+          여기서는 보기만 합니다 — 검토 상태 · 후보는 BOM 견적의 지금 값이고, 부품을 골라도 받은 견적서의 금액은 바뀌지 않습니다.
+        </p>
+      </div>
+
       <!-- 부품 검색 결과 · 금액 근거 — 원문과 맞춰 볼 때 -->
       <dl class="text-muted-foreground flex flex-wrap gap-x-6 gap-y-1 border-t pt-3 text-xs" data-testid="smt-parts-basis">
         <div v-if="parts.matches.length > 0" class="flex gap-1.5">
@@ -120,8 +245,20 @@ const fxText = computed(() => {
           </dd>
         </div>
         <div class="flex gap-1.5">
-          <dt>PartsEyes 견적</dt>
-          <dd class="text-foreground font-mono">{{ parts.quoteRef ?? '—' }}</dd>
+          <dt>BOM 견적 (PartsEyes)</dt>
+          <dd class="text-foreground">
+            <RouterLink
+              v-if="link !== null && link.bomId !== null"
+              :to="smartbomCaseTo(link.bomId)"
+              target="_blank"
+              class="text-primary font-mono underline-offset-2 hover:underline"
+              data-testid="smt-parts-bom-link"
+            >
+              #{{ link.bomId }}
+            </RouterLink>
+            <span v-else class="font-mono">{{ parts.quoteRef ?? '—' }}</span>
+            <span v-if="bomStatusText !== ''" class="text-muted-foreground" data-testid="smt-parts-bom-status"> · {{ bomStatusText }}</span>
+          </dd>
         </div>
         <div v-if="parts.sets !== null" class="flex gap-1.5">
           <dt>세트</dt>

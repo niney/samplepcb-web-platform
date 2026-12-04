@@ -1,4 +1,9 @@
-import { SMARTSMT_PARTS_BLOCK } from '@sp/api-contract';
+import {
+  SMARTSMT_PARTS_BLOCK,
+  type AdminSmtPartsBomRowType,
+  type AdminSmtPartsBomType,
+  type SmartsmtPartsBomState,
+} from '@sp/api-contract';
 import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
 
 // 견적 상세의 「부품 구매」 카드 — smteyes Order 화면의 부품 구매 카드(조달 방식 · 예비품)와 같은 것을 견적서에서 읽는다
@@ -132,5 +137,102 @@ export function readSmtPartsCard(envelope: Readonly<Record<string, unknown>>): S
     valuation: asText(block.valuation),
     completeness: asText(block.completeness),
     partsForm: asText(asRecord(edits.preorder).parts_form),
+  };
+}
+
+// ── 부품 블록 ↔ 우리 BOM 견적(docs/SMARTSMT_INTEGRATION.md §12.17) ─────────────────────────────────────────────
+// SmartSMT 는 부품 견적을 사내 BOM API 로 내고 그 번호를 PARTS 블록의 quote_ref 로 싣는다 — 상세 API 가 그 BOM 견적을 찾아
+// 줄 순서대로 요약(partsBom)을 준다. 여기서는 견적서의 가격 없는 실장 줄에 같은 줄의 BOM 행(후보 수 · 검토 상태)을 붙인다. 읽기만 한다.
+
+export interface SmtPartsBomLine {
+  /** 견적서 부품 줄 번호(0부터). */
+  line: number;
+  refs: string[];
+  name: string;
+  spec: string;
+  qty: number | null;
+  mount: string | null;
+  match: string | null;
+  /** 같은 줄의 BOM 견적 행 — 줄 대조가 안 되면 null. */
+  bom: AdminSmtPartsBomRowType | null;
+}
+
+export interface SmtPartsBomLink {
+  /** PARTS 블록의 quote_ref. */
+  quoteRef: string;
+  state: SmartsmtPartsBomState;
+  /** 열 수 있는 BOM 견적 번호 — linked · line_mismatch 일 때만. */
+  bomId: string | null;
+  bomStatus: string | null;
+  bomItems: number | null;
+  usdKrwRate: number | null;
+  /** 견적서를 만든 뒤 BOM 견적의 부품값 합이 바뀌었으면 { 견적서 때 값, 지금 값 } — 같으면 null. */
+  drift: { quoted: number; now: number } | null;
+}
+
+export interface SmtPartsBomView {
+  /** 부품 블록이 가리키는 BOM 견적 — 견적서에 번호가 없거나 서버가 읽지 못했으면 null. */
+  link: SmtPartsBomLink | null;
+  /** 견적서 부품 줄 수. */
+  lineCount: number;
+  /** 가격 없는 실장 줄(NC · 제외 줄은 뺀다). */
+  unpriced: SmtPartsBomLine[];
+  /** 가격 없는 줄 가운데 — BOM 에 후보가 있는 줄 · 후보도 없는 줄 · BOM 에서는 이미 가격이 붙은 줄(견적서를 만든 뒤 고른 것). */
+  withCandidates: number;
+  withoutCandidates: number;
+  pricedInBom: number;
+}
+
+/** 가격 없는 부품 줄 + 같은 줄의 BOM 행. PARTS 블록이 없으면 빈 목록. */
+export function readSmtPartsBom(
+  envelope: Readonly<Record<string, unknown>>,
+  partsBom: AdminSmtPartsBomType | null,
+): SmtPartsBomView {
+  const quote = asRecord(envelope.quote);
+  const block = asArray(asRecord(quote.integrated).blocks).find(
+    (entry) => isRecord(entry) && entry.block === SMARTSMT_PARTS_BLOCK,
+  );
+  const detail = isRecord(block) ? asRecord(block.detail) : {};
+  const lines = asArray(detail.lines).filter(isRecord);
+
+  const rows = new Map<number, AdminSmtPartsBomRowType>();
+  if (partsBom?.state === 'linked') for (const row of partsBom.rows) rows.set(row.line, row);
+
+  const unpriced: SmtPartsBomLine[] = [];
+  lines.forEach((line, index) => {
+    if (line.mount === 'NC' || line.match === 'EXCLUDED' || asNumber(line.amount) !== null) return;
+    unpriced.push({
+      line: index,
+      refs: refsOf(line.refs),
+      name: asText(line.name) ?? '',
+      spec: asText(line.spec) ?? '',
+      qty: asNumber(line.qty),
+      mount: asText(line.mount),
+      match: asText(line.match),
+      bom: rows.get(index) ?? null,
+    });
+  });
+
+  const quoted = asNumber(detail.items_total_krw);
+  const bom = partsBom?.bom ?? null;
+  const joined = unpriced.flatMap((entry) => (entry.bom === null ? [] : [entry.bom]));
+  return {
+    link:
+      partsBom === null
+        ? null
+        : {
+            quoteRef: partsBom.quoteRef,
+            state: partsBom.state,
+            bomId: bom?.id ?? null,
+            bomStatus: bom?.status ?? null,
+            bomItems: bom?.itemCount ?? null,
+            usdKrwRate: bom?.usdKrwRateUsed ?? null,
+            drift: bom === null || quoted === null || Math.round(quoted) === bom.itemsTotal ? null : { quoted, now: bom.itemsTotal },
+          },
+    lineCount: lines.length,
+    unpriced,
+    withCandidates: joined.filter((row) => row.offer === null && row.candidateCount > 0).length,
+    withoutCandidates: joined.filter((row) => row.offer === null && row.candidateCount === 0).length,
+    pricedInBom: joined.filter((row) => row.offer !== null).length,
   };
 }

@@ -25,6 +25,7 @@ import {
   type AdminSmtQuoteFileType,
 } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
+import { useAdminBomQuoteCandidates } from '@/admin/useAdminBomQuotes';
 import { confirmDialog } from '@/next/lib/dialog';
 import { NEXT_SMT_ROUTES, safeSmtReturnTo, smtQuoteTo } from '@/next/smt-navigation';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
@@ -37,6 +38,7 @@ import Panel from '@/next/components/common/Panel.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
 import TableCard from '@/next/components/common/TableCard.vue';
 import TableEmptyRow from '@/next/components/common/TableEmptyRow.vue';
+import CandidateDrawer from '@/next/components/bom/CandidateDrawer.vue';
 import SmtBlocksSection from '@/next/components/smt/SmtBlocksSection.vue';
 import SmtFieldGrid from '@/next/components/smt/SmtFieldGrid.vue';
 import SmtAddonsCard from '@/next/components/smt/SmtAddonsCard.vue';
@@ -63,7 +65,7 @@ import { readSmtAnalysis } from '@/next/components/smt/smt-analysis';
 import { readSmtAssembly } from '@/next/components/smt/smt-assembly';
 import { readSmtHandSolder } from '@/next/components/smt/smt-handsolder';
 import { readSmtNc } from '@/next/components/smt/smt-nc';
-import { readSmtPartsCard } from '@/next/components/smt/smt-parts';
+import { readSmtPartsBom, readSmtPartsCard, type SmtPartsBomLine } from '@/next/components/smt/smt-parts';
 import { readSmtPcb } from '@/next/components/smt/smt-pcb';
 import { readSmtPcba } from '@/next/components/smt/smt-pcba';
 import { readSmtStencil } from '@/next/components/smt/smt-stencil';
@@ -120,6 +122,18 @@ const blockedBadge = computed(() => (quote.value === null ? null : smtBlockedBad
 const pcb = computed(() => (detail.value === null ? null : readSmtPcb(detail.value.envelope)));
 const nc = computed(() => (detail.value === null ? null : readSmtNc(detail.value.envelope)));
 const partsCard = computed(() => (detail.value === null ? null : readSmtPartsCard(detail.value.envelope)));
+// 부품 블록이 가리키는 우리 BOM 견적(§12.17) — 가격 없는 줄에 BOM 쪽의 검토 상태 · 후보 수를 붙인다. [후보·근거]는 BOM 의 후보 서랍을
+// 읽기 전용으로 연다(관리자 BOM 후보 조회 그대로 — 견적 상태와 무관하게 읽힌다). 이 화면에서는 부품을 바꾸지 않는다.
+const partsBom = computed(() => (detail.value === null ? null : readSmtPartsBom(detail.value.envelope, detail.value.partsBom)));
+const candidateLine = ref<SmtPartsBomLine | null>(null);
+const candidateQuoteId = computed(() => partsBom.value?.link?.bomId ?? null);
+const candidateItemId = computed(() => candidateLine.value?.bom?.itemId ?? null);
+const candidateQuery = useAdminBomQuoteCandidates(candidateQuoteId, candidateItemId);
+const candidateContext = computed(() => candidateQuery.data.value?.data ?? null);
+// 다른 견적으로 옮겨 가면(이력) 서랍을 닫는다.
+watch(quoteRowId, () => {
+  candidateLine.value = null;
+});
 const assembly = computed(() => (detail.value === null ? null : readSmtAssembly(detail.value.envelope)));
 const stencil = computed(() => (detail.value === null ? null : readSmtStencil(detail.value.envelope)));
 const handSolder = computed(() => (detail.value === null ? null : readSmtHandSolder(detail.value.envelope)));
@@ -360,6 +374,21 @@ async function copyRaw(): Promise<void> {
         :review="detail.review"
         @close="dialog = null"
       />
+      <!-- 부품 구매 카드의 [후보·근거] — BOM 견적의 후보 서랍, 읽기 전용(§12.17) -->
+      <CandidateDrawer
+        :open="candidateLine !== null"
+        :context="candidateContext"
+        :loading="candidateQuery.isLoading.value"
+        :failed="candidateQuery.isError.value"
+        read-only
+        selection-locked-reason="SMT 견적 상세에서는 후보를 보기만 합니다."
+        :search-refresh-enabled="false"
+        :search-initial-query="candidateLine?.bom?.mpn ?? ''"
+        :current-part-id="candidateLine?.bom?.partId ?? null"
+        :needed="candidateContext?.neededQty ?? 1"
+        :usd-krw-rate="partsBom?.link?.usdKrwRate ?? null"
+        @close="candidateLine = null"
+      />
     </template>
 
     <Alert v-if="pullError !== ''" variant="destructive" size="sm" role="alert">
@@ -420,7 +449,13 @@ async function copyRaw(): Promise<void> {
           <!-- smteyes 카드 순서(§12.1). 카드는 보기만 한다. -->
           <SmtPcbCard v-if="pcb !== null" v-model:open="cardOpen.pcb" :pcb="pcb" />
           <SmtNcCard v-if="nc !== null" v-model:open="cardOpen.nc" :nc="nc" />
-          <SmtPartsCard v-if="partsCard !== null" v-model:open="cardOpen.parts" :parts="partsCard" />
+          <SmtPartsCard
+            v-if="partsCard !== null && partsBom !== null"
+            v-model:open="cardOpen.parts"
+            :parts="partsCard"
+            :bom="partsBom"
+            @candidates="(line) => (candidateLine = line)"
+          />
           <SmtAssemblyCard v-if="assembly !== null" v-model:open="cardOpen.assembly" :assembly="assembly" :currency="currency" />
           <SmtStencilCard v-if="stencil !== null" v-model:open="cardOpen.stencil" :stencil="stencil" :currency="currency" />
           <SmtHandSolderCard v-if="handSolder !== null" v-model:open="cardOpen.handSolder" :solder="handSolder" :currency="currency" />

@@ -10,6 +10,7 @@ import {
   smartsmtLabel,
 } from '@sp/api-contract';
 import type { BadgeVariant, StatusBadge } from '@/next/components/common/badge-types';
+import { ADMIN_ATTENTION_META, ADMIN_ATTENTION_REASON_LABEL } from '@/next/components/smartbom/smartbom-badges';
 
 // SMT 모듈 배지 사전 — 색은 모듈마다 한 곳(docs/ADMIN_NEXT_UI.md §8). 라벨은 계약 패키지의 SmartSMT 사전
 // (smartsmt.ts)을 그대로 쓰고, 여기서는 색만 정한다. 사전에 없는 코드는 **코드 그대로** 보인다 — SmartSMT 가
@@ -110,3 +111,21 @@ export const smtBlockCountedBadge = (reason: string | null): SmtBadge => {
 /** 견적서의 owner_mb_id 가 우리 회원인가 — null 은 모름(아이디가 오지 않았거나 대조 실패), 표지를 달지 않는다. */
 export const smtMemberBadge = (isMember: boolean | null): SmtBadge | null =>
   isMember === false ? { label: '회원 아님', variant: 'warning' } : null;
+
+// ── 부품 블록이 가리키는 BOM 견적 행(docs/SMARTSMT_INTEGRATION.md §12.17) ───────────────────────────────────────
+// 관리자 BOM 상세 「검토 상태」와 같은 배지 · 사유 — 색과 글은 SmartBOM 모듈의 사전(smartbom-badges.ts)을 그대로 쓴다.
+// 서버가 문자열로 주므로(계약 partsBom.rows[].attention) 사전에 없는 값은 코드 그대로 중립색으로 보인다.
+const BOM_ATTENTION: Readonly<Record<string, { label: string; variant: BadgeVariant } | undefined>> = ADMIN_ATTENTION_META;
+const BOM_ATTENTION_REASON: Readonly<Record<string, string | undefined>> = ADMIN_ATTENTION_REASON_LABEL;
+
+/** BOM 견적 행의 검토 상태(즉시 처리 · 구매 확인 · 기술 검토 · 문의 진행 · 정상 · 제외). */
+export const smtBomAttentionBadge = (kind: string): SmtBadge => {
+  const meta = BOM_ATTENTION[kind];
+  return meta === undefined ? { label: kind, variant: 'secondary' } : { label: meta.label, variant: meta.variant };
+};
+
+/** 검토 사유 — 앞의 몇 개만 잇고 나머지는 '외 N'. 사유가 없으면 빈 글. */
+export const smtBomAttentionReasons = (reasons: readonly string[], max = 2): string => {
+  const labels = reasons.slice(0, max).map((reason) => BOM_ATTENTION_REASON[reason] ?? reason);
+  return labels.join(' · ') + (reasons.length > max ? ` 외 ${String(reasons.length - max)}` : '');
+};

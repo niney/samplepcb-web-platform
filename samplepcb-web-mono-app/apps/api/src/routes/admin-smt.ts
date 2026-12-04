@@ -36,6 +36,7 @@ import { prisma } from '../lib/prisma';
 import { SMARTSMT_FILE_REF_TYPE, SMARTSMT_FILE_SERVICE_TYPE } from '../lib/smartsmt';
 import { deleteSmartsmtOrders } from '../lib/smartsmt-delete';
 import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
+import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
 import { pullSmartsmtQuote, smartsmtBaseUrl, smartsmtTimeoutMs } from '../lib/smartsmt-pull';
 import { smartsmtSecret } from '../lib/smartsmt-token';
 
@@ -266,6 +267,9 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         request.log.error({ err, quoteId: quote.quoteId }, 'smartsmt: 저장된 견적서를 읽지 못했습니다');
       }
 
+      // 부품 블록이 가리키는 우리 BOM 견적(읽기만 — lib/smartsmt-parts-bom.ts, docs §12.17).
+      const partsBom = await readSmtPartsBom(envelope, request.log);
+
       const latestId = quote.order.latestQuoteId;
       reply.header('cache-control', 'no-store');
       return {
@@ -286,6 +290,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
           history: history.map((row) => ({ ...toQuoteSummary(row), isLatest: latestId === row.id })),
           recipient,
           supplier,
+          partsBom,
         },
       };
     },

@@ -8,6 +8,7 @@ import { deleteFromFileServer, downloadFromFileServer } from '../lib/file-server
 import { getMembersByIds } from '../lib/g5-db';
 import { buildSampleEnvelope } from '../lib/smartsmt-sample';
 import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
+import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
 import { pullSmartsmtQuote } from '../lib/smartsmt-pull';
 import type * as SmartsmtPull from '../lib/smartsmt-pull';
 import { adminSmtRoutes } from './admin-smt';
@@ -25,6 +26,7 @@ const { db } = vi.hoisted(() => ({
 vi.mock('../lib/prisma', () => ({ prisma: db }));
 vi.mock('../lib/g5-db', () => ({ getMembersByIds: vi.fn() }));
 vi.mock('../lib/smartsmt-parties', () => ({ readSmtRecipient: vi.fn(), readSmtSupplier: vi.fn() }));
+vi.mock('../lib/smartsmt-parts-bom', () => ({ readSmtPartsBom: vi.fn() }));
 vi.mock('../lib/file-server', () => ({ downloadFromFileServer: vi.fn(), uploadToFileServer: vi.fn(), deleteFromFileServer: vi.fn() }));
 vi.mock('../lib/smartsmt-pull', async (original) => ({
   ...(await original<typeof SmartsmtPull>()),
@@ -35,6 +37,7 @@ const pull = vi.mocked(pullSmartsmtQuote);
 const members = vi.mocked(getMembersByIds);
 const recipientOf = vi.mocked(readSmtRecipient);
 const supplierOf = vi.mocked(readSmtSupplier);
+const partsBomOf = vi.mocked(readSmtPartsBom);
 const download = vi.mocked(downloadFromFileServer);
 const removeStored = vi.mocked(deleteFromFileServer);
 const app = Fastify();
@@ -99,6 +102,7 @@ beforeEach(() => {
   members.mockResolvedValue(new Map());
   recipientOf.mockResolvedValue(null);
   supplierOf.mockResolvedValue(null);
+  partsBomOf.mockResolvedValue(null);
 });
 afterAll(async () => {
   await app.close();
@@ -260,6 +264,8 @@ describe('SmartSMT 관리자 API — 견적 상세', () => {
     const supplier = { name: '샘플', owner: '대표', tel: '02', zip: '12345', addr: '주소', managerName: '담당', managerEmail: 'm@example.com', bankAccount: '은행 1' };
     recipientOf.mockResolvedValue(recipient);
     supplierOf.mockResolvedValue(supplier);
+    const partsBom = { quoteRef: '1740', state: 'not_found' as const, bom: null, rows: [] };
+    partsBomOf.mockResolvedValue(partsBom);
 
     const res = await call('GET', '/smt/quotes/70');
     expect(res.statusCode).toBe(200);
@@ -279,6 +285,9 @@ describe('SmartSMT 관리자 API — 견적 상세', () => {
     expect(data.recipient).toEqual(recipient);
     expect(data.supplier).toEqual(supplier);
     expect(recipientOf).toHaveBeenCalledWith('hong123', expect.anything());
+    // 부품 블록이 가리키는 BOM 견적 — 저장된 견적서로 찾는다(§12.17).
+    expect(data.partsBom).toEqual(partsBom);
+    expect(partsBomOf).toHaveBeenCalledWith(envelope, expect.anything());
   });
 
   it('없는 견적은 404, 번호가 숫자가 아니면 400', async () => {
