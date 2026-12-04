@@ -142,7 +142,18 @@ export function useCasePo(core: CaseCore) {
     }
   }
 
+  // SMT 의뢰의 이행 파트(복제본)는 자기 주문이 없다 — 상위 SMT 주문의 결제로 발주를 연다(docs/SMARTSMT_INTEGRATION.md §13.6).
+  // 서버(createBomPos)가 같은 판정을 한다.
+  const smtParent = computed(() => detail.value?.smtParent ?? null);
   const canIssuePo = computed(() => {
+    const parent = smtParent.value;
+    if (parent !== null) {
+      return (
+        parent.isPaid &&
+        !PO_TERMINAL_ORDER_STATUSES.has(parent.odStatus ?? '') &&
+        !PO_TERMINAL_LINE_STATUSES.has(parent.ctStatus ?? '')
+      );
+    }
     const info = detail.value?.orderInfo;
     return (
       info?.isPaid === true &&
@@ -151,6 +162,14 @@ export function useCasePo(core: CaseCore) {
     );
   });
   const issueDisabledReason = computed(() => {
+    const parent = smtParent.value;
+    if (parent !== null) {
+      if (parent.odStatus === null) return 'SMT 주문이 없습니다 — 고객이 SMT 의뢰를 주문한 뒤에 발주할 수 있습니다';
+      if (PO_TERMINAL_LINE_STATUSES.has(parent.ctStatus ?? '') || PO_TERMINAL_ORDER_STATUSES.has(parent.odStatus)) {
+        return `SMT 주문 상태가 ${parent.odStatus}이므로 발주서를 추가할 수 없습니다`;
+      }
+      return parent.isPaid ? '' : 'SMT 주문의 결제 확인(입금) 후에 발주할 수 있습니다';
+    }
     if (detail.value?.orderState === 'canceled') {
       return '취소된 주문입니다. 고객이 다시 주문하고 입금된 뒤 발주할 수 있습니다';
     }

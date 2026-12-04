@@ -8,6 +8,8 @@ import {
   AdminSmtOrderDeleteResponse,
   AdminSmtOrderListQuery,
   AdminSmtOrderListResponse,
+  AdminSmtPartCreateBody,
+  AdminSmtPartCreateResponse,
   AdminSmtPaymentListQuery,
   AdminSmtPaymentListResponse,
   AdminSmtPullBody,
@@ -20,6 +22,7 @@ import {
   ApiError,
   SMT_ORDER_LOCKED,
   SMT_ORDER_LOCKED_MESSAGE,
+  SMT_PART_BLOCK_LABELS,
   SmartsmtSheetTotals,
   computeSmartsmtSheet,
   pickSmartsmtSheetEdits,
@@ -41,6 +44,7 @@ import { prisma } from '../lib/prisma';
 import { SMARTSMT_FILE_REF_TYPE, SMARTSMT_FILE_SERVICE_TYPE } from '../lib/smartsmt';
 import { deleteSmartsmtOrders } from '../lib/smartsmt-delete';
 import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
+import { createSmtPart, loadSmtParts } from '../lib/smartsmt-parts';
 import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
 import { SMT_PAYMENT_TAB_FILTERS, countSmtPayments, loadSmtPaymentItems } from '../lib/smartsmt-payments';
 import { pullSmartsmtQuote, smartsmtBaseUrl, smartsmtTimeoutMs } from '../lib/smartsmt-pull';
@@ -280,6 +284,28 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
     }),
   );
 
+  // 이행 파트의 Case 만들기(§13.6) — PCB · 메탈마스크는 PCB 프로젝트(견적 대기), 부품은 BOM 견적의 복제본.
+  // 결제된 의뢰에서, 시킨 공정에 한해, 한 번만 된다. 못 만들면 이유를 409 로 알린다.
+  fastify.post(
+    '/smt/orders/:id/parts',
+    {
+      schema: {
+        params: IdParams,
+        body: AdminSmtPartCreateBody,
+        response: { 200: AdminSmtPartCreateResponse, 404: ApiError, 409: ApiError, 502: ApiError },
+      },
+    },
+    async (request, reply) => {
+      const result = await createSmtPart(request.params.id, request.body.kind, request.user.mbId, request.log);
+      if (result.ok) return { result: true as const, data: { part: result.part } };
+      if (result.error === 'NOT_FOUND') return reply.notFound('의뢰를 찾을 수 없습니다');
+      if (result.error === 'FILE_COPY_FAILED') {
+        return reply.status(502).send({ error: result.error, message: '제조 파일의 사본을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.' });
+      }
+      return reply.status(409).send({ error: result.error, message: SMT_PART_BLOCK_LABELS[result.error] });
+    },
+  );
+
   // 주문 · 결제 큐(§13) — SMT 의뢰가 담긴 영카트 주문. 입금확인은 통합 주문의 PATCH /api/admin/orders/status 를 쓴다.
   fastify.get(
     '/smt/order-payments',
@@ -314,7 +340,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       if (quote === null) return reply.notFound('견적을 찾을 수 없습니다');
 
       // 수신 · 공급자 — 견적서에 없는 통합 견적서 칸(smteyes 와 같은 규칙, lib/smartsmt-parties.ts).
-      const [history, stored, members, recipient, supplier, shopOrders] = await Promise.all([
+      const [history, stored, members, recipient, supplier, shopOrders, parts] = await Promise.all([
         prisma.spSmtQuote.findMany({
           where: { orderRefId: quote.orderRefId },
           select: QUOTE_SUMMARY_SELECT,
@@ -328,6 +354,11 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         readSmtRecipient(quote.order.ownerMbId, request.log),
         readSmtSupplier(request.log),
         shopOrdersOf([quote.order], request.log),
+        // 이행 파트(§13.6) — 읽지 못해도 화면은 뜬다(빈 목록이면 「이행」 카드를 그리지 않는다).
+        loadSmtParts(quote.order.id).catch((err: unknown) => {
+          request.log.warn({ err }, 'smartsmt: 이행 파트를 읽지 못했습니다');
+          return [];
+        }),
       ]);
       // 잠금은 견적마다 다르다 — 주문된 의뢰라도 주문한 견적이 아니면(이력의 옛 견적) 잠그지 않는다.
       const orderShop = shopOrders?.get(quote.order.id) ?? null;
@@ -370,6 +401,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
           supplier,
           partsBom,
           shopOrder,
+          parts,
         },
       };
     },

@@ -96,6 +96,25 @@ const onExpand = (section: 'rfq' | 'po' | 'items', open: boolean): void => {
     <p v-else-if="detail === null" class="text-muted-foreground text-sm">Case를 찾을 수 없습니다.</p>
 
     <template v-else>
+      <!-- SMT 의뢰의 이행 파트(§13.6) — 이 Case 는 고객 주문이 없다. 결제 · 취소는 상위 SMT 주문을 따른다. -->
+      <Alert v-if="detail.smtParent !== null" variant="info" size="sm" data-testid="smt-parent-notice">
+        <AlertDescription>
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>
+              SMT 의뢰 <span class="font-mono">{{ detail.smtParent.orderId }}</span> 의 부품 파트입니다 — 고객 판매가는 SMT 확정 견적서에 있고,
+              여기서는 협력사 견적 · 발주 · 입고만 합니다. 발주는 SMT 주문이 결제된 뒤에 열립니다
+              ({{ detail.smtParent.isPaid ? '결제 완료' : detail.smtParent.odStatus === null ? '주문 없음' : `주문 상태 ${detail.smtParent.odStatus}` }}).
+            </span>
+            <RouterLink
+              v-if="detail.smtParent.quoteRowId !== null"
+              :to="{ name: 'admin-smt-quote', params: { id: String(detail.smtParent.quoteRowId) } }"
+              class="text-primary font-medium hover:underline"
+            >
+              SMT 견적 열기
+            </RouterLink>
+          </div>
+        </AlertDescription>
+      </Alert>
       <CaseTimeline />
       <CaseCustomerCard :customer="detail.customer" />
       <CaseSummaryStrip />
@@ -171,6 +190,8 @@ const onExpand = (section: 'rfq' | 'po' | 'items', open: boolean): void => {
         :open="false"
         @update:open="(open) => onExpand('items', open)"
       />
+      <!-- SMT 의뢰의 부품 파트에는 「검토·고객 회신」이 없다 — 고객 회신 · 확정가는 SMT 확정 견적서의 몫이다(§13.6). 품목 표만 둔다. -->
+      <ItemsSection v-else-if="detail.smtParent !== null" class="min-w-0" />
       <div v-else class="grid gap-4 min-[1760px]:grid-cols-[minmax(0,1fr)_340px]">
         <ItemsSection class="order-2 min-w-0 min-[1760px]:order-1" />
         <ReviewPanel class="order-1 h-fit min-[1760px]:order-2" />

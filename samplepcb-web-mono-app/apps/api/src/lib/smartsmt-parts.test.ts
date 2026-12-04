@@ -1,0 +1,309 @@
+import type { FastifyBaseLogger } from 'fastify';
+import { Prisma } from '@prisma/client';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+// SMT 의뢰의 이행 파트 — 만들기와 요약(docs §13.6). DB · 파일서버 · 카트는 흉내다.
+const { db, tx, files, shopLink } = vi.hoisted(() => {
+  const txMock = {
+    spQuote: { create: vi.fn() },
+    spOrderSpec: { create: vi.fn() },
+    spFile: { create: vi.fn() },
+    spBomQuote: { create: vi.fn() },
+    spBomQuoteItem: { createMany: vi.fn() },
+  };
+  return {
+    tx: txMock,
+    db: {
+      spSmtOrder: { findUnique: vi.fn() },
+      spSmtQuote: { findUnique: vi.fn(), findMany: vi.fn() },
+      spSmtPart: { create: vi.fn(), deleteMany: vi.fn() },
+      spFile: { findFirst: vi.fn(), findMany: vi.fn(), deleteMany: vi.fn() },
+      spBomQuote: { findUnique: vi.fn(), deleteMany: vi.fn() },
+      spBomRfq: { count: vi.fn() },
+      spBomPo: { count: vi.fn() },
+      spOrderSpec: { findUnique: vi.fn(), deleteMany: vi.fn() },
+      spQuote: { deleteMany: vi.fn() },
+      spPcbRfq: { count: vi.fn() },
+      spPcbPo: { findMany: vi.fn() },
+      $transaction: vi.fn(),
+    },
+    files: { download: vi.fn(), upload: vi.fn(), remove: vi.fn() },
+    shopLink: vi.fn(),
+  };
+});
+vi.mock('./prisma', () => ({ prisma: db }));
+vi.mock('./file-server', () => ({ downloadFromFileServer: files.download, uploadToFileServer: files.upload, deleteFromFileServer: files.remove }));
+vi.mock('./smartsmt-shop-order', () => ({ smtShopLinkOf: shopLink }));
+
+const { SMT_BOM_OWNER_MB_ID, createSmtPart, loadSmtParts, smtPcbSpecOf, smtStencilSpecOf } = await import('./smartsmt-parts');
+
+const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as FastifyBaseLogger;
+
+// 실제로 받은 모양(판 14, 주문 78c74200f339) — 거버 앱의 상태 키.
+const SPEC_INPUTS = {
+  traceSpace: 0.15239999999999998, minHole: 0.3, layers: 6, thickness: 1.6, copper: 1, maxWidth: 175.997, maxHeight: 94.996, qty: '10',
+  panel: 'No', edgerail: 'No', kindpcb: 'FR-4', material: 'TG130-140', pcbThickness: '1.6', silkscreen: '흰색', surfaceFinish: 'HASL(lead)',
+  copperWeights: '1oz', goldfingers: 'No', viaProcess: 'Tenting', etest: 'Flying', cutting: 'Single', solderMask: 'green', halfHole: 'no',
+  differentDesign: '1', finishedCopperAdvance: '0.5oz', currentKind: 'Advance', currentOrderType: 'sample',
+};
+const envelope = (over: { spec?: unknown; pcb?: Record<string, unknown>; header?: Record<string, unknown>; partsRef?: string | null } = {}) => ({
+  header: {
+    processes: ['pcb', 'parts', 'stencil', 'smt'],
+    quantities: { make_set_qty: 5, spare_set_qty: 1, total_set_qty: 6, price_set_qty: 10, order_type: 'sample' },
+    assembly_sides: 'BOTH',
+    metal_mask_sets: 1,
+    user_edits: over.spec === undefined ? { pcb_spec_inputs: SPEC_INPUTS } : { pcb_spec_inputs: over.spec },
+    ...over.header,
+  },
+  quote: {
+    integrated: {
+      blocks: [
+        { block: 'PCB', amount: null, source_qty: null, detail: { price_inputs: { qty: 10, layers: 6 } }, ...over.pcb },
+        ...(over.partsRef === null ? [] : [{ block: 'PARTS', quote_ref: over.partsRef ?? '1747', detail: { lines: [] } }]),
+      ],
+    },
+  },
+});
+
+describe('견적서 → PCB 프로젝트 사양', () => {
+  it('거버 앱의 상태 키를 프로젝트 키로 옮긴다 — 크기 · 패턴 간격 · 최소 홀은 프로젝트의 표기로', () => {
+    const part = smtPcbSpecOf(envelope(), 6);
+    expect(part).toMatchObject({ category: 'advance', orderCategory: 'sample', qty: 10 });
+    expect(part.spec).toEqual({
+      width: '175.997', length: '94.996', pcbThickness: '1.6', minTraceSpacing: '6/6mil', minHole: '0.3mm', layers: '6',
+      panel: 'No', edgeRail: 'No', kindPcb: 'FR-4', material: 'TG130-140', silkscreen: '흰색', surfaceFinish: 'HASL(lead)',
+      copperWeights: '1oz', goldFingers: 'No', viaProcess: 'Tenting', etest: 'Flying', cutting: 'Single', solderMask: 'green',
+      halfHole: 'no', differentDesign: '1', finishedCopperAdvance: '0.5oz',
+    });
+    // 따로 옮긴 칸(수량 · 종류 · 원래 이름)은 사양에 남지 않는다.
+    for (const key of ['qty', 'currentKind', 'currentOrderType', 'traceSpace', 'maxWidth', 'kindpcb', 'thickness', 'copper']) expect(part.spec).not.toHaveProperty(key);
+  });
+
+  it('수량은 PCB 블록이 센 수가 먼저다 — 없으면 사양의 수량 · 가격 수량 · 세트 수 · 견적 수량 순', () => {
+    expect(smtPcbSpecOf(envelope({ pcb: { source_qty: 5 } }), 6).qty).toBe(5);
+    expect(smtPcbSpecOf(envelope({ spec: {}, pcb: { detail: {} } }), 6).qty).toBe(10); // quantities.price_set_qty
+    expect(smtPcbSpecOf(envelope({ spec: {}, pcb: { detail: {} }, header: { quantities: {} } }), 6).qty).toBe(6);
+    expect(smtPcbSpecOf(envelope({ spec: {}, pcb: { detail: {} }, header: { quantities: {} } }), null).qty).toBe(1);
+  });
+
+  it('사양 칸이 없는 옛 견적서는 가격을 물은 값과 거버에서 잰 크기로 채운다', () => {
+    const part = smtPcbSpecOf(envelope({ spec: {}, pcb: { source_qty: 10, detail: { price_inputs: { currentOrderType: 'sample', layers: 4, qty: 10 }, width_mm: 68.999, height_mm: 37.998 } } }), 6);
+    expect(part).toMatchObject({ category: 'standard', orderCategory: 'sample', qty: 10 });
+    expect(part.spec).toEqual({ width: '68.999', length: '37.998', layers: '4' });
+  });
+
+  it('종류 · 구분 — Standard/Advance/Flexible, 양산은 mass. mil 로 안 떨어지는 간격은 mm 로 둔다', () => {
+    expect(smtPcbSpecOf(envelope({ spec: { currentKind: 'Standard' } }), 1).category).toBe('standard');
+    expect(smtPcbSpecOf(envelope({ spec: { currentKind: 'Flexible' } }), 1).category).toBe('flexible');
+    expect(smtPcbSpecOf(envelope({ spec: { currentOrderType: 'mass' } }), 1).orderCategory).toBe('mass');
+    expect(smtPcbSpecOf(envelope({ spec: {}, header: { strategy: 'MASS', quantities: {} } }), 1).orderCategory).toBe('mass');
+    expect(smtPcbSpecOf(envelope({ spec: { traceSpace: 0.2 } }), 1).spec.minTraceSpacing).toBe('0.2mm');
+  });
+
+  it('메탈마스크 — 견적서에는 조립 면과 SET 수뿐이다', () => {
+    expect(smtStencilSpecOf(envelope())).toEqual({ category: 'metalMask', orderCategory: 'sample', qty: 1, spec: { stencilSide: 'BOTH' } });
+    expect(smtStencilSpecOf(envelope({ header: { assembly_sides: null, metal_mask_sets: 2 } }))).toMatchObject({ qty: 2, spec: {} });
+  });
+});
+
+const order = (over: Record<string, unknown> = {}) => ({ id: 7n, orderId: 'O-1', title: 'MAIN', ctId: 501, orderedQuoteId: 70n, latestQuoteId: 70n, parts: [], ...over });
+const PAID = { state: 'ordered', ctId: 501, ctStatus: '입금', bucket: 'OD', odId: 'OD' };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  db.spSmtOrder.findUnique.mockResolvedValue(order());
+  db.spSmtQuote.findUnique.mockResolvedValue({ processes: ['pcb', 'parts', 'stencil', 'smt'], quantity: 6, envelope: JSON.stringify(envelope()) });
+  db.spSmtQuote.findMany.mockResolvedValue([{ id: 70n }, { id: 69n }]);
+  db.spFile.findFirst.mockResolvedValue({ pathToken: 'smt-gerber-token', originFileName: 'MAIN.zip' });
+  db.spFile.findMany.mockResolvedValue([]);
+  db.spBomQuote.findUnique.mockResolvedValue({ id: 1747n, mbId: 'apibot' });
+  db.spOrderSpec.findUnique.mockResolvedValue({ status: 'active' });
+  db.spPcbRfq.count.mockResolvedValue(0);
+  db.spPcbPo.findMany.mockResolvedValue([]);
+  db.spBomRfq.count.mockResolvedValue(0);
+  db.spBomPo.count.mockResolvedValue(0);
+  db.spSmtPart.create.mockResolvedValue({});
+  db.spSmtPart.deleteMany.mockResolvedValue({ count: 0 });
+  db.$transaction.mockImplementation((arg: unknown) =>
+    typeof arg === 'function' ? (arg as (client: typeof tx) => Promise<unknown>)(tx) : Promise.all(arg as Promise<unknown>[]),
+  );
+  tx.spQuote.create.mockResolvedValue({ id: 'quote-uuid' });
+  tx.spOrderSpec.create.mockResolvedValue({ id: 21800n });
+  tx.spBomQuote.create.mockResolvedValue({ id: 1800n });
+  shopLink.mockResolvedValue(PAID);
+  files.download.mockResolvedValue({ buffer: Buffer.from('PK'), contentType: 'application/zip' });
+  files.upload.mockResolvedValue([{ uploadFileName: 'stored.zip', originFileName: 'MAIN.zip', pathToken: 'copy-token', size: 2 }]);
+  files.remove.mockResolvedValue(undefined);
+});
+
+describe('이행 파트의 지금', () => {
+  it('결제된 의뢰 — 시킨 공정은 만들 수 있다', async () => {
+    expect(await loadSmtParts(7n)).toEqual([
+      { kind: 'pcb', requested: true, refId: null, creatable: true, blockReason: null, summary: null },
+      { kind: 'stencil', requested: true, refId: null, creatable: true, blockReason: null, summary: null },
+      { kind: 'parts', requested: true, refId: null, creatable: true, blockReason: null, summary: null },
+    ]);
+    // 재료는 주문한 견적에서 읽고, 제조 파일은 그 의뢰의 견적들 가운데 가장 최근 것을 쓴다.
+    expect(db.spSmtQuote.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 70n } }));
+    expect((db.spFile.findFirst.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({ refType: 'sp_smt_quote', refId: { in: [70n, 69n] }, slot: 'gerber_archive' });
+  });
+
+  it.each([
+    ['입금 전(주문만)', { ...PAID, ctStatus: '주문' }, 'NOT_PAID'],
+    ['장바구니에만 담김', { ...PAID, state: 'cart', ctStatus: '쇼핑' }, 'NOT_PAID'],
+    ['담은 적 없음', null, 'NOT_PAID'],
+    ['주문 취소', { ...PAID, state: 'canceled', ctStatus: '취소' }, 'ORDER_CLOSED'],
+  ])('%s — 만들 수 없다', async (_label, link, reason) => {
+    shopLink.mockResolvedValue(link);
+    expect((await loadSmtParts(7n)).map((part) => [part.creatable, part.blockReason])).toEqual([[false, reason], [false, reason], [false, reason]]);
+  });
+
+  it('시키지 않은 공정 · 제조 파일이 없는 의뢰 · BOM 견적을 못 잇는 의뢰', async () => {
+    db.spSmtQuote.findUnique.mockResolvedValue({ processes: ['pcb', 'parts', 'smt'], quantity: 6, envelope: JSON.stringify(envelope({ partsRef: null })) });
+    db.spFile.findFirst.mockResolvedValue(null);
+    expect((await loadSmtParts(7n)).map((part) => [part.kind, part.requested, part.blockReason])).toEqual([
+      ['pcb', true, 'NO_GERBER'],
+      ['stencil', false, 'NOT_REQUESTED'],
+      ['parts', true, 'NO_BOM_QUOTE'],
+    ]);
+    // 서비스 계정의 견적이 아니면 잇지 않는다(다른 환경의 번호가 고객 견적과 겹칠 수 있다).
+    db.spSmtQuote.findUnique.mockResolvedValue({ processes: null, quantity: 6, envelope: JSON.stringify(envelope()) });
+    db.spBomQuote.findUnique.mockResolvedValue({ id: 1747n, mbId: 'hong123' });
+    const parts = await loadSmtParts(7n);
+    expect(parts.find((part) => part.kind === 'parts')).toMatchObject({ requested: true, blockReason: 'NO_BOM_QUOTE' });
+    // 공정 목록이 없는 견적서는 전부 시킨 것으로 본다.
+    expect(parts.every((part) => part.requested)).toBe(true);
+  });
+
+  it('만든 파트는 Case 번호와 진행 한 줄을 준다 — 발주가 여럿이면 가장 덜 간 것', async () => {
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ parts: [{ kind: 'pcb', refId: 21800n }, { kind: 'parts', refId: 1800n }] }));
+    db.spPcbRfq.count.mockResolvedValue(2);
+    db.spPcbPo.findMany.mockResolvedValue([{ status: 'produced' }, { status: 'eq_requested' }]);
+    db.spBomQuote.findUnique.mockImplementation(({ where }: { where: { id: bigint } }) =>
+      Promise.resolve(where.id === 1800n ? { status: 'reviewing' } : { id: 1747n, mbId: 'apibot' }),
+    );
+    db.spBomRfq.count.mockResolvedValue(1);
+    const parts = await loadSmtParts(7n);
+    expect(parts[0]).toEqual({ kind: 'pcb', requested: true, refId: 21800, creatable: false, blockReason: null, summary: '협력사 견적 2건 · 발주 2건 (확인 요청)' });
+    expect(parts[2]).toEqual({ kind: 'parts', requested: true, refId: 1800, creatable: false, blockReason: null, summary: '협력사 견적 1건 · 발주 전' });
+    // 관리자 발주만 센다(MD 의 하위 발주는 빼고).
+    expect(db.spPcbPo.findMany).toHaveBeenCalledWith({ where: { specId: 21800n, parentPartnerId: 0n }, select: { status: true } });
+  });
+
+  it('그 트랙에서 Case 를 지웠으면 파트가 없는 것으로 본다 — 다시 만들 수 있다', async () => {
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ parts: [{ kind: 'pcb', refId: 21800n }, { kind: 'parts', refId: 1800n }] }));
+    db.spOrderSpec.findUnique.mockResolvedValue({ status: 'deleted' });
+    db.spBomQuote.findUnique.mockImplementation(({ where }: { where: { id: bigint } }) =>
+      Promise.resolve(where.id === 1800n ? { status: 'canceled' } : { id: 1747n, mbId: 'apibot' }),
+    );
+    const parts = await loadSmtParts(7n);
+    expect(parts.map((part) => [part.kind, part.refId, part.creatable])).toEqual([['pcb', null, true], ['stencil', null, true], ['parts', null, true]]);
+  });
+
+  it('없는 의뢰는 빈 목록', async () => {
+    db.spSmtOrder.findUnique.mockResolvedValue(null);
+    expect(await loadSmtParts(9n)).toEqual([]);
+  });
+});
+
+describe('이행 파트 만들기', () => {
+  it('PCB — 제조 파일의 사본을 올리고, 견적 대기 프로젝트를 고객 없이 만든 뒤 파트로 잇는다', async () => {
+    // 만든 뒤 다시 읽을 때는 파트가 있다.
+    db.spSmtOrder.findUnique.mockResolvedValueOnce(order()).mockResolvedValue(order({ parts: [{ kind: 'pcb', refId: 21800n }] }));
+    const result = await createSmtPart(7n, 'pcb', 'admin', log);
+    expect(result).toMatchObject({ ok: true, part: { kind: 'pcb', refId: 21800, creatable: false, summary: '협력사 견적 0건 · 발주 전' } });
+
+    // 파일은 사본 — 의뢰의 파일과 같은 토큰을 쓰지 않는다.
+    expect(files.download).toHaveBeenCalledWith('smt-gerber-token');
+    expect(files.upload).toHaveBeenCalledWith([{ buffer: Buffer.from('PK'), filename: 'MAIN.zip', mimetype: 'application/zip' }], 'gerber');
+    const quote = (tx.spQuote.create.mock.calls[0]?.[0] as { data: Record<string, unknown> }).data;
+    expect(quote).toMatchObject({ category: 'advance', orderCategory: 'sample', qty: 10, autoPrice: null, priceVersion: 'smt-part' });
+    const spec = (tx.spOrderSpec.create.mock.calls[0]?.[0] as { data: Record<string, unknown> }).data;
+    expect(spec).toMatchObject({ mbId: null, quoteId: 'quote-uuid', projectName: '[SMT] MAIN', category: 'advance', qty: 10, quoteStatus: 'rfq' });
+    expect(spec.message).toContain('SMT 의뢰 O-1');
+    expect(spec).not.toHaveProperty('ctId');
+    expect((tx.spFile.create.mock.calls[0]?.[0] as { data: Record<string, unknown> }).data).toMatchObject({
+      refType: 'sp_order_spec', refId: 21800n, pathToken: 'copy-token', fileType: 'gerber',
+    });
+    expect(db.spSmtPart.create).toHaveBeenCalledWith({ data: { orderRefId: 7n, kind: 'pcb', refId: 21800n, quoteRefId: 70n, createdBy: 'admin' } });
+  });
+
+  it('메탈마스크 — 같은 길로 metalMask 프로젝트를 만든다', async () => {
+    await createSmtPart(7n, 'stencil', 'admin', log);
+    expect((tx.spOrderSpec.create.mock.calls[0]?.[0] as { data: Record<string, unknown> }).data).toMatchObject({ category: 'metalMask', qty: 1, specJson: { stencilSide: 'BOTH' } });
+    expect(db.spSmtPart.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ kind: 'stencil' }) as unknown }));
+  });
+
+  it('부품 — BOM 견적의 고른 시트 줄만 복제한다. 내부 소유 · 검토 중 · 협력사 선정은 비운다', async () => {
+    const item = (rowIdx: number, sheet: number | null, over: Record<string, unknown> = {}) => ({
+      id: BigInt(rowIdx), quoteId: 1747n, analysisComponentId: 900n, rowIdx, included: true, mpn: `MPN-${String(rowIdx)}`, manufacturerName: null, description: null,
+      bomQty: 1, orderQty: 6, matchStatus: 'auto', matchEvidence: null, searchRequirements: null, recommendedCandidateKey: 'k', selectedCandidateKey: 'k',
+      selectionSource: 'auto', partId: 5n, selectedOffer: { supplier: 'Mouser', unitPriceKrw: 100 }, selectedRfqItemId: 77n, lineTotalKrw: new Prisma.Decimal(600),
+      fulfillment: 'normal', fulfillmentOn: null, sourceRow: { ref: 'R1' }, sourceSheetIndex: sheet, sourceSheetName: 'BOM', ...over,
+    });
+    db.spBomQuote.findUnique.mockImplementation(({ include }: { include?: unknown }) =>
+      Promise.resolve(
+        include === undefined
+          ? { id: 1747n, mbId: 'apibot' }
+          : {
+              id: 1747n, mbId: 'apibot', sourceKind: 'upload', fileName: 'bom.xlsx', procurementMode: 'sample', setQty: 5, spareQty: 1, itemsTotal: 690191,
+              shippingFee: 30000, managementFee: 25000, finalTotal: 745191, usdKrwRateUsed: new Prisma.Decimal(1347.42), exchangeRateSnapshot: null,
+              partnerFxRates: null, uncostedCount: 2,
+              items: [item(0, 0), item(1, 1), item(2, null)],
+              sheets: [{ sheetIndex: 0, selected: true }, { sheetIndex: 1, selected: false }],
+            },
+      ),
+    );
+    await createSmtPart(7n, 'parts', 'admin', log);
+    const quote = (tx.spBomQuote.create.mock.calls[0]?.[0] as { data: Record<string, unknown> }).data;
+    expect(quote).toMatchObject({ mbId: SMT_BOM_OWNER_MB_ID, title: '[SMT] MAIN', status: 'reviewing', buildStatus: 'ready', setQty: 5, spareQty: 1, itemsTotal: 690191 });
+    expect(quote).not.toHaveProperty('ctId');
+    expect(quote).not.toHaveProperty('activeAnalysisRunId');
+    expect(quote.adminMemo).toContain('#1747');
+    const rows = (tx.spBomQuoteItem.createMany.mock.calls[0]?.[0] as { data: Record<string, unknown>[] }).data;
+    // 고르지 않은 시트(1)의 줄은 옮기지 않는다. 수동 줄(시트 없음)은 옮긴다.
+    expect(rows.map((row) => row.rowIdx)).toEqual([0, 2]);
+    expect(rows[0]).toMatchObject({ quoteId: 1800n, mpn: 'MPN-0', orderQty: 6, selectedOffer: { supplier: 'Mouser', unitPriceKrw: 100 }, selectedRfqItemId: null, analysisComponentId: 900n });
+    expect(rows[0]?.matchEvidence).toBe(Prisma.DbNull);
+    expect(db.spSmtPart.create).toHaveBeenCalledWith({ data: { orderRefId: 7n, kind: 'parts', refId: 1800n, quoteRefId: 70n, createdBy: 'admin' } });
+    // 파일은 건드리지 않는다.
+    expect(files.upload).not.toHaveBeenCalled();
+  });
+
+  it('만들 수 없는 파트는 이유를 준다 — 아무것도 만들지 않는다', async () => {
+    shopLink.mockResolvedValue({ ...PAID, ctStatus: '주문' });
+    expect(await createSmtPart(7n, 'pcb', 'admin', log)).toEqual({ ok: false, error: 'NOT_PAID' });
+    shopLink.mockResolvedValue(PAID);
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ parts: [{ kind: 'pcb', refId: 21800n }] }));
+    expect(await createSmtPart(7n, 'pcb', 'admin', log)).toEqual({ ok: false, error: 'ALREADY_EXISTS' });
+    db.spSmtOrder.findUnique.mockResolvedValue(null);
+    expect(await createSmtPart(9n, 'pcb', 'admin', log)).toEqual({ ok: false, error: 'NOT_FOUND' });
+    expect(files.upload).not.toHaveBeenCalled();
+    expect(db.spSmtPart.create).not.toHaveBeenCalled();
+  });
+
+  it('제조 파일을 옮기지 못하면 만들지 않는다', async () => {
+    files.download.mockResolvedValue(null);
+    expect(await createSmtPart(7n, 'pcb', 'admin', log)).toEqual({ ok: false, error: 'FILE_COPY_FAILED' });
+    files.download.mockRejectedValue(new Error('file server down'));
+    expect(await createSmtPart(7n, 'pcb', 'admin', log)).toEqual({ ok: false, error: 'FILE_COPY_FAILED' });
+    expect(tx.spOrderSpec.create).not.toHaveBeenCalled();
+  });
+
+  it('같은 파트를 동시에 두 번 누르면 진 쪽은 만든 Case 를 되돌리고 ALREADY_EXISTS 로 답한다', async () => {
+    db.spSmtPart.create.mockRejectedValue(new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'test' }));
+    db.spOrderSpec.findUnique.mockResolvedValue({ status: 'active', quoteId: 'quote-uuid' });
+    db.spFile.findMany.mockResolvedValue([{ pathToken: 'copy-token' }]);
+    expect(await createSmtPart(7n, 'pcb', 'admin', log)).toEqual({ ok: false, error: 'ALREADY_EXISTS' });
+    expect(db.spOrderSpec.deleteMany).toHaveBeenCalledWith({ where: { id: 21800n, mbId: null } });
+    expect(db.spQuote.deleteMany).toHaveBeenCalledWith({ where: { id: 'quote-uuid' } });
+    expect(files.remove).toHaveBeenCalledWith('copy-token');
+  });
+
+  it('프로젝트를 쓰다 실패하면 올린 사본을 지운다', async () => {
+    tx.spOrderSpec.create.mockRejectedValue(new Error('db down'));
+    await expect(createSmtPart(7n, 'pcb', 'admin', log)).rejects.toThrow('db down');
+    expect(files.remove).toHaveBeenCalledWith('copy-token');
+    expect(db.spSmtPart.create).not.toHaveBeenCalled();
+  });
+});

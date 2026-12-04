@@ -101,6 +101,93 @@ export const AdminSmtShopOrder = z.object({
 });
 export type AdminSmtShopOrderType = z.infer<typeof AdminSmtShopOrder>;
 
+// ── 관리자 — 이행 파트 (docs §13.6) ──────────────────────────────────────────────────────
+// 결제된 SMT 의뢰의 PCB · 메탈마스크 · 부품을 기존 트랙(PCB 협력 · 스마트 BOM)에 맡긴다. 파트마다 그 트랙의 Case 하나
+// (PCB · 메탈마스크 = sp_order_spec, 부품 = sp_bom_quote 의 복제본)를 만들고, 그 Case 에서 하던 대로 협력사 견적 → 발주 → 입고를 한다.
+// 그 Case 는 자기 카트 줄이 없다 — 결제 · 취소는 상위 SMT 주문으로 읽고, 고객 화면에는 보이지 않는다.
+// 판매가는 SMT 확정 견적서 하나다 — 파트의 Case 는 원가(회신가 · 발주가)만 다룬다.
+
+export const SMT_PART_KINDS = ['pcb', 'stencil', 'parts'] as const;
+export type SmtPartKind = (typeof SMT_PART_KINDS)[number];
+
+export const SMT_PART_KIND_LABELS: Readonly<Record<SmtPartKind, string>> = {
+  pcb: 'PCB 제작',
+  stencil: '메탈마스크',
+  parts: '부품 구매',
+};
+
+/**
+ * 파트의 Case 를 만들 수 없는 이유.
+ *  NOT_REQUESTED   이 의뢰에서 시키지 않은 공정
+ *  NOT_PAID        결제(입금 확인) 전 — 이행은 결제 뒤에 시작한다
+ *  ORDER_CLOSED    주문이 취소됐거나 끝났다
+ *  ALREADY_EXISTS  이미 만들었다
+ *  NO_GERBER       보관한 제조 파일(gerber_archive)이 없다 — 가져온(pull) 견적만 있는 의뢰
+ *  NO_BOM_QUOTE    견적서의 부품 견적 번호로 이을 BOM 견적이 없다(없음 · 서비스 계정 것이 아님)
+ */
+export const SMT_PART_BLOCK_REASONS = [
+  'NOT_REQUESTED',
+  'NOT_PAID',
+  'ORDER_CLOSED',
+  'ALREADY_EXISTS',
+  'NO_GERBER',
+  'NO_BOM_QUOTE',
+] as const;
+export type SmtPartBlockReason = (typeof SMT_PART_BLOCK_REASONS)[number];
+
+export const SMT_PART_BLOCK_LABELS: Readonly<Record<SmtPartBlockReason, string>> = {
+  NOT_REQUESTED: '이 의뢰에서 시키지 않은 공정입니다',
+  NOT_PAID: '결제(입금 확인) 뒤에 시작할 수 있습니다',
+  ORDER_CLOSED: '주문이 취소됐거나 끝났습니다',
+  ALREADY_EXISTS: '이미 만든 파트입니다',
+  NO_GERBER: '보관한 제조 파일이 없습니다 — 고객이 보낸 견적이 있어야 합니다',
+  NO_BOM_QUOTE: '견적서의 부품 견적(BOM)을 찾을 수 없습니다',
+};
+
+export const AdminSmtPart = z.object({
+  kind: z.enum(SMT_PART_KINDS),
+  /** 이 의뢰에서 시킨 공정인가(header.processes). */
+  requested: z.boolean(),
+  /** 그 트랙의 Case 번호 — PCB · 메탈마스크 = PCB 프로젝트(sp_order_spec.id), 부품 = BOM 견적(sp_bom_quote.id). 아직 없으면 null. */
+  refId: z.number().nullable(),
+  /** 지금 만들 수 있는가. */
+  creatable: z.boolean(),
+  /** 만들 수 없는 이유(SMT_PART_BLOCK_REASONS). 만들 수 있거나 이미 있으면 null. */
+  blockReason: z.string().nullable(),
+  /** Case 의 진행 한 줄(협력사 견적 · 발주 · 입고). Case 가 없으면 null. */
+  summary: z.string().nullable(),
+});
+export type AdminSmtPartType = z.infer<typeof AdminSmtPart>;
+
+/**
+ * 그 Case(PCB 스펙 · BOM 견적)가 SMT 의뢰의 이행 파트일 때 — 상위 의뢰와 그 주문의 결제 상태.
+ * PCB · 스마트 BOM 의 관리자 Case 상세가 싣는다: Case 에는 자기 주문이 없으므로 발주 게이트 · 안내가 이 값을 본다.
+ */
+export const AdminSmtParent = z.object({
+  /** 의뢰 행 번호(sp_smt_order.id). */
+  orderRowId: z.number(),
+  orderId: z.string(),
+  title: z.string().nullable(),
+  /** 관리자 SMT 상세로 가는 견적 행 번호 — 이 파트를 만든 견적, 없으면 주문한 견적 · 마지막 견적. */
+  quoteRowId: z.number().nullable(),
+  /** 상위 SMT 주문의 영카트 주문 번호 · 상태 · 카트 줄 상태. 주문 헤더를 못 읽으면 null. */
+  odId: z.string().nullable(),
+  odStatus: z.string().nullable(),
+  ctStatus: z.string().nullable(),
+  isPaid: z.boolean(),
+});
+export type AdminSmtParentType = z.infer<typeof AdminSmtParent>;
+
+/** POST /api/admin/smt/orders/:id/parts — 그 파트의 Case 를 만든다. :id 는 의뢰 행 번호(sp_smt_order.id). */
+export const AdminSmtPartCreateBody = z.object({ kind: z.enum(SMT_PART_KINDS) });
+export type AdminSmtPartCreateBodyType = z.infer<typeof AdminSmtPartCreateBody>;
+
+export const AdminSmtPartCreateResponse = z.object({
+  result: z.literal(true),
+  data: z.object({ part: AdminSmtPart }),
+});
+export type AdminSmtPartCreateResponseType = z.infer<typeof AdminSmtPartCreateResponse>;
+
 // ── 관리자 — GET /api/admin/smt/order-payments (주문 · 결제 큐) ──────────────────────────
 // 영카트 주문 한 건이 한 줄이다. 한 주문에 SMT 의뢰가 여럿 담길 수 있다(같이 고른 의뢰).
 // 입금확인은 통합 주문의 전이(PATCH /api/admin/orders/status)를 그대로 쓴다.

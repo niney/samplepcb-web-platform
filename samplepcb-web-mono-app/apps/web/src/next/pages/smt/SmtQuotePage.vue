@@ -52,6 +52,7 @@ import SmtPcbaDialog from '@/next/components/smt/SmtPcbaDialog.vue';
 import SmtQuoteSheet from '@/next/components/smt/SmtQuoteSheet.vue';
 import SmtReviewPanel from '@/next/components/smt/SmtReviewPanel.vue';
 import SmtStencilCard from '@/next/components/smt/SmtStencilCard.vue';
+import SmtFulfillmentCard from '@/next/components/smt/SmtFulfillmentCard.vue';
 import SmtReportDialog from '@/next/components/smt/SmtReportDialog.vue';
 import SmtPartsReview from './quote/SmtPartsReview.vue';
 import {
@@ -175,6 +176,11 @@ const draft = useSmtReviewDraft({
 // 영카트 주문 상태(§13) — 장바구니 · 주문됨(입금 대기 / 결제 완료) · 주문 취소. 담지 않았으면 배지가 없다.
 const shopOrder = computed(() => detail.value?.shopOrder ?? null);
 const shopBadge = computed(() => smtShopOrderBadge(shopOrder.value));
+// 「이행」 카드(§13.6) — 주문된 의뢰이거나 이미 만든 파트가 있을 때(주문이 취소된 뒤에도 만든 Case 로 가는 길은 남긴다).
+const showFulfillment = computed(() => {
+  const parts = detail.value?.parts ?? [];
+  return parts.length > 0 && (shopOrder.value?.state === 'ordered' || parts.some((part) => part.refId !== null));
+});
 const shopTitle = computed(() => {
   const shop = shopOrder.value;
   if (shop === null) return '';
@@ -511,6 +517,8 @@ async function copyRaw(): Promise<void> {
       <!-- 본문 — smteyes Order 화면과 같은 두 칸: 왼쪽 주문 내용 카드, 오른쪽 분석 결과 패널(좁은 화면에서는 패널이 위로). -->
       <div class="grid items-start gap-4 xl:grid-cols-3">
         <div class="order-last flex min-w-0 flex-col gap-3 xl:order-none xl:col-span-2" data-testid="smt-cards">
+          <!-- 이행(§13.6) — 주문된 의뢰의 PCB · 메탈마스크 · 부품을 기존 트랙의 Case 로 맡긴다. 주문 전에는 보이지 않는다. -->
+          <SmtFulfillmentCard v-if="showFulfillment" :order-row-id="detail.order.id" :parts="detail.parts" />
           <div class="flex items-center justify-between gap-2">
             <h2 class="text-sm font-semibold">주문 내용</h2>
             <Button variant="ghost" size="xs" data-testid="smt-cards-toggle" @click="toggleAllCards()">

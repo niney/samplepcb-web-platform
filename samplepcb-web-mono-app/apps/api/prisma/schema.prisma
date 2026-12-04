@@ -2585,17 +2585,40 @@ model SpSmtOrder {
   ctId            Int?
   // 카트에 담은 견적(sp_smt_quote.id) — 그 견적의 확정 금액이 주문 금액이다. FK 없는 느슨한 참조(견적은 주문과 함께만 지워진다).
   orderedQuoteId  BigInt?
+  // SMT 조립(samplepcb 가 직접 한다, docs §13.7) — null 시작 전(자재 대기) · assembling 조립 중 · inspecting 검사 중 · done 조립 완료(출하 대기).
+  // 단계는 관리자가 올리고 내린다. 누가 언제 바꿨는지는 assemblyHistory([{from,to,at,by,note,forced}])에 쌓는다.
+  assemblyStatus  String?      @db.VarChar(16)
+  assemblyHistory Json?
   firstReceivedAt DateTime
   lastReceivedAt  DateTime
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
   quotes          SpSmtQuote[] @relation("SmtOrderQuotes")
   latestQuote     SpSmtQuote?  @relation("SmtOrderLatestQuote", fields: [latestQuoteId], references: [id], onDelete: SetNull)
+  parts           SpSmtPart[]
 
   @@index([lastReceivedAt])
   @@index([ownerMbId])
   @@index([ctId])
   @@map("sp_smt_order")
+}
+
+// SMT 의뢰의 이행 파트(docs/SMARTSMT_INTEGRATION.md §13.6) — 상위 SMT 주문이 PCB · 메탈마스크 · 부품을 기존 트랙에 맡길 때의 연결.
+// 파트는 그 트랙의 실체(PCB = sp_order_spec, 부품 = sp_bom_quote)를 가리킨다. 그 실체는 **자기 카트 줄이 없다**(ctId null) —
+// 결제 · 취소는 상위 SMT 주문의 카트 줄로 읽는다(발주 게이트가 이 표를 거쳐 상위 주문을 본다). 의뢰 하나에 종류마다 하나.
+model SpSmtPart {
+  id         BigInt     @id @default(autoincrement())
+  orderRefId BigInt // sp_smt_order.id
+  kind       String     @db.VarChar(16) // pcb | stencil | parts
+  refId      BigInt // pcb · stencil = sp_order_spec.id, parts = sp_bom_quote.id — FK 없는 느슨한 참조(트랙 쪽에서 지우면 고아가 된다)
+  quoteRefId BigInt? // 이 파트를 만든 견적(sp_smt_quote.id) — 주문한 견적
+  createdBy  String?    @db.VarChar(60)
+  createdAt  DateTime   @default(now())
+  order      SpSmtOrder @relation(fields: [orderRefId], references: [id], onDelete: Cascade)
+
+  @@unique([orderRefId, kind])
+  @@index([kind, refId])
+  @@map("sp_smt_part")
 }
 
 // SmartSMT 견적 1건. envelope 는 받은 견적서 JSON 전체 — 모르는 칸까지 그대로 둔다(요율 키는 칸 수가 고정이 아니다).

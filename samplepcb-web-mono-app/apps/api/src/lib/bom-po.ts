@@ -54,6 +54,7 @@ import {
 } from './bom-fx';
 import { filterActiveQuoteItems, toItemDto } from './bom-quote';
 import { getBusinessInfo, getOrderInfoByCtId } from './g5-db';
+import { orderGateCtId } from './smartsmt-part-gate';
 import { isBomOrderFulfillmentClosed, isBomOrderLinePaid } from './bom-order-cancel';
 import { loadOpenConfirmItemIds } from './bom-confirm-gates';
 import { buildPartnerQuotationDocument } from './bom-trade-documents';
@@ -729,7 +730,9 @@ export const createBomPos = async (
   if (quote === null) return { ok: false, error: 'QUOTE_NOT_FOUND' };
 
   // D18-4 게이트 — 결제 확인(od isPaid) 후에만 발행.
-  const orderInfo = quote.ctId === null ? null : await getOrderInfoByCtId(quote.ctId);
+  // SMT 의뢰의 이행 파트(자기 카트 줄이 없는 견적)는 상위 SMT 주문의 카트 줄로 결제를 본다(docs/SMARTSMT_INTEGRATION.md §13.6).
+  const gateCtId = await orderGateCtId('bom', quote.ctId, quote.id);
+  const orderInfo = gateCtId === null ? null : await getOrderInfoByCtId(gateCtId);
   if (
     orderInfo !== null
     && isBomOrderFulfillmentClosed(orderInfo.odStatus, orderInfo.rowCtStatus)
@@ -1245,10 +1248,9 @@ export const recoverPoShortage = async (
   if (shortageHeader?.sourceItem.po.quoteId !== quoteId) {
     return { ok: false, error: 'SHORTAGE_NOT_FOUND' };
   }
-  const orderInfo =
-    shortageHeader.sourceItem.po.quote.ctId === null
-      ? null
-      : await getOrderInfoByCtId(shortageHeader.sourceItem.po.quote.ctId);
+  // SMT 의뢰의 이행 파트는 상위 SMT 주문으로 결제를 본다(createBomPos 와 같은 게이트).
+  const shortageGateCtId = await orderGateCtId('bom', shortageHeader.sourceItem.po.quote.ctId, quoteId);
+  const orderInfo = shortageGateCtId === null ? null : await getOrderInfoByCtId(shortageGateCtId);
   if (
     orderInfo !== null &&
     isBomOrderFulfillmentClosed(orderInfo.odStatus, orderInfo.rowCtStatus)

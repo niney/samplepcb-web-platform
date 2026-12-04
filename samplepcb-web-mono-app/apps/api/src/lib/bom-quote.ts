@@ -85,6 +85,7 @@ import {
   getOrderInfoByCtId,
   isPaidOrderLineStatus,
 } from './g5-db';
+import { loadSmtParent } from './smartsmt-part-gate';
 import {
   toAdminCaseCustomer,
   trimmedOrNull,
@@ -7620,8 +7621,10 @@ export async function toAdminDetailDto(
   fileUrl: string | null,
 ): Promise<AdminBomQuoteDetailType> {
   // 주문 헤더 파생(⑧ 결제 판정) — 담김 상태(주문 헤더 없음)면 getOrderInfoByCtId 가 null.
-  const [info, detail, members, memberProfile] = await Promise.all([
+  const [info, smtParent, detail, members, memberProfile] = await Promise.all([
     quote.ctId === null ? Promise.resolve(null) : getOrderInfoByCtId(quote.ctId),
+    // SMT 의뢰의 이행 파트(복제본)는 자기 주문이 없다 — 상위 의뢰와 그 결제 상태를 따로 싣는다(docs/SMARTSMT_INTEGRATION.md §13.6).
+    quote.ctId === null ? loadSmtParent('bom', quote.id) : Promise.resolve(null),
     toDetailDto(quote, items, sheets, true),
     getMembersByIds([quote.mbId]),
     prisma.spMemberProfile.findUnique({
@@ -7674,6 +7677,7 @@ export async function toAdminDetailDto(
   return {
     ...detail,
     serviceOwned: isServiceMbId(quote.mbId),
+    smtParent,
     // 관리자는 검토 중 저장한 고객 회신 초안과 확정가를 계속 편집할 수 있어야 한다.
     confirmedShippingFee: quote.confirmedShippingFee,
     confirmedManagementFee: quote.confirmedManagementFee,

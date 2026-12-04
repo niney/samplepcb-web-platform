@@ -37,6 +37,7 @@ import { loadPcbCustomerNames } from './pcb-customer';
 import { loadHousePartnerName } from './pcb-rfq';
 import { deleteFromFileServer, uploadToFileServer, type UploadTarget } from './file-server';
 import { kstDateStr } from './kst';
+import { orderGateCtId } from './smartsmt-part-gate';
 import {
   ensurePcbShipmentPackages,
   ensurePcbShipmentPackagesInTransaction,
@@ -226,8 +227,11 @@ const findPreparingPcbShipment = async (
  */
 export const isPcbOrderLineCanceled = async (specId: bigint): Promise<boolean> => {
   const spec = await prisma.spOrderSpec.findUnique({ where: { id: specId } });
-  if (spec?.ctId == null) return false;
-  const order = await getOrderInfoByCtId(spec.ctId);
+  if (spec === null) return false;
+  // SMT 의뢰의 이행 파트는 상위 SMT 주문이 취소됐는지를 본다(docs/SMARTSMT_INTEGRATION.md §13.6).
+  const gateCtId = await orderGateCtId('pcb', spec.ctId, spec.id);
+  if (gateCtId === null) return false;
+  const order = await getOrderInfoByCtId(gateCtId);
   if (order === null) return false;
   return order.odStatus === '취소' || isCanceledCartStatus(order.rowCtStatus);
 };

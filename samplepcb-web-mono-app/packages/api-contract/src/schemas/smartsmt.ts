@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AdminCaseCustomer, AdminEstimateCompany } from './admin';
 import { AdminSmtReview } from './smartsmt-review';
-import { AdminSmtShopOrder } from './smartsmt-shop-order';
+import { AdminSmtPart, AdminSmtShopOrder } from './smartsmt-shop-order';
 
 // SmartSMT 연동 — 견적서 수신 계약 (docs/SMARTSMT_INTEGRATION.md).
 //
@@ -321,6 +321,11 @@ export const AdminSmtQuoteDetailResponse = z.object({
      * 카트를 읽지 못하면 null(화면은 뜬다 — 저장할 때 서버가 다시 본다).
      */
     shopOrder: AdminSmtShopOrder.nullable(),
+    /**
+     * 이 의뢰의 이행 파트(§13.6) — PCB · 메탈마스크 · 부품 순. 파트마다 그 트랙의 Case 가 있는지, 지금 만들 수 있는지, 진행 한 줄.
+     * 읽지 못하면 빈 목록(화면은 「이행」 카드를 그리지 않는다).
+     */
+    parts: z.array(AdminSmtPart),
   }),
 });
 export type AdminSmtQuoteDetailResponseType = z.infer<typeof AdminSmtQuoteDetailResponse>;
@@ -405,8 +410,11 @@ export const AdminSmtOrderDeleteBody = z.object({
 });
 export type AdminSmtOrderDeleteBodyType = z.infer<typeof AdminSmtOrderDeleteBody>;
 
-/** 건너뛴 이유 — not_found 이미 없음(다른 관리자가 먼저 지움) · protected 삭제 금지 주문 · ordered 영카트에서 주문된 의뢰(§13). */
-export const ADMIN_SMT_ORDER_SKIP_REASONS = ['not_found', 'protected', 'ordered'] as const;
+/**
+ * 건너뛴 이유 — not_found 이미 없음(다른 관리자가 먼저 지움) · protected 삭제 금지 주문 · ordered 영카트에서 주문된 의뢰(§13) ·
+ * in_fulfillment 이행 파트의 Case 가 있는 의뢰(§13.6 — 지우면 그 Case 가 상위 주문을 잃는다).
+ */
+export const ADMIN_SMT_ORDER_SKIP_REASONS = ['not_found', 'protected', 'ordered', 'in_fulfillment'] as const;
 export type AdminSmtOrderSkipReason = (typeof ADMIN_SMT_ORDER_SKIP_REASONS)[number];
 
 /** 일부만 지워질 수 있다 — 전체를 되돌리지 않고 지운 것과 건너뛴 것을 따로 알린다(BOM 일괄 삭제와 같은 모양). */

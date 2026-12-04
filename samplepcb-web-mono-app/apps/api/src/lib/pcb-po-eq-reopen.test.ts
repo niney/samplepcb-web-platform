@@ -20,6 +20,8 @@ vi.mock('./prisma', () => ({
     spPcbPo: { findUnique: m.poFindUnique, findFirst: m.poFindFirst },
     // 트랙(category)과 주문 취소 가드(ctId 없음 = 취소 아님)가 스펙을 읽는다.
     spOrderSpec: { findMany: m.specFindMany, findUnique: m.specFindUnique },
+    // 자기 카트 줄이 없는 스펙은 SMT 의뢰의 이행 파트인지 본다(lib/smartsmt-part-gate.ts) — 여기서는 파트가 아니다.
+    spSmtPart: { findFirst: vi.fn().mockResolvedValue(null) },
     $transaction: m.transaction,
   },
 }));

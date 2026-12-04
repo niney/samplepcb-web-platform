@@ -66,6 +66,11 @@ export async function deleteSmartsmtOrders(
       skipped.push({ id: Number(id), orderId: order.orderId, reason: 'protected' });
       continue;
     }
+    // 이행 파트의 Case 가 있는 의뢰는 지우지 않는다 — 그 Case(PCB 프로젝트 · BOM 견적)가 상위 주문을 잃어 발주가 막힌다(docs §13.6).
+    if ((await prisma.spSmtPart.count({ where: { orderRefId: order.id } })) > 0) {
+      skipped.push({ id: Number(id), orderId: order.orderId, reason: 'in_fulfillment' });
+      continue;
+    }
     // 영카트에서 주문된 의뢰는 지우지 않는다 — 주문 · 결제가 가리키는 견적이 사라진다(docs §13). 주문을 취소하면 지울 수 있다.
     // 카트에만 담긴 의뢰는 그 카트 줄을 먼저 뺀다. 빼는 사이 주문이 됐으면(false) 주문된 것으로 보고 건너뛴다.
     const shop = await smtShopLinkOf(order);

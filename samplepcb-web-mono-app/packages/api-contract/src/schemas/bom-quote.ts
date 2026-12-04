@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AdminCaseCustomer, AdminEstimateCompany } from './admin';
 import { PartOfferKind } from './parts';
+import { AdminSmtParent } from './smartsmt-shop-order';
 
 // 고객 BOM 견적(스마트 BOM) — 업로드→파싱→매칭→검토→견적요청(RFQ) 계약.
 // 설계: docs/BOM_QUOTE.md. 수량·금액의 단일 진실은 저장된 orderQty·selectedOffer
@@ -1385,6 +1386,11 @@ export const AdminBomQuoteDetail = BomQuoteDetail.omit({ items: true }).extend({
    * (@sp/utils isBomQuoteAdminEditable, docs/SMARTSMT_INTEGRATION.md §12.18).
    */
   serviceOwned: z.boolean(),
+  /**
+   * 이 견적이 SMT 의뢰의 이행 파트(주문 시점의 복제본)일 때의 상위 의뢰 — 아니면 null(docs/SMARTSMT_INTEGRATION.md §13.6).
+   * 이 견적에는 자기 주문이 없다(orderInfo 가 null) — 발주는 상위 SMT 주문이 결제됐을 때 열린다.
+   */
+  smtParent: AdminSmtParent.nullable(),
   /** 관리자 Case 상단 공용 고객 카드. 주문 뒤에는 영카트 주문자 스냅샷이 우선한다. */
   customer: AdminCaseCustomer.nullable(),
   /** 고객 회원정보의 기본 회신 이메일 — 관리자에게만 제공한다. */

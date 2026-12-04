@@ -50,6 +50,9 @@ export function smtDeleteOutcome(data: AdminSmtOrderDeleteResponseType['data']):
     );
   }
   if (protectedCount > 0) parts.push(`삭제할 수 없는 주문 ${String(protectedCount)}건은 건너뛰었습니다.`);
+  // 이행 파트의 Case 가 있는 의뢰(docs §13.6) — 그 Case 가 상위 주문을 잃지 않게 지우지 않는다.
+  const fulfillingCount = data.skipped.filter((entry) => entry.reason === 'in_fulfillment').length;
+  if (fulfillingCount > 0) parts.push(`이행 중인 의뢰(PCB · 부품 Case 가 있음) ${String(fulfillingCount)}건은 건너뛰었습니다.`);
   // 영카트에서 주문된 의뢰(docs §13) — 주문을 취소해야 지울 수 있다.
   if (orderedCount > 0) parts.push(`고객이 주문한 의뢰 ${String(orderedCount)}건은 건너뛰었습니다 — 주문을 취소한 뒤 지울 수 있습니다.`);
   if (missingCount > 0) parts.push(`이미 없는 주문 ${String(missingCount)}건은 건너뛰었습니다.`);

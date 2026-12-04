@@ -5,6 +5,7 @@ import {
   AdminOrderActionResponse,
   AdminSmtOrderDeleteResponse,
   AdminSmtOrderListResponse,
+  AdminSmtPartCreateResponse,
   AdminSmtPaymentListResponse,
   AdminSmtPullResponse,
   AdminSmtQuoteDetailResponse,
@@ -15,6 +16,7 @@ import {
   type AdminSmtPaymentTab,
   type AdminSmtReviewBodyType,
   type SmartsmtReceiveResult,
+  type SmtPartKind,
 } from '@sp/api-contract';
 import { apiGet, apiGetBlob, apiSend } from '@sp/shared';
 
@@ -95,6 +97,21 @@ export function useConfirmSmtReceipt() {
         { target: '입금', odIds: [odId], sendMail, sendSms: false },
         AdminOrderActionResponse,
       ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: SMT_KEY });
+    },
+  });
+}
+
+/**
+ * 이행 파트의 Case 만들기(docs §13.6) — PCB · 메탈마스크는 PCB 협력 Case, 부품은 스마트 BOM Case(견적의 복제본).
+ * 결제된 의뢰에서만 된다(서버가 409 로 이유를 준다). 성공하면 상세를 다시 부른다.
+ */
+export function useCreateSmtPart() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { orderRowId: number; kind: SmtPartKind }) =>
+      apiSend('POST', `${base}/orders/${String(input.orderRowId)}/parts`, { kind: input.kind }, AdminSmtPartCreateResponse),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: SMT_KEY });
     },

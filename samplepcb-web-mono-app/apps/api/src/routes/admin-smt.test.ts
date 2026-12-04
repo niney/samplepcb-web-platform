@@ -11,6 +11,7 @@ import type * as G5Db from '../lib/g5-db';
 import { buildSampleEnvelope } from '../lib/smartsmt-sample';
 import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
 import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
+import { createSmtPart, loadSmtParts } from '../lib/smartsmt-parts';
 import { loadSmtPaymentItems } from '../lib/smartsmt-payments';
 import type * as SmartsmtPayments from '../lib/smartsmt-payments';
 import { pullSmartsmtQuote } from '../lib/smartsmt-pull';
@@ -27,6 +28,7 @@ const { db } = vi.hoisted(() => ({
     spFile: { findMany: vi.fn(), findUnique: vi.fn(), deleteMany: vi.fn() },
     spSmtReceiveLog: { findMany: vi.fn(), count: vi.fn(), groupBy: vi.fn() },
     spSmtReview: { upsert: vi.fn(), deleteMany: vi.fn() },
+    spSmtPart: { count: vi.fn() },
     $transaction: vi.fn(),
   },
 }));
@@ -51,7 +53,11 @@ vi.mock('../lib/smartsmt-payments', async (original) => ({
   ...(await original<typeof SmartsmtPayments>()),
   loadSmtPaymentItems: vi.fn(),
 }));
+// 이행 파트(docs §13.6) — 만들기 · 요약은 lib/smartsmt-parts.test.ts 가 본다. 여기서는 라우트의 연결만.
+vi.mock('../lib/smartsmt-parts', () => ({ loadSmtParts: vi.fn(), createSmtPart: vi.fn() }));
 
+const partsOf = vi.mocked(loadSmtParts);
+const makePart = vi.mocked(createSmtPart);
 const shopOrders = vi.mocked(loadSmtShopOrders);
 const shopLink = vi.mocked(smtShopLinkOf);
 const releaseCart = vi.mocked(releaseSmtCart);
@@ -140,6 +146,8 @@ beforeEach(() => {
   shopLink.mockResolvedValue(null);
   releaseCart.mockResolvedValue(true);
   paymentItems.mockResolvedValue([]);
+  partsOf.mockResolvedValue([]);
+  db.spSmtPart.count.mockResolvedValue(0);
 });
 afterAll(async () => {
   await app.close();
@@ -168,12 +176,15 @@ describe('SmartSMT 관리자 API — 권한', () => {
     ['DELETE', '/smt/quotes/70/review'],
     ['POST', '/smt/orders/delete'],
     ['GET', '/smt/order-payments'],
+    ['POST', '/smt/orders/7/parts'],
   ] as const)('%s %s — 비로그인 401, 일반 회원 403, 아무것도 조회하지 않는다', async (method, url) => {
     // 본문 검증은 권한 검사(preHandler)보다 먼저 돈다 — 올바른 모양을 보내야 401·403 까지 닿는다.
     const body =
       url === '/smt/orders/delete'
         ? { ids: [7] }
-        : method === 'POST'
+        : url === '/smt/orders/7/parts'
+          ? { kind: 'pcb' }
+          : method === 'POST'
           ? { orderId: 'O-1' }
           : method === 'PUT'
             ? { lineAmounts: {} }
@@ -290,6 +301,68 @@ describe('SmartSMT 관리자 API — 받은 견적 목록', () => {
     const res = await call('GET', '/smt/orders');
     expect(res.statusCode).toBe(200);
     expect(res.json<Body>().data.items.map((item) => item.shopOrder)).toEqual([null, null]);
+  });
+});
+
+describe('SmartSMT 관리자 API — 이행 파트 (docs §13.6)', () => {
+  const part = (over: Record<string, unknown> = {}) => ({
+    kind: 'pcb' as const,
+    requested: true,
+    refId: 21800 as number | null,
+    creatable: false,
+    blockReason: null as string | null,
+    summary: '협력사 견적 0건 · 발주 전' as string | null,
+    ...over,
+  });
+  const make = (kind: unknown, id = '7') => call('POST', `/smt/orders/${id}/parts`, { body: { kind } });
+
+  it('만든 파트를 돌려준다 — 의뢰 행 번호 · 종류 · 누가 눌렀는지를 넘긴다', async () => {
+    makePart.mockResolvedValue({ ok: true, part: part() });
+    const res = await make('pcb');
+    expect(res.statusCode).toBe(200);
+    expect(res.json<{ data: { part: unknown } }>().data.part).toEqual(part());
+    expect(makePart).toHaveBeenCalledWith(7n, 'pcb', 'admin', expect.anything());
+  });
+
+  it.each([
+    ['NOT_PAID', 409, '결제'],
+    ['NOT_REQUESTED', 409, '시키지 않은'],
+    ['ALREADY_EXISTS', 409, '이미'],
+    ['ORDER_CLOSED', 409, '취소'],
+    ['NO_GERBER', 409, '제조 파일'],
+    ['NO_BOM_QUOTE', 409, 'BOM'],
+    ['FILE_COPY_FAILED', 502, '사본'],
+  ] as const)('못 만들면 이유를 알린다 — %s → %d', async (error, status, word) => {
+    makePart.mockResolvedValue({ ok: false, error });
+    const res = await make('parts');
+    expect(res.statusCode).toBe(status);
+    expect(res.json()).toMatchObject({ error });
+    expect(res.json<{ message: string }>().message).toContain(word);
+  });
+
+  it('없는 의뢰는 404, 모르는 종류 · 숫자가 아닌 번호는 400 — 만들지 않는다', async () => {
+    makePart.mockResolvedValue({ ok: false, error: 'NOT_FOUND' });
+    expect((await make('pcb', '999')).statusCode).toBe(404);
+    makePart.mockClear();
+    expect((await make('smt')).statusCode).toBe(400);
+    expect((await make('pcb', 'abc')).statusCode).toBe(400);
+    expect(makePart).not.toHaveBeenCalled();
+  });
+
+  it('견적 상세가 파트 목록을 함께 준다 — 읽지 못하면 빈 목록으로 화면은 뜬다', async () => {
+    const detailRow = { ...quoteRow(), orderRefId: 7n, orderId: 'O-1', envelopeVersion: '14', lang: 'ko', finalSupplyPrice: null, finalVat: null, files: null, envelope: '{}', order: orderRow() };
+    db.spSmtQuote.findUnique.mockResolvedValue(detailRow);
+    db.spSmtQuote.findMany.mockResolvedValue([]);
+    db.spFile.findMany.mockResolvedValue([]);
+    const parts = [part(), part({ kind: 'stencil', requested: false, refId: null, blockReason: 'NOT_REQUESTED', summary: null }), part({ kind: 'parts', refId: null, creatable: true, summary: null })];
+    partsOf.mockResolvedValue(parts);
+    expect((await call('GET', '/smt/quotes/70')).json<Body>().data.parts).toEqual(parts);
+    expect(partsOf).toHaveBeenCalledWith(7n);
+
+    partsOf.mockRejectedValue(new Error('g5 down'));
+    const res = await call('GET', '/smt/quotes/70');
+    expect(res.statusCode).toBe(200);
+    expect(res.json<Body>().data.parts).toEqual([]);
   });
 });
 
@@ -882,6 +955,15 @@ describe('SmartSMT 관리자 API — 주문 삭제(하드)', () => {
     shopLink.mockResolvedValue(cartLink('canceled'));
     expect((await remove([7])).json<Body>().data).toMatchObject({ deletedCount: 1, skipped: [] });
     expect(releaseCart).not.toHaveBeenCalled();
+  });
+
+  it('이행 파트의 Case 가 있는 의뢰는 건너뛴다 — 그 Case 가 상위 주문을 잃지 않게 (docs §13.6)', async () => {
+    db.spSmtPart.count.mockResolvedValue(2);
+    const res = await remove([7]);
+    expect(res.json<Body>().data).toMatchObject({ deletedCount: 0, skipped: [{ id: 7, orderId: 'O-1', reason: 'in_fulfillment' }] });
+    expect(db.spSmtPart.count).toHaveBeenCalledWith({ where: { orderRefId: 7n } });
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(shopLink).not.toHaveBeenCalled();
   });
 
   it('이미 없는 주문은 건너뛰고 나머지는 지운다 — 전체를 되돌리지 않는다', async () => {

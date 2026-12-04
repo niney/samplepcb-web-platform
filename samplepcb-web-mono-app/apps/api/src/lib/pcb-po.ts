@@ -74,6 +74,8 @@ import {
   toPcbShipmentView,
 } from './pcb-shipment';
 
+import { orderGateCtId } from './smartsmt-part-gate';
+
 // ── PCB 발주서·EQ 코어(P2) — docs/PCB_PARTNER_TRACK.md §5.2-2·§5.2-3 ─────────
 // 발주는 결제 확인(od isPaid) 후에만(§5.2-2, BOM D18 동형). status 가 EQ·생산
 // 5단계 진행 머신을 겸하며 **서버가 순서(expectedFrom)와 주체를 강제**한다(레거시가
@@ -529,8 +531,10 @@ export const createAdminPcbPo = async (
   const spec = await prisma.spOrderSpec.findUnique({ where: { id: specId } });
   if (spec === null) return { ok: false, error: 'SPEC_NOT_FOUND' };
   // 결제 게이트(§5.2-2) — 주문 없음도 미결제와 같은 사유로 안내.
-  if (spec.ctId === null) return { ok: false, error: 'NOT_ORDERED' };
-  const order = await getOrderInfoByCtId(spec.ctId);
+  // SMT 의뢰의 이행 파트(자기 카트 줄이 없는 스펙)는 상위 SMT 주문의 카트 줄로 결제를 본다(docs/SMARTSMT_INTEGRATION.md §13.6).
+  const gateCtId = await orderGateCtId('pcb', spec.ctId, spec.id);
+  if (gateCtId === null) return { ok: false, error: 'NOT_ORDERED' };
+  const order = await getOrderInfoByCtId(gateCtId);
   if (order === null) return { ok: false, error: 'NOT_ORDERED' };
   // getOrderInfoByCtId.isPaid 는 영카트의 넓은 "주문 아님" 판정이라 취소 헤더도 true 다.
   // 취소된 PCB 행/주문과 완료 주문은 발주 게이트에서 먼저 닫아 후속 발주를 막는다.
