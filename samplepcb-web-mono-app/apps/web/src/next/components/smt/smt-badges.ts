@@ -6,6 +6,7 @@ import {
   SMARTSMT_PART_MATCH_LABELS,
   SMARTSMT_QUOTE_STATUS_LABELS,
   SMARTSMT_RECEIVE_RESULT_LABELS,
+  SMARTSMT_SEND_STAGE_LABELS,
   SMARTSMT_SOURCE_LABELS,
   smartsmtLabel,
 } from '@sp/api-contract';
@@ -39,6 +40,12 @@ export const smtBlockedBadge = (blockedBy: readonly string[]): SmtBadge | null =
 /** 블록 이름들(PCB · PARTS · SHIPPING · DETAIL)을 한국어로 이어 붙인다. 모르는 이름은 코드 그대로. */
 export const smtBlockNames = (blocks: readonly string[]): string =>
   blocks.map((block) => smartsmtLabel(SMARTSMT_BLOCK_LABELS, block)).join(', ');
+
+/** 견적 단계(견적서 맨 위 send_stage) — 고객이 요청한 견적인가, CPL 없는 주문의 자동 전달(담당자 확인용)인가. 칸이 없으면 null. */
+export const smtSendStageBadge = (stage: unknown): SmtBadge | null =>
+  typeof stage !== 'string' || stage === ''
+    ? null
+    : { label: smartsmtLabel(SMARTSMT_SEND_STAGE_LABELS, stage), variant: stage === 'REVIEWING' ? 'warning' : 'info' };
 
 /** 출처 — push(전송)·pull(가져오기). 부가 표지라 outline. */
 export const smtSourceBadge = (source: string): SmtBadge => ({

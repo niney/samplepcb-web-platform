@@ -12,6 +12,8 @@
 //   ⑧ 견적 확정(§9 · §12.21): 화면에서 항목 금액을 고쳐 임시 저장 · 확정 · 되돌리기(총액은 계산돼 나온다), 부품 줄의 수량 · 단가,
 //      「추가 작업 · 검사」 카드의 체크(켜면 단가 × 세트 수가 확정 금액에 든다 — X-ray · FCT 는 둘 중 하나 · 지그 제작비 · 요율 없는 세척은 금액 입력),
 //      「부품 구매」 카드의 [BOM 단가 가져오기](BOM 에서 고른 수량 · 단가를 확정의 부품 줄로)
+//   ⑨ 견적서 버전 "14"(§12.22): 수삽 카드의 부품별 핀 수(pins_by_ref), 부품 구매 카드의 대체품(substitute — 원래 품번은 BOM 견적 원본),
+//      상세 머리의 견적 단계(send_stage). 옛 견적서에는 그 칸이 없다고 알린다
 //   ⑥ 주문 삭제(하드, §11): 목록의 선택 삭제 · 상세의 한 건 삭제 — 확정한 주문도 안내만 하고 지운다,
 //      견적 · 확정 · sp_file 행 · 파일서버 파일까지 사라진다(취소하면 그대로)
 //
@@ -129,6 +131,8 @@ interface SendOptions {
   smtLines?: boolean;
   /** 추가 작업을 켜고 끄는 시험용 줄 · 요율(X-ray · FCT 줄, 질소 · 지그 요율). smtLines 와 함께(§12.21). */
   addons?: boolean;
+  /** 견적서 버전 "14" 모양 — send_stage · 수삽 줄의 pins_by_ref · 부품 줄의 substitute(§12.22). version9 와 함께. */
+  version14?: boolean;
   /** 검토서 그림 한 장(report_board_top, 1×1 PNG)을 파일 파트로 함께 보낸다 — 검토서의 그림 자리(§12.15). */
   reportImage?: boolean;
   /** 부품 블록의 quote_ref — SmartSMT 가 사내 BOM API 로 낸 견적의 번호(§12.17). version9 와 함께. */
@@ -156,6 +160,7 @@ async function sendQuote(secret: string, o: SendOptions): Promise<void> {
     review: o.version9 === true,
     smtLines: o.smtLines === true,
     addons: o.addons === true,
+    version14: o.version14 === true,
     ...(o.partsQuoteRef === undefined ? {} : { partsQuoteRef: o.partsQuoteRef }),
   };
   const { boundary, body } = buildSampleMultipart(buildSampleEnvelope(options), files, {
@@ -804,10 +809,24 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
       version9: true,
       smtLines: true,
       addons: true,
+      version14: true,
     });
     await page.goto(`/app/admin/smt/quotes?q=${encodeURIComponent(ORDER_K)}`);
     await orderRow(page, ORDER_K).click();
     await page.getByTestId('smt-review-panel').waitFor();
+
+    // 견적서 버전 "14"(§12.22) — 머리의 견적 단계, 수삽 카드의 부품별 핀 수, 부품 구매 카드의 대체품.
+    expect(((await page.getByTestId('smt-send-stage').textContent()) ?? '').trim()).toBe('고객 견적 요청');
+    await page.getByTestId('smt-handsolder').getByRole('button', { name: '상세보기' }).click();
+    expect((await page.getByTestId('smt-handsolder-rows').innerText()).replace(/\s+/g, ' ')).toContain('J1 USB-C 16P 16');
+    expect((await page.getByTestId('smt-handsolder-pins-note').textContent()) ?? '').toContain('합 16핀');
+    expect(await page.getByTestId('smt-handsolder-mismatch').count()).toBe(0); // 목록의 합 = 견적 줄의 핀 수(16)
+    expect(((await page.getByTestId('smt-parts-substitute-count').textContent()) ?? '').trim()).toBe('대체품 1종');
+    await page.getByTestId('smt-parts-card').getByRole('button', { name: '상세보기' }).click();
+    const substitutes = (await page.getByTestId('smt-parts-substitutes').innerText()).replace(/\s+/g, ' ');
+    // BOM 견적 번호가 없는 견적서라 원래 품번은 모른다 — 고객 승인으로 읽지 말라는 안내가 붙는다.
+    for (const text of ['U1', 'STM32G030F6P6', 'BOM 견적이 이어지지 않아 모름', '대체품 적용', '검토 필요']) expect(substitutes).toContain(text);
+    expect((await page.getByTestId('smt-parts-card').textContent()) ?? '').toContain('고객 승인 여부는 견적서에 오지 않습니다');
     const panelTotal = async (): Promise<string> => ((await page.getByTestId('smt-panel-total').textContent()) ?? '').trim();
     const panelStatus = async (): Promise<string> => (await page.getByTestId('smt-panel-status').textContent()) ?? '';
     const check = (key: string) => page.getByTestId(`smt-addon-check-${key}`);
@@ -1015,11 +1034,15 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     // 수삽 카드(§12.9) — smteyes 머리 "N EA · REF · 총 Pin 수(세트 전부)", 장당 핀 × 세트, 부품별 핀은 견적서에 없어 "—",
     // 설명에 '표면 실장'이 있는 수삽 부품(J1) 경고.
     const solder = (await page.getByTestId('smt-handsolder').textContent()) ?? '';
-    for (const text of ['1 EA · J1 · 총 Pin 수 80개', '20,000원', '장당 16핀 × 5세트 = 80핀 (라이브러리 추정)', '250원/핀', '부품별 핀 수는 견적서에 오지 않습니다']) {
+    for (const text of ['1 EA · J1 · 총 Pin 수 80개', '20,000원', '장당 16핀 × 5세트 = 80핀 (라이브러리 추정)', '250원/핀', '부품별 핀 수는 견적서 버전 14 부터 옵니다']) {
       expect(solder).toContain(text);
     }
     expect((await page.getByTestId('smt-handsolder-surface').textContent()) ?? '').toContain('J1 USB-C 16P');
     expect((await page.getByTestId('smt-handsolder-rows').innerText()).replace(/\s+/g, ' ')).toContain('J1 USB-C 16P —');
+    // 옛 견적서 — 대체품 표시 · 견적 단계 칸도 없다.
+    expect((await page.getByTestId('smt-parts-substitutes-none').textContent()) ?? '').toContain('견적서 버전 14 부터 옵니다');
+    expect(await page.getByTestId('smt-parts-substitute-count').count()).toBe(0);
+    expect(await page.getByTestId('smt-send-stage').count()).toBe(0);
 
     // 추가 작업 · 검사 카드(§12.10) — 고른 것은 줄의 식으로(고객이 고른 목록은 견적서에 없다): 육안 · AOI 고름, 프로그램 안 고름(단가),
     // 세척은 요율이 없어 끄면 0원에 설명만(§12.19 실측 — 켜면 금액이 비고 UNKNOWN_RATE), 질소는 머리의 N2. 카드 금액은 고른 줄의 합(질소는 SMT 조립 몫이라 뺀다).
@@ -1264,7 +1287,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
             { rowIdx: 1, mpn: 'CL10B104KB8NNNC', manufacturerName: 'Samsung', bomQty: 20, orderQty: 100, matchStatus: 'auto', selectionSource: 'auto',
               selectedOffer: offer('C1-ND', 27.6, 100), lineTotalKrw: 2760, sourceRow: source(['C1'], 'CL10B104KB8NNNC'), sourceSheetIndex: 0, sourceSheetName: 'BOM' },
             { rowIdx: 2, mpn: 'STM32G030F6P6', manufacturerName: 'ST', bomQty: 1, orderQty: 5, matchStatus: 'auto', selectionSource: 'auto',
-              matchEvidence: reviewEvidence, selectedOffer: offer('U1-ND', 2400, 1), lineTotalKrw: 12000, sourceRow: source(['U1'], 'STM32G030F6P6'),
+              matchEvidence: reviewEvidence, selectedOffer: offer('U1-ND', 2400, 1), lineTotalKrw: 12000, sourceRow: source(['U1'], 'STM32G030F6'),
               sourceSheetIndex: 0, sourceSheetName: 'BOM' },
             { rowIdx: 3, mpn: 'USB-C-16P-E2E', manufacturerName: null, bomQty: 1, orderQty: 1, matchStatus: 'none', selectionSource: 'none',
               matchEvidence: evidence, sourceRow: source(['J1'], 'USB-C-16P-E2E'), sourceSheetIndex: 0, sourceSheetName: 'BOM' },
@@ -1337,6 +1360,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
       owner: { mbId: member, name: 'E2E 고객' },
       withFiles: false,
       version9: true,
+      version14: true,
       partsQuoteRef: bomId,
     });
     const quoteJ = (await prisma.spSmtQuote.findUnique({ where: { quoteId: QUOTE_J1 }, select: { id: true } })) as { id: bigint } | null;
@@ -1410,6 +1434,10 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     expect(((await page.getByTestId('smt-parts-warn').textContent()) ?? '').trim()).toBe('확인 2');
     for (const text of ['2건 남음', '확인 대상 2건 중 0건 확인']) expect(await flat('smt-parts-review-bar')).toContain(text);
     expect(await page.getByTestId('smt-parts-review').count()).toBe(0); // 열기 전에는 BOM 견적 전체를 읽지 않는다
+    // 대체품(§12.22) — 견적서가 대체품으로 표시한 U1 에 BOM 견적 원본의 품번(원래 품번)을 붙인다.
+    const substituteU1 = await flat('smt-parts-substitute-2');
+    for (const text of ['U1', 'STM32G030F6P6', 'STM32G030F6 ', '대체품 적용']) expect(substituteU1).toContain(text);
+    expect(substituteU1).not.toContain('이어지지 않아');
     await snapTop(page, 'smt-parts-bom-linked');
 
     // [품목 확인 열기] — BOM 상세와 같은 품목 표가 뜬다. RFQ 행 선택 · 협력사 RFQ 열 · 부품 추가는 없고 부품 칸에 REF 가 보인다.

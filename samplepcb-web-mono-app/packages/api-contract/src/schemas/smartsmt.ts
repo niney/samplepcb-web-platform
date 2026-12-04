@@ -223,6 +223,8 @@ export const AdminSmtPartsBomRow = z.object({
   /** BOM 견적 행(sp_bom_quote_item) 번호 — 후보 조회(/api/admin/bom-quotes/:id/items/:itemId/candidates)에 쓴다. */
   itemId: z.string(),
   mpn: z.string(),
+  /** BOM 원본에서 읽은 품번(sourceRow.inputPartNumber) — 지금 품번(mpn)과 다르면 다른 부품으로 바뀐 행이다(대체품). 원본 행이 없으면 null. */
+  inputMpn: z.string().nullable(),
   manufacturerName: z.string().nullable(),
   included: z.boolean(),
   orderQty: z.number(),
@@ -440,6 +442,18 @@ export const SMARTSMT_ORDER_SCENARIO_LABELS: Readonly<Record<string, string>> = 
 export const SMARTSMT_ASSEMBLY_SIDES_LABELS: Readonly<Record<string, string>> = { SINGLE: '단면', DOUBLE: '양면' };
 export const SMARTSMT_REFLOW_LABELS: Readonly<Record<string, string>> = { AIR: '대기', N2: '질소(N₂)' };
 /** 조달 구분 — parts_supply · metal_mask_supply · lines[].supply. */
+/** 견적서 맨 위 send_stage(버전 "13"~) — 왜 보낸 견적서인가. 가져오기(pull) 응답과 옛 견적서에는 없다. docs §12.22. */
+export const SMARTSMT_SEND_STAGE_LABELS: Readonly<Record<string, string>> = {
+  REQUESTED: '고객 견적 요청',
+  REVIEWING: '견적 확인 중(자동 전달)',
+};
+
+/** 부품 줄의 substitute(버전 "14"~) — 대체품인가. 빈 글자는 대체품 아님. docs §12.22. */
+export const SMARTSMT_SUBSTITUTE_LABELS: Readonly<Record<string, string>> = {
+  APPLIED: '대체품 적용',
+  STAFF_EDIT: '담당자 수정',
+};
+
 export const SMARTSMT_SUPPLY_LABELS: Readonly<Record<string, string>> = {
   TURNKEY: '도급',
   CUSTOMER: '사급',

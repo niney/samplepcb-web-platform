@@ -174,9 +174,27 @@ export interface SmtPartsBomLink {
   drift: { quoted: number; now: number } | null;
 }
 
+/** 대체품 줄 — 부품 줄의 substitute 가 빈 글자가 아닌 줄(견적서 버전 "14"~, docs §12.22). */
+export interface SmtSubstituteLine {
+  /** 견적서 부품 줄 번호(0부터). */
+  line: number;
+  refs: string[];
+  /** 지금 품번(바뀐 부품) · 설명. */
+  name: string;
+  spec: string;
+  /** APPLIED(BOM 견적에서 대체품으로 바뀜) · STAFF_EDIT(담당자가 대체품으로 정함) — 모르는 값도 그대로. */
+  kind: string;
+  match: string | null;
+  /** 원래 품번 — 우리 BOM 견적 원본의 품번(지금 품번과 다를 때만). 줄 대조가 안 됐거나 같으면 null. */
+  original: string | null;
+}
+
 export interface SmtPartsBomView {
   /** 부품 블록이 가리키는 BOM 견적 — 견적서에 번호가 없거나 서버가 읽지 못했으면 null. */
   link: SmtPartsBomLink | null;
+  /** 대체품 표시가 오는 견적서인가(부품 줄에 substitute 칸 — 버전 "14"~) · 대체품 줄. */
+  substituteKnown: boolean;
+  substitutes: SmtSubstituteLine[];
   /** 견적서 부품 줄 수. */
   lineCount: number;
   /** 가격 없는 실장 줄(NC · 제외 줄은 뺀다). */
@@ -208,7 +226,22 @@ export function readSmtPartsBom(
   if (partsBom?.state === 'linked') for (const row of partsBom.rows) rows.set(row.line, row);
 
   const unpriced: SmtPartsBomLine[] = [];
+  const substitutes: SmtSubstituteLine[] = [];
   lines.forEach((line, index) => {
+    const kind = asText(line.substitute) ?? '';
+    if (kind !== '') {
+      const name = asText(line.name) ?? '';
+      const original = rows.get(index)?.inputMpn ?? null;
+      substitutes.push({
+        line: index,
+        refs: refsOf(line.refs),
+        name,
+        spec: asText(line.spec) ?? '',
+        kind,
+        match: asText(line.match),
+        original: original !== null && original !== name ? original : null,
+      });
+    }
     if (line.mount === 'NC' || line.match === 'EXCLUDED' || asNumber(line.amount) !== null) return;
     unpriced.push({
       line: index,
@@ -240,6 +273,8 @@ export function readSmtPartsBom(
             editable: bom?.editable ?? false,
             drift: bom === null || quoted === null || Math.round(quoted) === bom.itemsTotal ? null : { quoted, now: bom.itemsTotal },
           },
+    substituteKnown: lines.some((line) => 'substitute' in line),
+    substitutes,
     lineCount: lines.length,
     unpriced,
     withCandidates: joined.filter((row) => row.offer === null && row.candidateCount > 0).length,

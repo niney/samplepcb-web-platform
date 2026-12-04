@@ -186,6 +186,15 @@ describe('buildSmtPartsBom — 연결 상태와 줄별 요약', () => {
     expect(result.rows[0]?.review).toEqual({ required: false, completed: true, stale: false });
   });
 
+  it('BOM 원본의 품번을 싣는다 — 지금 품번과 다르면 다른 부품으로 바뀐 행(대체품)이다', () => {
+    const items = rows();
+    items[2] = item(2, ['U1'], { mpn: 'STM32G030F6P6', sourceRow: { referenceDesignators: ['U1'], inputPartNumber: ' STM32G030F6 ' } });
+    const result = buildSmtPartsBom(refOf(), bomQuote({ items }));
+    expect(result.rows[2]).toMatchObject({ mpn: 'STM32G030F6P6', inputMpn: 'STM32G030F6' });
+    // 원본 품번을 읽지 못한 행은 null.
+    expect(result.rows[0]?.inputMpn).toBeNull();
+  });
+
   it('관리자 품목 확인 기록을 행에 싣는다 — 확인 완료 · 행이 바뀌어 다시 볼 것', () => {
     const reviews = new Map([
       ['9003', { required: true, completed: true, stale: false }],

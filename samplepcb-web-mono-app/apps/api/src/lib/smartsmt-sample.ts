@@ -29,6 +29,11 @@ export interface SmartsmtSampleOptions {
   smtLines?: boolean;
   /** true 면 추가 작업을 켜고 끄는 시험용 줄 · 요율을 더 싣는다 — X-ray · FCT 줄(둘 다 끔)과 질소 · 지그 요율. smtLines 와 함께 쓴다(docs §12.21). */
   addons?: boolean;
+  /**
+   * true 면 견적서 버전 "14" 모양으로 만든다(SmartSMT 「API 추가 사항 0.2」, docs §12.22) — 맨 위 send_stage "REQUESTED",
+   * 견적 줄의 pins_by_ref(수삽 줄 POST-01 에만 값 — J1 16핀), 부품 줄의 substitute(U1 만 "APPLIED"). review 와 함께 쓴다.
+   */
+  version14?: boolean;
   /** review 모양의 부품 블록에 실을 BOM 견적 번호(quote_ref) — SmartSMT 가 사내 BOM API 로 낸 견적의 번호(docs §12.17). 없으면 null. */
   partsQuoteRef?: string;
   ownerMbId?: string;
@@ -47,7 +52,40 @@ export function buildSampleEnvelope(options: SmartsmtSampleOptions = {}): Record
   const envelope = buildBaseEnvelope(options);
   const shaped = options.review === true ? asReviewEnvelope(envelope, options) : envelope;
   const lined = options.smtLines === true ? withSmtLines(shaped) : shaped;
-  return options.smtLines === true && options.addons === true ? withAddonLines(lined) : lined;
+  const added = options.smtLines === true && options.addons === true ? withAddonLines(lined) : lined;
+  return options.version14 === true ? asVersion14(added) : added;
+}
+
+/** 견적서 버전 "14" 의 칸을 얹는다 — send_stage · pins_by_ref · substitute(모양은 2026-12-04 실견적, 값은 견본의 부품 줄에 맞춘 것). */
+function asVersion14(envelope: Record<string, unknown>): Record<string, unknown> {
+  const quote = envelope.quote as Record<string, unknown>;
+  const integrated = quote.integrated as { blocks: (Record<string, unknown> & { block: string; detail?: { lines?: Record<string, unknown>[] } })[] };
+  return {
+    ...envelope,
+    envelope_version: '14',
+    send_stage: 'REQUESTED',
+    quote: {
+      ...quote,
+      lines: (quote.lines as Record<string, unknown>[]).map((line) => ({
+        ...line,
+        pins_by_ref: line.code === 'POST-01' ? [{ ref: 'J1', pins: 16 }] : [],
+      })),
+      integrated: {
+        ...integrated,
+        blocks: integrated.blocks.map((block) =>
+          block.block !== 'PARTS' || block.detail?.lines === undefined
+            ? block
+            : {
+                ...block,
+                detail: {
+                  ...block.detail,
+                  lines: block.detail.lines.map((line) => ({ ...line, substitute: (line.refs as string[]).includes('U1') ? 'APPLIED' : '' })),
+                },
+              },
+        ),
+      },
+    },
+  };
 }
 
 /**

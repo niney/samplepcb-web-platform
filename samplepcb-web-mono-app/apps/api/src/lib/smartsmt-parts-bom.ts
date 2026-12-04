@@ -57,6 +57,11 @@ export interface SmtPartsBomQuote {
 }
 
 const sourceRefs = (row: QuoteItemRow): string[] => (isRecord(row.sourceRow) ? refsOf(row.sourceRow.referenceDesignators) : []);
+/** BOM 원본에서 읽은 품번 — 엔진이 원본 행에서 뽑은 입력 품번. */
+const sourceMpn = (row: QuoteItemRow): string | null => {
+  const value = isRecord(row.sourceRow) ? row.sourceRow.inputPartNumber : null;
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+};
 const sameRefs = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((ref, index) => ref === b[index]);
 
 /** 행마다의 관리자 품목 확인 상태(행 번호 → 상태) — 없으면 확인 기록이 없는 것으로 본다. */
@@ -71,6 +76,7 @@ function toRow(row: QuoteItemRow, line: number, reviews: SmtPartsBomReviews): Ad
     line,
     itemId: item.id,
     mpn: item.mpn,
+    inputMpn: sourceMpn(row),
     manufacturerName: item.manufacturerName,
     included: item.included,
     orderQty: item.orderQty,

@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import {
   SMARTSMT_PART_MATCH_LABELS,
+  SMARTSMT_SUBSTITUTE_LABELS,
   SMARTSMT_VALUATION_LABELS,
   smartsmtLabel,
 } from '@sp/api-contract';
@@ -16,7 +17,9 @@ import { smtAmount } from './smt-format';
 import type { SmtPartsBomLine, SmtPartsBomView, SmtPartsCardView, SmtPartsPriceImport } from './smt-parts';
 
 // 「부품 구매」 카드 — smteyes Order 화면의 부품 구매 카드와 같은 내용(docs/SMARTSMT_INTEGRATION.md §12.6):
-// 머리 "141종 · 695개 부품 가격도급 (샘플피씨비 구매) - C1, C2 외 140종" · 금액, 본문 "부품 조달 방식 및 예비품" 표(도급 · 사급 · 예비품).
+// 머리 "141종 · 695개 부품 가격도급 (샘플피씨비 구매) - C1, C2 외 140종" · 금액, 본문 "부품 조달 방식 및 예비품" 표(도급 · 사급 · 예비품) · 대체품.
+// 대체품은 견적서 버전 "14" 부터 부품 줄의 substitute 로 온다(§12.22) — 바뀐 부품 · 구분(대체품 적용 / 담당자 수정)을 보이고,
+// 원래 품번은 우리 BOM 견적의 원본 품번에서 붙인다. **고객 승인 여부는 오지 않는다**(SmartSMT: 고객 승인 절차 없음) — smteyes 의 "고객 승인" 표기를 옮기지 않는다.
 // 관리자에게 더 보이는 것: 가격 없는 줄(금액에 안 들어 있다 — smteyes 는 표시가 없다), 머리 숫자의 내역(구매 · NC · 제외),
 // 부품 검색 결과 건수, 금액 근거(PartsEyes 견적 번호 · 세트 · 부품값 합 · NC 차감 · 환율).
 // 부품 줄 전부는 「예상 견적」 창의 BOM 견적서가 보이고, 줄별 수량 · 단가는 「견적 확정」 표의 「부품 줄」에서 고친다([부품 줄 열기]).
@@ -129,6 +132,7 @@ const unitWon = (value: number | null): string =>
     <template v-if="parts.ordered" #actions>
       <span class="flex items-baseline gap-2">
         <Badge v-if="bom.review.pending > 0" variant="warning" data-testid="smt-parts-warn">확인 {{ bom.review.pending }}</Badge>
+        <span v-if="bom.substitutes.length > 0" class="text-info text-xs" data-testid="smt-parts-substitute-count">대체품 {{ bom.substitutes.length }}종</span>
         <span v-if="parts.unpriced.lines > 0" class="text-warning text-xs">가격 없음 {{ parts.unpriced.lines }}종 별도</span>
         <span class="text-base font-semibold whitespace-nowrap tabular-nums" data-testid="smt-parts-card-amount">{{ smtAmount(parts.amount, parts.currency) }}</span>
       </span>
@@ -181,10 +185,45 @@ const unitWon = (value: number | null): string =>
             </TableRow>
           </TableBody>
         </Table>
+      </div>
+
+      <!-- 대체품 — 부품 줄의 substitute(견적서 버전 "14"~). 원래 품번은 우리 BOM 견적의 원본 품번 -->
+      <div v-if="bom.substitutes.length > 0" class="flex flex-col gap-1.5 border-t pt-3">
+        <h3 class="text-muted-foreground text-xs font-medium">
+          대체품 {{ bom.substitutes.length }}종 — {{ bom.substitutes.flatMap((line) => line.refs).join(', ') }}
+        </h3>
+        <Table data-testid="smt-parts-substitutes">
+          <TableHeader>
+            <TableRow>
+              <TableHead>REF</TableHead>
+              <TableHead>바뀐 부품</TableHead>
+              <TableHead>원래 품번</TableHead>
+              <TableHead>구분</TableHead>
+              <TableHead>부품 검색</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            <TableRow v-for="line in bom.substitutes" :key="line.line" :data-testid="`smt-parts-substitute-${String(line.line)}`">
+              <TableCell class="whitespace-nowrap" :title="line.refs.join(', ')">{{ refsText(line.refs) }}</TableCell>
+              <TableCell class="whitespace-normal">
+                <span class="block font-medium">{{ line.name === '' ? '품명 없음' : line.name }}</span>
+                <span v-if="line.spec !== ''" class="text-muted-foreground block text-xs">{{ line.spec }}</span>
+              </TableCell>
+              <TableCell :class="line.original === null ? 'text-muted-foreground' : 'font-mono text-xs'">
+                {{ line.original ?? (link?.state === 'linked' ? '—' : 'BOM 견적이 이어지지 않아 모름') }}
+              </TableCell>
+              <TableCell><Badge variant="info">{{ smartsmtLabel(SMARTSMT_SUBSTITUTE_LABELS, line.kind) }}</Badge></TableCell>
+              <TableCell>{{ smartsmtLabel(SMARTSMT_PART_MATCH_LABELS, line.match) }}</TableCell>
+            </TableRow>
+          </TableBody>
+        </Table>
         <p class="text-muted-foreground text-xs">
-          승인 대체품 — 견적서에 칸이 없어 보이지 않습니다(smteyes 화면에만 있다).
+          고객 승인 여부는 견적서에 오지 않습니다(SmartSMT: 고객 승인 절차가 없고 최종 견적은 담당자가 확인한다) — smteyes 화면의 "고객 승인" 표기를 승인으로 읽지 마세요. 원래 품번은 BOM 견적 원본의 품번입니다.
         </p>
       </div>
+      <p v-else class="text-muted-foreground border-t pt-3 text-xs" data-testid="smt-parts-substitutes-none">
+        {{ bom.substituteKnown ? '대체품 없음 — 견적서에 대체품으로 표시된 부품이 없습니다.' : '대체품 표시는 견적서 버전 14 부터 옵니다 — 이 견적서에는 없습니다.' }}
+      </p>
 
       <!-- BOM 품목 확인 — 남은 건수와 [품목 확인 열기](화면 아래의 「부품 품목 확인」) -->
       <div

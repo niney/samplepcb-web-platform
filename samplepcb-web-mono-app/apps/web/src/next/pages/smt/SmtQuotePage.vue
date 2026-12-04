@@ -58,6 +58,7 @@ import {
   smtBlockedBadge,
   smtFileCheckBadge,
   smtQuoteStatusBadge,
+  smtSendStageBadge,
   smtSourceBadge,
 } from '@/next/components/smt/smt-badges';
 import { readSmtQuoteView, type SmtField } from '@/next/components/smt/smt-envelope';
@@ -126,6 +127,14 @@ const backTo = computed<RouteLocationRaw>(() => returnTo.value ?? { name: NEXT_S
 const quote = computed(() => detail.value?.quote ?? null);
 const currency = computed(() => quote.value?.currency ?? view.value?.currency ?? null);
 const blockedBadge = computed(() => (quote.value === null ? null : smtBlockedBadge(quote.value.blockedBy)));
+// 견적 단계(견적서 맨 위 send_stage — 버전 "13"~, §12.22): 고객이 요청한 견적인가, CPL 없는 주문을 SmartSMT 가 자동으로 넘긴 것(담당자 확인용)인가.
+// 가져온(pull) 견적서와 옛 견적서에는 칸이 없다.
+const sendStage = computed(() => (detail.value === null ? null : smtSendStageBadge(detail.value.envelope.send_stage)));
+const sendStageTitle = computed(() =>
+  detail.value?.envelope.send_stage === 'REVIEWING'
+    ? 'CPL 이 없는 주문을 SmartSMT 가 자동으로 넘긴 견적서입니다 — 고객이 견적을 요청하기 전이고 금액이 확정되지 않았습니다'
+    : '고객이 smteyes 에서 견적 요청을 누른 견적서입니다',
+);
 // 주문 내용 — smteyes Order 화면의 카드(docs/SMARTSMT_INTEGRATION.md §12.1). 지금은 PCB 제작 · NC · 부품 구매 · SMT 조립 · 메탈마스크 · 수삽 · 추가 작업 · 검사 · 기본 제공 작업.
 const pcb = computed(() => (detail.value === null ? null : readSmtPcb(detail.value.envelope)));
 const nc = computed(() => (detail.value === null ? null : readSmtNc(detail.value.envelope)));
@@ -343,6 +352,7 @@ async function copyRaw(): Promise<void> {
         <template v-if="quote !== null">
           <Badge :variant="smtQuoteStatusBadge(quote.quoteStatus).variant">{{ smtQuoteStatusBadge(quote.quoteStatus).label }}</Badge>
           <Badge v-if="blockedBadge !== null" :variant="blockedBadge.variant">{{ blockedBadge.label }}</Badge>
+          <Badge v-if="sendStage !== null" :variant="sendStage.variant" :title="sendStageTitle" data-testid="smt-send-stage">{{ sendStage.label }}</Badge>
           <Badge :variant="smtSourceBadge(quote.source).variant">{{ smtSourceBadge(quote.source).label }}</Badge>
           <Badge v-if="!quote.isLatest" variant="warning" title="같은 주문에 더 나중에 받은 견적이 있습니다">최신 견적 아님</Badge>
         </template>
