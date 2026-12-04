@@ -13,6 +13,7 @@ import type {
 } from '@sp/api-contract';
 import { getCartRowsByOdId, isCanceledCartStatus } from './g5-db';
 import { prisma } from './prisma';
+import { countOpenSmtEqs } from './smartsmt-eq';
 import { loadSmtMaterials, requestedSmtKinds } from './smartsmt-materials';
 import type { SmtMaterialRow } from './smartsmt-materials';
 import { smtOrderTitle } from './smartsmt-orders';
@@ -23,6 +24,7 @@ import { loadSmtShopOrders } from './smartsmt-shop-order';
 //   조립 전(null) → 조립 중 → 검사 중 → 조립 완료. 한 칸씩 올리고 내린다(실수는 내려서 고친다).
 //   · 시작은 시킨 파트의 자재가 모두 입고 확인된 뒤에 열린다(lib/smartsmt-materials.ts). 사급 · 부분 입고처럼 먼저 시작해야 하면
 //     사유를 적고 강제로 시작한다 — 기록(assemblyHistory)에 forced 로 남는다.
+//   · 끝나지 않은 고객 확인 요청(§13.9)이 있으면 단계를 올릴 때도 사유를 적는다 — 회신을 기다리지 않고 진행한 기록이 남는다.
 //   · 결제된 주문에서만 바꾼다. 고객에게 배송한 뒤(배송 · 완료)에는 바꾸지 않는다.
 //   · 조립 완료가 고객 배송을 연다 — 통합 주문의 force-status 가 이 값을 다시 본다(loadSmtOrderShippingReadiness).
 // 주문 상태(od)는 건드리지 않는다. 고객 화면은 이 단계를 /api/order-progress 의 smt 트랙으로 읽는다.
@@ -161,13 +163,45 @@ export async function listSmtProgressForLines(
   return out;
 }
 
+// ── 관리자 — 조립 · 배송 큐 ──────────────────────────────────────────────────────────────
+
+export interface SmtQueueState {
+  stage: SmtAssemblyStage;
+  materialsReady: boolean;
+  waiting: SmtPartKind[];
+  openEqs: number;
+}
+
+/** 의뢰 행 번호 → 조립 단계 · 자재 · 열린 확인 요청. 조립 · 배송 큐(lib/smartsmt-queue.ts)가 줄마다 붙인다. */
+export async function loadSmtQueueStates(orderRowIds: readonly bigint[]): Promise<Map<bigint, SmtQueueState>> {
+  const out = new Map<bigint, SmtQueueState>();
+  const ids = [...new Set(orderRowIds)];
+  if (ids.length === 0) return out;
+  const [orders, open] = await Promise.all([
+    prisma.spSmtOrder.findMany({ where: { id: { in: ids } }, select: STATE_SELECT }),
+    prisma.spSmtEq.findMany({ where: { orderRefId: { in: ids }, status: { in: ['requested', 'answered'] } }, select: { orderRefId: true } }),
+  ]);
+  const openEqs = new Map<bigint, number>();
+  for (const row of open) openEqs.set(row.orderRefId, (openEqs.get(row.orderRefId) ?? 0) + 1);
+  for (const order of orders) {
+    const state = await loadState(order);
+    out.set(order.id, {
+      stage: state.stage,
+      materialsReady: state.materialsReady,
+      waiting: state.materials.filter((row) => !row.received).map((row) => row.kind),
+      openEqs: openEqs.get(order.id) ?? 0,
+    });
+  }
+  return out;
+}
+
 // ── 관리자 — 조립 카드 ───────────────────────────────────────────────────────────────────
 
 async function buildAssembly(order: StateOrder): Promise<AdminSmtAssemblyType | null> {
   const shop = (await loadSmtShopOrders([order])).get(order.id);
   // 주문되지 않은 의뢰(담지 않음 · 장바구니)에는 조립이 없다.
   if (shop === undefined || (shop.state !== 'ordered' && shop.state !== 'canceled')) return null;
-  const state = await loadState(order);
+  const [state, openEqs] = await Promise.all([loadState(order), countOpenSmtEqs(order.id)]);
   const shipped = shop.odStatus !== null && SHIPPED_OD.has(shop.odStatus);
   const blockReason: SmtAssemblyError | null =
     shop.state === 'canceled' ? 'ORDER_CLOSED' : !shop.isPaid ? 'NOT_PAID' : shipped ? 'ORDER_SHIPPED' : null;
@@ -176,6 +210,7 @@ async function buildAssembly(order: StateOrder): Promise<AdminSmtAssemblyType | 
     stage: state.stage,
     materialsReady: state.materialsReady,
     waiting: state.materials.filter((row) => !row.received).map((row) => row.kind),
+    openEqs,
     next: blockReason === null ? (SMT_ASSEMBLY_STAGES[index + 1] ?? null) : null,
     prev: blockReason === null && index > 0 ? (SMT_ASSEMBLY_STAGES[index - 1] ?? null) : null,
     blockReason,
@@ -197,7 +232,8 @@ export type SmtAssemblyMoveResult = { ok: true; assembly: AdminSmtAssemblyType }
 
 /**
  * 조립 단계를 한 칸 올리거나 내린다. 결제된 · 아직 배송하지 않은 주문에서만 된다.
- * 조립 시작(조립 전 → 조립 중)은 자재가 모두 입고돼야 한다 — force + 사유로 넘길 수 있다.
+ * 조립 시작(조립 전 → 조립 중)은 자재가 모두 입고돼야 하고, 올릴 때는 끝나지 않은 고객 확인 요청이 없어야 한다 —
+ * 둘 다 force + 사유로 넘길 수 있다(내리는 것은 막지 않는다).
  */
 export async function moveSmtAssembly(
   orderRowId: bigint,
@@ -217,8 +253,10 @@ export async function moveSmtAssembly(
 
   const note = body.note === undefined || body.note === '' ? null : body.note;
   let forced = false;
-  if (view.stage === 'none' && !view.materialsReady) {
-    if (body.force !== true) return { ok: false, error: 'MATERIALS_NOT_READY' };
+  const gate: SmtAssemblyError | null =
+    to < from ? null : view.stage === 'none' && !view.materialsReady ? 'MATERIALS_NOT_READY' : view.openEqs > 0 ? 'EQ_OPEN' : null;
+  if (gate !== null) {
+    if (body.force !== true) return { ok: false, error: gate };
     if (note === null) return { ok: false, error: 'NOTE_REQUIRED' };
     forced = true;
   }

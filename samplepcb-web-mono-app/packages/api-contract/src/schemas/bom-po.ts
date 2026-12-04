@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { BomMdPoView, BomRemittanceSummary } from './bom-md-po';
+import { ADMIN_CASE_ORIGINS, AdminSmtTag } from './smartsmt-shop-order';
 
 // ── 스마트 BOM 협력사 발주 — sp_bom_po* 계약 (D18, docs/SMARTBOM_PARTNER_RFQ.md §6.1) ──
 // 발주서 = 박제 문서(생성 시점 스냅샷·불변). Case × 협력사 1건, 결제 확인 후 발행.
@@ -853,6 +854,8 @@ export const AdminBomPoCrossItem = z.object({
   poId: z.number(),
   quoteId: z.string(),
   quoteTitle: z.string(),
+  /** SMT 의뢰의 파트면 그 의뢰(§13.8) — 화면이 [SMT] 표지와 의뢰로 가는 길을 보인다. 아니면 null. */
+  smt: AdminSmtTag.nullable().default(null),
   partnerId: z.number(),
   partnerName: z.string(),
   supplierCode: z.string().nullable(),
@@ -886,6 +889,8 @@ export const AdminBomPoCrossListQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   tab: z.enum(['issued', 'confirmed', 'closed']).default('issued'),
+  /** 건의 출처 — all 전부 · direct 일반 건 · smt SMT 의뢰의 파트(docs/SMARTSMT_INTEGRATION.md §13.8). */
+  origin: z.enum(ADMIN_CASE_ORIGINS).default('all'),
 });
 export type AdminBomPoCrossListQueryType = z.infer<typeof AdminBomPoCrossListQuery>;
 
@@ -911,6 +916,8 @@ export const AdminBomShipmentCrossItem = BomShipmentView.extend({
   /** 대표 발주서의 Case — 상세 이동용(묶음 전체는 groupPos). */
   quoteId: z.string(),
   quoteTitle: z.string(),
+  /** SMT 의뢰의 파트면 그 의뢰(§13.8) — 화면이 [SMT] 표지와 의뢰로 가는 길을 보인다. 아니면 null. */
+  smt: AdminSmtTag.nullable().default(null),
   /** 다음 단계가 관리자 차례(D22) — 큐 강조. */
   adminPending: z.boolean(),
   /** 샘플피씨비 운송 요청 후 Case ID가 아직 입력되지 않은 상태. */
@@ -931,6 +938,8 @@ export const AdminBomShipmentCrossListQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   tab: z.enum(['admin_pending', 'active', 'received']).default('admin_pending'),
+  /** 건의 출처 — all 전부 · direct 일반 건 · smt SMT 의뢰의 파트(docs/SMARTSMT_INTEGRATION.md §13.8). */
+  origin: z.enum(ADMIN_CASE_ORIGINS).default('all'),
 });
 export type AdminBomShipmentCrossListQueryType = z.infer<typeof AdminBomShipmentCrossListQuery>;
 

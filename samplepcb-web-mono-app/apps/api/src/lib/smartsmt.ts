@@ -467,7 +467,7 @@ export async function saveSmartsmtQuote(
 // ── 같은 내용인가 — 가져오기의 중복 판별 ─────────────────────────────────────────────────
 
 /** 키 순서에 상관없이 같은 글자가 나오는 JSON — 보낼 때(키 정렬)와 가져올 때(넣은 순서)의 키 순서가 다르다. */
-function stableJson(value: unknown): string {
+export function stableJson(value: unknown): string {
   if (value === undefined) return 'null';
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
   if (typeof value === 'object' && value !== null) {

@@ -11,6 +11,7 @@ import type * as SmartsmtOrders from '../lib/smartsmt-orders';
 import type { SmtOrderDetail, SmtOrderRow } from '../lib/smartsmt-orders';
 import { loadSmtShopLinks, orderSmtOrder } from '../lib/smartsmt-shop-order';
 import type * as SmartsmtShopOrder from '../lib/smartsmt-shop-order';
+import { smtQuoteMatchesTracks } from '../lib/smartsmt-pricing';
 import type { SmtShopLink } from '../lib/smartsmt-shop-order';
 import { SMARTSMT_PEER, SMARTSMT_SELF, signSmartsmtToken } from '../lib/smartsmt-token';
 import { smartsmtOrderRoutes } from './smartsmt-orders';
@@ -26,6 +27,8 @@ vi.mock('../lib/smartsmt-orders', async (original) => ({
   loadSmtOrderOf: vi.fn(),
   loadSmtOrderForCart: vi.fn(),
 }));
+// 보낸 견적의 금액이 지금 트랙의 확정가와 같은가(docs §13.8) — 판정은 lib/smartsmt-pricing.test.ts 가 본다.
+vi.mock('../lib/smartsmt-pricing', () => ({ smtQuoteMatchesTracks: vi.fn() }));
 vi.mock('../lib/smartsmt-shop-order', async (original) => ({
   ...(await original<typeof SmartsmtShopOrder>()),
   loadSmtShopLinks: vi.fn(),
@@ -37,6 +40,7 @@ const load = vi.mocked(loadSmtOrderOf);
 const loadForCart = vi.mocked(loadSmtOrderForCart);
 const shopLinks = vi.mocked(loadSmtShopLinks);
 const placeOrder = vi.mocked(orderSmtOrder);
+const matchesTracks = vi.mocked(smtQuoteMatchesTracks);
 const selectRows = vi.mocked(selectCartRows);
 const download = vi.mocked(downloadFromFileServer);
 const SECRET = 'orders-test-secret-0123456789abcdefghijklmnopqrstu';
@@ -399,6 +403,20 @@ describe('고객 본인의 SMT 의뢰 주문 — POST /api/smt/orders/order', ()
       result: true,
       data: { orderedCtIds: [101, 102], redirectUrl: expect.stringMatching(/\/shop\/orderform\.php$/) as unknown },
     });
+  });
+
+  it('보낸 견적의 PCB · 부품 금액이 그 트랙의 확정가와 달라졌으면 담지 않는다 — 확정 전으로 알린다(§13.8)', async () => {
+    const quote = { id: 70n, currency: 'KRW', quantity: 5, processes: null, review: null };
+    loadForCart.mockImplementation((_owner, orderId) =>
+      Promise.resolve({ order: { id: orderId === 'same' ? 1n : 2n, ctId: null, orderedQuoteId: null, latestQuote: quote }, title: orderId }),
+    );
+    matchesTracks.mockImplementation((orderRowId) => Promise.resolve(orderRowId === 1n));
+    placeOrder.mockResolvedValue({ ok: true, ctId: 101 });
+    const res = await order(['same', 'drifted']);
+    expect(res.statusCode).toBe(200);
+    expect(matchesTracks.mock.calls).toEqual([[1n, 70n], [2n, 70n]]);
+    expect(placeOrder).toHaveBeenCalledTimes(1);
+    expect(res.json<{ data: unknown }>().data).toMatchObject({ orderedCtIds: [101], failed: [{ orderId: 'drifted', error: 'NOT_CONFIRMED' }] });
   });
 
   it('못 담은 의뢰는 failed 로 알리고 담긴 것만 진행한다', async () => {

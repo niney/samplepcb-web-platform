@@ -10,6 +10,7 @@ import type { SmtOrderBatchFailedType, SmtShopOrderState } from '@sp/api-contrac
 import { clientIp } from '../lib/client-ip';
 import { selectCartRows } from '../lib/g5-db';
 import { listSmtOrdersOf, loadSmtOrderForCart, smartsmtOpenUrl } from '../lib/smartsmt-orders';
+import { smtQuoteMatchesTracks } from '../lib/smartsmt-pricing';
 import { loadSmtShopLinks, orderSmtOrder, smtOrderformUrl } from '../lib/smartsmt-shop-order';
 import type { SmtShopLink } from '../lib/smartsmt-shop-order';
 
@@ -79,6 +80,11 @@ export const smtOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         const found = await loadSmtOrderForCart(request.user.mbId, orderId);
         if (found === null) {
           failed.push({ orderId, error: 'NOT_FOUND' });
+          continue;
+        }
+        // 보낸 견적에 박힌 PCB · 부품 금액이 지금 그 트랙의 확정가와 같은가(§13.8) — 다르면 확정 전으로 본다(담당자가 다시 보낸다).
+        if (found.order.latestQuote !== null && !(await smtQuoteMatchesTracks(found.order.id, found.order.latestQuote.id))) {
+          failed.push({ orderId, error: 'NOT_CONFIRMED' });
           continue;
         }
         const result = await orderSmtOrder(

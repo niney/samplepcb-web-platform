@@ -2,6 +2,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import {
+  ADMIN_CASE_ORIGINS,
   AdminBomQuoteAnswerEmailResponse,
   AdminBomQuoteAnswerEmailBody,
   AdminBomCaseDeleteBody,
@@ -83,6 +84,7 @@ import {
 } from '../lib/bom-admin-review';
 import { isBomQuoteAdminEditable } from '@sp/utils';
 import { isServiceMbId } from '../lib/service-actor';
+import { SMT_BOM_OWNER_MB_ID, loadSmtParentCtIds, loadSmtTags } from '../lib/smartsmt-part-gate';
 
 // ── /api/admin/bom-quotes — 고객 BOM 견적요청 검토 (requireAdmin) ─────────────
 // 1차 범위: 목록·상세·상태 전이·확정가(운송료/관리비/총액)·메모·원본 다운로드.
@@ -92,6 +94,8 @@ const IdParams = z.object({ id: z.coerce.bigint() });
 const ItemParams = IdParams.extend({ itemId: z.coerce.bigint() });
 const ListQuery = z.object({
   status: BomQuoteStatus.optional(),
+  /** 건의 출처 — all 전부 · direct 일반 건 · smt SMT 의뢰의 파트(§13.8). */
+  origin: z.enum(ADMIN_CASE_ORIGINS).default('all'),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });
@@ -195,9 +199,13 @@ export const adminBomQuoteRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
   fastify.addHook('preHandler', fastify.requireAdmin);
 
   fastify.get('/bom-quotes', { schema: { querystring: ListQuery, response: { 200: AdminBomQuoteListResponse } } }, async (request) => {
-    const { status, page, pageSize } = request.query;
+    const { status, page, pageSize, origin } = request.query;
     // draft 는 고객 작업중 문서 — 관리자 목록에서는 요청 이후 상태만 보인다(명시 필터 제외)
-    const where = status !== undefined ? { status } : { status: { not: 'draft' } };
+    // SMT 의뢰의 부품 파트(§13.8)는 내부 소유(smt-order)의 견적이다 — 출처로 거를 때 그 소유자를 본다.
+    const where = {
+      ...(status !== undefined ? { status } : { status: { not: 'draft' } }),
+      ...(origin === 'smt' ? { mbId: SMT_BOM_OWNER_MB_ID } : origin === 'direct' ? { mbId: { not: SMT_BOM_OWNER_MB_ID } } : {}),
+    };
     const [rows, total, grouped] = await Promise.all([
       prisma.spBomQuote.findMany({
         where,
@@ -231,8 +239,14 @@ export const adminBomQuoteRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
     }
     // 주문(D16)·발주(D18)·입고(D21·§6.10 조인 기반)·관리자 차례 선적(D22)·RFQ 실황
     // (견적관리 메뉴) 파생 — batch 조회.
-    const ctIds = rows.flatMap((row) => (row.ctId === null ? [] : [row.ctId]));
     const quoteIds = rows.map((row) => row.id);
+    // SMT 의뢰의 파트는 자기 카트 줄이 없다 — 주문 · 결제 단계는 상위 SMT 주문의 카트 줄로 읽는다(읽기 전용).
+    const [smtTags, smtParentCtIds] = await Promise.all([loadSmtTags('bom', quoteIds), loadSmtParentCtIds('bom', quoteIds)]);
+    const ctIdOf = (row: { id: bigint; ctId: number | null }): number | null => row.ctId ?? smtParentCtIds.get(String(row.id)) ?? null;
+    const ctIds = rows.flatMap((row) => {
+      const ctId = ctIdOf(row);
+      return ctId === null ? [] : [ctId];
+    });
     const [
       cartStates,
       orderProgress,
@@ -270,19 +284,20 @@ export const adminBomQuoteRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
     return {
       result: true as const,
       data: {
-        items: rows.map((row) =>
-          toAdminSummaryDto(
+        items: rows.map((row) => ({
+          ...toAdminSummaryDto(
             row,
             filterActiveQuoteItems(row.items, row.sheets),
-            row.ctId === null ? 'none' : (cartStates.get(row.ctId) ?? 'none'),
+            ctIdOf(row) === null ? 'none' : (cartStates.get(ctIdOf(row) ?? 0) ?? 'none'),
             poCounts.get(row.id) ?? 0,
             receivedCounts.get(row.id) ?? 0,
             shipmentPending.byQuote.has(row.id.toString()),
             rfqCounts.get(row.id) ?? { total: 0, replied: 0 },
-            row.ctId === null ? null : (orderProgress.get(row.ctId) ?? null),
+            ctIdOf(row) === null ? null : (orderProgress.get(ctIdOf(row) ?? 0) ?? null),
             shipmentQuotes.has(row.id.toString()),
           ),
-        ),
+          smt: smtTags.get(String(row.id)) ?? null,
+        })),
         total,
         page,
         pageSize,

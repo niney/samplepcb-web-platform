@@ -1,6 +1,7 @@
 import { computed, type Ref } from 'vue';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { apiGet, apiGetBlob, apiSend, apiSendBlob, apiSendForm } from '@sp/shared';
+import { useAdminOrigin, withOrigin } from '@/next/lib/admin-origin';
 import {
   AdminBomPartPackageResponse,
   AdminBomPoCreateResponse,
@@ -103,15 +104,16 @@ export interface AdminBomPoCrossFilters {
 }
 
 export function useAdminBomPoCross(filters: Ref<AdminBomPoCrossFilters>) {
+  const origin = useAdminOrigin();
   return useQuery({
-    queryKey: ['admin', 'bom-pos', 'cross', filters],
+    queryKey: ['admin', 'bom-pos', 'cross', filters, origin],
     queryFn: () => {
       const params = new URLSearchParams({
         page: String(filters.value.page),
         pageSize: String(filters.value.pageSize),
         tab: filters.value.tab,
       });
-      return apiGet(`${apiRoutes.adminBomPos}?${params.toString()}`, AdminBomPoCrossListResponse);
+      return apiGet(withOrigin(`${apiRoutes.adminBomPos}?${params.toString()}`, origin), AdminBomPoCrossListResponse);
     },
     placeholderData: keepPreviousData,
   });
@@ -124,8 +126,9 @@ export interface AdminBomShipmentCrossFilters {
 }
 
 export function useAdminBomShipmentCross(filters: Ref<AdminBomShipmentCrossFilters>) {
+  const origin = useAdminOrigin();
   return useQuery({
-    queryKey: ['admin', 'bom-shipments', 'cross', filters],
+    queryKey: ['admin', 'bom-shipments', 'cross', filters, origin],
     queryFn: () => {
       const params = new URLSearchParams({
         page: String(filters.value.page),
@@ -133,7 +136,7 @@ export function useAdminBomShipmentCross(filters: Ref<AdminBomShipmentCrossFilte
         tab: filters.value.tab,
       });
       return apiGet(
-        `${apiRoutes.adminBomShipments}?${params.toString()}`,
+        withOrigin(`${apiRoutes.adminBomShipments}?${params.toString()}`, origin),
         AdminBomShipmentCrossListResponse,
       );
     },

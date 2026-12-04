@@ -412,7 +412,7 @@ function openCase(specId: number): void {
                     <!-- 송장·입고를 다루는 사람이 읽는 열 — 묶음이면 회원이 다른 줄이 나란히 선다
                          (주문자명 정본 — 서버 lib/pcb-customer). -->
                     <TableCell>
-                      <CustomerCell :name="m.customerName" :mb-id="m.mbId" />
+                      <CustomerCell :name="m.customerName" :mb-id="m.mbId" :smt="m.smt" />
                     </TableCell>
                     <TableCell v-if="mi === 0" :rowspan="row.members.length" class="align-top">
                       <span class="inline-flex flex-wrap items-center gap-1">

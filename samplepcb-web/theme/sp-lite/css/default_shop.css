@@ -2080,11 +2080,13 @@
 #sod_fin #sod_fin_list #sp_progress_wrap,
 #sod_fin #sod_fin_list #sp_eq_wrap,
 #sod_fin #sod_fin_list #sp_bomc_wrap,
+#sod_fin #sod_fin_list #sp_smt_eq_wrap,
 #sod_fin #sod_fin_list #sp_as_wrap { margin: 40px 0 0; }
 #sod_fin #sod_fin_list #sp_progress_wrap.is-quiet { display: none; } /* auto 규칙으로 숨긴 진행 카드(⑩) */
 #sod_fin #sod_fin_list #sp_progress_wrap > h2,
 #sod_fin #sod_fin_list #sp_eq_wrap > h2,
 #sod_fin #sod_fin_list #sp_bomc_wrap > h2,
+#sod_fin #sod_fin_list #sp_smt_eq_wrap > h2,
 #sod_fin #sod_fin_list #sp_as_wrap > h2 {
     margin: 0 0 16px; padding: 0 0 16px;
     border-bottom: 1px solid var(--acc-ink, #0a151e);
@@ -2889,6 +2891,18 @@
 #sod_fin .sp_eq_approve:hover { background: #0369a1; }
 #sod_fin .sp_eq_reject { background: #fff; color: #b91c1c; border: 1px solid #fca5a5 !important; }
 #sod_fin .sp_eq_reject:hover { background: #fef2f2; }
+
+/* SMT 확인 요청(12-05, docs/SMARTSMT_INTEGRATION.md §13.9) — 위 .sp_eq_* 톤 공유 + 항목마다 회신 칸 */
+#sod_fin .sp_smt_eq_topic { padding: 1px 8px; border-radius: 4px; background: #ede9fe; color: #6d28d9; font-size: 0.833em; font-weight: 700; }
+#sod_fin .sp_smt_eq_form { margin-top: 12px; }
+#sod_fin .sp_smt_eq_form textarea { display: block; width: 100%; margin-top: 4px; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 0.958em; font-family: inherit; }
+#sod_fin .sp_smt_eq_list { list-style: none; margin: 10px 0 0; padding: 0; }
+#sod_fin .sp_smt_eq_q { min-width: 0; margin-top: 10px; padding: 12px 14px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; }
+#sod_fin .sp_smt_eq_q.is-readonly { background: #f9fafb; }
+#sod_fin .sp_smt_eq_qh { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+#sod_fin .sp_smt_eq_qt { min-width: 0; flex: 1 1 auto; font-size: 0.958em; line-height: 1.7; color: #0f172a; overflow-wrap: anywhere; }
+#sod_fin .sp_smt_eq_a { padding: 8px 12px; border-left: 3px solid #0ea5e9; background: #fff; font-size: 0.958em; line-height: 1.7; color: #0f172a; overflow-wrap: anywhere; }
+#sod_fin .sp_smt_eq_a b { margin-right: 6px; color: #0369a1; }
 
 #sod_fin .sp_eq_done { margin: 8px 0 0; font-size: 0.917em; color: #6b7280; }
 #sod_fin .sp_eq_done .sp_eq_note { display: block; margin-top: 4px; color: #4b5563; }

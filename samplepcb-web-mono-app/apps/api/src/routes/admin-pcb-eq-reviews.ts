@@ -41,6 +41,7 @@ import { EQ_ANALYSIS_ERRORS, startEqAnalysis } from '../lib/ai/pcb-eq-runner';
 import { EQ_TRANSLATE_ERRORS, autoTranslateEqComments, translateEqComments } from '../lib/ai/pcb-eq-translate';
 import { eqRoundStartOf } from '../lib/pcb-po';
 import { getMembersByIds, getOrderInfoByCtId } from '../lib/g5-db';
+import { smtParentCtId, smtPartOwnerMbId } from '../lib/smartsmt-part-gate';
 import {
   buildPcbEqAnswerForwardedEmail,
   buildPcbEqCustomerRequestEmail,
@@ -104,16 +105,20 @@ const notifyCustomerEqRequest = async (
     where: { id: poId },
     include: { spec: { select: { projectName: true, ctId: true, mbId: true } } },
   });
-  if (po?.spec.ctId == null) return;
-  const order = await getOrderInfoByCtId(po.spec.ctId);
-  const members = await getMembersByIds(po.spec.mbId === null ? [] : [po.spec.mbId]);
-  const to = members.get(po.spec.mbId ?? '')?.email ?? '';
+  if (po === null) return;
+  // SMT 의뢰의 파트는 자기 주문 · 회원이 없다 — 상위 SMT 주문과 의뢰의 주인에게 보낸다(docs/SMARTSMT_INTEGRATION.md §13.9).
+  const ctId = po.spec.ctId ?? (await smtParentCtId('pcb', po.specId));
+  if (ctId === null) return;
+  const mbId = po.spec.mbId ?? (await smtPartOwnerMbId('pcb', po.specId));
+  const order = await getOrderInfoByCtId(ctId);
+  const members = await getMembersByIds(mbId === null ? [] : [mbId]);
+  const to = members.get(mbId ?? '')?.email ?? '';
   const eqMailMeta: MailLogMeta = {
     kind: 'pcb_eq_customer_request',
     refType: 'pcb_spec',
     refId: po.specId,
     sentBy,
-    toMbId: po.spec.mbId,
+    toMbId: mbId,
     params: {
       poId: String(po.id),
       reviewId: String(reviewId),

@@ -21,6 +21,7 @@ import {
   type PcbShipmentFileTypeType,
 } from '@sp/api-contract';
 import { apiGet, apiGetBlob, apiSend, apiSendBlob, apiSendForm } from '@sp/shared';
+import { useAdminOrigin, withOrigin } from '@/next/lib/admin-origin';
 
 // PCB 발주·EQ 관리자 훅(P2) — docs/PCB_PARTNER_TRACK.md §5.4.
 // 무효화는 ['admin','pcbPo'] 접두 일괄(+Case RFQ 패널과 배지는 별개 키라 독립).
@@ -49,9 +50,10 @@ const workListPath = (f: AdminPcbPoWorkFilters): string => {
 };
 
 export function useAdminPcbPoWork(filters: Ref<AdminPcbPoWorkFilters>) {
+  const origin = useAdminOrigin();
   return useQuery({
-    queryKey: ['admin', 'pcbPo', 'work', filters],
-    queryFn: () => apiGet(workListPath(filters.value), AdminPcbPoWorkListResponse),
+    queryKey: ['admin', 'pcbPo', 'work', filters, origin],
+    queryFn: () => apiGet(withOrigin(workListPath(filters.value), origin), AdminPcbPoWorkListResponse),
     placeholderData: keepPreviousData,
   });
 }
@@ -303,9 +305,10 @@ const shipmentWorkPath = (f: AdminPcbShipmentFilters): string => {
 };
 
 export function useAdminPcbShipmentWork(filters: Ref<AdminPcbShipmentFilters>) {
+  const origin = useAdminOrigin();
   return useQuery({
-    queryKey: ['admin', 'pcbShipment', 'work', filters],
-    queryFn: () => apiGet(shipmentWorkPath(filters.value), AdminPcbShipmentWorkListResponse),
+    queryKey: ['admin', 'pcbShipment', 'work', filters, origin],
+    queryFn: () => apiGet(withOrigin(shipmentWorkPath(filters.value), origin), AdminPcbShipmentWorkListResponse),
     placeholderData: keepPreviousData,
   });
 }

@@ -1,0 +1,76 @@
+<script setup lang="ts">
+import { computed, defineAsyncComponent, provide, type Component } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { ADMIN_ORIGIN_KEY } from '@/next/lib/admin-origin';
+import { queryTab } from '@/next/lib/list-query';
+import QueueTabs from '@/next/components/common/QueueTabs.vue';
+import type { QueueTab } from '@/next/components/common/queue-tabs';
+import { SMT_TRACK_STAGES, type SmtTrackStage } from '@/next/smt-navigation';
+
+// SMT 메뉴의 단계 화면 — 견적 · 발주·EQ · 선적·입고 (docs/SMARTSMT_INTEGRATION.md §13.8).
+//
+// SMT 의뢰는 PCB · 부품 · SMT 조립으로 나뉜다. 단계마다 [SMT | PCB | 부품] 탭으로 갈라, PCB · 부품 탭에는 **그 트랙의 목록 화면을 그대로** 띄운다 —
+// "SMT 의뢰의 파트만" 걸러서(출처 origin=smt). 같은 건이 PCB · 스마트 BOM 메뉴에도 보이고, 일은 어느 쪽에서 열어도 같은 화면에서 한다.
+// 화면 · 규칙을 두 벌 만들지 않는다: 여기는 탭과 출처만 정한다.
+//
+// 주소: ?track=pcb|parts|smt 가 이 화면의 탭이다. 안쪽 목록은 자기 상태(tab · page · q)를 같은 주소에 싣는다 —
+// 탭을 바꾸면 안쪽 상태는 버린다(다른 목록의 탭 이름이 섞이지 않게).
+const props = defineProps<{ stage: SmtTrackStage }>();
+
+provide(ADMIN_ORIGIN_KEY, 'smt');
+
+type TrackKey = 'smt' | 'pcb' | 'parts';
+interface TrackTab {
+  key: TrackKey;
+  label: string;
+  component: Component;
+}
+const page = (loader: () => Promise<{ default: Component }>): Component => defineAsyncComponent(loader);
+
+const TABS: Readonly<Record<SmtTrackStage, readonly TrackTab[]>> = {
+  // 견적 — PCB 는 진행현황(협력사 견적 → 확정가), 부품은 견적관리(검토 → 고객 회신 확정). 그 값이 모이면 SMT 견적을 보낸다.
+  pricing: [
+    { key: 'smt', label: 'SMT 견적', component: page(() => import('./SmtQuotesPage.vue')) },
+    { key: 'pcb', label: 'PCB', component: page(() => import('@/next/pages/pcb/PcbCasesPage.vue')) },
+    { key: 'parts', label: '부품', component: page(() => import('@/next/pages/smartbom/SmartbomQuotesPage.vue')) },
+  ],
+  // 발주 · EQ — 결제된 의뢰의 PCB · 부품을 그 트랙에서 발주한다. PCB 의 제조 확인(EQ)은 발주 화면에 있고, 고객은 SMT 주문내역에서 답한다.
+  pos: [
+    { key: 'pcb', label: 'PCB', component: page(() => import('@/next/pages/pcb/PcbPosPage.vue')) },
+    { key: 'parts', label: '부품', component: page(() => import('@/next/pages/smartbom/SmartbomPosPage.vue')) },
+    // SMT 의 고객 확인 요청(조립 · 부품, §13.9) — 한 회차형. PCB 의 제조 확인은 PCB 탭의 발주 화면에 있다.
+    { key: 'smt', label: 'SMT 확인 요청', component: page(() => import('./SmtEqsPage.vue')) },
+  ],
+  // 선적 · 입고 — 자재가 samplepcb 에 들어오면 조립을 시작할 수 있다.
+  logistics: [
+    { key: 'pcb', label: 'PCB', component: page(() => import('@/next/pages/pcb/PcbShipmentsPage.vue')) },
+    { key: 'parts', label: '부품', component: page(() => import('@/next/pages/smartbom/SmartbomLogisticsPage.vue')) },
+  ],
+};
+
+const route = useRoute();
+const router = useRouter();
+const tabs = computed(() => TABS[props.stage]);
+const keys = computed(() => tabs.value.map((tab) => tab.key));
+const track = computed<TrackKey>({
+  get: () => queryTab(route.query.track, keys.value, keys.value[0] ?? 'pcb'),
+  // 안쪽 목록의 탭 · 쪽 · 검색어는 버린다 — 탭마다 다른 목록이다.
+  set: (key) => void router.replace({ query: { track: key } }),
+});
+const queueTabs = computed<QueueTab<TrackKey>[]>(() => tabs.value.map((tab) => ({ key: tab.key, label: tab.label })));
+const active = computed(() => tabs.value.find((tab) => tab.key === track.value) ?? tabs.value[0]);
+const stageLabel = computed(() => SMT_TRACK_STAGES[props.stage]);
+</script>
+
+<template>
+  <div class="flex flex-col gap-4" data-testid="smt-track-page">
+    <div class="flex flex-col gap-1">
+      <p class="text-muted-foreground text-xs">
+        SMT · {{ stageLabel }} — SMT 의뢰에 속한 건만 보입니다. 같은 건이 그 트랙의 메뉴에도 [SMT] 표지로 보입니다.
+      </p>
+      <QueueTabs v-model="track" :tabs="queueTabs" data-testid="smt-track-tabs" />
+    </div>
+    <!-- 탭마다 다른 목록 화면 — key 로 갈아 끼워 앞 탭의 상태가 남지 않게 한다. -->
+    <component :is="active.component" v-if="active !== undefined" :key="`${stage}:${track}`" />
+  </div>
+</template>

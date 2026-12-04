@@ -141,6 +141,10 @@ export const en = {
     menu: {
       smtQuotes: 'Received quotes',
       smtOrders: 'Orders & payment',
+      smtPricing: 'Pricing',
+      smtPos: 'POs & EQ',
+      smtLogistics: 'Shipping & receiving',
+      smtAssembly: 'Assembly & delivery',
       smtLink: 'Link status',
 
       developHome: "Overview",
@@ -380,6 +384,8 @@ export const en = {
         pcb_eq_requested: 'PCB EQ requested',
         pcb_eq_decision: 'PCB EQ decision',
         pcb_eq_customer_request: 'PCB EQ customer request',
+        smt_eq_customer_request: 'SMT customer check request',
+        smt_eq_customer_answer: 'SMT customer check answer notice',
         pcb_eq_customer_decision: 'PCB EQ customer reply',
         pcb_eq_answer_forwarded: 'PCB EQ customer reply forwarded',
         pcb_eq_reopened: 'PCB EQ reopened by partner',

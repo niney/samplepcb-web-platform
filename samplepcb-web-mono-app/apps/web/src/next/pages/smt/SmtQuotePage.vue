@@ -26,7 +26,7 @@ import {
 } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
 import { confirmDialog } from '@/next/lib/dialog';
-import { NEXT_SMT_ROUTES, isSmtOrdersReturn, safeSmtReturnTo, smtQuoteTo } from '@/next/smt-navigation';
+import { NEXT_SMT_ROUTES, safeSmtReturnTo, smtQuoteTo, smtReturnLabel } from '@/next/smt-navigation';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
 import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
@@ -52,6 +52,7 @@ import SmtPcbaDialog from '@/next/components/smt/SmtPcbaDialog.vue';
 import SmtQuoteSheet from '@/next/components/smt/SmtQuoteSheet.vue';
 import SmtReviewPanel from '@/next/components/smt/SmtReviewPanel.vue';
 import SmtStencilCard from '@/next/components/smt/SmtStencilCard.vue';
+import SmtEqCard from '@/next/components/smt/SmtEqCard.vue';
 import SmtFulfillmentCard from '@/next/components/smt/SmtFulfillmentCard.vue';
 import SmtReportDialog from '@/next/components/smt/SmtReportDialog.vue';
 import SmtPartsReview from './quote/SmtPartsReview.vue';
@@ -172,16 +173,23 @@ const draft = useSmtReviewDraft({
   review: () => detail.value?.review ?? null,
   // 고객이 주문한 견적은 확정을 잠근다(§13) — 서버도 409 로 막는다.
   locked: () => detail.value?.shopOrder?.locked === true,
+  // PCB · 부품 블록은 그 트랙의 확정가다(§13.8).
+  trackPrices: () => detail.value?.trackPrices ?? [],
 });
 // 영카트 주문 상태(§13) — 장바구니 · 주문됨(입금 대기 / 결제 완료) · 주문 취소. 담지 않았으면 배지가 없다.
 const shopOrder = computed(() => detail.value?.shopOrder ?? null);
 const shopBadge = computed(() => smtShopOrderBadge(shopOrder.value));
 // 「이행」 카드(§13.6 · §13.7) — 주문된 의뢰이거나 이미 만든 파트가 있을 때(주문이 취소된 뒤에도 만든 Case 로 가는 길은 남긴다).
 // 조립 단계는 파트를 읽지 못했어도 보인다(조립만 시킨 의뢰 · 파트 읽기 실패).
+// 파트는 견적서를 받을 때 만든다(§13.8) — 주문 전에도 시킨 공정이 있으면 보인다.
 const showFulfillment = computed(() => {
   const parts = detail.value?.parts ?? [];
-  if (shopOrder.value?.state === 'ordered') return parts.length > 0 || detail.value?.assembly != null;
-  return parts.some((part) => part.refId !== null);
+  return parts.some((part) => part.requested || part.refId !== null) || detail.value?.assembly != null;
+});
+// 고객 확인 요청(§13.9) — 고객이 회신하는 자리가 주문내역이라 주문된(또는 주문했다 취소된) 의뢰에만 보인다.
+const showEq = computed(() => {
+  const state = shopOrder.value?.state;
+  return state === 'ordered' || state === 'canceled';
 });
 const shopTitle = computed(() => {
   const shop = shopOrder.value;
@@ -205,7 +213,8 @@ async function openSheet(): Promise<void> {
 // BOM 견적의 지금 단가 · 수량이 견적서 부품 줄과 다른 줄 — [BOM 단가 가져오기]가 확정의 부품 줄에 넣는다(12.18 의 3단계).
 const bomImports = computed(() => (detail.value === null ? [] : readSmtBomPriceImports(detail.value.envelope, detail.value.partsBom)));
 const partsImport = computed(() => {
-  if (draft.partRows.length === 0) return null;
+  // 부품 금액을 스마트 BOM Case 의 확정 합계로 받는 의뢰(§13.8)에는 부품 줄을 여기서 고치지 않는다.
+  if (draft.partRows.length === 0 || draft.isTrackedBlock('PARTS')) return null;
   const list = bomImports.value;
   return {
     linked: detail.value?.partsBom?.state === 'linked',
@@ -374,7 +383,7 @@ async function copyRaw(): Promise<void> {
     <header class="flex flex-col gap-2">
       <RouterLink :to="backTo" class="text-muted-foreground hover:text-foreground inline-flex w-fit items-center gap-1 text-sm">
         <ArrowLeftIcon class="size-4" />
-        {{ isSmtOrdersReturn(returnTo) ? '주문·결제로' : '받은 견적으로' }}
+        {{ smtReturnLabel(returnTo) }}
       </RouterLink>
       <div class="flex flex-wrap items-center gap-2">
         <h1 class="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xl font-semibold tracking-tight">
@@ -528,6 +537,8 @@ async function copyRaw(): Promise<void> {
             :customer-label="detail.order.ownerName ?? detail.order.ownerMbId ?? ''"
             :project-name="`SMT 의뢰 ${detail.order.orderId}`"
           />
+          <!-- 고객 확인 요청(§13.9) — 주문된 의뢰의 고객에게 조립에 대해 묻는다. 부품은 스마트 BOM 의 Case 에서 묻고 여기에도 보인다. -->
+          <SmtEqCard v-if="showEq" :order-row-id="detail.order.id" />
           <div class="flex items-center justify-between gap-2">
             <h2 class="text-sm font-semibold">주문 내용</h2>
             <Button variant="ghost" size="xs" data-testid="smt-cards-toggle" @click="toggleAllCards()">

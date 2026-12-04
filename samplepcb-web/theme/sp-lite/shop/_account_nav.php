@@ -36,6 +36,8 @@ if (defined('SP_USE_WISHLIST') && SP_USE_WISHLIST) {
 }
 // 제조 확인(PCB·메탈마스크 공용) 대기 건수 — 고객 차례(파랑). 브리지 미배치여도 안 죽게 함수 확인.
 $sp_eq = function_exists('sp_pcb_eq_open_count') ? sp_pcb_eq_open_count($member['mb_id']) : 0;
+// SMT 확인 요청(조립 · 부품, docs/SMARTSMT_INTEGRATION.md §13.9) — 같은 '제조 확인' 메뉴(/shop/eq)에서 함께 본다.
+$sp_eq += function_exists('sp_smt_eq_open_count') ? sp_smt_eq_open_count($member['mb_id']) : 0;
 // 부품 확인(결제 후 부품 확인 요청, D43) — 고객 차례(파랑). 부품 BOM 을 주문했거나 요청을 받은 회원에게만
 // 메뉴를 세운다(PCB 만 쓰는 회원에게 늘 빈 메뉴를 보이지 않게). 대기 건이 있으면 조건과 무관하게 선다.
 $sp_bomc = function_exists('sp_bom_confirm_open_count') ? sp_bom_confirm_open_count($member['mb_id']) : 0;

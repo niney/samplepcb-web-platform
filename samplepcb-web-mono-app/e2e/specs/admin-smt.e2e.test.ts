@@ -41,6 +41,8 @@ import {
   disconnectPrisma,
   getPrisma,
   newSession,
+  cleanupSmtPartCases,
+  priceSmtPcbPart,
   signJwt,
   snap,
   type E2eSession,
@@ -181,6 +183,10 @@ async function sendQuote(secret: string, o: SendOptions): Promise<void> {
 /** 이 실행이 만든 것만 지운다 — 파일서버 → sp_file → 주문(견적 cascade) → 수신 기록. 남은 행 수를 돌려준다. */
 async function cleanup(): Promise<number> {
   const prisma = getPrisma();
+  // 의뢰에 이어진 파트의 Case(docs §13.8 — 견적서를 받을 때 생긴다)를 먼저 지운다. 의뢰를 지우면 찾을 길이 없다.
+  await cleanupSmtPartCases(PREFIX, async (pathToken) => {
+    await fetch(`${FILE_SERVER_URL}/api/delete/${encodeURIComponent(pathToken)}`).catch(() => null);
+  });
   const orders = (await prisma.spSmtOrder.findMany({
     where: { orderId: { startsWith: PREFIX } },
     select: { quotes: { select: { id: true } } },
@@ -1524,35 +1530,13 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     expect(after.rows[2]?.review).toMatchObject({ required: true, completed: true });
     await snapTop(page, 'smt-parts-review-picked');
 
-    // BOM 단가 가져오기(§12.21 — 12.18 의 3단계) — BOM 에서 고른 J1 의 수량 · 단가를 확정 금액의 부품 줄에 넣는다.
-    // 다른 줄(R1 · C1 · U1)은 견적서와 같아 건드리지 않고, 사지 않는 줄(R9 — NC)은 BOM 에 가격이 있어도 가져오지 않는다.
-    const pickedRow = after.rows[3] as unknown as { orderQty: number; offer: { unitPriceKrw: number } };
-    const importedPrice = Math.round(pickedRow.offer.unitPriceKrw * 1_000_000) / 1_000_000;
-    const importedQty = pickedRow.orderQty === 5 ? '' : String(pickedRow.orderQty); // 견적서의 J1 수량은 5 — 같으면 수량 칸은 비워 둔다
-    const importedAmount = Math.round(pickedRow.orderQty * importedPrice);
-    const panelTotal = async (): Promise<string> => ((await page.getByTestId('smt-panel-total').textContent()) ?? '').trim();
-    expect(await flat('smt-parts-import-text')).toContain('BOM 견적과 다른 줄 1줄(가격이 붙은 줄 1)');
-    expect(await page.getByTestId('smt-part-lines').count()).toBe(0);
-    const totalBefore = await panelTotal();
-    await page.getByTestId('smt-parts-import').click();
-    await page.getByTestId('smt-part-lines').waitFor(); // 「견적 확정」 표가 펴지고 부품 줄이 열린다
-    expect(await page.getByTestId('smt-part-price-3').inputValue()).toBe(String(importedPrice));
-    expect(await page.getByTestId('smt-part-qty-3').inputValue()).toBe(importedQty);
-    expect(await page.getByTestId('smt-part-price-0').inputValue()).toBe('');
-    expect((await page.getByTestId('smt-part-amount-3').textContent()) ?? '').toContain(`${importedAmount.toLocaleString('ko-KR')}원`);
-    await expect.poll(() => flat('smt-parts-import-text')).toContain('확정 금액에 넣었습니다');
-    expect(await page.getByTestId('smt-parts-import').isDisabled()).toBe(true);
-    expect(await panelTotal()).not.toBe(totalBefore);
-    expect((await page.getByTestId('smt-parts-card-amount').textContent()) ?? '').toContain('15,360원'); // 받은 견적서의 금액은 그대로
-    // 임시 저장 → 확정의 부품 줄로 남는다. 되돌려 둔다(아래 단언은 받은 견적서 기준이다).
-    await page.getByTestId('smt-panel-save').click();
-    await expect.poll(async () => (await page.getByTestId('smt-panel-status').textContent()) ?? '').toContain('임시 저장');
-    const savedJ = await api(admin, 'GET', `/api/admin/smt/quotes/${String(quoteJ.id)}`);
-    expect(savedJ.json?.data?.review?.partLines).toEqual({ 3: { qty: importedQty === '' ? null : pickedRow.orderQty, unitPrice: importedPrice } });
-    await snapTop(page, 'smt-parts-bom-import');
-    await page.getByTestId('smt-panel-revert').click();
-    await expect.poll(async () => (await page.getByTestId('smt-panel-status').textContent()) ?? '').toContain('고치지 않음');
-    await expect.poll(panelTotal).toBe(totalBefore);
+    // 부품 금액은 스마트 BOM Case 의 확정 합계로 받는다(§13.8) — 견적서를 받을 때 이 BOM 견적의 복제본이 BOM 견적관리에 올라갔다.
+    // 그래서 [BOM 단가 가져오기](§12.21)는 없고, 오른쪽 패널의 부품 줄이 "확정 전"으로 그 Case 를 가리킨다.
+    expect(await page.getByTestId('smt-parts-import').count()).toBe(0);
+    const partsTrack = page.getByTestId('smt-track-parts');
+    expect((await partsTrack.getByTestId('smt-track-state').innerText()).trim()).toBe('확정 전');
+    expect(await partsTrack.getByTestId('smt-track-open').count()).toBe(1);
+    await snapTop(page, 'smt-parts-bom-track');
 
     // 닫기 — 구획이 사라진다.
     await review.getByTestId('smt-parts-review-close').click();
@@ -1611,6 +1595,8 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     await sendQuote(sharedSecret, { orderId: ORDER_F, quoteId: QUOTE_F1, madeAt, owner, withFiles: true, version9: true });
     await sendQuote(sharedSecret, { orderId: ORDER_G, quoteId: QUOTE_G1, madeAt, owner, withFiles: false });
 
+    // PCB 금액은 PCB Case 의 확정가다(§13.8) — 견적을 보내기 전에 PCB 프로세스로 넣는다.
+    await priceSmtPcbPart(signJwt(ADMIN), ORDER_F);
     // F 는 확정까지 해 둔다(고객 견적관리에 확정 금액으로 보이는 상태).
     const quoteF = (await prisma.spSmtQuote.findUnique({ where: { quoteId: QUOTE_F1 }, select: { id: true } })) as {
       id: bigint;

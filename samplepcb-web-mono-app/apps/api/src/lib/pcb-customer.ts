@@ -1,4 +1,5 @@
 import { getMembersByIds, getOrderNamesByCtIds } from './g5-db';
+import { loadSmtTags } from './smartsmt-part-gate';
 
 // ── PCB 관리자 목록의 '고객명' 한 칸 ────────────────────────────────────────
 // 값의 정본은 주문 시점 스냅샷(od_name) > 현재 회원 이름(mb_name) 순이다 — Case 상세
@@ -31,15 +32,17 @@ export async function loadPcbCustomerNames(
     getMembersByIds(refs.map((r) => r.mbId).filter((id): id is string => id !== null)),
     getOrderNamesByCtIds(refs.map((r) => r.ctId).filter((id): id is number => id !== null)),
   ]);
+  // SMT 의뢰의 파트(§13.8) — 스펙에 고객도 주문도 없다. 의뢰한 고객의 이름을 쓴다(그런 스펙이 있을 때만 조회).
+  const orphans = refs.filter((ref) => ref.mbId === null && ref.ctId === null);
+  const smt = orphans.length === 0 ? null : await loadSmtTags('pcb', orphans.map((ref) => ref.specId));
   const out = new Map<string, string>();
   for (const ref of refs) {
-    out.set(
-      String(ref.specId),
-      resolvePcbCustomerName(
-        ref.ctId === null ? '' : orderNames.get(ref.ctId),
-        ref.mbId === null ? '' : members.get(ref.mbId)?.name,
-      ),
+    const name = resolvePcbCustomerName(
+      ref.ctId === null ? '' : orderNames.get(ref.ctId),
+      ref.mbId === null ? '' : members.get(ref.mbId)?.name,
     );
+    const owner = smt?.get(String(ref.specId));
+    out.set(String(ref.specId), name !== '' || owner === undefined ? name : (owner.ownerName ?? owner.ownerMbId ?? '').trim());
   }
   return out;
 }

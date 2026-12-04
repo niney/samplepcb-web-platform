@@ -499,6 +499,12 @@ if($od['od_pg'] == 'lg') {
         ?>
 
         <?php
+        // ── SMT 확인 요청(조립 · 부품, docs/SMARTSMT_INTEGRATION.md §13.9) ───────────────
+        // SMT 주문에서 담당자가 물은 것. 요청이 없으면 아무것도 그리지 않는다. 그 의뢰의 PCB 제조 확인은 위 섹션에 함께 나온다.
+        include G5_THEME_SHOP_PATH . '/_smt_eq_section.php';
+        ?>
+
+        <?php
         // ── PCB A/S 접수(P5, docs/PCB_PARTNER_TRACK.md §9 A/S) ──────────────────
         // 배송·완료 후 제품 문제 접수. 판정·저장은 sp-node 가 하고 여기서는 화면만
         // 그린다 — 접수 가능 여부(eligibility)도 서버 판정을 그대로 표시한다.

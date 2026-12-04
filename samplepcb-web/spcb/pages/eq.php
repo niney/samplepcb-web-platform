@@ -33,6 +33,32 @@ $sp_eq_rows  = array_values(array_filter($sp_eq_data['reviews'], function ($r) {
 }));
 $sp_eq_open  = (int) $sp_eq_data['openCount'];
 
+// SMT 확인 요청(조립 · 부품, docs/SMARTSMT_INTEGRATION.md §13.9) — 같은 목록에 섞는다. 고객에게는 둘 다 "제조 전에 답할 것"이다.
+// 회신 폼은 여기에도 없다 — 행은 주문 상세(#smt-eq-{id})로 보낸다.
+$sp_smt_eq_data = function_exists('sp_smt_eqs_mine')
+    ? sp_smt_eqs_mine($sp_eq_scope)
+    : array('eqs' => array(), 'openCount' => 0);
+foreach ($sp_smt_eq_data['eqs'] as $sp_smt_eq_row) {
+    $sp_smt_eq_items = isset($sp_smt_eq_row['items']) && is_array($sp_smt_eq_row['items']) ? $sp_smt_eq_row['items'] : array();
+    $sp_smt_eq_msg   = trim((string) $sp_smt_eq_row['message']);
+    $sp_eq_rows[] = array(
+        '_smt'        => true,
+        'id'          => $sp_smt_eq_row['id'],
+        'status'      => $sp_smt_eq_row['status'],
+        'projectName' => $sp_smt_eq_row['projectName'],
+        'topic'       => $sp_smt_eq_row['topic'],
+        // 머리말이 없으면 첫 항목을 한 줄로 보인다.
+        'message'     => $sp_smt_eq_msg !== '' ? $sp_smt_eq_msg : (isset($sp_smt_eq_items[0]['question']) ? $sp_smt_eq_items[0]['question'] : ''),
+        'requestedAt' => $sp_smt_eq_row['requestedAt'],
+        'odId'        => $sp_smt_eq_row['odId'],
+        'items'       => $sp_smt_eq_items,
+    );
+}
+if (!empty($sp_smt_eq_data['eqs'])) {
+    usort($sp_eq_rows, function ($a, $b) { return strcmp((string) $b['requestedAt'], (string) $a['requestedAt']); });
+}
+$sp_eq_open += (int) $sp_smt_eq_data['openCount'];
+
 $g5['title'] = '제조 확인';
 include_once(G5_THEME_PATH . '/head.php');
 ?>
@@ -68,21 +94,25 @@ include_once(G5_THEME_PATH . '/head.php');
             <?php else: ?>
                 <ul class="sp-eqm__list">
                 <?php foreach ($sp_eq_rows as $rv):
-                    $st   = sp_pcb_eq_status_label($rv['status']);
+                    $smt  = !empty($rv['_smt']); // SMT 확인 요청(조립 · 부품)
+                    $st   = $smt ? sp_smt_eq_status_label($rv['status']) : sp_pcb_eq_status_label($rv['status']);
                     $open = ($rv['status'] === 'requested');
                     // 문항형(D20) — 항목 수·회차만 알린다. 고르는 폼은 여기 두지 않는다(딥링크만, P4.1-b).
-                    $items_fmt = isset($rv['format']) && $rv['format'] === 'items';
+                    $items_fmt = $smt || (isset($rv['format']) && $rv['format'] === 'items');
                     $item_cnt  = $items_fmt && isset($rv['items']) && is_array($rv['items']) ? count($rv['items']) : 0;
-                    $round_no  = $items_fmt && isset($rv['roundNo']) ? (int) $rv['roundNo'] : 0;
+                    $round_no  = !$smt && $items_fmt && isset($rv['roundNo']) ? (int) $rv['roundNo'] : 0;
                     // 주문이 지워진 건(여정 34호)은 갈 곳이 없다 — 링크 없이 안내만 남긴다.
                     $link = empty($rv['odId'])
                         ? ''
-                        : G5_SHOP_URL . '/orderinquiryview.php?od_id=' . urlencode($rv['odId']) . '#eq-' . (int) $rv['id'];
+                        : G5_SHOP_URL . '/orderinquiryview.php?od_id=' . urlencode($rv['odId']) . ($smt ? '#smt-eq-' : '#eq-') . (int) $rv['id'];
                 ?>
                     <li class="sp-eqm__item<?php echo $open ? ' is-open' : ''; ?>">
                         <div class="sp-eqm__head">
                             <span class="sp_eq_badge <?php echo $st['cls']; ?>"><?php echo $st['label']; ?></span>
                             <strong class="sp-eqm__proj"><?php echo get_text($rv['projectName']); ?></strong>
+                            <?php if ($smt): ?>
+                                <span class="sp-eqm__round">SMT <?php echo sp_smt_eq_topic_label($rv['topic']); ?></span>
+                            <?php endif; ?>
                             <?php if ($round_no >= 2): ?>
                                 <span class="sp-eqm__round"><?php echo $round_no; ?>차 확인</span>
                             <?php endif; ?>

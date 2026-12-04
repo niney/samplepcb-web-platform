@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ADMIN_CASE_ORIGINS, AdminSmtTag } from './smartsmt-shop-order';
 
 // ── PCB 진행현황·대기 큐 (/api/admin/pcb-cases) ──────────────────────────────
 // 스펙(견적건) 축의 단일 절단면. 두 가지를 한 엔드포인트가 공급한다:
@@ -56,6 +57,8 @@ export const AdminPcbCaseItem = z.object({
   /** 고객 표시명 — 주문 시점 od_name > 회원 mb_name, 둘 다 없으면 ''(화면이 '이름 없음'을
    *  대신 쓴다). 해석은 lib/pcb-customer.resolvePcbCustomerName 단일 사전. */
   customerName: z.string(),
+  /** SMT 의뢰의 파트면 그 의뢰(§13.8) — 화면이 [SMT] 표지와 의뢰로 가는 길을 보인다. 아니면 null. */
+  smt: AdminSmtTag.nullable().default(null),
   category: z.string(),
   qty: z.number().int(),
   quoteStatus: z.enum(['priced', 'rfq', 'quoted']),
@@ -89,11 +92,14 @@ export const AdminPcbCaseItem = z.object({
 });
 export type AdminPcbCaseItemType = z.infer<typeof AdminPcbCaseItem>;
 
+
 export const AdminPcbCaseListQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   tab: z.enum(ADMIN_PCB_CASE_TABS).default('all'),
   q: z.string().optional(), // 프로젝트명·회원ID·주문번호 contains
+  /** 건의 출처 — all 전부 · direct 일반 건 · smt SMT 의뢰의 파트(§13.8). */
+  origin: z.enum(ADMIN_CASE_ORIGINS).default('all'),
 });
 export type AdminPcbCaseListQueryType = z.infer<typeof AdminPcbCaseListQuery>;
 

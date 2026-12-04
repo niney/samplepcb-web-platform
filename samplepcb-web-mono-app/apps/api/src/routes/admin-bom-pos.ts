@@ -28,6 +28,7 @@ import {
   bomShipmentNextStatus,
   bomShipmentStatusLabel,
 } from '@sp/api-contract';
+import { matchesOrigin } from '../lib/smartsmt-part-gate';
 import type { AdminBomPoCrossCountsType, AdminBomShipmentCrossCountsType } from '@sp/api-contract';
 import { prisma } from '../lib/prisma';
 import {
@@ -1111,7 +1112,8 @@ export const adminBomPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
     },
     async (request) => {
       const { page, pageSize, tab } = request.query;
-      const all = await loadAdminPoCrossList();
+      // 출처(§13.8) — SMT 메뉴의 탭은 SMT 의뢰의 파트만 본다. counts 도 거른 뒤에 센다.
+      const all = (await loadAdminPoCrossList()).filter((po) => matchesOrigin(request.query.origin, po.smt));
       const counts: AdminBomPoCrossCountsType = {
         issued: all.filter((po) => po.status === 'issued').length,
         confirmed: all.filter((po) => po.status === 'confirmed').length,
@@ -1136,7 +1138,7 @@ export const adminBomPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
     },
     async (request) => {
       const { page, pageSize, tab } = request.query;
-      const all = await loadAdminShipmentCrossList();
+      const all = (await loadAdminShipmentCrossList()).filter((shipment) => matchesOrigin(request.query.origin, shipment.smt));
       const counts: AdminBomShipmentCrossCountsType = {
         adminPending: all.filter((s) => s.adminPending).length,
         active: all.filter((s) => s.receivedAt === null).length,

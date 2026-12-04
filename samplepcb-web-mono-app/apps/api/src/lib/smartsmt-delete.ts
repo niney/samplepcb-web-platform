@@ -4,6 +4,7 @@ import type { AdminSmtOrderDeleteResponseType } from '@sp/api-contract';
 import { deleteFromFileServer } from './file-server';
 import { prisma } from './prisma';
 import { SMARTSMT_FILE_REF_TYPE } from './smartsmt';
+import { discardSmtParts, smtPartsHavePo } from './smartsmt-parts';
 import { releaseSmtCart, smtShopLinkOf } from './smartsmt-shop-order';
 
 // SmartSMT 주문 삭제(관리자, 하드 삭제) — docs/SMARTSMT_INTEGRATION.md §11.
@@ -66,8 +67,9 @@ export async function deleteSmartsmtOrders(
       skipped.push({ id: Number(id), orderId: order.orderId, reason: 'protected' });
       continue;
     }
-    // 이행 파트의 Case 가 있는 의뢰는 지우지 않는다 — 그 Case(PCB 프로젝트 · BOM 견적)가 상위 주문을 잃어 발주가 막힌다(docs §13.6).
-    if ((await prisma.spSmtPart.count({ where: { orderRefId: order.id } })) > 0) {
+    // 파트의 Case 에 발주가 있는 의뢰는 지우지 않는다 — 지우면 발주서가 상위 주문을 잃는다(docs §13.6).
+    // 발주가 없는 파트(협력사 견적 · 확정가까지)는 아래에서 의뢰와 함께 지운다 — 파트는 견적서를 받을 때 생긴다(§13.8).
+    if (await smtPartsHavePo(order.id)) {
       skipped.push({ id: Number(id), orderId: order.orderId, reason: 'in_fulfillment' });
       continue;
     }
@@ -78,6 +80,9 @@ export async function deleteSmartsmtOrders(
       skipped.push({ id: Number(id), orderId: order.orderId, reason: 'ordered' });
       continue;
     }
+
+    // 파트의 Case(PCB 프로젝트 · BOM 복제본)를 먼저 지운다 — 의뢰가 사라지면 그 Case 는 주인 없는 건이 된다.
+    await discardSmtParts(order.id, log);
 
     const quoteIds = order.quotes.map((quote) => quote.id);
     const files = await prisma.spFile.findMany({

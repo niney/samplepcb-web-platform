@@ -7,6 +7,7 @@
 import type { SpOrderSpec } from '@prisma/client';
 import { getCartStates } from './g5-db';
 import { prisma } from './prisma';
+import { smtParentCtId } from './smartsmt-part-gate';
 
 export interface PcbPriceGateFail {
   ok: false;
@@ -47,6 +48,23 @@ export const checkPcbPriceGate = async (specId: bigint): Promise<PcbPriceGateRes
       message: '장바구니에서 삭제된 견적입니다 (보관함으로 이동됨)',
       status: 409,
     };
+  }
+  // SMT 의뢰의 파트(docs/SMARTSMT_INTEGRATION.md §13.8) — 자기 카트 줄이 없다. 고객이 SMT 의뢰를 담았거나 주문했으면
+  // 그 금액에 이 확정가가 들어 있다: 일반 견적과 같은 규칙으로 막는다(바꾸려면 SMT 견적을 먼저 되돌린다).
+  const parentCtId = await smtParentCtId('pcb', spec.id);
+  if (parentCtId !== null) {
+    const state = (await getCartStates([parentCtId])).get(parentCtId);
+    if (state === 'cart') {
+      return {
+        ok: false,
+        error: 'IN_CART',
+        message: '고객이 장바구니에 담은 SMT 의뢰의 파트입니다 — SMT 견적을 되돌린 뒤 확정가를 고쳐 주세요',
+        status: 409,
+      };
+    }
+    if (state === 'ordered') {
+      return { ok: false, error: 'ALREADY_ORDERED', message: '이미 주문된 SMT 의뢰의 파트입니다', status: 409 };
+    }
   }
   return { ok: true, spec };
 };

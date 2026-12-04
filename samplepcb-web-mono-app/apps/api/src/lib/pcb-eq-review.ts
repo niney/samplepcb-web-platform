@@ -17,6 +17,7 @@ import type {
   PcbPoEqReviewSummaryType,
 } from '@sp/api-contract';
 import { prisma } from './prisma';
+import { loadSmtPartRefsOfOwner, smtPartOwnerMbId } from './smartsmt-part-gate';
 import { deleteFromFileServer, uploadToFileServer, type UploadTarget } from './file-server';
 import {
   EQ_FIGURE_FILE_TYPE,
@@ -461,6 +462,17 @@ export const loadForwardedAnswerDigest = async (
 
 type CustomerReviewRow = SpPcbEqReview & { items: SpPcbEqReviewItem[] };
 
+/**
+ * 이 스펙의 고객인가 — 자기 회원(spec.mbId)이면 그 회원, 자기 회원이 없는 SMT 의뢰의 파트면 그 의뢰의 주인
+ * (docs/SMARTSMT_INTEGRATION.md §13.9). 고객이 결제한 것은 상위 SMT 주문이고, 제조 확인도 그 주문내역에서 답한다.
+ */
+const isSpecCustomer = async (specId: bigint, mbId: string): Promise<boolean> => {
+  const spec = await prisma.spOrderSpec.findUnique({ where: { id: specId }, select: { mbId: true } });
+  if (spec === null) return false;
+  if (spec.mbId !== null) return spec.mbId === mbId;
+  return (await smtPartOwnerMbId('pcb', specId)) === mbId;
+};
+
 /** 고객 뷰 묶음 조립 — 공개 파일·그림·직전 문항·회차 번호를 한 번에 읽는다(N+1 회피). */
 const buildCustomerViews = async <R extends CustomerReviewRow>(
   rows: readonly R[],
@@ -511,16 +523,28 @@ const buildCustomerViews = async <R extends CustomerReviewRow>(
 
 /** 이 주문의 cart 행(ctIds)에 묶인 내 견적들의 확인 요청.
  *  od_id → ct_id 조회는 g5 영역이라 라우트가 하고, 여기서는 sp_ 만 만진다.
- *  소유권은 **spec.mbId** 로 한 번 더 판정한다(ctId 만 믿지 않는다). */
+ *  소유권은 **spec.mbId** 로 한 번 더 판정한다(ctId 만 믿지 않는다).
+ *  SMT 주문이면 그 의뢰에 이어진 PCB · 메탈마스크 파트의 요청도 싣는다 — 파트는 자기 카트 줄이 없어 상위 주문의 줄로 읽는다(§13.9). */
 export const listCustomerEqReviews = async (
   ctIds: readonly number[],
   mbId: string,
 ): Promise<CustomerPcbEqReviewViewType[]> => {
   if (ctIds.length === 0) return [];
-  const specs = await prisma.spOrderSpec.findMany({
-    where: { mbId, ctId: { in: [...ctIds] } },
-    select: { id: true, ctId: true, projectName: true },
-  });
+  const [own, smtRefs] = await Promise.all([
+    prisma.spOrderSpec.findMany({
+      where: { mbId, ctId: { in: [...ctIds] } },
+      select: { id: true, ctId: true, projectName: true },
+    }),
+    loadSmtPartRefsOfOwner('pcb', mbId, ctIds),
+  ]);
+  const smtSpecs =
+    smtRefs.size === 0
+      ? []
+      : await prisma.spOrderSpec.findMany({
+          where: { id: { in: [...smtRefs.keys()].map((id) => BigInt(id)) }, mbId: null },
+          select: { id: true, projectName: true },
+        });
+  const specs = [...own, ...smtSpecs.map((s) => ({ ...s, ctId: smtRefs.get(s.id.toString()) ?? null }))];
   if (specs.length === 0) return [];
   const rows = await prisma.spPcbEqReview.findMany({
     where: { AND: [{ specId: { in: specs.map((s) => s.id) } }, CUSTOMER_VISIBLE] },
@@ -554,7 +578,13 @@ export const listMyEqReviews = async (
   mbId: string,
   scope: 'open' | 'all',
 ): Promise<{ reviews: CustomerPcbEqReviewViewType[]; openCount: number }> => {
-  const mine = { po: { spec: { mbId } } };
+  // SMT 의뢰의 파트는 자기 회원이 없다 — 내 의뢰에 이어진 스펙을 따로 모아 함께 본다(§13.9). 의뢰 수만큼이라 작다.
+  const smtRefs = await loadSmtPartRefsOfOwner('pcb', mbId);
+  const own: Prisma.SpPcbEqReviewWhereInput = { po: { spec: { mbId } } };
+  const mine: Prisma.SpPcbEqReviewWhereInput =
+    smtRefs.size === 0
+      ? own
+      : { OR: [own, { specId: { in: [...smtRefs.keys()].map((id) => BigInt(id)) }, po: { spec: { mbId: null } } }] };
   const openCount = await prisma.spPcbEqReview.count({
     where: { ...mine, status: 'requested' },
   });
@@ -572,7 +602,7 @@ export const listMyEqReviews = async (
   return {
     reviews: await buildCustomerViews(rows, (r) => ({
       projectName: r.po.spec.projectName,
-      ctId: r.po.spec.ctId,
+      ctId: r.po.spec.ctId ?? smtRefs.get(r.specId.toString()) ?? null,
     })),
     openCount,
   };
@@ -598,11 +628,7 @@ export const decideEqReview = async (
     include: { po: { select: { status: true } } },
   });
   if (row === null) return { ok: false, error: 'REVIEW_NOT_FOUND' };
-  const spec = await prisma.spOrderSpec.findUnique({
-    where: { id: row.specId },
-    select: { mbId: true },
-  });
-  if (spec?.mbId !== mbId) return { ok: false, error: 'NOT_OWNER' };
+  if (!(await isSpecCustomer(row.specId, mbId))) return { ok: false, error: 'NOT_OWNER' };
   // 작성 중인 초안은 고객에게 아직 없는 요청이다 — 존재조차 알리지 않는다.
   if (row.status === 'draft') return { ok: false, error: 'REVIEW_NOT_FOUND' };
   if (row.format === 'items') return { ok: false, error: 'WRONG_FORMAT' };
@@ -645,11 +671,7 @@ export const getEqReviewFile = async (
   ) {
     return null;
   }
-  const spec = await prisma.spOrderSpec.findUnique({
-    where: { id: row.specId },
-    select: { mbId: true },
-  });
-  if (spec?.mbId !== mbId) return null;
+  if (!(await isSpecCustomer(row.specId, mbId))) return null;
   if (parseSharedFileIds(row.sharedFileIds).some((id) => id === fileId)) {
     const file = await prisma.spFile.findUnique({ where: { id: fileId } });
     return file === null
@@ -1273,7 +1295,7 @@ const applyEqAnswers = async (
   });
 };
 
-/** 고객 회신 — 소유권은 spec.mbId. 작성 중·남의 회차는 404(존재를 알리지 않는다). */
+/** 고객 회신 — 소유권은 spec.mbId(SMT 의뢰의 파트면 의뢰의 주인). 작성 중·남의 회차는 404(존재를 알리지 않는다). */
 export const answerEqReview = async (
   reviewId: bigint,
   mbId: string,
@@ -1284,11 +1306,7 @@ export const answerEqReview = async (
     include: { items: { orderBy: { seq: 'asc' } } },
   });
   if (row === null) return { ok: false, error: 'REVIEW_NOT_FOUND' };
-  const spec = await prisma.spOrderSpec.findUnique({
-    where: { id: row.specId },
-    select: { mbId: true },
-  });
-  if (spec?.mbId !== mbId) return { ok: false, error: 'NOT_OWNER' };
+  if (!(await isSpecCustomer(row.specId, mbId))) return { ok: false, error: 'NOT_OWNER' };
   if (row.status === 'draft') return { ok: false, error: 'REVIEW_NOT_FOUND' };
   if (row.format !== 'items') return { ok: false, error: 'WRONG_FORMAT' };
   const done = await applyEqAnswers(row, body.expectedVersion, body.answers, { role: 'customer', mbId });

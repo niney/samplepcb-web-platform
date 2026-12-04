@@ -13,6 +13,7 @@ import {
 } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
 import { confirmDialog, promptDialog } from '@/next/lib/dialog';
+import { useAdminOrigin } from '@/next/lib/admin-origin';
 import { queryPage, queryString, queryTab, replaceSmtListQuery, smtQuoteTo } from '@/next/smt-navigation';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
 import { Badge } from '@/next/components/ui/badge';
@@ -54,7 +55,9 @@ import {
 const route = useRoute();
 const router = useRouter();
 
-const initialTab = queryTab(route.query.tab, ADMIN_SMT_ORDER_TABS, 'all');
+// 「견적」 단계 화면(SmtTrackPage)의 SMT 탭으로 열렸으면(§13.8) 아직 고객에게 보내지 않은 견적부터 보인다.
+const embedded = useAdminOrigin() !== null;
+const initialTab = queryTab(route.query.tab, ADMIN_SMT_ORDER_TABS, embedded ? 'unsent' : 'all');
 const tab = ref<AdminSmtOrderTab>(initialTab);
 const filters = ref<AdminSmtOrderFilters>({
   page: queryPage(route.query.page),
@@ -73,6 +76,9 @@ const tabs = computed<QueueTab<AdminSmtOrderTab>[]>(() => [
   { key: 'all', label: '전체', count: counts.value?.all ?? null },
   { key: 'review', label: '검토 필요', count: counts.value?.review ?? null, attention: true },
   { key: 'undetermined', label: '합계 미확정', count: counts.value?.undetermined ?? null },
+  // 지금 견적을 고객에게 보냈는가 — PCB · 부품의 확정가가 모이면 보낸다(§13.8).
+  { key: 'unsent', label: '견적 보내기 전', count: counts.value?.unsent ?? null, attention: true },
+  { key: 'sent', label: '견적 보냄', count: counts.value?.sent ?? null },
 ]);
 
 watch(tab, (key) => {

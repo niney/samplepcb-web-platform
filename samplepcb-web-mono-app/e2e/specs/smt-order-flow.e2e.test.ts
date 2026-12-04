@@ -35,6 +35,8 @@ import {
   newSession,
   outputDir,
   requireCustomerCreds,
+  cleanupSmtPartCases,
+  priceSmtPcbPart,
   signJwt,
   snap,
   type E2eSession,
@@ -137,8 +139,14 @@ const cartRow = async (ctId: number): Promise<CartRow | null> => {
   const row = rows[0];
   return row === undefined ? null : { ...row, ct_id: Number(row.ct_id), io_price: Number(row.io_price), ct_price: Number(row.ct_price), ct_qty: Number(row.ct_qty), ct_select: Number(row.ct_select), od_id: String(row.od_id) };
 };
-const confirmQuote = async (quoteId: string, body: Record<string, unknown> = CONFIRM) =>
-  api(signJwt(ADMIN), 'PUT', `/api/admin/smt/quotes/${String(await quoteRowId(quoteId))}/review`, body);
+const confirmQuote = async (quoteId: string, body: Record<string, unknown> = CONFIRM) => {
+  // PCB 금액은 PCB Case 의 확정가다(docs §13.8) — 견적을 보내기(확정) 전에 PCB 프로세스로 넣는다.
+  if (body.confirm === true) {
+    const quote = (await getPrisma().spSmtQuote.findUnique({ where: { quoteId }, select: { orderId: true } })) as { orderId: string } | null;
+    if (quote !== null) await priceSmtPcbPart(signJwt(ADMIN), quote.orderId);
+  }
+  return api(signJwt(ADMIN), 'PUT', `/api/admin/smt/quotes/${String(await quoteRowId(quoteId))}/review`, body);
+};
 
 /** 이 실행이 만든 의뢰의 카트 옵션 번호(smt-<행 번호>) — 시험이 의뢰를 지운 뒤에도 영카트 쪽 흔적을 찾을 수 있게 적어 둔다. */
 const knownIoIds = new Set<string>();
@@ -146,6 +154,10 @@ const knownIoIds = new Set<string>();
 /** 이 실행이 만든 것만 지운다. 남은 행 수를 돌려준다. */
 async function cleanup(): Promise<number> {
   const prisma = getPrisma();
+  // 의뢰에 이어진 파트의 Case(docs §13.8 — 견적서를 받을 때 생긴다)를 먼저 지운다. 의뢰를 지우면 찾을 길이 없다.
+  await cleanupSmtPartCases(PREFIX, async (pathToken) => {
+    await fetch(`${FILE_SERVER_URL}/api/delete/${encodeURIComponent(pathToken)}`).catch(() => null);
+  });
   const orders = (await prisma.spSmtOrder.findMany({
     where: { orderId: { startsWith: PREFIX } },
     select: { id: true, quotes: { select: { id: true } } },

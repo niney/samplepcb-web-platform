@@ -29,6 +29,8 @@ import {
   pcbEqRejectActionLabel,
   resolvePcbPoTrack,
 } from '@sp/api-contract';
+import { ADMIN_CASE_ORIGINS } from '@sp/api-contract';
+import { matchesOrigin } from '../lib/smartsmt-part-gate';
 import { prisma } from '../lib/prisma';
 import {
   advancePcbPoEq,
@@ -155,11 +157,13 @@ export const adminPcbPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
       const q = request.query.q?.toLowerCase() ?? '';
       const filtered = all.filter(
         ({ item }) =>
-          q === '' ||
+          // 출처(§13.8) — SMT 메뉴의 탭은 SMT 의뢰의 파트만 본다. counts 도 거른 뒤에 센다.
+          matchesOrigin(request.query.origin, item.smt) &&
+          (q === '' ||
           item.projectName.toLowerCase().includes(q) ||
           item.partnerName.toLowerCase().includes(q) ||
           item.customerName.toLowerCase().includes(q) ||
-          (item.mbId ?? '').toLowerCase().includes(q),
+          (item.mbId ?? '').toLowerCase().includes(q)),
       );
       const counts = {
         waiting: filtered.filter((r) => r.tabs.includes('waiting')).length,
@@ -696,6 +700,8 @@ export const adminPcbPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
           // counts 와 목록이 어긋나지 않는다. ⚠ boolean 파라미터 금지 관례:
           // z.coerce.boolean 은 문자열 'false' 도 truthy 다(P3 invoice fresh 실결함).
           mdLegs: z.enum(['show', 'hide']).default('show'),
+          // 출처(§13.8) — 묶음에 SMT 의뢰의 파트가 하나라도 있으면 SMT 건으로 본다(다른 고객 것과 한 상자일 수 있다).
+          origin: z.enum(ADMIN_CASE_ORIGINS).default('all'),
           page: z.coerce.number().int().min(1).default(1),
           pageSize: z.coerce.number().int().min(1).max(100).default(20),
         }),
@@ -703,7 +709,10 @@ export const adminPcbPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
       },
     },
     async (request) => {
-      const all = await loadAdminPcbShipmentWorkItems();
+      const origin = request.query.origin;
+      const all = (await loadAdminPcbShipmentWorkItems()).filter(
+        ({ item }) => origin === 'all' || (origin === 'smt') === item.members.some((member) => member.smt !== null),
+      );
       // 검색 — 전량 로드 후 메모리 페이징 구조라 필터도 메모리(LIKE 이스케이프 함정 없음).
       // 묶음의 **구성원(다른 고객 포함) 필드까지** 훑는다 — 대표만 맞춰 보면 동반 건이
       // 검색으로 영영 안 잡힌다. counts 도 검색을 반영한다(/pcb-pos 워크큐와 같은 규칙).

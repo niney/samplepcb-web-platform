@@ -305,6 +305,32 @@ export function computeSmartsmtSheet(input: SmartsmtSheetInput, edits: SmartsmtS
   };
 }
 
+// ── 트랙이 정하는 블록 (docs/SMARTSMT_INTEGRATION.md §13.8) ─────────────────────────────────
+// SMT 의뢰의 PCB · 부품은 그 트랙(PCB 견적요청 · 스마트 BOM 견적관리)에서 값을 정한다. 견적서의 그 블록 금액은 트랙의 확정가다 —
+// 화면에서 직접 고치지 않는다. 확정 전이면 그 블록은 "금액 없음"이다(SmartSMT 가 낸 자동 금액으로 대신하지 않는다).
+
+/** 블록 이름(PCB · PARTS) → 트랙의 확정 공급가(원). null = 그 트랙에서 아직 확정 전. 키가 없는 블록은 트랙이 정하지 않는다. */
+export type SmartsmtTrackAmounts = Readonly<Record<string, number | null>>;
+
+/** 트랙이 정하는 블록을 계산에 끼운다 — 그 블록의 직접 고친 값 · 부품 줄 고침은 버리고 트랙의 값만 쓴다. 순수 함수. */
+export function applySmartsmtTrackAmounts(
+  input: SmartsmtSheetInput,
+  edits: SmartsmtSheetEdits,
+  tracked: SmartsmtTrackAmounts,
+): { input: SmartsmtSheetInput; edits: SmartsmtSheetEdits } {
+  const names = new Set(Object.keys(tracked).filter((name) => input.blocks.some((block) => block.block === name && block.included)));
+  if (names.size === 0) return { input, edits };
+  const blockAmounts: Record<string, number> = Object.fromEntries(Object.entries(edits.blockAmounts).filter(([name]) => !names.has(name)));
+  for (const name of names) {
+    const amount = tracked[name];
+    if (amount !== null && amount !== undefined) blockAmounts[name] = amount;
+  }
+  return {
+    input: { ...input, blocks: input.blocks.map((block) => (names.has(block.block) ? { ...block, amount: tracked[block.block] ?? null } : block)) },
+    edits: { ...edits, blockAmounts, partLines: names.has(SMARTSMT_PARTS_BLOCK) ? {} : edits.partLines },
+  };
+}
+
 // ── 추가 작업 · 검사 줄 ──────────────────────────────────────────────────────────────────
 //
 // smteyes 「추가 작업 · 검사」 카드의 체크가 켜고 끄는 견적 줄(docs/SMARTSMT_INTEGRATION.md §12.19, 2026-12-04 실측):

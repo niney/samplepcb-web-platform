@@ -6,6 +6,7 @@ import {
   type QueryClient,
 } from '@tanstack/vue-query';
 import { ApiRequestError, apiGet, apiSend } from '@sp/shared';
+import { useListOrigin, withOrigin } from '@/next/lib/admin-origin';
 import {
   AdminBomQuoteAnswerEmailResponse,
   AdminBomQuoteCompleteResponse,
@@ -98,12 +99,14 @@ const loadDeletePreview = async (quoteId: string): Promise<AdminBomCaseDeletePre
 };
 
 export function useAdminBomQuotes(status: Ref<BomQuoteStatusType | null>, page: Ref<number>) {
+  // SMT 메뉴의 탭에서 열렸으면 SMT 의뢰의 부품 파트만(docs/SMARTSMT_INTEGRATION.md §13.8). 스마트 BOM 메뉴에서는 고른 출처(?origin=, §13.9).
+  const origin = useListOrigin();
   return useQuery({
-    queryKey: computed(() => ['admin', 'bom-quotes', status.value, page.value]),
+    queryKey: computed(() => ['admin', 'bom-quotes', status.value, page.value, origin.value]),
     queryFn: () => {
       const params = new URLSearchParams({ page: String(page.value), pageSize: '20' });
       if (status.value !== null) params.set('status', status.value);
-      return apiGet(`${base}?${params.toString()}`, AdminBomQuoteListResponse);
+      return apiGet(withOrigin(`${base}?${params.toString()}`, origin.value), AdminBomQuoteListResponse);
     },
     retry: false,
     placeholderData: (prev) => prev,

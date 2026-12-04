@@ -15,6 +15,8 @@ import {
   AdminSmtPaymentListQuery,
   AdminSmtPaymentListResponse,
   AdminSmtPullBody,
+  AdminSmtQueueListQuery,
+  AdminSmtQueueListResponse,
   AdminSmtPullResponse,
   AdminSmtQuoteDetailResponse,
   AdminSmtReceiveLogQuery,
@@ -26,7 +28,9 @@ import {
   SMT_ORDER_LOCKED,
   SMT_ORDER_LOCKED_MESSAGE,
   SMT_PART_BLOCK_LABELS,
+  SMT_PART_KIND_LABELS,
   SmartsmtSheetTotals,
+  applySmartsmtTrackAmounts,
   computeSmartsmtSheet,
   pickSmartsmtSheetEdits,
   readSmartsmtPartLineEdits,
@@ -50,8 +54,10 @@ import { deleteSmartsmtOrders } from '../lib/smartsmt-delete';
 import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
 import { createSmtPart, loadSmtParts } from '../lib/smartsmt-parts';
 import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
+import { loadSmtTrackPrices, smtTrackAmountsOf } from '../lib/smartsmt-pricing';
 import { SMT_PAYMENT_TAB_FILTERS, countSmtPayments, loadSmtPaymentItems } from '../lib/smartsmt-payments';
 import { pullSmartsmtQuote, smartsmtBaseUrl, smartsmtTimeoutMs } from '../lib/smartsmt-pull';
+import { countSmtQueue, loadSmtQueueItems } from '../lib/smartsmt-queue';
 import { isSmtOrderedQuote, loadSmtShopOrders, releaseSmtCart, smtShopLinkOf } from '../lib/smartsmt-shop-order';
 import type { SmtOrderCartRef } from '../lib/smartsmt-shop-order';
 import { smartsmtSecret } from '../lib/smartsmt-token';
@@ -198,6 +204,9 @@ const TAB_WHERE: Record<AdminSmtOrderTab, Prisma.SpSmtOrderWhereInput> = {
   review: { latestQuote: { is: { quoteStatus: 'REVIEW_REQUIRED' } } },
   // 최종 금액이 미정 — 합계가 막혔거나(blocked_by) 금액이 오지 않은 견적.
   undetermined: { latestQuote: { is: { finalTotal: null } } },
+  // 지금 견적을 고객에게 보냈는가(§13.8) — 확정(confirmed)이 보낸 것이다. 확정이 없거나 임시 저장이면 보내기 전.
+  unsent: { latestQuote: { is: { OR: [{ review: { is: null } }, { review: { is: { status: { not: 'confirmed' } } } }] } } },
+  sent: { latestQuote: { is: { review: { is: { status: 'confirmed' } } } } },
 };
 
 /** sp_smt_quote.files(대조 결과)에 저장된 파일 행을 이어 붙인다 — 파일 행이 있으면 내려받을 수 있다. */
@@ -243,7 +252,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
               ],
             }),
       };
-      const [rows, total, all, review, undetermined] = await Promise.all([
+      const [rows, total, all, review, undetermined, unsent, sent] = await Promise.all([
         prisma.spSmtOrder.findMany({
           where,
           include: { latestQuote: { select: QUOTE_SUMMARY_SELECT } },
@@ -255,6 +264,8 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         prisma.spSmtOrder.count(),
         prisma.spSmtOrder.count({ where: TAB_WHERE.review }),
         prisma.spSmtOrder.count({ where: TAB_WHERE.undetermined }),
+        prisma.spSmtOrder.count({ where: TAB_WHERE.unsent }),
+        prisma.spSmtOrder.count({ where: TAB_WHERE.sent }),
       ]);
       const [members, shopOrders] = await Promise.all([
         existingMemberIds(rows.map((row) => row.ownerMbId), request.log),
@@ -271,7 +282,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
           total,
           page: q.page,
           pageSize: q.pageSize,
-          counts: { all, review, undetermined },
+          counts: { all, review, undetermined, unsent, sent },
         },
       };
     },
@@ -300,7 +311,9 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       },
     },
     async (request, reply) => {
-      const result = await createSmtPart(request.params.id, request.body.kind, request.user.mbId, request.log);
+      const result = await createSmtPart(request.params.id, request.body.kind, request.user.mbId, request.log, {
+        recreate: request.body.recreate === true,
+      });
       if (result.ok) return { result: true as const, data: { part: result.part } };
       if (result.error === 'NOT_FOUND') return reply.notFound('의뢰를 찾을 수 없습니다');
       if (result.error === 'FILE_COPY_FAILED') {
@@ -326,6 +339,28 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       if (result.ok) return { result: true as const, data: { assembly: result.assembly } };
       if (result.error === 'NOT_FOUND') return reply.notFound(SMT_ASSEMBLY_ERROR_LABELS.NOT_FOUND);
       return reply.status(409).send({ error: result.error, message: SMT_ASSEMBLY_ERROR_LABELS[result.error] });
+    },
+  );
+
+  // 조립 · 배송 큐(§13.9) — 결제된 의뢰를 할 차례로 가른다. 규모가 작아 전체를 파생한 뒤 메모리에서 쪽을 나눈다.
+  fastify.get(
+    '/smt/assembly-queue',
+    { schema: { querystring: AdminSmtQueueListQuery, response: { 200: AdminSmtQueueListResponse } } },
+    async (request, reply) => {
+      const { page, pageSize, tab } = request.query;
+      const all = await loadSmtQueueItems();
+      const filtered = tab === 'all' ? all : all.filter((item) => item.bucket === tab);
+      reply.header('cache-control', 'no-store');
+      return {
+        result: true as const,
+        data: {
+          items: filtered.slice((page - 1) * pageSize, page * pageSize),
+          total: filtered.length,
+          page,
+          pageSize,
+          counts: countSmtQueue(all),
+        },
+      };
     },
   );
 
@@ -406,6 +441,14 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
 
       // 부품 블록이 가리키는 우리 BOM 견적(읽기만 — lib/smartsmt-parts-bom.ts, docs §12.17).
       const partsBom = await readSmtPartsBom(envelope, request.log);
+      // 트랙의 금액(§13.8) — 의뢰의 지금 견적일 때만(지난 견적에는 파트가 이어져 있지 않다).
+      const isCurrentQuote = (quote.order.orderedQuoteId ?? quote.order.latestQuoteId) === quote.id;
+      const trackPrices = isCurrentQuote
+        ? await loadSmtTrackPrices(quote.order.id).catch((err: unknown) => {
+            request.log.warn({ err }, 'smartsmt: 트랙의 금액을 읽지 못했습니다');
+            return [];
+          })
+        : [];
 
       const latestId = quote.order.latestQuoteId;
       reply.header('cache-control', 'no-store');
@@ -431,6 +474,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
           shopOrder,
           parts,
           assembly,
+          trackPrices,
         },
       };
     },
@@ -452,7 +496,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
     async (request, reply) => {
       const quote = await prisma.spSmtQuote.findUnique({
         where: { id: request.params.id },
-        select: { id: true, quoteId: true, envelope: true, order: { select: ORDER_CART_SELECT } },
+        select: { id: true, quoteId: true, envelope: true, order: { select: { ...ORDER_CART_SELECT, latestQuoteId: true } } },
       });
       if (quote === null) return reply.notFound('견적을 찾을 수 없습니다');
       // 주문된 의뢰의 주문한 견적은 고칠 수 없다 — 주문 금액이 이 확정에 묶여 있다(§13).
@@ -467,18 +511,34 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       } catch {
         // 아래에서 "고칠 항목이 없다"로 답한다.
       }
-      const input = readSmartsmtSheetInput(envelope);
-      if (input.lines.length === 0 && input.blocks.length === 0) {
+      const received = readSmartsmtSheetInput(envelope);
+      if (received.lines.length === 0 && received.blocks.length === 0) {
         return reply.conflict('이 견적서에는 고칠 항목이 없습니다');
       }
+      // PCB · 부품 블록은 그 트랙의 확정가다(§13.8) — 화면이 보낸 값이 아니라 트랙에서 읽은 값을 쓴다. 의뢰의 지금 견적에만 해당한다.
+      const isCurrentQuote = (quote.order.orderedQuoteId ?? quote.order.latestQuoteId) === quote.id;
+      const trackPrices = isCurrentQuote ? await loadSmtTrackPrices(quote.order.id) : [];
       // 이 견적에 없는 줄 · 사지 않는 블록 · 없는 부품 줄의 값은 버린다(화면이 옛 견적의 값을 들고 있었을 때).
-      const edits = pickSmartsmtSheetEdits(input, {
-        lineAmounts: request.body.lineAmounts,
-        blockAmounts: request.body.blockAmounts,
-        partLines: request.body.partLines,
-      });
+      const { input, edits } = applySmartsmtTrackAmounts(
+        received,
+        pickSmartsmtSheetEdits(received, {
+          lineAmounts: request.body.lineAmounts,
+          blockAmounts: request.body.blockAmounts,
+          partLines: request.body.partLines,
+        }),
+        smtTrackAmountsOf(trackPrices),
+      );
       const totals = computeSmartsmtSheet(input, edits);
       if (request.body.confirm && !totals.complete) {
+        // 트랙이 아직 값을 정하지 않은 블록은 어디서 정하는지 알린다.
+        const waiting = trackPrices.filter((price) => price.state === 'pending' && price.block !== null && totals.unknownBlocks.includes(price.block));
+        if (waiting.length > 0) {
+          const names = waiting.map((price) => SMT_PART_KIND_LABELS[price.kind]).join(' · ');
+          return reply.status(409).send({
+            error: 'TRACK_PRICE_PENDING',
+            message: `${names}의 확정가가 아직 없습니다 — 그 Case 에서 가격을 확정한 뒤 견적을 보내 주세요`,
+          });
+        }
         const empty = [...totals.unknownLines, ...totals.unknownBlocks].join(', ');
         return reply.conflict(`금액이 비어 있는 항목이 있어 확정할 수 없습니다 (${empty})`);
       }

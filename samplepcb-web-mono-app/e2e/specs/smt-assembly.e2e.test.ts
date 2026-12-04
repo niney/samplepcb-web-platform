@@ -26,6 +26,7 @@ import {
   api,
   apiDir,
   cleanupPcbPos,
+  cleanupSmtPartCases,
   closeBrowser,
   createG5OrderFixture,
   createPcbPo,
@@ -36,6 +37,7 @@ import {
   gotoApp,
   newPhpSession,
   newSession,
+  priceSmtPcbPart,
   requireCustomerCreds,
   signJwt,
   snap,
@@ -157,6 +159,9 @@ describe.skipIf(!RUN)('SMT 조립 — 자재 입고 게이트 · 고객 진행 �
     orderRowId = order.id;
     quoteRowId = order.latestQuoteId;
 
+    // 의뢰를 받을 때 PCB 파트의 Case 가 생긴다(docs §13.8). PCB 프로세스로 확정가를 넣어야 견적을 보낼 수 있다.
+    specId = (await priceSmtPcbPart(admin(), ORDER)) ?? 0n;
+    expect(specId).not.toBe(0n);
     // 확정 → 카트에 담는다(고객 토큰 + 시험용 장바구니 번호).
     expect((await api(admin(), 'PUT', `/api/admin/smt/quotes/${String(quoteRowId)}/review`, CONFIRM)).status).toBe(200);
     const placed = await api(signJwt({ mbId: owner, cartId: CART_ID }), 'POST', '/api/smt/orders/order', { orderIds: [ORDER] });
@@ -169,6 +174,7 @@ describe.skipIf(!RUN)('SMT 조립 — 자재 입고 게이트 · 고객 진행 �
     try {
       // PCB 파트 — 발주 · 선적(직접 넣은 것) → 프로젝트(스펙 · 견적 · 파일).
       if (poId !== 0n) await cleanupPcbPos([poId]);
+      await cleanupSmtPartCases(PREFIX, deleteStoredFile);
       const parts = (await prisma.spSmtPart.findMany({ where: { orderRefId: orderRowId }, select: { kind: true, refId: true } })) as { kind: string; refId: bigint }[];
       for (const id of [...new Set([specId, ...parts.filter((part) => part.kind !== 'parts').map((part) => part.refId)])]) {
         if (id === 0n) continue;
@@ -219,9 +225,9 @@ describe.skipIf(!RUN)('SMT 조립 — 자재 입고 게이트 · 고객 진행 �
     expect(assembly).toMatchObject({
       stage: 'none', materialsReady: false, waiting: ['pcb'], next: 'assembling', prev: null, blockReason: null, odId, odStatus: '입금', canShip: false, canComplete: false, history: [],
     });
-    // 고객 주문내역 — SMT 트랙 한 줄, 아직 Case 가 없는 파트는 '준비 중'.
+    // 고객 주문내역 — SMT 트랙 한 줄. PCB Case 는 있지만 아직 발주 전이다.
     expect(await progressOf()).toEqual([
-      expect.objectContaining({ track: 'smt', ctId: smtCtId, projectName: TITLE, stage: 'smt_materials', label: '자재 준비 중 — PCB 준비 중', shortLabel: '자재 준비' }),
+      expect.objectContaining({ track: 'smt', ctId: smtCtId, projectName: TITLE, stage: 'smt_materials', label: '자재 준비 중 — PCB 발주 준비', shortLabel: '자재 준비' }),
     ]);
 
     // 미입금 — 조립을 올릴 수 없고, 고객에게 진행을 말하지 않는다(돈이 먼저다).
@@ -236,10 +242,10 @@ describe.skipIf(!RUN)('SMT 조립 — 자재 입고 게이트 · 고객 진행 �
 
   test('② 자재 입고 게이트 — PCB 가 입고 확인되기 전에는 조립을 시작할 수 없다', async () => {
     const prisma = getPrisma();
-    const made = await api(admin(), 'POST', `/api/admin/smt/orders/${String(orderRowId)}/parts`, { kind: 'pcb' });
-    expect(made.status, JSON.stringify(made.json)).toBe(200);
-    specId = BigInt((made.json as { data: { part: { refId: number } } }).data.part.refId);
-    expect((await progressOf())[0]?.label).toBe('자재 준비 중 — PCB 발주 준비');
+    // PCB Case 는 의뢰를 받을 때 이미 생겼다 — 다시 만들 수 없다.
+    const again = await api(admin(), 'POST', `/api/admin/smt/orders/${String(orderRowId)}/parts`, { kind: 'pcb' });
+    expect(again.status).toBe(409);
+    expect(again.json).toMatchObject({ error: 'ALREADY_EXISTS' });
 
     // 발주(생산 중) — 협력 트랙의 단계가 고객 문구에 실린다.
     const po = (await createPcbPo({ specId, partnerId, status: 'producing' })) as { id: bigint };

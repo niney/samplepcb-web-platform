@@ -2,6 +2,9 @@ import { computed, type Ref } from 'vue';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import {
   AdminSmtAssemblyResponse,
+  AdminSmtEqListResponse,
+  AdminSmtEqOrderResponse,
+  AdminSmtEqResponse,
   AdminSmtLinkStatusResponse,
   AdminOrderActionResponse,
   AdminSmtOrderDeleteResponse,
@@ -9,11 +12,16 @@ import {
   AdminSmtPartCreateResponse,
   AdminSmtPaymentListResponse,
   AdminSmtPullResponse,
+  AdminSmtQueueListResponse,
   AdminSmtQuoteDetailResponse,
   AdminSmtReceiveLogResponse,
   AdminSmtReviewResponse,
   apiRoutes,
   type AdminSmtAssemblyBodyType,
+  type AdminSmtEqCreateBodyType,
+  type AdminSmtEqTab,
+  type AdminSmtQueueTab,
+  type SmtEqTopic,
   type AdminSmtOrderTab,
   type AdminSmtPaymentTab,
   type AdminSmtReviewBodyType,
@@ -112,8 +120,13 @@ export function useConfirmSmtReceipt() {
 export function useCreateSmtPart() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { orderRowId: number; kind: SmtPartKind }) =>
-      apiSend('POST', `${base}/orders/${String(input.orderRowId)}/parts`, { kind: input.kind }, AdminSmtPartCreateResponse),
+    mutationFn: (input: { orderRowId: number; kind: SmtPartKind; recreate?: boolean }) =>
+      apiSend(
+        'POST',
+        `${base}/orders/${String(input.orderRowId)}/parts`,
+        { kind: input.kind, ...(input.recreate === true ? { recreate: true } : {}) },
+        AdminSmtPartCreateResponse,
+      ),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: SMT_KEY });
     },
@@ -129,6 +142,93 @@ export function useMoveSmtAssembly() {
   return useMutation({
     mutationFn: (input: { orderRowId: number; body: AdminSmtAssemblyBodyType }) =>
       apiSend('POST', `${base}/orders/${String(input.orderRowId)}/assembly`, input.body, AdminSmtAssemblyResponse),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: SMT_KEY });
+    },
+  });
+}
+
+// ── 조립 · 배송 큐(docs §13.9) — 결제된 의뢰를 할 차례로 가른다 ─────────────────────────────
+
+export interface AdminSmtQueueFilters {
+  page: number;
+  pageSize: number;
+  tab: AdminSmtQueueTab;
+}
+
+export function useAdminSmtQueue(filters: Ref<AdminSmtQueueFilters>) {
+  return useQuery({
+    queryKey: [...SMT_KEY, 'queue', filters],
+    queryFn: () =>
+      apiGet(
+        `${base}/assembly-queue?${new URLSearchParams({ page: String(filters.value.page), pageSize: String(filters.value.pageSize), tab: filters.value.tab }).toString()}`,
+        AdminSmtQueueListResponse,
+      ),
+    placeholderData: keepPreviousData,
+  });
+}
+
+// ── 고객 확인 요청(docs §13.9) — 적어 보내기 → 고객 회신 → 확인 완료 ───────────────────────────
+
+/** 그 의뢰의 확인 요청 — topic 을 주면 그 주제만(스마트 BOM 의 Case 는 부품만 본다). */
+export function useAdminSmtEqsOfOrder(orderRowId: Ref<number | null>, topic?: SmtEqTopic) {
+  return useQuery({
+    queryKey: [...SMT_KEY, 'eqs', 'order', orderRowId, topic ?? 'all'],
+    queryFn: () =>
+      apiGet(`${base}/orders/${String(orderRowId.value)}/eqs${topic === undefined ? '' : `?topic=${topic}`}`, AdminSmtEqOrderResponse),
+    enabled: computed(() => orderRowId.value !== null),
+    retry: false,
+  });
+}
+
+export interface AdminSmtEqFilters {
+  page: number;
+  pageSize: number;
+  tab: AdminSmtEqTab;
+}
+
+/** 의뢰를 가로지르는 확인 요청 목록 — SMT 메뉴 「발주·EQ」의 탭. */
+export function useAdminSmtEqs(filters: Ref<AdminSmtEqFilters>) {
+  return useQuery({
+    queryKey: [...SMT_KEY, 'eqs', 'list', filters],
+    queryFn: () =>
+      apiGet(
+        `${base}/eqs?${new URLSearchParams({ page: String(filters.value.page), pageSize: String(filters.value.pageSize), tab: filters.value.tab }).toString()}`,
+        AdminSmtEqListResponse,
+      ),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** 확인할 것을 적어 고객에게 보낸다 — 만들면 곧 나간다(메일 + 주문내역). */
+export function useCreateSmtEq() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { orderRowId: number; body: AdminSmtEqCreateBodyType }) =>
+      apiSend('POST', `${base}/orders/${String(input.orderRowId)}/eqs`, input.body, AdminSmtEqResponse),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: SMT_KEY });
+    },
+  });
+}
+
+/** 확인을 마친다 — 회신 없이 마치면 메모가 필요하다(서버가 409 로 알린다). */
+export function useCloseSmtEq() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { eqId: number; note?: string }) =>
+      apiSend('POST', `${base}/eqs/${String(input.eqId)}/close`, input.note === undefined ? {} : { note: input.note }, AdminSmtEqResponse),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: SMT_KEY });
+    },
+  });
+}
+
+/** 요청을 거둔다 — 회신 대기일 때만. */
+export function useCancelSmtEq() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (eqId: number) => apiSend('POST', `${base}/eqs/${String(eqId)}/cancel`, {}, AdminSmtEqResponse),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: SMT_KEY });
     },

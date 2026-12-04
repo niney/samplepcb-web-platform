@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import type { RouteLocationRaw } from 'vue-router';
 import { ArrowRightIcon, Undo2Icon } from '@lucide/vue';
 import {
@@ -18,7 +19,8 @@ import { ApiRequestError } from '@sp/shared';
 import { usePcbCompleteCustomerOrder } from '@/admin/useAdminPcbOrders';
 import { confirmDialog, promptDialog } from '@/next/lib/dialog';
 import { NEXT_PCB_ROUTES } from '@/next/pcb-navigation';
-import { smartbomCaseTo } from '@/next/smartbom-navigation';
+import { NEXT_SMARTBOM_ROUTES } from '@/next/smartbom-navigation';
+import { smtCrossQuery } from '@/next/smt-navigation';
 import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import { Spinner } from '@/next/components/ui/spinner';
@@ -55,12 +57,16 @@ const error = ref('');
 const pendingKind = ref<SmtPartKind | null>(null);
 const shipOdId = ref<string | null>(null);
 
+// 그 트랙의 Case 로 건너간다 — 그 Case 의 '돌아가기'가 이 의뢰로 오게 지금 주소를 실어 보낸다(§13.8).
+const route = useRoute();
 const caseTo = (part: AdminSmtPartType): RouteLocationRaw | null =>
   part.refId === null
     ? null
-    : part.kind === 'parts'
-      ? smartbomCaseTo(part.refId)
-      : { name: NEXT_PCB_ROUTES.case, params: { id: String(part.refId) } };
+    : {
+        name: part.kind === 'parts' ? NEXT_SMARTBOM_ROUTES.case : NEXT_PCB_ROUTES.case,
+        params: { id: String(part.refId) },
+        query: smtCrossQuery(route.fullPath),
+      };
 
 const rows = computed(() =>
   props.parts.map((part) => ({
@@ -78,12 +84,24 @@ const receivedCount = computed(() => props.parts.filter((part) => part.requested
 
 const failText = (e: unknown, fallback: string): string => (e instanceof ApiRequestError && e.message !== '' ? e.message : fallback);
 
-async function make(kind: SmtPartKind): Promise<void> {
+async function make(kind: SmtPartKind, recreate = false): Promise<void> {
   if (create.isPending.value) return;
+  // 다시 만들기 — 옛 Case 가 협력사 견적 · 확정가째 지워진다. 한 번 더 묻는다.
+  if (
+    recreate &&
+    !(await confirmDialog({
+      title: '새 견적으로 다시 만들기',
+      message: `${SMT_PART_KIND_LABELS[kind]} Case 를 지우고 지금 견적으로 새로 만듭니다. 그 Case 에서 받은 협력사 견적과 확정가도 함께 지워집니다.`,
+      confirmLabel: '다시 만들기',
+      tone: 'danger',
+    }))
+  ) {
+    return;
+  }
   error.value = '';
   pendingKind.value = kind;
   try {
-    await create.mutateAsync({ orderRowId: props.orderRowId, kind });
+    await create.mutateAsync({ orderRowId: props.orderRowId, kind, recreate });
   } catch (e) {
     error.value = failText(e, 'Case 를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.');
   } finally {
@@ -105,13 +123,18 @@ const assemblyView = computed(() => {
   const a = props.assembly;
   if (a === null) return null;
   // 자재가 덜 들어온 조립 전 — 시작하려면 사유를 적는다(강제 시작).
-  const needsForce = a.stage === 'none' && !a.materialsReady;
+  const waitingMaterials = a.stage === 'none' && !a.materialsReady;
+  // 끝나지 않은 고객 확인 요청(§13.9) — 회신을 기다리지 않고 올리려면 사유를 적는다.
+  const openEq = a.openEqs > 0;
+  const needsForce = waitingMaterials || openEq;
   return {
     a,
     stageLabel: SMT_ASSEMBLY_STAGE_LABELS[a.stage],
     stageVariant: stageVariant(a.stage),
     needsForce,
-    nextLabel: a.next === null ? '' : needsForce ? '자재 입고 전 시작…' : NEXT_LABELS[a.next],
+    waitingMaterials,
+    openEq,
+    nextLabel: a.next === null ? '' : waitingMaterials ? '자재 입고 전 시작…' : openEq ? `${NEXT_LABELS[a.next]}…` : NEXT_LABELS[a.next],
     // 조립 전에는 자재가, 그 뒤에는 단계가 말한다.
     note:
       a.blockReason !== null
@@ -140,11 +163,17 @@ async function advance(): Promise<void> {
   const to = view.a.next;
   const fallback = '조립 단계를 바꾸지 못했습니다. 잠시 후 다시 시도해 주세요.';
   if (view.needsForce) {
+    const waitingText = view.waitingMaterials
+      ? `아직 입고되지 않은 파트가 있습니다(${view.a.waiting.map((kind) => SMT_PART_KIND_LABELS[kind]).join(' · ')}). 고객이 자재를 보냈거나 먼저 들어온 자재로 시작하는 경우에만 사유를 적고 진행해 주세요.`
+      : '';
+    const eqText = view.openEq
+      ? `끝나지 않은 고객 확인 요청이 ${String(view.a.openEqs)}건 있습니다. 회신을 기다리지 않고 진행하는 사유를 적어 주세요.`
+      : '';
     // 사유를 받는 대화상자가 열린 채로 저장한다 — 실패하면 적은 사유가 남는다.
     await promptDialog({
-      title: '자재 입고 전에 조립 시작',
-      description: `아직 입고되지 않은 파트가 있습니다(${view.a.waiting.map((kind) => SMT_PART_KIND_LABELS[kind]).join(' · ')}). 고객이 자재를 보냈거나 먼저 들어온 자재로 시작하는 경우에만 사유를 적고 진행해 주세요.`,
-      confirmLabel: '조립 시작',
+      title: view.waitingMaterials ? '자재 입고 전에 조립 시작' : '고객 확인이 끝나기 전에 진행',
+      description: [waitingText, eqText].filter((text) => text !== '').join(' '),
+      confirmLabel: view.waitingMaterials ? '조립 시작' : NEXT_LABELS[to],
       fields: [{ name: 'note', label: '사유', type: 'textarea', required: true, maxlength: 500, placeholder: '예: PCB 는 고객이 직접 보냄(12/5 도착)' }],
       submit: (values) => sendMove({ to, force: true, note: values.note ?? '' }, fallback),
       errorFallback: fallback,
@@ -199,7 +228,7 @@ async function finish(): Promise<void> {
     <template #meta>
       <span data-testid="smt-fulfillment-count">
         파트 {{ madeCount }} / {{ requestedCount }}<template v-if="requestedCount > 0"> · 입고 {{ receivedCount }} / {{ requestedCount }}</template>
-        — PCB · 부품은 각 Case 에서 하던 대로, SMT 조립은 자재가 입고된 뒤 직접 합니다
+        — PCB · 부품은 각 Case 에서 견적부터 하던 대로, SMT 조립은 자재가 입고된 뒤 직접 합니다
       </span>
     </template>
     <!-- 띠 자리는 늘 둔다 — SectionCard 는 슬롯이 있는지를 처음 한 번만 본다. -->
@@ -218,7 +247,20 @@ async function finish(): Promise<void> {
         <template v-if="row.to !== null">
           <Badge variant="info">{{ row.caseName }}</Badge>
           <Badge v-if="row.part.received" variant="success" data-testid="smt-part-received">입고 완료</Badge>
+          <!-- 새 견적이 와서 이 파트의 내용이 Case 를 만든 견적과 달라졌다(§13.8) — Case 에서 맞추거나 다시 만든다. -->
+          <Badge v-if="row.part.stale" variant="warning" data-testid="smt-part-stale">새 견적과 다름</Badge>
           <span class="text-muted-foreground min-w-0 flex-1" data-testid="smt-part-summary">{{ row.part.summary ?? '' }}</span>
+          <Button
+            v-if="row.part.stale"
+            variant="ghost"
+            size="xs"
+            :disabled="create.isPending.value"
+            data-testid="smt-part-recreate"
+            @click="void make(row.part.kind, true)"
+          >
+            <Spinner v-if="pendingKind === row.part.kind" />
+            다시 만들기
+          </Button>
           <Button variant="outline" size="xs" as-child>
             <RouterLink :to="row.to" data-testid="smt-part-open">
               Case 열기
@@ -252,6 +294,7 @@ async function finish(): Promise<void> {
           <Badge :variant="assemblyView.stageVariant" data-testid="smt-assembly-stage">{{ assemblyView.stageLabel }}</Badge>
           <Badge v-if="assemblyView.a.odStatus === '배송'" variant="info">배송 중</Badge>
           <Badge v-else-if="assemblyView.a.odStatus === '완료'" variant="success">배송 완료</Badge>
+          <Badge v-if="assemblyView.a.openEqs > 0" variant="warning" data-testid="smt-assembly-eq">확인 요청 {{ assemblyView.a.openEqs }}건 진행 중</Badge>
           <span class="text-muted-foreground min-w-0 flex-1" data-testid="smt-assembly-note">{{ assemblyView.note }}</span>
           <Button
             v-if="assemblyView.a.prev !== null"
@@ -292,7 +335,7 @@ async function finish(): Promise<void> {
         <ol v-if="assemblyView.history.length > 0" class="text-muted-foreground flex flex-col gap-0.5 pl-27 text-xs" data-testid="smt-assembly-history">
           <li v-for="event in assemblyView.history" :key="event.at">
             {{ smtDateTime(event.at) }} · {{ event.by }} · {{ SMT_ASSEMBLY_STAGE_LABELS[event.from] }} → {{ SMT_ASSEMBLY_STAGE_LABELS[event.to] }}
-            <template v-if="event.forced"> · 자재 입고 전 시작</template>
+            <template v-if="event.forced"> · {{ event.from === 'none' ? '자재 입고 · 고객 확인 전 시작' : '고객 확인 전 진행' }}</template>
             <template v-if="event.note !== null"> — {{ event.note }}</template>
           </li>
         </ol>

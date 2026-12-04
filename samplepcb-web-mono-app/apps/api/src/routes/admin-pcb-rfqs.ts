@@ -29,6 +29,7 @@ import {
 } from '../lib/pcb-rfq';
 import { buildPcbRfqRequestEmail, magicPcbReplyUrl, sendPcbMail } from '../lib/pcb-rfq-email';
 import { resolvePcbPortalCta } from '../lib/pcb-portal-cta';
+import { unconfirmSmtQuoteOfPart } from '../lib/smartsmt-pricing';
 
 // ── PCB 파트너 RFQ 관리자 라우트 — docs/PCB_PARTNER_TRACK.md §5.4 ─────────────
 // 스펙별 현황·diff 배정·대리 회신·선정/해제·매직링크 + 횡단 워크큐(/pcb-rfqs).
@@ -277,6 +278,8 @@ export const adminPcbRfqRoutes: FastifyPluginCallbackZod = (fastify, _opts, done
             }) — [확정가 등록]으로 다시 시도하세요.`,
           });
         }
+        // SMT 의뢰의 파트면(§13.8) 이미 보낸 SMT 견적을 풀어 다시 보내게 한다.
+        await unconfirmSmtQuoteOfPart('pcb', request.params.id, request.log);
       }
       return { result: true as const };
     },

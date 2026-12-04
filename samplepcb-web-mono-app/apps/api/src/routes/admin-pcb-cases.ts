@@ -1,6 +1,7 @@
 import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import { AdminPcbCaseListQuery, AdminPcbCaseListResponse } from '@sp/api-contract';
 import { getMembersByIds, listPcbCaseSpecs } from '../lib/g5-db';
+import { loadSmtTags } from '../lib/smartsmt-part-gate';
 import { resolvePcbCustomerName } from '../lib/pcb-customer';
 import {
   PCB_EQ_DONE_STATUSES,
@@ -39,6 +40,7 @@ export const adminPcbCaseRoutes: FastifyPluginCallbackZod = (fastify, _opts, don
         q: request.query.q ?? '',
         page,
         pageSize,
+        origin: request.query.origin,
       });
 
       const specIds = rows.map((row) => BigInt(row.specId));
@@ -98,6 +100,8 @@ export const adminPcbCaseRoutes: FastifyPluginCallbackZod = (fastify, _opts, don
       );
 
       const specById = new Map(specs.map((s) => [s.id.toString(), s]));
+      // SMT 의뢰의 파트(§13.8) — 표지와 의뢰한 고객.
+      const smtTags = await loadSmtTags('pcb', specIds);
       const rfqBySpec = new Map<string, { total: number; quoted: number; selected: boolean }>();
       for (const row of rfqRows) {
         const key = row.specId.toString();
@@ -148,10 +152,10 @@ export const adminPcbCaseRoutes: FastifyPluginCallbackZod = (fastify, _opts, don
                 specId: row.specId,
                 projectName: spec.projectName,
                 mbId: spec.mbId,
-                customerName: resolvePcbCustomerName(
-                  row.odName,
-                  spec.mbId === null ? '' : members.get(spec.mbId)?.name,
-                ),
+                customerName:
+                  resolvePcbCustomerName(row.odName, spec.mbId === null ? '' : members.get(spec.mbId)?.name) ||
+                  (smtTags.get(key)?.ownerName ?? '').trim(),
+                smt: smtTags.get(key) ?? null,
                 category: spec.category,
                 qty: spec.qty,
                 quoteStatus: asQuoteStatus(spec.quoteStatus),

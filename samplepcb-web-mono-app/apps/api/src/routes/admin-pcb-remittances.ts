@@ -17,6 +17,7 @@ import {
 } from '@sp/api-contract';
 import { prisma } from '../lib/prisma';
 import { loadPcbCustomerNames } from '../lib/pcb-customer';
+import { loadSmtTags } from '../lib/smartsmt-part-gate';
 import { asPcbPoStatus } from '../lib/pcb-po';
 import {
   createPcbRemittance,
@@ -133,11 +134,15 @@ export const adminPcbRemittanceRoutes: FastifyPluginCallbackZod = (fastify, _opt
       },
       orderBy: { issuedAt: 'desc' },
     });
-    const [summaries, freeKeys, customerNames] = await Promise.all([
+    const [summaries, freeKeys, customerNames, smtTags] = await Promise.all([
       loadRemittanceSummaries(pos),
       loadFreeAsRoundKeys(pos),
       loadPcbCustomerNames(
         pos.map((po) => ({ specId: po.specId, mbId: po.spec.mbId, ctId: po.spec.ctId })),
+      ),
+      loadSmtTags(
+        'pcb',
+        pos.map((po) => po.specId),
       ),
     ]);
     const rows = pos.map((po) => {
@@ -151,6 +156,7 @@ export const adminPcbRemittanceRoutes: FastifyPluginCallbackZod = (fastify, _opt
         projectName: po.spec.projectName,
         mbId: po.spec.mbId,
         customerName: customerNames.get(po.specId.toString()) ?? '',
+        smt: smtTags.get(po.specId.toString()) ?? null,
         partnerId: Number(po.partnerId),
         partnerName: po.partner.name,
         poStatus: asPcbPoStatus(po.status),

@@ -142,6 +142,10 @@ export const ko = {
     menu: {
       smtQuotes: '받은 견적',
       smtOrders: '주문·결제',
+      smtPricing: '견적',
+      smtPos: '발주·EQ',
+      smtLogistics: '선적·입고',
+      smtAssembly: '조립·배송',
       smtLink: '연동 상태',
 
       developHome: "진행현황",
@@ -379,6 +383,8 @@ export const ko = {
         pcb_eq_requested: 'PCB EQ 승인요청',
         pcb_eq_decision: 'PCB EQ 승인/반려',
         pcb_eq_customer_request: 'PCB EQ 고객확인 요청',
+        smt_eq_customer_request: 'SMT 고객확인 요청',
+        smt_eq_customer_answer: 'SMT 고객확인 회신 알림',
         pcb_eq_customer_decision: 'PCB EQ 고객 회신',
         pcb_eq_answer_forwarded: 'PCB EQ 고객 회신 협력사 전달',
         pcb_eq_reopened: 'PCB 추가 EQ 요청',

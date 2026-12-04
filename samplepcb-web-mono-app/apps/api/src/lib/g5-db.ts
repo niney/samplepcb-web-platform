@@ -4179,6 +4179,8 @@ export async function listPcbCaseSpecs(params: {
   q: string;
   page: number;
   pageSize: number;
+  /** all 전부 · direct 일반 건 · smt SMT 의뢰의 파트(docs/SMARTSMT_INTEGRATION.md §13.8). */
+  origin?: 'all' | 'direct' | 'smt';
 }): Promise<{
   rows: PcbCaseSpecRow[];
   total: number;
@@ -4207,10 +4209,16 @@ export async function listPcbCaseSpecs(params: {
     );
     args.push(like, like, like, like, ...memberIds, /^\d+$/.test(keyword) ? keyword : 0);
   }
+  if (params.origin === 'smt') conds.push('smp.id IS NOT NULL');
+  if (params.origin === 'direct') conds.push('smp.id IS NULL');
   // cart/order 는 LEFT — 주문 전 스펙과 유령(cart 행 소실)까지 모수에 남긴다.
   // asx(A/S 회차 진행)는 소량(협력 발주 문서 수) 파생 테이블 — 비용 무시 가능.
+  // SMT 의뢰의 파트(§13.8)는 자기 카트 줄이 없다(s.ctId NULL) — 상위 SMT 주문의 카트 줄로 구간(견적 · 결제 · 발주 대기)을 정한다.
+  // 고객이 결제한 것은 상위 주문 한 줄이다. sp_smt_part(kind, refId) 색인으로 스펙마다 한 번 찾는다.
   const base = `FROM sp_order_spec s
-      LEFT JOIN g5_shop_cart c ON c.ct_id = s.ctId
+      LEFT JOIN sp_smt_part smp ON smp.refId = s.id AND smp.kind IN ('pcb', 'stencil') AND s.ctId IS NULL
+      LEFT JOIN sp_smt_order smo ON smo.id = smp.orderRefId
+      LEFT JOIN g5_shop_cart c ON c.ct_id = COALESCE(s.ctId, smo.ctId)
       LEFT JOIN g5_shop_order o ON o.od_id = c.od_id
       ${PCB_AS_OPEN_JOIN}
      WHERE ${conds.join(' AND ')}`;

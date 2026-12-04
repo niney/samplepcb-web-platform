@@ -2596,6 +2596,7 @@ model SpSmtOrder {
   quotes          SpSmtQuote[] @relation("SmtOrderQuotes")
   latestQuote     SpSmtQuote?  @relation("SmtOrderLatestQuote", fields: [latestQuoteId], references: [id], onDelete: SetNull)
   parts           SpSmtPart[]
+  eqs             SpSmtEq[]
 
   @@index([lastReceivedAt])
   @@index([ownerMbId])
@@ -2619,6 +2620,34 @@ model SpSmtPart {
   @@unique([orderRefId, kind])
   @@index([kind, refId])
   @@map("sp_smt_part")
+}
+
+// SMT 의뢰의 고객 확인 요청(docs/SMARTSMT_INTEGRATION.md §13.9) — 한 회차형: 담당자가 확인할 것을 적어 보내고 → 고객이 주문내역에서
+// 회신하고 → 담당자가 확인을 마친다. 더 물을 것이 있으면 새 요청을 만든다(회차를 잇지 않는다).
+// 조립(assembly)과 부품(parts) 두 주제를 한 표에 둔다 — 부품은 스마트 BOM 의 「결제 후 부품 확인」 대신이다(추가 결제가 없다).
+// PCB 제조 확인은 PCB 트랙의 것(sp_pcb_eq_review)을 그대로 쓴다.
+model SpSmtEq {
+  id          BigInt     @id @default(autoincrement())
+  orderRefId  BigInt // sp_smt_order.id
+  topic       String     @db.VarChar(16) // assembly | parts
+  status      String     @db.VarChar(16) // requested 회신 대기 · answered 회신 옴 · closed 확인 완료 · canceled 요청 취소
+  message     String?    @db.Text // 머리말(선택)
+  items       Json // [{ question, answer }] — 물은 순서대로. answer 는 회신 전 null
+  requestedBy String     @db.VarChar(60)
+  requestedAt DateTime   @default(now())
+  answeredBy  String?    @db.VarChar(60) // 회신한 회원
+  answeredAt  DateTime?
+  closedBy    String?    @db.VarChar(60) // 확인을 마친(또는 취소한) 관리자
+  closedAt    DateTime?
+  closeNote   String?    @db.Text // 확인 메모 — 회신 없이 마칠 때(전화로 확인)는 꼭 적는다
+  version     Int        @default(1)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  order       SpSmtOrder @relation(fields: [orderRefId], references: [id], onDelete: Cascade)
+
+  @@index([orderRefId])
+  @@index([status])
+  @@map("sp_smt_eq")
 }
 
 // SmartSMT 견적 1건. envelope 는 받은 견적서 JSON 전체 — 모르는 칸까지 그대로 둔다(요율 키는 칸 수가 고정이 아니다).

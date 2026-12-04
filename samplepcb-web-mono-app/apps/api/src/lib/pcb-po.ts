@@ -74,7 +74,7 @@ import {
   toPcbShipmentView,
 } from './pcb-shipment';
 
-import { orderGateCtId } from './smartsmt-part-gate';
+import { loadSmtTags, orderGateCtId } from './smartsmt-part-gate';
 
 // ── PCB 발주서·EQ 코어(P2) — docs/PCB_PARTNER_TRACK.md §5.2-2·§5.2-3 ─────────
 // 발주는 결제 확인(od isPaid) 후에만(§5.2-2, BOM D18 동형). status 가 EQ·생산
@@ -1558,6 +1558,7 @@ export const loadAdminPcbPoWorkItems = async (
     ),
   ]);
   const parentNames = new Map(parents.map((p) => [p.id.toString(), p.name]));
+  const smtTags = await loadSmtTags('pcb', rows.map((r) => r.specId));
   const shippedPoIds = new Set(shipmentLinks.map((l) => l.poId.toString()));
   const portalSet = await loadPartnersWithPortal(rows.map((r) => r.partnerId));
 
@@ -1585,6 +1586,7 @@ export const loadAdminPcbPoWorkItems = async (
         projectName: po.spec.projectName,
         mbId: po.spec.mbId,
         customerName: customerNames.get(po.specId.toString()) ?? '',
+        smt: smtTags.get(po.specId.toString()) ?? null,
         partnerName: po.partner.name,
         partnerHasPortal: portalSet.has(po.partnerId.toString()),
         parentPartnerName:

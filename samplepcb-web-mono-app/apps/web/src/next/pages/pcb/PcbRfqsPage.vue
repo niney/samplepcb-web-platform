@@ -179,7 +179,7 @@ function openCase(specId: number): void {
                   <span class="block max-w-xs truncate font-medium" :title="row.projectName">{{ row.projectName }}</span>
                 </TableCell>
                 <TableCell>
-                  <CustomerCell :name="row.customerName" :mb-id="row.mbId" />
+                  <CustomerCell :name="row.customerName" :mb-id="row.mbId" :smt="row.smt" />
                 </TableCell>
                 <!-- 분류는 배지로 — standard 와 advance 는 공정·단가가 다른 물건이라 행을 훑을 때 갈려야 한다 -->
                 <TableCell>

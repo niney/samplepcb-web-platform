@@ -37,7 +37,7 @@ import { loadPcbCustomerNames } from './pcb-customer';
 import { loadHousePartnerName } from './pcb-rfq';
 import { deleteFromFileServer, uploadToFileServer, type UploadTarget } from './file-server';
 import { kstDateStr } from './kst';
-import { orderGateCtId } from './smartsmt-part-gate';
+import { loadSmtTags, orderGateCtId } from './smartsmt-part-gate';
 import {
   ensurePcbShipmentPackages,
   ensurePcbShipmentPackagesInTransaction,
@@ -1239,6 +1239,11 @@ export const loadAdminPcbShipmentWorkItems = async (): Promise<
   const customerNames = await loadPcbCustomerNames(
     pos.map((p) => ({ specId: p.specId, mbId: p.spec.mbId, ctId: p.spec.ctId })),
   );
+  // SMT 의뢰의 파트(§13.8) — 묶음에 일반 건과 섞여 들어올 수 있어 구성원마다 표지를 단다.
+  const smtTags = await loadSmtTags(
+    'pcb',
+    pos.map((p) => p.specId),
+  );
 
   // 앞 구간(하위→MD) 사전 — MD 경유 건은 한 건이 선적 두 장으로 갈라지므로, 자사향 행의
   // 구성원에 "그 건의 협력사 구간이 지금 어디까지 왔나"를 교차로 싣는다(스펙·회차 키 —
@@ -1307,6 +1312,7 @@ export const loadAdminPcbShipmentWorkItems = async (): Promise<
           projectName: p.spec.projectName,
           mbId: p.spec.mbId,
           customerName: customerNames.get(p.specId.toString()) ?? '',
+          smt: smtTags.get(p.specId.toString()) ?? null,
           // 자사향 행에만 — 협력사 구간 행 자신에 붙이면 자기 상태의 복창이다.
           mdLeg:
             shipment.receiverKind === 'md'

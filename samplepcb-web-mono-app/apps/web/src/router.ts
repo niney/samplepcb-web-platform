@@ -378,6 +378,12 @@ const routes: RouteRecordRaw[] = [
         component: () => import('./next/pages/smt/SmtQuotePage.vue'),
       },
       { path: 'smt/orders', name: NEXT_SMT_ROUTES.orders, component: () => import('./next/pages/smt/SmtOrdersPage.vue') },
+      // 단계 화면(docs/SMARTSMT_INTEGRATION.md §13.8) — 탭으로 PCB · 부품 · SMT 를 갈라 그 트랙의 목록 화면을 그대로 띄운다(SMT 의뢰의 파트만).
+      { path: 'smt/pricing', name: NEXT_SMT_ROUTES.pricing, component: () => import('./next/pages/smt/SmtTrackPage.vue'), props: { stage: 'pricing' } },
+      { path: 'smt/pos', name: NEXT_SMT_ROUTES.pos, component: () => import('./next/pages/smt/SmtTrackPage.vue'), props: { stage: 'pos' } },
+      { path: 'smt/logistics', name: NEXT_SMT_ROUTES.logistics, component: () => import('./next/pages/smt/SmtTrackPage.vue'), props: { stage: 'logistics' } },
+      // 조립 · 배송 큐(§13.9) — 결제된 의뢰가 자재 대기 · 조립 · 배송 가운데 어디에 있는가.
+      { path: 'smt/assembly', name: NEXT_SMT_ROUTES.assembly, component: () => import('./next/pages/smt/SmtQueuePage.vue') },
       { path: 'smt/link', name: NEXT_SMT_ROUTES.link, component: () => import('./next/pages/smt/SmtLinkPage.vue') },
       // BOM 업로드·작업대는 옛 화면처럼 본문 여백 없이 전체 높이를 쓴다(adminContentFlush).
       {

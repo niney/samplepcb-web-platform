@@ -23,6 +23,7 @@ import { Button } from '@/next/components/ui/button';
 import { Input } from '@/next/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import ListPagination from '@/next/components/common/ListPagination.vue';
+import SmtTagLink from '@/next/components/smt/SmtTagLink.vue';
 import PageHeader from '@/next/components/common/PageHeader.vue';
 import QueueTabs from '@/next/components/common/QueueTabs.vue';
 import type { QueueTab } from '@/next/components/common/queue-tabs';
@@ -280,6 +281,7 @@ const shipStateBadge = (item: AdminBomOrderListItemType) =>
                 <TableCell class="font-medium">{{ item.partnerName }}</TableCell>
                 <TableCell class="max-w-52">
                   <span class="flex min-w-0 items-center gap-1.5">
+                    <SmtTagLink v-if="item.smt !== null" :smt="item.smt" />
                     <RouterLink
                       :to="smartbomCaseTo(item.quoteId, 'logistics')"
                       class="text-primary min-w-0 truncate hover:underline"

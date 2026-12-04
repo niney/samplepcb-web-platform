@@ -2,6 +2,8 @@
 import { RotateCwIcon, TriangleAlertIcon } from '@lucide/vue';
 import CaseCustomerCard from '@/next/components/common/CaseCustomerCard.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
+import SmtEqCard from '@/next/components/smt/SmtEqCard.vue';
+import SmtParentNotice from '@/next/components/smt/SmtParentNotice.vue';
 import ConfirmPanel from '@/next/components/smartbom/ConfirmPanel.vue';
 import PoPanel from '@/next/components/smartbom/PoPanel.vue';
 import RfqPanel from '@/next/components/smartbom/RfqPanel.vue';
@@ -97,24 +99,7 @@ const onExpand = (section: 'rfq' | 'po' | 'items', open: boolean): void => {
 
     <template v-else>
       <!-- SMT 의뢰의 이행 파트(§13.6) — 이 Case 는 고객 주문이 없다. 결제 · 취소는 상위 SMT 주문을 따른다. -->
-      <Alert v-if="detail.smtParent !== null" variant="info" size="sm" data-testid="smt-parent-notice">
-        <AlertDescription>
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span>
-              SMT 의뢰 <span class="font-mono">{{ detail.smtParent.orderId }}</span> 의 부품 파트입니다 — 고객 판매가는 SMT 확정 견적서에 있고,
-              여기서는 협력사 견적 · 발주 · 입고만 합니다. 발주는 SMT 주문이 결제된 뒤에 열립니다
-              ({{ detail.smtParent.isPaid ? '결제 완료' : detail.smtParent.odStatus === null ? '주문 없음' : `주문 상태 ${detail.smtParent.odStatus}` }}).
-            </span>
-            <RouterLink
-              v-if="detail.smtParent.quoteRowId !== null"
-              :to="{ name: 'admin-smt-quote', params: { id: String(detail.smtParent.quoteRowId) } }"
-              class="text-primary font-medium hover:underline"
-            >
-              SMT 견적 열기
-            </RouterLink>
-          </div>
-        </AlertDescription>
-      </Alert>
+      <SmtParentNotice v-if="detail.smtParent !== null" :parent="detail.smtParent" part="parts" />
       <CaseTimeline />
       <CaseCustomerCard :customer="detail.customer" />
       <CaseSummaryStrip />
@@ -143,6 +128,10 @@ const onExpand = (section: 'rfq' | 'po' | 'items', open: boolean): void => {
         @reply="openRfqReply"
         @reissue-link="(rfq) => void reissueMagicLink(rfq)"
       />
+
+      <!-- SMT 의뢰의 부품 파트(§13.9) — 「결제 후 부품 확인」(추가 결제 · 환불) 대신 SMT 의 고객 확인 요청으로 묻는다.
+           고객이 결제한 것은 SMT 주문 한 줄이라 금액을 바꾸지 않는다. 회신은 SMT 주문내역에서 받는다. -->
+      <SmtEqCard v-if="detail.smtParent !== null && detail.smtParent.odId !== null" :order-row-id="detail.smtParent.orderRowId" topic="parts" />
 
       <!-- 결제 후 부품 확인 요청(D43) — 주문이 있는 Case 에만. 발주 게이트와 맞물려 발주 바로 위에 둔다. -->
       <ConfirmPanel
@@ -191,7 +180,6 @@ const onExpand = (section: 'rfq' | 'po' | 'items', open: boolean): void => {
         @update:open="(open) => onExpand('items', open)"
       />
       <!-- SMT 의뢰의 부품 파트에는 「검토·고객 회신」이 없다 — 고객 회신 · 확정가는 SMT 확정 견적서의 몫이다(§13.6). 품목 표만 둔다. -->
-      <ItemsSection v-else-if="detail.smtParent !== null" class="min-w-0" />
       <div v-else class="grid gap-4 min-[1760px]:grid-cols-[minmax(0,1fr)_340px]">
         <ItemsSection class="order-2 min-w-0 min-[1760px]:order-1" />
         <ReviewPanel class="order-1 h-fit min-[1760px]:order-2" />

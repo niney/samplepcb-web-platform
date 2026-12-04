@@ -54,7 +54,7 @@ import {
 } from './bom-fx';
 import { filterActiveQuoteItems, toItemDto } from './bom-quote';
 import { getBusinessInfo, getOrderInfoByCtId } from './g5-db';
-import { orderGateCtId } from './smartsmt-part-gate';
+import { loadSmtTags, orderGateCtId } from './smartsmt-part-gate';
 import { isBomOrderFulfillmentClosed, isBomOrderLinePaid } from './bom-order-cancel';
 import { loadOpenConfirmItemIds } from './bom-confirm-gates';
 import { buildPartnerQuotationDocument } from './bom-trade-documents';
@@ -476,6 +476,10 @@ export const loadAdminPoCrossList = async (): Promise<AdminBomPoCrossItemType[]>
     },
     orderBy: { id: 'desc' },
   });
+  const smtTags = await loadSmtTags(
+    'bom',
+    pos.map((po) => po.quoteId),
+  );
   return pos.map((po) => {
     const shipment = linkedShipment(po);
     let shipmentLite: AdminBomPoCrossItemType['shipment'] = null;
@@ -492,6 +496,7 @@ export const loadAdminPoCrossList = async (): Promise<AdminBomPoCrossItemType[]>
       poId: Number(po.id),
       quoteId: String(po.quoteId),
       quoteTitle: po.quote.title,
+      smt: smtTags.get(String(po.quoteId)) ?? null,
       partnerId: Number(po.partnerId),
       partnerName: po.partner.name,
       supplierCode: po.partner.supplierCode,
@@ -529,6 +534,10 @@ export const loadAdminShipmentCrossList = async (): Promise<AdminBomShipmentCros
   // 입고 스캔 배지(D42) — 묶음 전체 발주서의 공급사 스캔 누적/발주 수량(공급사 PO 만)
   const allPoIds = [...new Set([...groupMap.values()].flat().map((entry) => BigInt(entry.poId)))];
   const receivingByPo = await loadReceivingTotalsByPo(allPoIds);
+  const smtTags = await loadSmtTags(
+    'bom',
+    shipments.map((s) => s.quoteId),
+  );
   return shipments.map((s) => {
     const key = s.id.toString();
     const caseRefPending = shipmentCaseRefPending(s);
@@ -543,6 +552,7 @@ export const loadAdminShipmentCrossList = async (): Promise<AdminBomShipmentCros
       partnerName: s.po.partner.name,
       quoteId: String(s.quoteId),
       quoteTitle: s.po.quote.title,
+      smt: smtTags.get(String(s.quoteId)) ?? null,
       adminPending: isShipmentAdminPending(s),
       caseRefPending,
       receiving:

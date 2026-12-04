@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { DateOnly } from './common';
+import { AdminSmtTag } from './smartsmt-shop-order';
 import { PcbPoStatus, PcbPoTrack } from './pcb-po';
 
 // ── PCB 송금 원장 계약(P3.11) — 설계 정본: docs/PCB_PARTNER_TRACK.md §5.4·D15 ──
@@ -89,6 +90,8 @@ export const AdminPcbRemittanceItem = z.object({
   /** 이 지급이 누구 건인가 — 돈을 보내기 전 건을 특정하는 축(lib/pcb-customer 단일 사전). */
   mbId: z.string().nullable(),
   customerName: z.string(),
+  /** SMT 의뢰의 파트면 그 의뢰(§13.8) — 화면이 [SMT] 표지와 의뢰로 가는 길을 보인다. 아니면 null. */
+  smt: AdminSmtTag.nullable().default(null),
   partnerId: z.number(),
   partnerName: z.string(),
   poStatus: PcbPoStatus,

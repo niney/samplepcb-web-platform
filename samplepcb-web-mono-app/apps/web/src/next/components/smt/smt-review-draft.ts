@@ -2,11 +2,14 @@ import { computed, reactive, ref, watch } from 'vue';
 import {
   SMARTSMT_PARTS_BLOCK,
   SMARTSMT_REVIEW_STATUS_LABELS,
+  SMT_PART_KIND_LABELS,
+  applySmartsmtTrackAmounts,
   computeSmartsmtParts,
   computeSmartsmtSheet,
   readSmartsmtSheetInput,
   smartsmtLabel,
   type AdminSmtReviewType,
+  type AdminSmtTrackPriceType,
   type SmartsmtPartLineEdit,
 } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
@@ -33,6 +36,9 @@ import { useResetSmtReview, useSaveSmtReview } from './useAdminSmt';
 //   · 합계는 입력하지 않는다 — 계약의 computeSmartsmtSheet 가 낸다(서버가 저장할 때 같은 계산을 다시 한다).
 //   · 저장된 확정(review)이 바뀌거나 다른 견적으로 옮기면 저장된 값으로 다시 채운다.
 //   · 빈 금액(미정)이 하나도 없어야 확정할 수 있다. 0원은 정한 금액이다.
+//   · PCB · 부품 블록은 그 트랙(PCB 견적요청 · 스마트 BOM 견적관리)의 확정가다(§13.8) — 여기서 고치지 않는다. 입력칸을 잠그고
+//     트랙의 값을 보인다. 트랙이 아직 값을 정하지 않았으면 그 블록은 금액 없음이라 확정할 수 없다(그 Case 에서 확정한다).
+//     이어진 Case 가 없는 블록(제조 파일 없음 · BOM 견적 없음 · 지난 견적)은 전처럼 직접 넣는다.
 
 const NONE = { lineAmounts: {}, blockAmounts: {}, partLines: {} };
 
@@ -45,6 +51,8 @@ export interface SmtReviewDraftSource {
    * 서버도 409(ORDER_LOCKED)로 막는다. 주지 않으면 잠그지 않는다.
    */
   locked?: () => boolean;
+  /** 트랙의 금액(§13.8) — 의뢰의 지금 견적일 때 PCB · 부품 블록이 어디까지 정해졌나. 주지 않으면 트랙이 정하는 블록이 없다. */
+  trackPrices?: () => readonly AdminSmtTrackPriceType[];
 }
 
 /** 부품 줄에 넣을 값 — null 은 그 칸을 비운다(SmartSMT 값 그대로). */
@@ -149,21 +157,35 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
       Object.keys(edits.value.partLines).length,
   );
 
-  /** SmartSMT 금액 그대로의 계산(가견적)과, 고친 금액을 넣은 계산. */
+  // 트랙이 정하는 블록(§13.8) — 블록 이름 → 트랙의 확정 공급가(확정 전이면 null). 이어지지 않은 파트의 블록은 없다.
+  const tracks = computed(() => source.trackPrices?.() ?? []);
+  const trackAmounts = computed<Record<string, number | null>>(() =>
+    Object.fromEntries(tracks.value.flatMap((track) => (track.block === null || track.state === 'unlinked' ? [] : [[track.block, track.amount]]))),
+  );
+  /** 트랙의 값을 끼운 계산 재료 — 서버가 저장할 때 하는 것과 같다. */
+  const applied = computed(() => applySmartsmtTrackAmounts(input.value, edits.value, trackAmounts.value));
+  /** 그 블록은 트랙이 정하는가 — 입력칸을 잠근다. */
+  const isTrackedBlock = (name: string): boolean => name in trackAmounts.value;
+  /** 트랙에서 아직 값을 정하지 않은 파트의 이름. */
+  const pendingTracks = computed(() => tracks.value.filter((track) => track.state === 'pending').map((track) => SMT_PART_KIND_LABELS[track.kind]));
+
+  /** SmartSMT 금액 그대로의 계산(가견적)과, 고친 금액 · 트랙의 확정가를 넣은 계산. */
   const base = computed(() => computeSmartsmtSheet(input.value, NONE));
-  const totals = computed(() => computeSmartsmtSheet(input.value, edits.value));
+  const totals = computed(() => computeSmartsmtSheet(applied.value.input, applied.value.edits));
   /** 부품 줄의 합 — 줄마다의 금액과, 줄에서 계산한 부품 금액. */
-  const parts = computed(() => computeSmartsmtParts(input.value, edits.value));
+  const parts = computed(() => computeSmartsmtParts(applied.value.input, applied.value.edits));
   const partsOverridden = computed(() => typeof parsed.value.get(`block:${SMARTSMT_PARTS_BLOCK}`) === 'number');
 
   // 저장된 것과 달라졌는가 — 고친 금액과 안내 글.
   const dirty = computed(() => {
     const saved = review.value;
     if (saved === null) return editCount.value > 0 || note.value.trim() !== '';
+    // 저장된 것에는 트랙의 값이 들어 있다 — 같은 모양(트랙을 끼운 값)으로 견준다.
+    const now = applied.value.edits;
     return (
-      !sameAmounts(edits.value.lineAmounts, saved.lineAmounts) ||
-      !sameAmounts(edits.value.blockAmounts, saved.blockAmounts) ||
-      !sameParts(edits.value.partLines, saved.partLines) ||
+      !sameAmounts(now.lineAmounts, saved.lineAmounts) ||
+      !sameAmounts(now.blockAmounts, saved.blockAmounts) ||
+      !sameParts(now.partLines, saved.partLines) ||
       note.value.trim() !== saved.customerNote
     );
   });
@@ -209,7 +231,8 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
     error.value = '';
     notice.value = '';
     try {
-      await save.mutateAsync({ id, body: { ...edits.value, customerNote: note.value.trim(), confirm } });
+      // 트랙이 정하는 블록의 값은 보내도 서버가 버리고 트랙에서 다시 읽는다 — 같은 모양으로 보낸다.
+      await save.mutateAsync({ id, body: { ...applied.value.edits, customerNote: note.value.trim(), confirm } });
       notice.value = confirm ? '확정했습니다.' : '임시 저장했습니다.';
     } catch (e) {
       error.value = e instanceof ApiRequestError && e.message !== '' ? e.message : '저장하지 못했습니다. 잠시 후 다시 시도해 주세요.';
@@ -277,6 +300,10 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
     totals,
     parts,
     partsOverridden,
+    tracks,
+    trackAmounts,
+    isTrackedBlock,
+    pendingTracks,
     dirty,
     emptyItems,
     status,

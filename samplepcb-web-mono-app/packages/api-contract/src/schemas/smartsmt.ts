@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AdminCaseCustomer, AdminEstimateCompany } from './admin';
 import { AdminSmtReview } from './smartsmt-review';
-import { AdminSmtAssembly, AdminSmtPart, AdminSmtShopOrder } from './smartsmt-shop-order';
+import { AdminSmtAssembly, AdminSmtPart, AdminSmtShopOrder, AdminSmtTrackPrice } from './smartsmt-shop-order';
 
 // SmartSMT 연동 — 견적서 수신 계약 (docs/SMARTSMT_INTEGRATION.md).
 //
@@ -120,8 +120,11 @@ export type SmartsmtPullError = (typeof SMARTSMT_PULL_ERRORS)[number];
 // ── 관리자 화면 — /api/admin/smt/* (모듈 SMT) ───────────────────────────────────────────────
 // 금액 칸은 number | null 이다. **null = 미정, 0 = 0원** — 화면에서 둘을 섞지 않는다.
 
-/** 받은 견적 목록의 탭. undetermined = 최종 금액이 미정(합계가 막혔거나 금액이 오지 않음). */
-export const ADMIN_SMT_ORDER_TABS = ['all', 'review', 'undetermined'] as const;
+/**
+ * 받은 견적 목록의 탭. undetermined = 최종 금액이 미정(합계가 막혔거나 금액이 오지 않음).
+ * unsent = 지금 견적을 고객에게 보내지 않음(확정 전) · sent = 보냄(확정) — SMT 메뉴 「견적」의 SMT 탭이 쓴다(§13.8).
+ */
+export const ADMIN_SMT_ORDER_TABS = ['all', 'review', 'undetermined', 'unsent', 'sent'] as const;
 export type AdminSmtOrderTab = (typeof ADMIN_SMT_ORDER_TABS)[number];
 
 export const AdminSmtOrderListQuery = z.object({
@@ -196,7 +199,13 @@ export const AdminSmtOrderListResponse = z.object({
     page: z.number(),
     pageSize: z.number(),
     /** 검색어를 뺀 탭별 주문 수. */
-    counts: z.object({ all: z.number(), review: z.number(), undetermined: z.number() }),
+    counts: z.object({
+      all: z.number(),
+      review: z.number(),
+      undetermined: z.number(),
+      unsent: z.number().default(0),
+      sent: z.number().default(0),
+    }),
   }),
 });
 export type AdminSmtOrderListResponseType = z.infer<typeof AdminSmtOrderListResponse>;
@@ -328,6 +337,8 @@ export const AdminSmtQuoteDetailResponse = z.object({
     parts: z.array(AdminSmtPart),
     /** SMT 조립(§13.7) — 주문되지 않은 의뢰 · 읽지 못했으면 null. */
     assembly: AdminSmtAssembly.nullable().default(null),
+    /** 트랙의 금액(§13.8) — 이 견적이 의뢰의 지금 견적일 때 PCB · 부품 블록이 어디까지 정해졌나. 지난 견적이면 빈 목록. */
+    trackPrices: z.array(AdminSmtTrackPrice).default([]),
   }),
 });
 export type AdminSmtQuoteDetailResponseType = z.infer<typeof AdminSmtQuoteDetailResponse>;

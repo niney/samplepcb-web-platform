@@ -14,6 +14,7 @@ import { Button } from '@/next/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import CustomerCell from '@/next/components/common/CustomerCell.vue';
 import ListPagination from '@/next/components/common/ListPagination.vue';
+import SmtTagLink from '@/next/components/smt/SmtTagLink.vue';
 import PageHeader from '@/next/components/common/PageHeader.vue';
 import QueueTabs from '@/next/components/common/QueueTabs.vue';
 import TableCard from '@/next/components/common/TableCard.vue';
@@ -189,7 +190,10 @@ function openCasePo(quoteId: string): void {
                 <span class="text-muted-foreground font-mono text-xs">PO-{{ item.poId }}</span>
               </TableCell>
               <TableCell class="max-w-52">
-                <span class="block truncate font-medium" :title="item.quoteTitle">{{ item.quoteTitle }}</span>
+                <span class="flex min-w-0 items-center gap-1.5">
+                  <SmtTagLink v-if="item.smt !== null" :smt="item.smt" />
+                  <span class="block truncate font-medium" :title="item.quoteTitle">{{ item.quoteTitle }}</span>
+                </span>
               </TableCell>
               <TableCell>
                 <span class="inline-flex items-center gap-1.5">

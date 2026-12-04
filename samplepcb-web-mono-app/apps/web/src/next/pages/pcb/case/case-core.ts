@@ -17,6 +17,7 @@ import { emptyMailLogFilters, useAdminMailLogList } from '@/admin/useAdminMailLo
 import { pcbSpecEntries } from '@/lib/pcb-spec';
 import { confirmDialog } from '@/next/lib/dialog';
 import { NEXT_PCB_ROUTES, safePcbReturnTo } from '@/next/pcb-navigation';
+import { NEXT_SMT_ROUTES, safeSmtCrossReturnTo } from '@/next/smt-navigation';
 
 // PCB Case 상세의 바탕 상태 — 옛 pages/admin/AdminPcbCase.vue 스크립트의 앞부분(조회·게이트·
 // 접힘·견적서 발송 상태·주문 수금·두 축 불일치)을 그대로 옮겼다. 조작별 상태는 case-rfq·case-po·
@@ -67,10 +68,17 @@ export function useCaseCore() {
     pos: { name: NEXT_PCB_ROUTES.pos, label: 'PCB 발주·EQ' },
     remittances: { name: NEXT_PCB_ROUTES.remittances, label: 'PCB 송금' },
     shipments: { name: NEXT_PCB_ROUTES.shipments, label: 'PCB 선적·배송' },
+    // SMT 의뢰에서 건너왔다(§13.8) — 그 의뢰로 돌아간다.
+    smt: { name: NEXT_SMT_ROUTES.quotes, label: 'SMT 의뢰' },
   };
   const backTarget = computed<{ name: string; label: string; to: RouteLocationRaw }>(() => {
     const fallback =
       BACK_TARGETS[String(route.query.from ?? '')] ?? { name: 'admin-quotes', label: '견적 관리' };
+    // SMT 메뉴(의뢰 상세 · 단계 화면의 탭)에서 건너왔으면 그 자리로 돌아간다(§13.8) — 글도 SMT 를 말한다.
+    const smtReturn = safeSmtCrossReturnTo(route.query.returnTo);
+    if (smtReturn !== null) {
+      return { name: NEXT_SMT_ROUTES.quotes, label: smtReturn.includes('/smt/quotes/') ? 'SMT 의뢰' : 'SMT 메뉴', to: smtReturn };
+    }
     const returnTo = safePcbReturnTo(route.query.returnTo);
     return { ...fallback, to: returnTo ?? { name: fallback.name } };
   });

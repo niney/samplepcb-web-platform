@@ -9,6 +9,7 @@ const { db, materialsOf, shopOrders, cartRows } = vi.hoisted(() => ({
   db: {
     spSmtOrder: { findUnique: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
     spSmtQuote: { findUnique: vi.fn() },
+    spSmtEq: { count: vi.fn() },
   },
   materialsOf: vi.fn(),
   shopOrders: vi.fn(),
@@ -78,6 +79,7 @@ beforeEach(() => {
   db.spSmtOrder.findMany.mockResolvedValue([]);
   db.spSmtOrder.updateMany.mockResolvedValue({ count: 1 });
   db.spSmtQuote.findUnique.mockResolvedValue({ processes: ['pcb', 'parts', 'smt'] });
+  db.spSmtEq.count.mockResolvedValue(0);
   materialsOf.mockResolvedValue(ALL_IN);
   setShop(shop());
   cartRows.mockResolvedValue([]);
@@ -167,6 +169,7 @@ describe('조립 카드', () => {
       stage: 'none',
       materialsReady: true,
       waiting: [],
+      openEqs: 0,
       next: 'assembling',
       prev: null,
       blockReason: null,
@@ -258,6 +261,24 @@ describe('조립 단계 바꾸기', () => {
     expect(arg.data.assemblyStatus).toBe('inspecting');
     // 기록은 이어 붙인다.
     expect(arg.data.assemblyHistory).toEqual([before[0], expect.objectContaining({ from: 'assembling', to: 'inspecting', by: 'kim', note: '1차 완료', forced: false })]);
+  });
+
+  it('끝나지 않은 고객 확인 요청이 있으면 올리지 않는다 — 사유를 적으면 넘기고, 내리는 것은 막지 않는다 (§13.9)', async () => {
+    db.spSmtEq.count.mockResolvedValue(2);
+    expect(await loadSmtAssembly(7n)).toMatchObject({ openEqs: 2, next: 'assembling' });
+    expect(db.spSmtEq.count).toHaveBeenCalledWith({ where: { orderRefId: 7n, status: { in: ['requested', 'answered'] } } });
+    expect(await moveSmtAssembly(7n, { to: 'assembling' }, 'admin', log)).toEqual({ ok: false, error: 'EQ_OPEN' });
+    expect(await moveSmtAssembly(7n, { to: 'assembling', force: true }, 'admin', log)).toEqual({ ok: false, error: 'NOTE_REQUIRED' });
+    expect(db.spSmtOrder.updateMany).not.toHaveBeenCalled();
+    expect((await moveSmtAssembly(7n, { to: 'assembling', force: true, note: '전화로 확인함' }, 'admin', log)).ok).toBe(true);
+    expect(updateArg().data.assemblyHistory).toEqual([expect.objectContaining({ forced: true, note: '전화로 확인함' })]);
+
+    // 조립 중에 생긴 요청 — 검사로 올릴 때도 묻고, 조립 전으로 내리는 것은 그냥 된다.
+    db.spSmtOrder.updateMany.mockClear();
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ assemblyStatus: 'assembling' }));
+    expect(await moveSmtAssembly(7n, { to: 'inspecting' }, 'admin', log)).toEqual({ ok: false, error: 'EQ_OPEN' });
+    expect((await moveSmtAssembly(7n, { to: 'none' }, 'admin', log)).ok).toBe(true);
+    expect(updateArg().data.assemblyHistory).toEqual([expect.objectContaining({ from: 'assembling', to: 'none', forced: false })]);
   });
 
   it('조립 전으로 내리면 칸을 비운다', async () => {

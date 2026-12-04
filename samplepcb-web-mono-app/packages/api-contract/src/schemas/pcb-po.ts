@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { DateOnly } from './common';
+import { ADMIN_CASE_ORIGINS, AdminSmtTag } from './smartsmt-shop-order';
 import { PartnerPcbEqRound, PcbEqCommentTranslation, PcbPoEqAiSummary, PcbPoEqReviewSummary } from './pcb-eq-review';
 import type { PcbEqCommentTranslationType } from './pcb-eq-review';
 import { AdminPcbRfqView, PartnerPcbSpecFile } from './pcb-rfq';
@@ -1206,6 +1207,8 @@ export const AdminPcbPoWorkListQuery = z
     q: z.string().trim().max(100).optional(),
     deliveryFrom: DateOnly.optional(),
     deliveryTo: DateOnly.optional(),
+    /** 건의 출처 — all 전부 · direct 일반 건 · smt SMT 의뢰의 파트(docs/SMARTSMT_INTEGRATION.md §13.8). */
+  origin: z.enum(ADMIN_CASE_ORIGINS).default('all'),
   })
   .superRefine((value, ctx) => {
     if ((value.deliveryFrom === undefined) !== (value.deliveryTo === undefined)) {
@@ -1238,6 +1241,8 @@ export const AdminPcbPoWorkItem = z.object({
    *  이름 해석은 lib/pcb-customer 단일 사전(od_name > mb_name), 비회원이면 mbId=null. */
   mbId: z.string().nullable(),
   customerName: z.string(),
+  /** SMT 의뢰의 파트면 그 의뢰(§13.8) — 화면이 [SMT] 표지와 의뢰로 가는 길을 보인다. 아니면 null. */
+  smt: AdminSmtTag.nullable().default(null),
   partnerName: z.string(),
   /** 연결 계정 없음 = 이 줄은 협력사가 스스로 진행할 수 없다(대행 대기). */
   partnerHasPortal: z.boolean(),
@@ -1622,6 +1627,8 @@ export const AdminPcbShipmentWorkItem = z.object({
       mbId: z.string().nullable(),
       /** od_name > mb_name 사전(lib/pcb-customer) — 없으면 ''. */
       customerName: z.string(),
+      /** SMT 의뢰의 파트면 그 의뢰(§13.8) — 화면이 [SMT] 표지와 의뢰로 가는 길을 보인다. 아니면 null. */
+      smt: AdminSmtTag.nullable().default(null),
       /** 이 건의 **앞 구간(하위→MD)** 요약 — MD 경유 건은 한 건이 선적 두 장(하위→MD,
        *  MD→자사)으로 갈라지는데, 자사향 행만 보면 앞 구간 병목(하위가 아직 안 보냈나,
        *  MD 에 묶여 있나)이 안 보인다(2026-08-14 검토). 자사향(받는곳=자사) 행의

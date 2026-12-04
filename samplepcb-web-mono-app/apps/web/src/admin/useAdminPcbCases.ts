@@ -6,6 +6,7 @@ import {
   type AdminPcbCaseTabType,
 } from '@sp/api-contract';
 import { apiGet } from '@sp/shared';
+import { useListOrigin, withOrigin } from '@/next/lib/admin-origin';
 
 // PCB 진행현황 + 역할별 대기 큐 훅 — 한 엔드포인트가 구간 조감과 "시작 전" 큐를
 // 함께 공급한다(계약 pcb-cases.ts 주석). 대기 큐 탭(todo_rfq·todo_po)은 견적요청·
@@ -28,9 +29,11 @@ const listPath = (f: AdminPcbCaseFilters): string => {
 };
 
 export function useAdminPcbCases(filters: Ref<AdminPcbCaseFilters>) {
+  // SMT 메뉴의 탭에서 열렸으면 SMT 의뢰의 파트만(docs/SMARTSMT_INTEGRATION.md §13.8). PCB 메뉴에서는 고른 출처(?origin=, §13.9).
+  const origin = useListOrigin();
   return useQuery({
-    queryKey: ['admin', 'pcbCase', 'list', filters],
-    queryFn: () => apiGet(listPath(filters.value), AdminPcbCaseListResponse),
+    queryKey: ['admin', 'pcbCase', 'list', filters, origin],
+    queryFn: () => apiGet(withOrigin(listPath(filters.value), origin.value), AdminPcbCaseListResponse),
     placeholderData: keepPreviousData,
   });
 }

@@ -1,5 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { useRoute } from 'vue-router';
+import type { RouteLocationRaw } from 'vue-router';
+import { SMT_PART_KIND_LABELS, type AdminSmtTrackPriceType } from '@sp/api-contract';
+import { NEXT_PCB_ROUTES } from '@/next/pcb-navigation';
+import { NEXT_SMARTBOM_ROUTES } from '@/next/smartbom-navigation';
+import { smtCrossQuery } from '@/next/smt-navigation';
 import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
@@ -16,6 +22,32 @@ const props = defineProps<{ draft: SmtReviewDraft; currency: string | null }>();
 const emit = defineEmits<{ sheet: [] }>();
 
 const money = (value: number): string => smtAmount(value, props.currency);
+
+// 트랙의 금액(§13.8) — PCB · 부품은 그 Case 에서 확정한 값이 여기로 온다. 확정 전이면 그 Case 로 가서 정한다.
+const route = useRoute();
+const caseTo = (track: AdminSmtTrackPriceType): RouteLocationRaw | null =>
+  track.refId === null
+    ? null
+    : {
+        name: track.kind === 'parts' ? NEXT_SMARTBOM_ROUTES.case : NEXT_PCB_ROUTES.case,
+        params: { id: String(track.refId) },
+        query: smtCrossQuery(route.fullPath),
+      };
+const trackRows = computed(() =>
+  props.draft.tracks.map((track) => ({
+    track,
+    label: SMT_PART_KIND_LABELS[track.kind],
+    to: caseTo(track),
+    text:
+      track.state === 'confirmed'
+        ? track.kind === 'pcb'
+          ? `${money(track.amount ?? 0)} (확정가 ${money(track.trackPrice ?? 0)}, 부가세 포함)`
+          : money(track.amount ?? 0)
+        : track.state === 'pending'
+          ? `확정 전 — ${track.kind === 'pcb' ? 'PCB Case' : '스마트 BOM Case'} 에서 가격을 확정해 주세요`
+          : '이어진 Case 없음 — 견적서 표에서 직접 넣습니다',
+  })),
+);
 const rows = computed(() => {
   const { base, totals } = props.draft;
   return [
@@ -53,6 +85,21 @@ const stateText = computed(() => {
         금액이 비어 있는 항목 {{ draft.emptyItems.length }}건 — {{ draft.emptyItems.join(', ') }}. 모두 채워야 확정할 수 있습니다.
       </NoticeBand>
     </template>
+
+    <!-- 트랙의 금액 — PCB · 부품은 그 트랙에서 정한 값이 합계로 들어온다. -->
+    <ul v-if="trackRows.length > 0" class="flex flex-col gap-1.5 border-b pb-3 text-sm" data-testid="smt-panel-tracks">
+      <li v-for="row in trackRows" :key="row.track.kind" class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5" :data-testid="`smt-track-${row.track.kind}`">
+        <span class="w-16 shrink-0 font-medium">{{ row.label }}</span>
+        <Badge
+          :variant="row.track.state === 'confirmed' ? 'success' : row.track.state === 'pending' ? 'warning' : 'secondary'"
+          data-testid="smt-track-state"
+        >
+          {{ row.track.state === 'confirmed' ? '확정' : row.track.state === 'pending' ? '확정 전' : '연결 없음' }}
+        </Badge>
+        <RouterLink v-if="row.to !== null" :to="row.to" class="text-primary text-xs font-medium hover:underline" data-testid="smt-track-open">Case 열기</RouterLink>
+        <span class="text-muted-foreground w-full text-xs" data-testid="smt-track-text">{{ row.text }}</span>
+      </li>
+    </ul>
 
     <dl class="flex flex-col gap-1 text-sm" data-testid="smt-panel-totals">
       <div class="text-muted-foreground flex justify-between gap-3 text-xs">

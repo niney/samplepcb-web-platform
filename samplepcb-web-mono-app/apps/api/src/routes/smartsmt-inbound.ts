@@ -3,6 +3,7 @@ import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import { SmartsmtEnvelope, SmartsmtErrorBody, SmartsmtInboundAccepted } from '@sp/api-contract';
 import type { SmartsmtErrorBodyType, SmartsmtInboundReason } from '@sp/api-contract';
 import { clientIp } from '../lib/client-ip';
+import { syncSmtPartsByOrderId } from '../lib/smartsmt-parts';
 import {
   SMARTSMT_REASON_MESSAGES as MESSAGES,
   checkSmartsmtFiles,
@@ -194,6 +195,8 @@ export const smartsmtInboundRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
           },
           request.log,
         );
+        // 의뢰의 PCB · 메탈마스크 · 부품을 그 트랙의 Case 로 잇는다(§13.8). 못 이어도 수신은 성공이다.
+        if (saved.saved) await syncSmtPartsByOrderId(summary.orderId, request.log);
         if (!saved.saved) {
           if (saved.reason === 'duplicate') return await duplicate();
           // 이미 주문된 의뢰 — 받지 않는다(docs §13). 보내는 쪽 화면에는 HTTP_409 가 뜬다.

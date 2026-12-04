@@ -111,7 +111,10 @@ function sp_pcb_eq_reviews_mine($scope = 'open')
  *  동거하므로 조인 한 방이면 된다.
  *
  *  ⚠ 이건 **판정이 아니라 세기**다 — 목록·결정의 판정은 전부 sp-node 다(브리지 규약).
- *  'requested' 가 곧 유효한 대기인 근거: EQ 전이가 열린 요청을 닫는다(closeOpenEqReviews). */
+ *  'requested' 가 곧 유효한 대기인 근거: EQ 전이가 열린 요청을 닫는다(closeOpenEqReviews).
+ *
+ *  SMT 의뢰의 PCB · 메탈마스크 파트는 자기 회원이 없다(s.mbId null) — 그 의뢰의 주인으로 센다
+ *  (docs/SMARTSMT_INTEGRATION.md §13.9, sp-node listMyEqReviews 와 같은 모수). */
 function sp_pcb_eq_open_count($mb_id)
 {
     if ($mb_id === '') return 0;
@@ -119,7 +122,13 @@ function sp_pcb_eq_open_count($mb_id)
     $row = sql_fetch(" select count(*) as cnt
                          from sp_pcb_eq_review r
                          join sp_order_spec s on s.id = r.specId
-                        where s.mbId = '{$esc}' and r.status = 'requested' ", false);
+                        where r.status = 'requested'
+                          and ( s.mbId = '{$esc}'
+                                or ( s.mbId is null
+                                     and exists ( select 1 from sp_smt_part p
+                                                    join sp_smt_order o on o.id = p.orderRefId
+                                                   where p.refId = s.id and p.kind in ('pcb','stencil')
+                                                     and o.ownerMbId = '{$esc}' ) ) ) ", false);
     return isset($row['cnt']) ? (int) $row['cnt'] : 0;
 }
 

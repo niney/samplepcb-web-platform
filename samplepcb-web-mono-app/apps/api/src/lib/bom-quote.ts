@@ -7551,6 +7551,8 @@ export function toAdminSummaryDto(
     // 관리자 목록에는 검토 중 저장한 확정가 초안도 그대로 보여 준다.
     confirmedTotal: quote.confirmedTotal,
     mbId: quote.mbId,
+    // SMT 의뢰의 파트 표지(§13.8)는 목록 라우트가 한 번에 조회해 덮는다.
+    smt: null,
     orderIsPaid: orderProgress?.isPaid ?? null,
     orderStatus: orderProgress?.odStatus ?? null,
     poCount,

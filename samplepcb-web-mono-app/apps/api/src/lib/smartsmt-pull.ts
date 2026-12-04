@@ -9,6 +9,7 @@ import {
   smartsmtQuoteExists,
   summarizeSmartsmtEnvelope,
 } from './smartsmt';
+import { syncSmtPartsByOrderId } from './smartsmt-parts';
 import { SMARTSMT_PEER, SMARTSMT_SELF, signSmartsmtToken, smartsmtSecret } from './smartsmt-token';
 
 // SmartSMT 견적서 가져오기 — 우리가 SmartSMT 를 부른다 (docs/SMARTSMT_INTEGRATION.md §3 · §4.5).
@@ -154,7 +155,11 @@ export async function pullSmartsmtQuote(
     },
     log,
   );
-  if (saved.saved) return { ok: true, ...ids, duplicate: false };
+  if (saved.saved) {
+    // 의뢰의 파트를 새 견적에 맞춘다(§13.8) — 가져온 견적에는 파일이 없어 PCB 는 앞서 받은 제조 파일로 만든다.
+    await syncSmtPartsByOrderId(summary.orderId, log);
+    return { ok: true, ...ids, duplicate: false };
+  }
   if (saved.reason === 'duplicate') return { ok: true, ...ids, duplicate: true };
   if (saved.reason === 'order_locked') return fail(409, SMT_ORDER_LOCKED, SMT_ORDER_LOCKED_MESSAGE);
   // 파일이 없으므로 파일 저장 실패는 일어나지 않는다 — 타입을 닫기 위한 자리.

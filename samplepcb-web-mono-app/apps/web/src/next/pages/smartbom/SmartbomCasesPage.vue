@@ -12,6 +12,7 @@ import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/next/components/ui/tooltip';
+import CustomerCell from '@/next/components/common/CustomerCell.vue';
 import ListPagination from '@/next/components/common/ListPagination.vue';
 import PageHeader from '@/next/components/common/PageHeader.vue';
 import Panel from '@/next/components/common/Panel.vue';
@@ -188,7 +189,11 @@ function openMail(q: AdminBomQuoteSummaryType): void {
               <TableCell>
                 <span class="block max-w-xs truncate font-medium" :title="q.title">{{ q.title }}</span>
               </TableCell>
-              <TableCell class="text-muted-foreground">{{ q.mbId }}</TableCell>
+              <TableCell class="text-muted-foreground">
+                <!-- SMT 의뢰의 부품 파트(§13.8) — 내부 소유라 아이디 대신 의뢰한 고객과 [SMT] 표지를 보인다. -->
+                <CustomerCell v-if="q.smt !== null" name="" :mb-id="null" :smt="q.smt" />
+                <template v-else>{{ q.mbId }}</template>
+              </TableCell>
               <TableCell class="text-muted-foreground tabular-nums whitespace-nowrap">
                 {{ q.includedCount }}/{{ q.itemCount }} ({{ q.matchedCount }})
               </TableCell>

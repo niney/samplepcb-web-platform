@@ -211,7 +211,8 @@ const smartbomModule: NextModule = {
   ],
 };
 
-// SmartSMT(docs/SMARTSMT_INTEGRATION.md §4.6 · §13) — 받은 견적(목록·상세) + 주문·결제(입금 대기 배지) + 연동 상태.
+// SmartSMT(docs/SMARTSMT_INTEGRATION.md §4.6 · §13) — 받은 견적(목록·상세) → 견적 → 주문·결제(입금 대기 배지) → 발주·EQ → 선적·입고, 아래에 연동 상태.
+// 견적 · 발주·EQ · 선적·입고는 탭으로 PCB · 부품 · SMT 를 가르는 단계 화면이다(§13.8) — 그 트랙의 목록을 SMT 의뢰의 파트만으로 띄운다.
 const smtModule: NextModule = {
   key: 'smt',
   labelKey: 'admin.modules.smt',
@@ -225,12 +226,40 @@ const smtModule: NextModule = {
       activeRouteNames: [NEXT_SMT_ROUTES.quote],
     },
     {
+      key: 'smt-pricing',
+      routeName: NEXT_SMT_ROUTES.pricing,
+      labelKey: 'admin.menu.smtPricing',
+      icon: MessageSquareQuote,
+      to: () => ({ name: NEXT_SMT_ROUTES.pricing }),
+    },
+    {
       key: 'smt-orders',
       routeName: NEXT_SMT_ROUTES.orders,
       labelKey: 'admin.menu.smtOrders',
       icon: CreditCard,
       to: () => ({ name: NEXT_SMT_ROUTES.orders }),
       badge: 'smtOrdersAwaiting',
+    },
+    {
+      key: 'smt-pos',
+      routeName: NEXT_SMT_ROUTES.pos,
+      labelKey: 'admin.menu.smtPos',
+      icon: FileText,
+      to: () => ({ name: NEXT_SMT_ROUTES.pos }),
+    },
+    {
+      key: 'smt-logistics',
+      routeName: NEXT_SMT_ROUTES.logistics,
+      labelKey: 'admin.menu.smtLogistics',
+      icon: Truck,
+      to: () => ({ name: NEXT_SMT_ROUTES.logistics }),
+    },
+    {
+      key: 'smt-assembly',
+      routeName: NEXT_SMT_ROUTES.assembly,
+      labelKey: 'admin.menu.smtAssembly',
+      icon: PackageCheck,
+      to: () => ({ name: NEXT_SMT_ROUTES.assembly }),
     },
     {
       key: 'smt-link',

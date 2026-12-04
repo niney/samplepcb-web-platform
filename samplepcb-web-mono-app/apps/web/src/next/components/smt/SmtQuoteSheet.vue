@@ -50,6 +50,9 @@ const isInvalid = (row: SmtSheetRow): boolean => parsedOf(row) === undefined;
 const isEdited = (row: SmtSheetRow): boolean => typeof parsedOf(row) === 'number';
 
 const isPartsRow = (row: SmtSheetRow): boolean => row.kind === 'block' && row.key === SMARTSMT_PARTS_BLOCK;
+/** 그 블록은 트랙(PCB 견적요청 · 스마트 BOM 견적관리)이 값을 정한다(§13.8) — 여기서 고치지 않는다. */
+const isTracked = (row: SmtSheetRow): boolean => row.kind === 'block' && props.draft.isTrackedBlock(row.key);
+const trackAmount = (row: SmtSheetRow): number | null => props.draft.trackAmounts[row.key] ?? null;
 /** 고치지 않았을 때 이 줄에 적용되는 금액 — SmartSMT 금액. 부품은 부품 줄을 고쳤으면 거기서 계산한 값. */
 const inherited = (row: SmtSheetRow): number | null => (isPartsRow(row) ? parts.value.blockAmount : row.original);
 /** 이 줄에 지금 적용되는 금액 — 고친 값이 있으면 그 값, 없으면 inherited. */
@@ -154,7 +157,7 @@ const hasRows = computed(() => props.draft.allRows.length > 0);
           <TableCell class="text-muted-foreground text-xs">{{ smartsmtLabel(SMARTSMT_BLOCK_LABELS, row.key) }}</TableCell>
           <TableCell class="font-medium">{{ row.item }}</TableCell>
           <TableCell class="text-muted-foreground">
-            <Button v-if="isPartsRow(row) && partRows.length > 0" variant="link" size="xs" data-testid="smt-parts-open" @click="partsOpen = true">
+            <Button v-if="isPartsRow(row) && partRows.length > 0 && !isTracked(row)" variant="link" size="xs" data-testid="smt-parts-open" @click="partsOpen = true">
               부품 줄 {{ partRows.length }}종<template v-if="parts.unpricedCount > 0"> · 가격 없음 {{ parts.unpricedCount }}종</template>
             </Button>
             <template v-else>{{ row.formula === '' ? '—' : row.formula }}</template>
@@ -165,7 +168,15 @@ const hasRows = computed(() => props.draft.allRows.length > 0);
           <TableCell class="text-right tabular-nums">{{ row.unitPrice === null ? '—' : smtAmount(row.unitPrice, currency) }}</TableCell>
           <TableCell class="text-right tabular-nums" :class="row.original === null ? 'text-warning' : ''">{{ smtAmount(row.original, currency) }}</TableCell>
           <TableCell class="text-right">
+            <!-- 트랙이 정하는 블록 — 그 Case 의 확정가를 보인다. 확정 전이면 금액이 없다. -->
+            <span
+              v-if="isTracked(row)"
+              class="block pr-3 text-right font-medium tabular-nums"
+              :class="trackAmount(row) === null ? 'text-warning' : ''"
+              :data-testid="`smt-track-amount-${row.key}`"
+            >{{ trackAmount(row) === null ? '확정 전' : smtAmount(trackAmount(row), currency) }}</span>
             <Input
+              v-else
               :model-value="textOf(row)"
               inputmode="numeric"
               class="h-7 text-right tabular-nums"
@@ -176,7 +187,8 @@ const hasRows = computed(() => props.draft.allRows.length > 0);
             />
           </TableCell>
           <TableCell>
-            <Badge v-if="isEdited(row)" variant="info">고침</Badge>
+            <Badge v-if="isTracked(row)" :variant="trackAmount(row) === null ? 'warning' : 'success'">{{ row.key === 'PARTS' ? 'BOM 확정가' : 'PCB 확정가' }}</Badge>
+            <Badge v-else-if="isEdited(row)" variant="info">고침</Badge>
             <Badge v-else-if="isFromParts(row)" variant="info" data-testid="smt-parts-applied">부품 줄 반영</Badge>
             <span v-else class="text-muted-foreground">—</span>
           </TableCell>

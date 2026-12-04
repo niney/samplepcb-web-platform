@@ -74,6 +74,8 @@ import {
   type PcbTrackFacts,
 } from '../lib/pcb-case-delete';
 import { purgeQuoteData, removeCartRow } from '../lib/quote-delete';
+import { loadSmtParent } from '../lib/smartsmt-part-gate';
+import { unconfirmSmtQuoteOfPart } from '../lib/smartsmt-pricing';
 import { signedThumbUrl } from '../lib/thumb-url';
 
 // ── /api/admin/pcb-projects — 관리자 견적 관리 (sp-vue /app/admin/quotes) ────
@@ -549,6 +551,8 @@ export const adminPcbProjectRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
           updatedAt: spec.updatedAt.toISOString(),
           pcbRfq,
           order,
+          // SMT 의뢰의 파트(§13.8) — 자기 카트 줄이 없는 스펙만 본다.
+          smtParent: spec.ctId === null ? await loadSmtParent('pcb', spec.id) : null,
         },
       };
     },
@@ -700,6 +704,8 @@ export const adminPcbProjectRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
       );
       if (res === null) return reply.notFound('프로젝트가 없습니다');
       if (!res.ok) return reply.status(res.status).send({ error: res.error, message: res.message });
+      // SMT 의뢰의 파트면(§13.8) 이 확정가가 SMT 견적의 PCB 금액이다 — 이미 보낸 SMT 견적은 풀어 다시 보내게 한다.
+      await unconfirmSmtQuoteOfPart('pcb', BigInt(request.params.id), request.log);
       return {
         result: true as const,
         data: {

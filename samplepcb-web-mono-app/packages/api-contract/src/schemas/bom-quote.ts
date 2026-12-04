@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AdminCaseCustomer, AdminEstimateCompany } from './admin';
 import { PartOfferKind } from './parts';
-import { AdminSmtParent } from './smartsmt-shop-order';
+import { AdminSmtParent, AdminSmtTag } from './smartsmt-shop-order';
 
 // 고객 BOM 견적(스마트 BOM) — 업로드→파싱→매칭→검토→견적요청(RFQ) 계약.
 // 설계: docs/BOM_QUOTE.md. 수량·금액의 단일 진실은 저장된 orderQty·selectedOffer
@@ -1331,6 +1331,8 @@ export type BomQuoteComparisonResponseType = z.infer<typeof BomQuoteComparisonRe
 
 export const AdminBomQuoteSummary = BomQuoteSummary.extend({
   mbId: z.string(),
+  /** SMT 의뢰의 파트면 그 의뢰(§13.8) — 화면이 [SMT] 표지와 의뢰로 가는 길을 보인다. 아니면 null. */
+  smt: AdminSmtTag.nullable().default(null),
   /** 주문 헤더 파생 — 주문 전 null. 목록 ⑦·⑪·⑫ 단계 계산에 사용한다. */
   orderIsPaid: z.boolean().nullable(),
   orderStatus: z.string().nullable(),

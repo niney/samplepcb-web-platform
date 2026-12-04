@@ -2,11 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as G5Db from './g5-db';
 
 // SMT 의뢰의 이행 파트가 보는 "주문"(docs §13.6) — 자기 카트 줄이 없는 스펙 · 견적은 상위 SMT 주문의 카트 줄로 결제를 본다.
-const { db, orderInfo } = vi.hoisted(() => ({ db: { spSmtPart: { findFirst: vi.fn() } }, orderInfo: vi.fn() }));
+const { db, orderInfo } = vi.hoisted(() => ({ db: { spSmtPart: { findFirst: vi.fn(), findMany: vi.fn() } }, orderInfo: vi.fn() }));
 vi.mock('./prisma', () => ({ prisma: db }));
 vi.mock('./g5-db', async (original) => ({ ...(await original<typeof G5Db>()), getOrderInfoByCtId: orderInfo }));
 
-const { loadSmtParent, orderGateCtId, smtParentCtId } = await import('./smartsmt-part-gate');
+const { loadSmtParent, loadSmtPartRefsOfOwner, orderGateCtId, smtParentCtId, smtPartOwnerMbId } = await import('./smartsmt-part-gate');
 
 const part = (ctId: number | null, over: Record<string, unknown> = {}) => ({
   quoteRefId: 70n,
@@ -40,6 +40,42 @@ describe('이행 파트의 주문 게이트', () => {
     expect(db.spSmtPart.findFirst).not.toHaveBeenCalled();
     db.spSmtPart.findFirst.mockResolvedValue(part(501));
     expect(await orderGateCtId('bom', null, 1n)).toBe(501);
+  });
+});
+
+describe('파트의 고객 = 의뢰의 주인 (§13.9)', () => {
+  it('파트면 의뢰의 주인을 준다 — 파트가 아니거나 주인을 모르면 null', async () => {
+    expect(await smtPartOwnerMbId('pcb', 21n)).toBeNull();
+    db.spSmtPart.findFirst.mockResolvedValue({ order: { ownerMbId: 'kim' } });
+    expect(await smtPartOwnerMbId('pcb', 21n)).toBe('kim');
+    expect((db.spSmtPart.findFirst.mock.calls[1]?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['pcb', 'stencil'] }, refId: 21n });
+    db.spSmtPart.findFirst.mockResolvedValue({ order: { ownerMbId: '' } });
+    expect(await smtPartOwnerMbId('pcb', 21n)).toBeNull();
+    db.spSmtPart.findFirst.mockResolvedValue({ order: { ownerMbId: null } });
+    expect(await smtPartOwnerMbId('bom', 88n)).toBeNull();
+  });
+
+  it('그 회원의 의뢰에 이어진 파트 — 카트 줄을 주면 그 주문의 것만', async () => {
+    db.spSmtPart.findMany.mockResolvedValue([
+      { refId: 21n, order: { ctId: 501 } },
+      { refId: 22n, order: { ctId: null } },
+    ]);
+    expect(await loadSmtPartRefsOfOwner('pcb', 'kim')).toEqual(
+      new Map<string, number | null>([
+        ['21', 501],
+        ['22', null],
+      ]),
+    );
+    expect((db.spSmtPart.findMany.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['pcb', 'stencil'] }, order: { ownerMbId: 'kim' } });
+    await loadSmtPartRefsOfOwner('pcb', 'kim', [501]);
+    expect((db.spSmtPart.findMany.mock.calls[1]?.[0] as { where: unknown }).where).toEqual({
+      kind: { in: ['pcb', 'stencil'] },
+      order: { ownerMbId: 'kim', ctId: { in: [501] } },
+    });
+    // 물을 것이 없으면 DB 에 가지 않는다.
+    expect(await loadSmtPartRefsOfOwner('pcb', 'kim', [])).toEqual(new Map());
+    expect(await loadSmtPartRefsOfOwner('pcb', '')).toEqual(new Map());
+    expect(db.spSmtPart.findMany).toHaveBeenCalledTimes(2);
   });
 });
 

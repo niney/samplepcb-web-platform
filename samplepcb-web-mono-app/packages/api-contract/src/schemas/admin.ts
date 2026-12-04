@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PcbProjectSpec } from './pcb-project';
+import { AdminSmtParent } from './smartsmt-shop-order';
 
 // ── 관리자 견적 관리(/app/admin/quotes, sp-vue) 계약 ────────────────────────
 // 사용자 계약(PcbProject*)과 의도적으로 분리 — 관리자 화면은 노출 필드·진화 속도가
@@ -133,6 +134,9 @@ export const AdminQuoteDetail = AdminQuoteListItem.extend({
   companyName: z.string().nullable(),
   // 관리자 Case 상단 공용 고객 카드. 주문이 성립되면 주문 당시 od_* 스냅샷이 우선한다.
   customer: AdminCaseCustomer.nullable(),
+  // SMT 의뢰의 파트(PCB · 메탈마스크)면 상위 의뢰와 그 주문의 결제 상태(docs/SMARTSMT_INTEGRATION.md §13.8) — 아니면 null.
+  // 이 Case 에는 자기 주문 · 고객이 없다: 화면이 "SMT 의뢰의 파트"임을 알리고 의뢰로 가는 길을 보인다.
+  smtParent: AdminSmtParent.nullable().default(null),
   spec: PcbProjectSpec, // specJson 원본 — 드로어 라벨링용
   finalPrice: z.number().nullable(),
   // 현재 고객 판매가(finalPrice ?? autoPrice)의 VAT 포함 역산값. 가격 미정이면 null.

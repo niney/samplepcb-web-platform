@@ -29,6 +29,8 @@ import {
   newPhpSession,
   outputDir,
   requireCustomerCreds,
+  cleanupSmtPartCases,
+  priceSmtPcbPart,
   signJwt,
   snap,
   type PhpLoginResult,
@@ -101,6 +103,10 @@ async function peerGet(path: string): Promise<{ status: number; type: string; js
 /** 이 실행이 만든 것만 지운다 — 파일서버 → sp_file → 주문(견적 · 확정 cascade) → 수신 기록. 남은 행 수를 돌려준다. */
 async function cleanup(): Promise<number> {
   const prisma = getPrisma();
+  // 의뢰에 이어진 파트의 Case(docs §13.8 — 견적서를 받을 때 생긴다)를 먼저 지운다. 의뢰를 지우면 찾을 길이 없다.
+  await cleanupSmtPartCases(PREFIX, async (pathToken) => {
+    await fetch(`${FILE_SERVER_URL}/api/delete/${encodeURIComponent(pathToken)}`).catch(() => null);
+  });
   const orders = (await prisma.spSmtOrder.findMany({
     where: { orderId: { startsWith: PREFIX } },
     select: { quotes: { select: { id: true } } },
@@ -268,6 +274,8 @@ describe.skipIf(!RUN)('SMT 의뢰 데이터 — 보관 · 읽기 주소 · 견�
   test('담당자가 확정하면 — 읽기 주소가 확정 금액을 채운 견적서를 주고, 견적관리의 금액도 바뀐다', async () => {
     const quote = (await getPrisma().spSmtQuote.findUnique({ where: { quoteId: QUOTE }, select: { id: true } })) as { id: bigint } | null;
     if (quote === null) throw new Error('보낸 견적이 저장되지 않았습니다');
+    // PCB 금액은 PCB Case 의 확정가다(docs §13.8) — 먼저 PCB 프로세스로 넣는다(공급가 87,000 = 견본의 PCB 금액).
+    await priceSmtPcbPart(signJwt(ADMIN), ORDER);
     // 빈 항목 둘을 채워 확정한다 — 피더 작업비 30,000 · 배송 5,000. 합계는 서버가 계산한다(314,116).
     const confirmed = await api(signJwt(ADMIN), 'PUT', `/api/admin/smt/quotes/${String(quote.id)}/review`, {
       lineAmounts: { 'SMT-P03': 30000 },

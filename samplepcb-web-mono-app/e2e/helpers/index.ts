@@ -12,3 +12,4 @@ export * from './journey';
 export * from './partner-catalog';
 export * from './bom-md-flow';
 export * from './xlsx';
+export * from './smt';

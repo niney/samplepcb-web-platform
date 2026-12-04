@@ -12,8 +12,18 @@ export const NEXT_SMT_ROUTES = {
   quote: 'admin-smt-quote',
   /** 주문 · 결제 큐 — SMT 의뢰가 담긴 영카트 주문(docs §13). */
   orders: 'admin-smt-orders',
+  /** 단계 화면(§13.8) — 견적 · 발주·EQ · 선적·입고. 탭으로 PCB · 부품 · SMT 를 가른다. */
+  pricing: 'admin-smt-pricing',
+  pos: 'admin-smt-pos',
+  logistics: 'admin-smt-logistics',
+  /** 조립 · 배송 큐(§13.9) — 결제된 의뢰를 할 차례로 가른다. */
+  assembly: 'admin-smt-assembly',
   link: 'admin-smt-link',
 } as const;
+
+/** 단계 화면의 단계 → 이름. 주소는 /admin/smt/<단계>. */
+export const SMT_TRACK_STAGES = { pricing: '견적', pos: '발주·EQ', logistics: '선적·입고' } as const;
+export type SmtTrackStage = keyof typeof SMT_TRACK_STAGES;
 
 /** 리뉴얼 SMT 화면의 경로 접두. */
 export const NEXT_SMT_BASE_PATH = '/admin/smt';
@@ -39,13 +49,48 @@ export const smtQuoteTo = (id: number, returnTo?: string | null): RouteLocationR
 export const smtQuotesSearchTo = (q: string): RouteLocationRaw => ({ name: NEXT_SMT_ROUTES.quotes, query: { q } });
 
 /** 상세가 돌아갈 수 있는 목록 — 받은 견적 · 주문 · 결제. */
-const SMT_RETURN_PATHS: readonly string[] = [`${NEXT_SMT_BASE_PATH}/quotes`, `${NEXT_SMT_BASE_PATH}/orders`];
+const SMT_RETURN_PATHS: readonly string[] = [
+  `${NEXT_SMT_BASE_PATH}/quotes`,
+  `${NEXT_SMT_BASE_PATH}/orders`,
+  `${NEXT_SMT_BASE_PATH}/pricing`,
+  `${NEXT_SMT_BASE_PATH}/pos`,
+  `${NEXT_SMT_BASE_PATH}/assembly`,
+];
+
+// 같은 건이 SMT 메뉴와 PCB · 스마트 BOM 메뉴 양쪽에 보인다(§13.8) — 표지 · 안내를 눌러 모듈을 건너갔다가 돌아온다.
+/** 다른 모듈의 목록 · Case 에서 SMT 의뢰로 건너왔을 때 돌아갈 수 있는 경로 접두(같은 관리자 앱 안). */
+const CROSS_RETURN_PREFIXES: readonly { prefix: string; label: string }[] = [
+  { prefix: '/admin/pcb/', label: 'PCB 로 돌아가기' },
+  { prefix: '/admin/smartbom/', label: '스마트 BOM 으로 돌아가기' },
+];
+const pathOf = (target: string): string => target.split('?', 1)[0] ?? '';
 
 /** returnTo 는 우리 목록 경로만 받는다(열린 리다이렉트 방지) — safePcbReturnTo 와 같은 생각. */
 export const safeSmtReturnTo = (value: MaybeQueryValue): string | null => {
   const target = queryString(value);
-  const path = target.split('?', 1)[0] ?? '';
-  return SMT_RETURN_PATHS.includes(path) ? target : null;
+  const path = pathOf(target);
+  return SMT_RETURN_PATHS.includes(path) || CROSS_RETURN_PREFIXES.some((entry) => path.startsWith(entry.prefix)) ? target : null;
+};
+
+/** 상세의 '돌아가기' 글 — 떠나온 자리를 말한다. */
+export const smtReturnLabel = (target: string | null): string => {
+  if (target === null) return '받은 견적으로';
+  const path = pathOf(target);
+  const cross = CROSS_RETURN_PREFIXES.find((entry) => path.startsWith(entry.prefix));
+  if (cross !== undefined) return cross.label;
+  if (path === `${NEXT_SMT_BASE_PATH}/pricing`) return '견적으로';
+  if (path === `${NEXT_SMT_BASE_PATH}/pos`) return '발주·EQ로';
+  if (path === `${NEXT_SMT_BASE_PATH}/assembly`) return '조립·배송으로';
+  return path === `${NEXT_SMT_BASE_PATH}/orders` ? '주문·결제로' : '받은 견적으로';
+};
+
+/** SMT 화면에서 다른 모듈의 Case 로 건너갈 때 붙이는 주소 상태 — 그 Case 의 '돌아가기'가 지금 자리로 온다. */
+export const smtCrossQuery = (currentFullPath: string): LocationQueryRaw => ({ from: 'smt', returnTo: currentFullPath });
+
+/** 다른 모듈의 Case 가 받는 returnTo — SMT 화면 경로만 받는다(열린 리다이렉트 방지). */
+export const safeSmtCrossReturnTo = (value: MaybeQueryValue): string | null => {
+  const target = queryString(value);
+  return pathOf(target).startsWith(`${NEXT_SMT_BASE_PATH}/`) ? target : null;
 };
 
 /** 떠나온 목록이 주문 · 결제인가 — 상세의 '돌아가기' 글을 가른다. */

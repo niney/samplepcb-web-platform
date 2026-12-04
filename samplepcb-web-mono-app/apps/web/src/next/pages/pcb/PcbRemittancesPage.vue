@@ -439,7 +439,7 @@ function openCase(specId: number): void {
                 </span>
               </TableCell>
               <TableCell>
-                <CustomerCell :name="row.customerName" :mb-id="row.mbId" />
+                <CustomerCell :name="row.customerName" :mb-id="row.mbId" :smt="row.smt" />
               </TableCell>
               <TableCell>
                 <span class="text-muted-foreground">{{ row.partnerName }}</span>

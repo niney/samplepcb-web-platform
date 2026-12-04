@@ -46,10 +46,12 @@ import {
   sendPcbMail,
 } from '../lib/pcb-rfq-email';
 import { prisma } from '../lib/prisma';
+import { smtParentCtId } from '../lib/smartsmt-part-gate';
 
 // ── 고객 EQ 확인(P4.1) — docs/PCB_PARTNER_TRACK.md D16 ──────────────────────
 // 소비처는 **sp-php 주문내역 상세**다(테마 orderinquiryview.php 가 서버사이드에서 호출).
 // 회원 주문만 지원한다(사용자 결정) — 소유권을 spec.mbId 로 확실히 판정하기 위해서다.
+// SMT 의뢰의 PCB · 메탈마스크 파트는 자기 회원 · 카트 줄이 없다 — 의뢰의 주인과 상위 SMT 주문으로 읽는다(docs/SMARTSMT_INTEGRATION.md §13.9).
 //
 // ⚠ 메일 링크는 이 라우트를 직접 부르지 않는다. 링크는 주문내역 화면을 열 뿐이고
 //   결정은 화면 안에서 POST 로만 일어난다 — 메일 보안 스캐너의 링크 프리페치(GET)로
@@ -86,13 +88,15 @@ const customerAnswerError = (error: EqItemsError): { code: 400 | 404 | 409; mess
 export const pcbEqReviewRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) => {
   fastify.addHook('preHandler', fastify.authenticate);
 
-  /** 결정 직후 뷰를 되돌리기 위한 최소 조회 — spec 의 ctId 하나. */
+  /** 결정 직후 뷰를 되돌리기 위한 최소 조회 — spec 의 ctId 하나. SMT 의뢰의 파트면 상위 주문의 카트 줄(§13.9). */
   const ctIdsOfSpec = async (specId: bigint): Promise<number[]> => {
     const spec = await prisma.spOrderSpec.findUnique({
       where: { id: specId },
       select: { ctId: true },
     });
-    return spec?.ctId == null ? [] : [spec.ctId];
+    if (spec === null) return [];
+    const ctId = spec.ctId ?? (await smtParentCtId('pcb', specId));
+    return ctId === null ? [] : [ctId];
   };
 
   // ── GET /pcb-eq-reviews?odId= — 내 주문의 확인 요청 ─────────────────────────

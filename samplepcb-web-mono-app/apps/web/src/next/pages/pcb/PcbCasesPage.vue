@@ -14,6 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/next/components/ui/tooltip';
 import ListPagination from '@/next/components/common/ListPagination.vue';
 import PageHeader from '@/next/components/common/PageHeader.vue';
+import OriginFilter from '@/next/components/common/OriginFilter.vue';
 import QueueTabs from '@/next/components/common/QueueTabs.vue';
 import RowCheckbox from '@/next/components/common/RowCheckbox.vue';
 import SearchInput from '@/next/components/common/SearchInput.vue';
@@ -122,6 +123,7 @@ function openCase(specId: number): void {
 
     <QueueTabs v-model="tab" :tabs="tabs">
       <template #end>
+        <OriginFilter @change="setPage(1)" />
         <SearchInput v-model="searchText" placeholder="프로젝트·고객명·아이디·주문번호" @search="applySearch" />
       </template>
     </QueueTabs>
@@ -178,7 +180,7 @@ function openCase(specId: number): void {
                 <span class="block max-w-xs truncate font-medium" :title="row.projectName">{{ row.projectName }}</span>
               </TableCell>
               <TableCell>
-                <CustomerCell :name="row.customerName" :mb-id="row.mbId" />
+                <CustomerCell :name="row.customerName" :mb-id="row.mbId" :smt="row.smt" />
               </TableCell>
               <TableCell class="text-right">
                 <span class="tabular-nums">{{ row.qty }}</span>

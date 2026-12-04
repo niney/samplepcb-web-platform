@@ -12,8 +12,10 @@ import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/next/components/ui/tooltip';
+import CustomerCell from '@/next/components/common/CustomerCell.vue';
 import ListPagination from '@/next/components/common/ListPagination.vue';
 import PageHeader from '@/next/components/common/PageHeader.vue';
+import OriginFilter from '@/next/components/common/OriginFilter.vue';
 import QueueTabs from '@/next/components/common/QueueTabs.vue';
 import RowCheckbox from '@/next/components/common/RowCheckbox.vue';
 import SelectionBar from '@/next/components/common/SelectionBar.vue';
@@ -107,7 +109,11 @@ function openMail(q: AdminBomQuoteSummaryType): void {
       description="검토 대기 → RFQ 발송·회신 수집 → 고객 회신 순서의 견적 흐름입니다. RFQ 발송·비교·선정은 Case 상세의 RFQ 패널에서 합니다."
     />
 
-    <QueueTabs v-model="tab" :tabs="tabs" />
+    <QueueTabs v-model="tab" :tabs="tabs">
+      <template #end>
+        <OriginFilter @change="page = 1" />
+      </template>
+    </QueueTabs>
 
     <SelectionBar :count="bulk.selectedCount.value" @delete="bulk.openDialog" />
 
@@ -160,7 +166,11 @@ function openMail(q: AdminBomQuoteSummaryType): void {
               <TableCell>
                 <span class="block max-w-xs truncate font-medium" :title="q.title">{{ q.title }}</span>
               </TableCell>
-              <TableCell class="text-muted-foreground">{{ q.mbId }}</TableCell>
+              <TableCell class="text-muted-foreground">
+                <!-- SMT 의뢰의 부품 파트(§13.8) — 내부 소유라 아이디 대신 의뢰한 고객과 [SMT] 표지를 보인다. -->
+                <CustomerCell v-if="q.smt !== null" name="" :mb-id="null" :smt="q.smt" />
+                <template v-else>{{ q.mbId }}</template>
+              </TableCell>
               <TableCell class="text-muted-foreground tabular-nums whitespace-nowrap">
                 {{ q.includedCount }}/{{ q.itemCount }} ({{ q.matchedCount }})
               </TableCell>

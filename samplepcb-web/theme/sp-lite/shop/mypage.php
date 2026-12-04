@@ -29,6 +29,8 @@ if ($row !== false && $row !== null) { $my_q_wait += (int) $row['bom_wait']; $my
 
 // 확인 요청 = 제조 확인 대기(사이드바와 같은 헬퍼 — 워킹 파일은 고객 확인 단계가 없어 제외).
 $my_eq_cnt = function_exists('sp_pcb_eq_open_count') ? sp_pcb_eq_open_count($member['mb_id']) : 0;
+// SMT 확인 요청(조립 · 부품) — 사이드바와 같은 모수(docs/SMARTSMT_INTEGRATION.md §13.9).
+$my_eq_cnt += function_exists('sp_smt_eq_open_count') ? sp_smt_eq_open_count($member['mb_id']) : 0;
 // 부품 확인(결제 후 부품 확인 요청, D43) — 사이드바와 같은 모수·같은 노출 조건.
 $my_bomc_cnt  = function_exists('sp_bom_confirm_open_count') ? sp_bom_confirm_open_count($member['mb_id']) : 0;
 $my_bomc_show = $my_bomc_cnt > 0 || (function_exists('sp_bom_confirm_has_track') && sp_bom_confirm_has_track($member['mb_id']));

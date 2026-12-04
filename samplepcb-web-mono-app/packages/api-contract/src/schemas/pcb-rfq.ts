@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AdminSmtTag } from './smartsmt-shop-order';
 
 // ── PCB 파트너 트랙 — sp_pcb_rfq 계약 ───────────────────────────────────────
 // 설계 정본: docs/PCB_PARTNER_TRACK.md §5. BOM RFQ(bom-rfq.ts)와 달리 부품행 계층이
@@ -227,6 +228,8 @@ export const AdminPcbRfqCaseItem = z.object({
   mbId: z.string().nullable(),
   /** 고객 표시명 — 주문 시점 od_name > 회원 mb_name(lib/pcb-customer 단일 사전), 없으면 ''. */
   customerName: z.string(),
+  /** SMT 의뢰의 파트면 그 의뢰(§13.8) — 화면이 [SMT] 표지와 의뢰로 가는 길을 보인다. 아니면 null. */
+  smt: AdminSmtTag.nullable().default(null),
   category: z.string(),
   orderCategory: z.string(),
   qty: z.number().int(),

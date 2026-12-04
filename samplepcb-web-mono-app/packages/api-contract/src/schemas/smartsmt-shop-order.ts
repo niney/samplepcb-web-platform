@@ -124,6 +124,8 @@ export const SMT_PART_KIND_LABELS: Readonly<Record<SmtPartKind, string>> = {
  *  ALREADY_EXISTS  이미 만들었다
  *  NO_GERBER       보관한 제조 파일(gerber_archive)이 없다 — 가져온(pull) 견적만 있는 의뢰
  *  NO_BOM_QUOTE    견적서의 부품 견적 번호로 이을 BOM 견적이 없다(없음 · 서비스 계정 것이 아님)
+ *  IN_PROGRESS     다시 만들기 — 주문된 의뢰이거나 그 Case 에 발주가 있다
+ * (NOT_PAID · ORDER_CLOSED 는 파트를 결제 뒤에 만들던 때의 이유다 — 지금은 견적서를 받을 때 만들어 쓰지 않는다, §13.8)
  */
 export const SMT_PART_BLOCK_REASONS = [
   'NOT_REQUESTED',
@@ -132,6 +134,7 @@ export const SMT_PART_BLOCK_REASONS = [
   'ALREADY_EXISTS',
   'NO_GERBER',
   'NO_BOM_QUOTE',
+  'IN_PROGRESS',
 ] as const;
 export type SmtPartBlockReason = (typeof SMT_PART_BLOCK_REASONS)[number];
 
@@ -142,6 +145,7 @@ export const SMT_PART_BLOCK_LABELS: Readonly<Record<SmtPartBlockReason, string>>
   ALREADY_EXISTS: '이미 만든 파트입니다',
   NO_GERBER: '보관한 제조 파일이 없습니다 — 고객이 보낸 견적이 있어야 합니다',
   NO_BOM_QUOTE: '견적서의 부품 견적(BOM)을 찾을 수 없습니다',
+  IN_PROGRESS: '이미 주문됐거나 발주한 파트입니다 — 다시 만들 수 없습니다',
 };
 
 export const AdminSmtPart = z.object({
@@ -158,8 +162,32 @@ export const AdminSmtPart = z.object({
   summary: z.string().nullable(),
   /** 이 파트의 자재가 samplepcb 에 입고 확인됐는가 — 조립을 여는 신호(§13.7). Case 가 없으면 false. */
   received: z.boolean().default(false),
+  /** 새 견적이 와서 이 파트의 내용(사양 · 제조 파일 · 부품 줄)이 Case 를 만든 견적과 달라졌다 — 다시 만들거나 Case 에서 맞춘다(§13.8). */
+  stale: z.boolean().default(false),
 });
 export type AdminSmtPartType = z.infer<typeof AdminSmtPart>;
+
+/** 목록의 출처 거르기(§13.8) — PCB · 스마트 BOM 의 관리자 목록이 같이 쓴다. SMT 메뉴의 탭은 smt 로 같은 목록을 부른다. */
+export const ADMIN_CASE_ORIGINS = ['all', 'direct', 'smt'] as const;
+export type AdminCaseOrigin = (typeof ADMIN_CASE_ORIGINS)[number];
+export const ADMIN_CASE_ORIGIN_LABELS: Readonly<Record<AdminCaseOrigin, string>> = { all: '전체', direct: '일반', smt: 'SMT' };
+
+/**
+ * 목록 행의 [SMT] 표지 — 그 Case(PCB 스펙 · BOM 견적)가 SMT 의뢰의 파트일 때(§13.8).
+ * PCB · 스마트 BOM 의 관리자 목록 행이 싣는다: 같은 건이 SMT 메뉴와 그 트랙의 메뉴 양쪽에 보이고, 표지를 눌러 의뢰로 간다.
+ * 파트의 Case 에는 고객이 없다 — 목록의 고객 칸은 의뢰한 고객(owner)을 쓴다.
+ */
+export const AdminSmtTag = z.object({
+  /** 의뢰 행 번호(sp_smt_order.id). */
+  orderRowId: z.number(),
+  orderId: z.string(),
+  title: z.string().nullable(),
+  /** 관리자 SMT 상세로 가는 견적 행 번호 — 주문한 견적, 없으면 마지막 견적. */
+  quoteRowId: z.number().nullable(),
+  ownerMbId: z.string().nullable(),
+  ownerName: z.string().nullable(),
+});
+export type AdminSmtTagType = z.infer<typeof AdminSmtTag>;
 
 /**
  * 그 Case(PCB 스펙 · BOM 견적)가 SMT 의뢰의 이행 파트일 때 — 상위 의뢰와 그 주문의 결제 상태.
@@ -177,11 +205,18 @@ export const AdminSmtParent = z.object({
   odStatus: z.string().nullable(),
   ctStatus: z.string().nullable(),
   isPaid: z.boolean(),
+  /** 의뢰한 고객(견적서의 owner) — Case 의 고객 카드가 쓴다. */
+  ownerMbId: z.string().nullable().default(null),
+  ownerName: z.string().nullable().default(null),
 });
 export type AdminSmtParentType = z.infer<typeof AdminSmtParent>;
 
 /** POST /api/admin/smt/orders/:id/parts — 그 파트의 Case 를 만든다. :id 는 의뢰 행 번호(sp_smt_order.id). */
-export const AdminSmtPartCreateBody = z.object({ kind: z.enum(SMT_PART_KINDS) });
+export const AdminSmtPartCreateBody = z.object({
+  kind: z.enum(SMT_PART_KINDS),
+  /** 이미 있는 Case 를 지우고 지금 견적으로 다시 만든다(협력사 견적 · 확정가째 지워진다). 발주가 있거나 주문된 의뢰는 안 된다. */
+  recreate: z.boolean().optional(),
+});
 export type AdminSmtPartCreateBodyType = z.infer<typeof AdminSmtPartCreateBody>;
 
 export const AdminSmtPartCreateResponse = z.object({
@@ -189,6 +224,27 @@ export const AdminSmtPartCreateResponse = z.object({
   data: z.object({ part: AdminSmtPart }),
 });
 export type AdminSmtPartCreateResponseType = z.infer<typeof AdminSmtPartCreateResponse>;
+
+// ── 관리자 — 트랙의 금액 (docs §13.8) ────────────────────────────────────────────────────
+// SMT 견적서의 PCB · 부품 블록은 그 트랙에서 확정한 값을 읽어 온다. 화면은 이 값으로 "어느 트랙이 아직 값을 안 정했나"를 보인다.
+
+/** confirmed 트랙에서 확정 · pending 이어졌지만 확정 전 · unlinked 이어진 Case 가 없다(금액을 직접 넣는다). */
+export const SMT_TRACK_PRICE_STATES = ['confirmed', 'pending', 'unlinked'] as const;
+export type SmtTrackPriceState = (typeof SMT_TRACK_PRICE_STATES)[number];
+
+export const AdminSmtTrackPrice = z.object({
+  kind: z.enum(SMT_PART_KINDS),
+  /** 이 파트가 정하는 견적서 블록(PCB · PARTS). */
+  block: z.string().nullable(),
+  /** 그 트랙의 Case 번호. 이어지지 않았으면 null. */
+  refId: z.number().nullable(),
+  state: z.enum(SMT_TRACK_PRICE_STATES),
+  /** 견적서 블록에 들어가는 금액 — 공급가(원, 부가세 별도). 확정 전 · 이어지지 않음은 null. */
+  amount: z.number().nullable(),
+  /** 트랙에 적힌 확정가 그대로 — PCB 는 부가세 포함, 부품은 부가세 별도. */
+  trackPrice: z.number().nullable(),
+});
+export type AdminSmtTrackPriceType = z.infer<typeof AdminSmtTrackPrice>;
 
 // ── 관리자 — SMT 조립 (docs §13.7) ───────────────────────────────────────────────────────
 // SMT 조립은 samplepcb 가 직접 한다 — 협력 트랙이 없어 단계를 의뢰(sp_smt_order.assemblyStatus)에 직접 적는다.
@@ -214,7 +270,8 @@ export const SMT_ASSEMBLY_STAGE_LABELS: Readonly<Record<SmtAssemblyStage, string
  *  ORDER_SHIPPED        이미 고객에게 배송했다(배송 · 완료) — 단계를 더 바꾸지 않는다
  *  INVALID_TRANSITION   한 칸씩만 올리고 내린다 · 그사이 다른 사람이 바꿨다
  *  MATERIALS_NOT_READY  시킨 파트의 자재가 다 들어오지 않았다(force 로 넘길 수 있다)
- *  NOTE_REQUIRED        강제로 시작할 때는 사유를 적는다
+ *  EQ_OPEN              끝나지 않은 고객 확인 요청이 있다(force 로 넘길 수 있다, §13.9)
+ *  NOTE_REQUIRED        강제로 넘길 때는 사유를 적는다
  */
 export const SMT_ASSEMBLY_ERRORS = [
   'NOT_FOUND',
@@ -223,6 +280,7 @@ export const SMT_ASSEMBLY_ERRORS = [
   'ORDER_SHIPPED',
   'INVALID_TRANSITION',
   'MATERIALS_NOT_READY',
+  'EQ_OPEN',
   'NOTE_REQUIRED',
 ] as const;
 export type SmtAssemblyError = (typeof SMT_ASSEMBLY_ERRORS)[number];
@@ -234,7 +292,8 @@ export const SMT_ASSEMBLY_ERROR_LABELS: Readonly<Record<SmtAssemblyError, string
   ORDER_SHIPPED: '이미 고객에게 배송한 주문입니다 — 조립 단계를 바꿀 수 없습니다',
   INVALID_TRANSITION: '조립 단계는 한 칸씩 바꿉니다 — 화면을 새로 고쳐 지금 단계를 확인해 주세요',
   MATERIALS_NOT_READY: '자재가 모두 입고되지 않았습니다 — 입고 확인 뒤에 시작하거나, 사유를 적고 먼저 시작해 주세요',
-  NOTE_REQUIRED: '자재 입고 전에 시작하는 사유를 적어 주세요',
+  EQ_OPEN: '끝나지 않은 고객 확인 요청이 있습니다 — 확인을 마친 뒤에 올리거나, 사유를 적고 먼저 올려 주세요',
+  NOTE_REQUIRED: '먼저 진행하는 사유를 적어 주세요',
 };
 
 /** 배송 · 완료 처리(통합 주문 force-status)를 막는 오류 코드 — 조립이 끝나지 않은 SMT 주문. */
@@ -249,7 +308,7 @@ export const AdminSmtAssemblyEvent = z.object({
   at: z.string(),
   by: z.string(),
   note: z.string().nullable(),
-  /** 자재 입고 전에 강제로 시작했다. */
+  /** 자재 입고 전 · 고객 확인이 끝나기 전에 강제로 올렸다. */
   forced: z.boolean(),
 });
 export type AdminSmtAssemblyEventType = z.infer<typeof AdminSmtAssemblyEvent>;
@@ -260,6 +319,8 @@ export const AdminSmtAssembly = z.object({
   materialsReady: z.boolean(),
   /** 아직 입고되지 않은 파트. */
   waiting: z.array(z.enum(SMT_PART_KINDS)),
+  /** 끝나지 않은 고객 확인 요청(회신 대기 + 회신 옴, §13.9) — 있으면 단계를 올릴 때 사유가 필요하다. */
+  openEqs: z.number().default(0),
   /** 올릴 다음 단계 · 내릴 이전 단계 — 끝이면 null. */
   next: z.enum(SMT_ASSEMBLY_STAGES).nullable(),
   prev: z.enum(SMT_ASSEMBLY_STAGES).nullable(),
@@ -280,7 +341,7 @@ export type AdminSmtAssemblyType = z.infer<typeof AdminSmtAssembly>;
 /** POST /api/admin/smt/orders/:id/assembly — 조립 단계를 한 칸 올리거나 내린다. :id 는 의뢰 행 번호(sp_smt_order.id). */
 export const AdminSmtAssemblyBody = z.object({
   to: z.enum(SMT_ASSEMBLY_STAGES),
-  /** 자재가 다 들어오지 않았는데 조립을 시작한다(사급 · 부분 입고) — note 가 필요하다. */
+  /** 자재가 다 들어오지 않았는데 시작한다(사급 · 부분 입고) · 고객 확인이 끝나기 전에 올린다 — note 가 필요하다. */
   force: z.boolean().optional(),
   note: z.string().trim().max(500).optional(),
 });
@@ -291,6 +352,66 @@ export const AdminSmtAssemblyResponse = z.object({
   data: z.object({ assembly: AdminSmtAssembly }),
 });
 export type AdminSmtAssemblyResponseType = z.infer<typeof AdminSmtAssemblyResponse>;
+
+// ── 관리자 — GET /api/admin/smt/assembly-queue (조립 · 배송 큐, §13.9) ──────────────────────
+// 결제된 SMT 의뢰를 "지금 무엇을 할 차례인가"로 가른다. 단계를 바꾸고 배송 처리하는 일은 SMT 상세의 「이행」 카드에서 한다.
+//   materials 자재 대기 · ready 조립 대기(자재가 다 들어왔다) · working 조립 · 검사 중 · to_ship 배송 대기(조립 완료) · shipped 배송함
+
+export const ADMIN_SMT_QUEUE_TABS = ['materials', 'ready', 'working', 'to_ship', 'shipped', 'all'] as const;
+export type AdminSmtQueueTab = (typeof ADMIN_SMT_QUEUE_TABS)[number];
+
+export const AdminSmtQueueListQuery = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  tab: z.enum(ADMIN_SMT_QUEUE_TABS).default('all'),
+});
+export type AdminSmtQueueListQueryType = z.infer<typeof AdminSmtQueueListQuery>;
+
+export const AdminSmtQueueItem = z.object({
+  /** sp_smt_order.id */
+  orderRowId: z.number(),
+  orderId: z.string(),
+  title: z.string(),
+  /** 상세로 가는 견적 행 번호 — 주문한 견적, 없으면 마지막 견적. */
+  quoteRowId: z.number().nullable(),
+  odId: z.string(),
+  odStatus: z.string(),
+  /** 'YYYY-MM-DD HH:mm:ss'(한국 시각) */
+  orderedAt: z.string().nullable(),
+  mbId: z.string(),
+  customerName: z.string(),
+  stage: z.enum(SMT_ASSEMBLY_STAGES),
+  materialsReady: z.boolean(),
+  /** 아직 입고되지 않은 파트. */
+  waiting: z.array(z.enum(SMT_PART_KINDS)),
+  /** 끝나지 않은 고객 확인 요청(회신 대기 + 회신 옴). */
+  openEqs: z.number(),
+  /** 이 줄이 놓인 칸. */
+  bucket: z.enum(['materials', 'ready', 'working', 'to_ship', 'shipped']),
+});
+export type AdminSmtQueueItemType = z.infer<typeof AdminSmtQueueItem>;
+
+export const AdminSmtQueueCounts = z.object({
+  materials: z.number(),
+  ready: z.number(),
+  working: z.number(),
+  toShip: z.number(),
+  shipped: z.number(),
+  all: z.number(),
+});
+export type AdminSmtQueueCountsType = z.infer<typeof AdminSmtQueueCounts>;
+
+export const AdminSmtQueueListResponse = z.object({
+  result: z.literal(true),
+  data: z.object({
+    items: z.array(AdminSmtQueueItem),
+    total: z.number(),
+    page: z.number(),
+    pageSize: z.number(),
+    counts: AdminSmtQueueCounts,
+  }),
+});
+export type AdminSmtQueueListResponseType = z.infer<typeof AdminSmtQueueListResponse>;
 
 // ── 관리자 — GET /api/admin/smt/order-payments (주문 · 결제 큐) ──────────────────────────
 // 영카트 주문 한 건이 한 줄이다. 한 주문에 SMT 의뢰가 여럿 담길 수 있다(같이 고른 의뢰).

@@ -15,6 +15,7 @@ import { prisma } from './prisma';
 import { getPcbExchangeRate, roundPcbAmount } from './exchange-rate';
 import { getCartOrderLinks, getOrderInfoByCtId } from './g5-db';
 import { loadPcbCustomerNames } from './pcb-customer';
+import { loadSmtTags } from './smartsmt-part-gate';
 import { isPcbOrderFulfillmentClosed } from './pcb-order-cancel';
 import { toCapabilities } from './partner';
 
@@ -885,6 +886,7 @@ export const loadAdminPcbRfqCases = async (): Promise<
         : [{ specId: head.spec.id, mbId: head.spec.mbId, ctId: head.spec.ctId }];
     }),
   );
+  const smtTags = await loadSmtTags('pcb', [...bySpec.keys()].map((key) => BigInt(key)));
   const result: { item: AdminPcbRfqCaseItemType; tab: AdminPcbRfqCaseTab }[] = [];
   for (const list of bySpec.values()) {
     const first = list[0];
@@ -901,6 +903,7 @@ export const loadAdminPcbRfqCases = async (): Promise<
         projectName: spec.projectName,
         mbId: spec.mbId,
         customerName: customerNames.get(spec.id.toString()) ?? '',
+        smt: smtTags.get(spec.id.toString()) ?? null,
         category: spec.category,
         orderCategory: spec.orderCategory,
         qty: spec.qty,

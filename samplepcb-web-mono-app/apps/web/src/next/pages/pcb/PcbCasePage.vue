@@ -2,6 +2,7 @@
 import { TriangleAlertIcon } from '@lucide/vue';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
 import CaseCustomerCard from '@/next/components/common/CaseCustomerCard.vue';
+import SmtParentNotice from '@/next/components/smt/SmtParentNotice.vue';
 import AsCasePanel from '@/next/components/pcb/AsCasePanel.vue';
 import ClaimStrip from '@/next/components/pcb/ClaimStrip.vue';
 import CaseExternalDialogs from './case/CaseExternalDialogs.vue';
@@ -40,6 +41,8 @@ const { detail, specId, actionError, specPanelOpen, specPanelPinned } = provideP
       <AlertDescription>{{ actionError }}</AlertDescription>
     </Alert>
 
+    <!-- SMT 의뢰의 파트(§13.8) — 같은 건이 SMT 메뉴에도 있다. 이 Case 에는 자기 주문 · 고객이 없다. -->
+    <SmtParentNotice v-if="detail !== null && detail.smtParent !== null" :parent="detail.smtParent" part="pcb" />
     <CaseCustomerCard v-if="detail !== null" :customer="detail.customer" />
     <CaseSummary />
     <RfqSection />
