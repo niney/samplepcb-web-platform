@@ -1299,7 +1299,7 @@ SMT 조립은 **samplepcb 가 직접** 한다. 고객에게는 한 주문이다.
 | 판매가 | 고객 금액의 정본은 **SMT 확정 견적서 하나**. 하위 트랙의 확정가 칸은 쓰지 않고 원가(회신가 · 발주가)만 가진다 |
 | 진행 | 브랜치 `feat/smt-order-flow` 에서 단계별로 |
 
-**단계** — ① 주문 · 결제(13.4, 구현) ② 파트 잇기(PCB 스펙 생성 · BOM 동결 · 하위 발주 게이트에 "상위 SMT 주문 결제" 갈래) ③ SMT 조립 트랙 · 입고 게이트 · 고객 진행 표시(`order-progress` 에 smt) · 고객 배송
+**단계** — ① 주문 · 결제(13.4, 구현) ② 파트 잇기(13.6, 구현 — PCB 스펙 생성 · BOM 복제 · 하위 발주 게이트에 "상위 SMT 주문 결제" 갈래) ③ SMT 조립 트랙 · 입고 게이트 · 고객 진행 표시(`order-progress` 에 smt) · 고객 배송
 ④ 클레임 · A/S · 사급 부품 입고. 자동 가격이 없는 PCB(Advance)가 잦으면 ②의 PCB 연결을 먼저 당긴다.
 
 ### 13.3 "하던 대로"의 경계
@@ -1333,7 +1333,7 @@ SMT 조립은 **samplepcb 가 직접** 한다. 고객에게는 한 주문이다.
 
 ### 13.5 알아 둘 것
 
-- **주문해도 그 뒤가 아직 없다** — 발주 · 입고 · 조립 · 고객 배송은 2 ~ 3단계다. 지금 주문된 SMT 의뢰는 결제까지만 플랫폼이 알고, 이행은 플랫폼 밖이다.
+- **주문 뒤** — PCB · 부품의 발주 · 입고는 13.6(2단계)에서 이었다. 조립 · 고객 배송 · 고객 진행 표시는 3단계다.
   고객 주문내역의 진행 단계는 일반 주문의 다섯 칸으로 보인다(`sp_order_track` 이 SMT 를 모른다 — 3단계).
 - **smteyes 는 주문 여부를 모른다** — 읽기 주소(§10) 응답에 주문 상태를 싣지 않았다. 주문된 의뢰를 smteyes 에서 다시 [견적 요청] 하면 화면에 `HTTP_409` 만 뜬다.
   SmartSMT 에 알릴 것: 409 `ORDER_LOCKED` 의 뜻, 그리고 원하면 읽기 주소에 주문 상태를 실어 줄 수 있다는 것(전달 문서는 아직 없다).
@@ -1341,3 +1341,35 @@ SMT 조립은 **samplepcb 가 직접** 한다. 고객에게는 한 주문이다.
 - 주문서의 그 줄 「배송비」 칸은 "선불"로 보인다(코어 표기 — 카트 줄의 `ct_send_cost`). 금액은 0원이다. 계약 · 개발의뢰 줄과 같다.
 - 관리자가 통합 주문내역에서 미입금 주문을 **지우면** 카트 줄이 `삭제` 상태로 남는다 — 주문 취소와 같이 풀린 것으로 본다(큐에서는 사라진다).
 - 장바구니 화면에서 SMT 줄이 둘 이상이면 코어의 it_id 묶음 때문에 한 줄로 합쳐 보인다(부품 BOM 줄과 같다). 견적관리 → 주문서 길에서는 건별로 보인다.
+
+### 13.6 2단계 — 파트 잇기 (2026-12-05 구현)
+
+결제된 SMT 의뢰의 PCB · 메탈마스크 · 부품을 기존 트랙에 맡긴다. 관리자가 SMT 상세의 「이행」 카드에서 파트마다 [Case 만들기]를 누르면
+그 트랙의 Case 하나가 생기고, 그 Case 에서 **하던 대로** 협력사 견적 → 발주 → (EQ · 생산) → 선적 → 입고를 한다.
+
+| | |
+|---|---|
+| 언제 만드나 | **결제(입금 확인) 뒤**, 시킨 공정(`header.processes` — 목록이 없으면 전부)에 한해, 파트마다 한 번. 관리자가 누른다(자동 생성 아님 — 결제 순간에 걸 훅이 없다) |
+| 연결 표 | `sp_smt_part`(orderRefId · kind `pcb`·`stencil`·`parts` · refId · quoteRefId, 의뢰 × 종류 유일) — 마이그레이션 `20261205010000_smartsmt_part`(새 표 1개). refId 는 FK 없는 느슨한 참조: 그 트랙에서 Case 를 지우면(스펙 삭제 · 견적 취소) 파트가 없는 것으로 보고 다시 만들 수 있다 |
+| PCB · 메탈마스크 | PCB 프로젝트(`sp_quote` + `sp_order_spec`)를 **견적 대기(`rfq`) · 고객 없이(`mbId` null) · 카트 줄 없이** 만든다. 이름 `[SMT] {의뢰 이름}`, 요청사항에 "SMT 의뢰 … 의 파트 — 판매가는 SMT 확정 견적서에" 를 적는다. 자동 견적가는 내지 않는다(`autoPrice` null, `priceVersion` `smt-part`). 메탈마스크는 category `metalMask`(스텐실 갈래) |
+| PCB 사양 | 견적서의 사양(`header.user_edits.pcb_spec_inputs`, 없으면 PCB 블록 `price_inputs` + 거버에서 잰 크기)은 거버 앱의 상태 키다 — 프로젝트 키로 옮긴다(`smtPcbSpecOf`: `kindpcb`→`kindPcb` · `goldfingers`→`goldFingers` · `edgerail`→`edgeRail` …, `maxWidth/maxHeight`→`width/length`, `traceSpace` mm→"6/6mil", `minHole`→"0.3mm"). 값은 읽는 글자 그대로(이 사양으로 가격을 내지 않는다). 종류 = `currentKind`(Standard/Advance/Flexible), 수량 = PCB 블록이 센 장 수 → 사양 수량 → 가격 수량 → 세트 수. 메탈마스크는 조립 면과 SET 수뿐 |
+| 제조 파일 | 보관한 `gerber_archive` 의 **사본**을 파일서버에 새로 올려 붙인다 — 같은 파일을 가리키면 한쪽(의뢰 · Case)을 지울 때 다른 쪽의 파일까지 사라진다. 가져온(pull) 견적만 있는 의뢰는 파일이 없어 만들 수 없다(`NO_GERBER`) |
+| 부품 | 견적서 PARTS 블록의 `quote_ref`(서비스 계정의 BOM 견적, §12.17)를 **복제**한다 — 견적 한 줄 + **고른 시트의 줄만**. 소유자 `smt-order`(회원 아이디가 될 수 없는 모양 — 고객 · 서비스 계정 어디에도 안 보인다), 상태 `reviewing`(RFQ 를 바로 보낼 수 있게), 이름 `[SMT] {의뢰 이름}`. 원본은 손대지 않는다(smteyes 가 계속 고칠 수 있다) |
+| 복제하지 않는 것 | 시트 · 후보(`sp_bom_quote_candidate`) · 분석 · 공급사 검색 기록 · 원본 파일 · 확인 기록. 그래서 복제본에서는 **후보 서랍 · 부품 다시 고르기가 안 된다** — 부품을 바꾸려면 협력사 RFQ 회신으로 고른다. 협력사 회신 선정(`selectedRfqItemId`)은 비운다(원본의 RFQ 를 가리킨다) |
+| **발주 게이트** | 파트의 Case 는 자기 카트 줄이 없다 → `lib/smartsmt-part-gate.ts` `orderGateCtId(track, 자기 ctId, refId)` 가 **상위 SMT 주문의 카트 줄**을 준다. 고친 곳: PCB `createAdminPcbPo`(발주) · `isPcbOrderLineCanceled`(EQ 전진 · 하위 발주 · 담기 · A/S 의 취소 가드), BOM `createBomPos` · `recoverPoShortage`. 미입금 `NOT_PAID` · 취소 `ORDER_CLOSED` 는 전과 같은 코드다. ⚠ 이 카트 줄은 **읽기 게이트 전용** — 금액 · 요약을 고치는 데 쓰지 않는다(SMT 주문의 줄이다) |
+| 스마트 BOM Case | 관리자 상세에 `smtParent`(상위 의뢰 · 주문 상태 · 결제 여부, `orderInfo` 는 null 그대로). 화면: 머리에 "SMT 의뢰 … 의 부품 파트입니다" 안내 + [SMT 견적 열기], [발주서 생성]은 상위 주문이 결제됐을 때 열리고, **「검토·고객 회신」 패널은 감춘다**(고객 회신 · 확정가는 SMT 쪽의 일) · 결제 후 부품 확인 요청 패널도 없다 |
+| SMT 상세 | 「이행」 카드(주문된 의뢰에만) — 파트마다 Case 번호 · 진행 한 줄("협력사 견적 N건 · 발주 N건 (생산 중)") · [Case 열기], 없으면 [Case 만들기] 또는 못 만드는 이유. 응답 `data.parts` · `POST /api/admin/smt/orders/:id/parts { kind }` |
+| 삭제 | 파트가 있는 의뢰는 지우지 않는다(`in_fulfillment`) — 지우면 그 Case 가 상위 주문을 잃어 발주가 막힌다 |
+| 코드 | 계약 `smartsmt-shop-order.ts`(파트 종류 · 이유 · `AdminSmtPart` · `AdminSmtParent`) / `lib/smartsmt-parts.ts`(재료 · 요약 · 만들기) · `lib/smartsmt-part-gate.ts`(게이트 · 상위 의뢰) / 화면 `SmtFulfillmentCard.vue` · `SmartbomCasePage.vue` · `case-po.ts` |
+| 시험 | 단위 — `smartsmt-parts.test.ts` 21(사양 옮기기 · 만들 수 있는가 · 만들기 · 경합 · 되돌리기) · `smartsmt-part-gate.test.ts` 6 · 관리자 라우트 보강. API 전체 1,754. e2e `smt-fulfillment` 6 — 결제 전 거절 → PCB · 메탈마스크 · 부품 만들기(고객 · 서비스 계정에 안 보임, 파일 사본, 원본 그대로) → 발주 게이트(미입금 · 취소 · 결제) → 삭제 건너뜀 → 화면. 회귀 `smt-order-flow` · `admin-smt` · `smt-order-data` · `bom-rfq-scope-add` · `pcb-po-selection-guide` |
+
+**운영 반영** — `prisma migrate deploy`(새 표 1개) → API · 웹 재배포. sp-php 변경 없음.
+
+**알아 둘 것**
+
+- **PCB 협력 목록의 자리** — 파트의 스펙은 주문이 없어 「견적」 탭에 남고 "발주할 것"(`todo_po`) · 주문·결제 큐에는 뜨지 않는다. 진행 단계도 12(배송)까지 가지 않는다. SMT 상세의 「이행」 카드가 가는 길이다. PCB Case 화면에는 아직 "SMT 의뢰의 파트" 안내가 없다(이름 `[SMT] …` 과 요청사항으로만 알 수 있다 — 발주를 누르면 서버가 결제를 본다).
+- **스마트 BOM 목록** — 복제본은 「견적관리」 검토 중 줄에 `[SMT] …` 이름 · 고객 `smt-order` 로 보인다. 주문·결제 큐에는 뜨지 않는다.
+- **복제본을 완료 · 취소하지 말 것** — 관리자가 상태를 `answered`/`closed`/`canceled` 로 바꾸면 그 RFQ 가 닫히고, 취소는 보존 기간 뒤 발주서째 지워진다(서버 가드 없음 — 화면에서 회신 패널만 감췄다).
+- **입고 뒤** — PCB 는 입고확인이 끝점(고객 배송 큐에 안 뜬다), BOM 도 같다. 그 신호로 조립을 여는 것(조립 대기 → 조립 → 검사 → 출하)과 고객 진행 표시 · 고객 배송은 3단계다.
+- EQ 고객 확인 · 결제 후 부품 확인 요청처럼 **고객에게 묻는 절차는 파트의 Case 에서 닿지 않는다**(자기 주문이 없다) — 필요하면 3단계에서 SMT 주문 줄에 붙인다.
+- 주문 전에 PCB 협력사 견적이 필요한 경우(자동 가격이 없는 Advance)는 아직 플랫폼 밖이다 — 파트는 결제 뒤에만 만든다.
