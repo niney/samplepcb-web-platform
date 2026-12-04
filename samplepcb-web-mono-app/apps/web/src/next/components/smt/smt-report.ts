@@ -272,7 +272,7 @@ export function readSmtReport(envelope: Readonly<Record<string, unknown>>): SmtR
     [c('부품 공급'), c(partsSupply === null ? '—' : `${smartsmtLabel(SMARTSMT_SUPPLY_LABELS, partsSupply)}${partsSupply === 'TURNKEY' ? ' (구매 대행)' : ''}`), c('')],
     [c('실장 면'), c(sides === null ? '—' : smartsmtLabel(SMARTSMT_ASSEMBLY_SIDES_LABELS, sides)), c('면별(Top · Bottom) 점수는 견적서에 없음', 'muted')],
     [c('리플로우'), c(reflow === null ? '—' : smartsmtLabel(SMARTSMT_REFLOW_LABELS, reflow)), c('')],
-    [c('검사 · 추가 공정'), c(extraWork.length === 0 ? '없음' : extraWork.join(' · ')), c(addons?.items.some((item) => item.state === 'unknown') === true ? '세척은 골랐는지 견적서로 알 수 없음' : '', 'muted')],
+    [c('검사 · 추가 공정'), c(extraWork.length === 0 ? '없음' : extraWork.join(' · ')), c(addons?.items.some((item) => item.amount === null) === true ? '고른 작업 가운데 요율이 없어 금액이 빈 줄이 있다(세척)' : '', 'muted')],
     [c('포장'), c(packing === null ? '—' : smartsmtLabel(SMARTSMT_PACKING_MODE_LABELS, packing)), c('')],
   ];
   // 사양은 두 칸씩 한 줄에(항목 · 사양 · 항목 · 사양) — SmartSMT 검토서는 한 줄에 하나라 한 쪽을 다 쓴다.

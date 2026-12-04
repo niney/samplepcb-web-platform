@@ -734,7 +734,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     expect((await page.getByTestId('smt-handsolder-rows').innerText()).replace(/\s+/g, ' ')).toContain('J1 USB-C 16P —');
 
     // 추가 작업 · 검사 카드(§12.10) — 고른 것은 줄의 식으로(고객이 고른 목록은 견적서에 없다): 육안 · AOI 고름, 프로그램 안 고름(단가),
-    // 세척은 요율이 없어 알 수 없음, 질소는 머리의 N2. 카드 금액은 고른 줄의 합(질소는 SMT 조립 몫이라 뺀다).
+    // 세척은 요율이 없어 끄면 0원에 설명만(§12.19 실측 — 켜면 금액이 비고 UNKNOWN_RATE), 질소는 머리의 N2. 카드 금액은 고른 줄의 합(질소는 SMT 조립 몫이라 뺀다).
     expect((await page.getByTestId('smt-addons').textContent()) ?? '').toContain('육안 검사 · AOI · 질소 리플로우');
     expect((await page.getByTestId('smt-addons-amount').textContent()) ?? '').toContain('20,000원');
     const addonRows = (await page.getByTestId('smt-addons-rows').innerText()).replace(/\s+/g, ' ');
@@ -742,8 +742,9 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
       '선택 육안검사 — 1회/EA × 0원 × 5 EA 0원',
       '선택 AOI — 1회/EA × 4,000원 × 5 EA 20,000원',
       '프로그램 입력 선택 안 함 MCU 프로그램 3,000원/EA —',
-      '알 수 없음 PCB 분할 1,000원/EA 세척 — 필요 여부 · 적용 공정 확인 후 산정 —',
+      '특수 분할 · 세척 선택 안 함 PCB 분할 1,000원/EA 세척 —',
       '질소 리플로우 선택',
+      'SMT 조립에 포함',
     ]) {
       expect(addonRows).toContain(text);
     }
@@ -1079,6 +1080,31 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     expect(before.rows.map((row) => row.line)).toEqual([0, 1, 2, 3, 4]);
     expect(before.rows[3]).toMatchObject({ itemId: String(j1.id), candidateCount: 4, offer: null, review: { required: true, completed: false } });
     expect(before.rows.filter((row) => row.review.required).map((row) => row.line)).toEqual([2, 3]);
+
+    // BOM 상세에서도 — 같은 견적을 Case 상세로 열면 품목 표가 온전한 모양(RFQ 행 선택 · 부품 추가 포함, REF 없음)으로 뜨고,
+    // 서비스 계정의 작성 중 견적이라 확인 대상이 "남음"으로 세어지며, 후보 서랍 · 부품 검색이 강제 변경 안내 없이 열린다.
+    // (후보 서랍은 CaseExternals 에서 CaseCandidateDrawer 로 떼어 냈다 — Case 상세 쪽이 그대로인지 본다.)
+    await page.goto(`/app/admin/smartbom/cases/${bomId}`);
+    const caseItems = page.getByTestId('bom-items-section');
+    await caseItems.waitFor();
+    const caseText = ((await caseItems.innerText()) ?? '').replace(/s+/g, ' ');
+    for (const text of ['관리자 품목 확인', '2건 남음', '다음 RFQ 발송 행 선택', '협력사 RFQ', '부품 추가']) expect(caseText).toContain(text);
+    expect(caseText).not.toContain('REF U1');
+    const caseRow = caseItems.getByTestId(`bom-item-${String(j1.id)}`);
+    const caseDrawer = page.getByRole('dialog', { name: '부품 선택', exact: true });
+    await caseRow.getByRole('button', { name: '검토하기', exact: true }).click();
+    await caseDrawer.waitFor();
+    await caseDrawer.locator('article').filter({ hasText: candMpn }).first().getByRole('button', { name: '구매 조건으로 선택', exact: true }).waitFor();
+    const caseDrawerText = ((await caseDrawer.innerText()) ?? '').replace(/s+/g, ' ');
+    for (const text of ['현재 견적에는 적용할 수 없습니다', '관리자 강제 변경']) expect(caseDrawerText).not.toContain(text);
+    await page.keyboard.press('Escape');
+    await caseDrawer.waitFor({ state: 'detached' });
+    await caseRow.getByRole('button', { name: '부품 검색·변경', exact: true }).click();
+    await caseDrawer.waitFor();
+    expect(await caseDrawer.getByRole('tab', { name: '전체 부품 검색' }).getAttribute('data-state')).toBe('active');
+    await page.keyboard.press('Escape');
+    await caseDrawer.waitFor({ state: 'detached' });
+    await snapTop(page, 'smt-parts-bom-case');
 
     // 화면 — BOM 견적으로 가는 링크(새 탭) · 상태, 가격 없는 줄에 BOM 의 검토 상태 · 후보 수, 품목 확인 요약.
     await openParts('linked');

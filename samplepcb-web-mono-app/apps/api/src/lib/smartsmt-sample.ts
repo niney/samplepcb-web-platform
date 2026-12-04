@@ -77,7 +77,7 @@ function withSmtLines(envelope: Record<string, unknown>): Record<string, unknown
   ];
   // 수삽 — 장당 16핀(라이브러리 추정) × 250원 × 5세트. SMT 묶음 밖(수삽 및 후공정).
   const handSolder = { ...line('POST-01', '수삽 및 수동 납땜', 16, 'Pin', 250, 20000), group: 'POST', formula: '16Pin × 250원 × 5 EA (라이브러리 추정)' };
-  // 추가 작업 · 검사 — 고른 줄은 식, 끈 줄은 "선택 안 함" 0원(API 문서), 세척은 요율이 없어 설명뿐(골랐는지 모른다). 질소는 머리의 N2.
+  // 추가 작업 · 검사 — 고른 줄은 식, 끈 줄은 "선택 안 함" 0원(API 문서), 세척은 요율이 없어 끄면 0원에 설명뿐(켜면 금액이 비고 UNKNOWN_RATE — docs §12.19). 질소는 머리의 N2.
   const addon = (code: string, item: string, group: string, unitPrice: number | null, amount: number, formula: string) => ({
     ...line(code, item, 1, '회/EA', unitPrice, amount), group, formula,
   });
