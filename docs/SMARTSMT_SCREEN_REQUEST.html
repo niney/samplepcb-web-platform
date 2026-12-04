@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmartSMT 요청 사항 — 견적서에 실어 주실 값 — samplepcb</title>
+<style>
+  :root {
+    --bg: #f4f5f7;
+    --surface: #ffffff;
+    --surface-2: #f0f2f6;
+    --ink: #15181e;
+    --ink-2: #454c59;
+    --ink-3: #6d7584;
+    --line: #dfe3ea;
+    --accent: #1e56d6;
+    --accent-soft: #e6eefd;
+    --back: #9a4a00;
+    --back-soft: #fdf1e2;
+    --ok: #0b6b4a;
+    --ok-soft: #e3f3ec;
+    --no: #a32222;
+    --no-soft: #fbe9e9;
+    --code-bg: #11151c;
+    --code-ink: #e3e8f0;
+    --code-mute: #8691a3;
+    --radius: 10px;
+    --mono: ui-monospace, "Cascadia Code", "D2Coding", Consolas, Menlo, monospace;
+    --sans: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e1116;
+      --surface: #161a21;
+      --surface-2: #1d222b;
+      --ink: #e8ebf1;
+      --ink-2: #b4bbc8;
+      --ink-3: #8891a0;
+      --line: #2a303b;
+      --accent: #7ea6ff;
+      --accent-soft: #18264a;
+      --back: #f0b877;
+      --back-soft: #2e2415;
+      --ok: #5fd0a4;
+      --ok-soft: #12302a;
+      --no: #ff8f8f;
+      --no-soft: #361a1a;
+      --code-bg: #0a0d12;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 20px; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.7;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page { max-width: 940px; margin: 0 auto; padding: 40px 24px 96px; }
+  a { color: var(--accent); }
+  p { margin: 0 0 12px; }
+  ul, ol { margin: 0 0 12px; padding-left: 22px; }
+  li { margin: 4px 0; }
+  code, pre, kbd { font-family: var(--mono); }
+  :not(pre) > code {
+    font-size: 0.88em;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 1px 5px;
+    overflow-wrap: anywhere;
+  }
+
+  /* 머리 */
+  .eyebrow { font-size: 13px; font-weight: 600; letter-spacing: 0.04em; color: var(--accent); margin: 0 0 8px; }
+  h1 { font-size: 34px; line-height: 1.25; letter-spacing: -0.02em; margin: 0 0 12px; text-wrap: balance; }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 0 0 20px; padding: 0; list-style: none; }
+  .meta li {
+    margin: 0; font-size: 13px; color: var(--ink-2);
+    background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 2px 12px;
+  }
+  .lead { font-size: 17px; color: var(--ink-2); max-width: 68ch; }
+
+  /* 차례 */
+  .toc {
+    margin: 28px 0 8px; padding: 16px 20px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  }
+  .toc h2 { font-size: 13px; color: var(--ink-3); margin: 0 0 8px; padding: 0; border: 0; letter-spacing: 0.04em; }
+  .toc ol { margin: 0; padding-left: 20px; columns: 2; column-gap: 32px; font-size: 15px; }
+  .toc li { break-inside: avoid; }
+  .toc a { text-decoration: none; }
+  .toc a:hover { text-decoration: underline; }
+
+  /* 본문 */
+  section { margin-top: 56px; }
+  h2 {
+    font-size: 24px; line-height: 1.35; letter-spacing: -0.01em;
+    margin: 0 0 16px; padding-bottom: 10px; border-bottom: 2px solid var(--ink);
+  }
+  h2 .num { color: var(--accent); margin-right: 8px; font-variant-numeric: tabular-nums; }
+  h3 { font-size: 18px; margin: 32px 0 10px; }
+  h3 .tag {
+    display: inline-block; vertical-align: 2px; margin-left: 8px;
+    font-size: 12px; font-weight: 600; border-radius: 999px; padding: 1px 10px;
+  }
+  .tag.sp { color: var(--accent); background: var(--accent-soft); }
+  .tag.smt { color: var(--back); background: var(--back-soft); }
+
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; }
+  .card .k { font-size: 12px; font-weight: 700; color: var(--accent); letter-spacing: 0.04em; }
+  .card h4 { font-size: 16px; margin: 4px 0 6px; }
+  .card p { font-size: 14.5px; color: var(--ink-2); margin: 0; }
+
+  .note, .warn {
+    border-radius: var(--radius); padding: 14px 18px; margin: 16px 0;
+    border: 1px solid var(--line); background: var(--surface);
+    border-left: 4px solid var(--accent);
+  }
+  .warn { background: var(--no-soft); border-color: transparent; border-left-color: var(--no); }
+  .note > :last-child, .warn > :last-child { margin-bottom: 0; }
+  .note strong:first-child, .warn strong:first-child { display: block; margin-bottom: 4px; }
+
+  .tablewrap { overflow-x: auto; margin: 12px 0 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+  th, td { text-align: left; vertical-align: top; padding: 9px 14px; border-bottom: 1px solid var(--line); }
+  th { font-size: 13px; color: var(--ink-3); font-weight: 600; background: var(--surface-2); white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  td.nowrap { white-space: nowrap; }
+  .req { color: var(--no); font-weight: 600; white-space: nowrap; }
+  .opt { color: var(--ink-3); white-space: nowrap; }
+
+  pre {
+    margin: 12px 0 16px; padding: 16px 18px;
+    background: var(--code-bg); color: var(--code-ink);
+    border-radius: var(--radius); font-size: 13.5px; line-height: 1.6;
+    overflow-x: auto; tab-size: 2;
+  }
+  pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; }
+  pre .c { color: var(--code-mute); }
+  .cap { font-size: 13px; color: var(--ink-3); margin: -8px 0 16px; }
+
+  /* 순서 그림 */
+  .figure { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin: 16px 0; overflow-x: auto; }
+  .figure svg { display: block; width: 100%; min-width: 720px; height: auto; font-family: var(--sans); }
+  .seq .lane { fill: var(--surface-2); stroke: var(--line); }
+  .seq .lane-t { fill: var(--ink); font-size: 15px; font-weight: 700; text-anchor: middle; }
+  .seq .lane-s { fill: var(--ink-3); font-size: 12px; text-anchor: middle; }
+  .seq .life { stroke: var(--line); stroke-width: 2; stroke-dasharray: 2 6; stroke-linecap: round; }
+  .seq .msg { stroke: var(--ink-2); stroke-width: 1.6; fill: none; }
+  .seq .lbl { fill: var(--ink); font-size: 13.5px; text-anchor: middle; paint-order: stroke; stroke: var(--surface); stroke-width: 7px; stroke-linejoin: round; }
+  .seq .box { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; }
+  .seq .box.smt { fill: var(--back-soft); stroke: var(--back); }
+  .seq .box-t { fill: var(--ink); font-size: 13px; text-anchor: middle; }
+  .seq #ah path { fill: var(--ink-2); }
+
+  .steps { counter-reset: s; list-style: none; padding: 0; }
+  .steps > li { counter-increment: s; position: relative; padding-left: 40px; margin: 10px 0; }
+  .steps > li::before {
+    content: counter(s); position: absolute; left: 0; top: 1px;
+    width: 26px; height: 26px; border-radius: 50%;
+    background: var(--ink); color: var(--bg); font-size: 13px; font-weight: 700;
+    display: grid; place-items: center; font-variant-numeric: tabular-nums;
+  }
+  .steps .why { display: block; font-size: 14px; color: var(--ink-3); }
+
+  .check { list-style: none; padding: 0; }
+  .check li { position: relative; padding-left: 30px; margin: 8px 0; }
+  .check li::before {
+    content: ""; position: absolute; left: 0; top: 5px; width: 16px; height: 16px;
+    border: 2px solid var(--ink-3); border-radius: 4px;
+  }
+  /* 이미 마친 일 — 채운 상자에 체크. 인쇄할 때도 색이 빠지지 않게 한다. */
+  .check.done li::before {
+    background: var(--ok); border-color: var(--ok);
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .check.done li::after {
+    content: ""; position: absolute; left: 5px; top: 7px; width: 6px; height: 10px;
+    border: solid var(--surface); border-width: 0 2px 2px 0; transform: rotate(45deg);
+  }
+
+  footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-3); }
+
+  @media (max-width: 720px) {
+    .page { padding: 28px 16px 72px; }
+    h1 { font-size: 27px; }
+    .cards { grid-template-columns: 1fr; }
+    .toc ol { columns: 1; }
+  }
+  @media print {
+    body { background: #fff; font-size: 11pt; }
+    .page { max-width: none; padding: 0; }
+    section { margin-top: 28pt; }
+    pre, .tablewrap, .figure, .card, .note, .warn { break-inside: avoid; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    h2, h3 { break-after: avoid; }
+  }
+</style>
+<style>
+  .page { max-width: 1040px; }
+  section { margin-top: 28px; }
+  td { vertical-align: top; }
+  td:first-child, th:first-child { white-space: nowrap; }
+  #values table.main td:nth-child(2) { width: 24%; }
+  #values table.main td:nth-child(4) { width: 28%; }
+  #questions table.main td:nth-child(2) { width: 50%; }
+  td ol, td ul { margin: 0 0 6px; padding-left: 18px; }
+  tr:target td { background: var(--accent-soft); }
+  @media print { body { background: #fff; font-size: 12px; } .page { max-width: none; padding: 0; } .tablewrap { overflow: visible; } tr { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<div class="page">
+
+<header>
+  <p class="eyebrow">samplepcb → SmartSMT</p>
+  <h1>SmartSMT 요청 사항 — 견적서에 실어 주실 값</h1>
+  <ul class="meta">
+    <li>판 0.7</li>
+    <li>2026-12-04</li>
+    <li>대상: SmartSMT 서버 개발 담당</li>
+  </ul>
+  <p class="lead">
+    받은 견적서(API 응답)에 <strong>아래 두 값을 새로 실어 주시기를 부탁드립니다.</strong>
+    smteyes 화면에는 나오는데 견적서에 칸이 없어, samplepcb 관리자 화면에서는 볼 수 없는 값입니다.
+    답은 번호(1 · 2)로 주시면 됩니다.
+  </p>
+</header>
+
+<section id="values">
+  <div class="tablewrap">
+    <table class="main">
+      <thead><tr><th>번호</th><th>실어 주실 값</th><th>지금</th><th>쓰임</th></tr></thead>
+      <tbody>
+        <tr id="v1"><td class="nowrap">1</td>
+          <td><strong>수삽 부품별 핀 수</strong><br>수삽 줄(<code>POST-01</code>)에 REF 와 핀 수</td>
+          <td>smteyes 수삽 카드에는 부품별 핀 수가 나옵니다(CON1 2 · CN3 6 · P4 20 등 10줄, 합 67핀).<br>
+            견적서에는 "67Pin × 250원 × 6 EA (라이브러리 추정)" 한 줄뿐이고 <code>refs</code> · <code>breakdown</code> 은 빈 배열입니다.</td>
+          <td>담당자가 수삽 100,500원을 확정하려면 어느 부품을 몇 핀으로 셌는지 봐야 합니다.</td></tr>
+        <tr id="v2"><td class="nowrap">2</td>
+          <td><strong>대체품의 고객 승인 여부</strong><br>부품 줄에 승인 여부(예: <code>substitute_approved</code>)</td>
+          <td>smteyes 부품 구매 카드에는 "승인 대체품 LF1, LF3, T3 (2종 고객 승인)"이 나옵니다.<br>
+            견적서 부품 줄에는 바뀐 품번만 옵니다(<code>match</code> REVIEW).</td>
+          <td>담당자가 발주 전에 고객에게 다시 묻지 않기 위해서입니다. 원래 품번은 samplepcb BOM 견적에 있어 보내지 않으셔도 됩니다.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="cap">
+    둘 다 API 문서에 없는 칸이라 새로 부탁드리는 것입니다.
+    근거 — 주문 <code>003a1d926598</code>(MULTI_MAIN_REV0), 받은 견적서 <code>Q-261204-151921-003a1d</code>(판 13).
+    여쭙는 것 4건은 따로 드립니다(<code>SMARTSMT_SCREEN_QUESTIONS.html</code>).
+  </p>
+</section>
+
+</div>
+</body>
+</html>
