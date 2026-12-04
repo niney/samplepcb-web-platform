@@ -84,7 +84,7 @@ npx eslint src/next/<경로>     # 수정한 파일만 — 전체는 수 분 걸
 - `TableEmptyRow` — `colspan`, `text`, `loading?`(스피너+'불러오는 중…'). `TableBody` 안 마지막 줄.
 - `RowCheckbox` — `checked: boolean | 'indeterminate'`, `label`(aria), `disabled?` · `@change(boolean)`. 클릭이 행 클릭으로 번지지 않는다. 머리 칸은 `allSelected ? true : someSelected ? 'indeterminate' : false`.
 - `ListPagination` — `page`, `pageSize`, `total` · `@update:page`. 왼쪽 '총 N건'(`#summary` 로 교체), 한 쪽이면 번호 숨김.
-- `SectionCard` — 화면 안 섹션. `title`, `collapsible`(+`v-model:open`), `closable`(false=펼치기 전용), `flush`(표를 담을 때 본문 여백 없이 양끝만) · 슬롯 `#title`·`#meta`·`#actions`·`#collapsed`·`#notice`(머리 아래 안내 띠)·기본(본문 — 없으면 머리만). 제목은 h2 text-sm. 접힌 모양은 점선 한 줄.
+- `SectionCard` — 화면 안 섹션. `title`, `collapsible`(+`v-model:open`), `closable`(false=펼치기 전용), `foldable`(+`v-model:open` — 머리는 늘 보이고 안내 띠 · 본문만 [상세보기]/[접기]: 요약 · 금액을 머리에 둔 카드, SMT 주문 내용 카드), `flush`(표를 담을 때 본문 여백 없이 양끝만) · 슬롯 `#title`·`#meta`·`#actions`·`#collapsed`·`#notice`(머리 아래 안내 띠)·기본(본문 — 없으면 머리만). 제목은 h2 text-sm. 접힌 모양은 점선 한 줄.
 - `NoticeBand` — 섹션 안 전폭 안내 띠(`#notice` 에). `tone` muted|info|warning|success|destructive.
 - `Panel` — 섹션·대화상자 안의 작은 테두리 상자. `size`('xs'=표 칸 안·'sm'=p-3·'md'=p-4), `tone`(default|card|muted|info|warning|success|destructive — 값에 따라 색이 바뀌는 결론 칸·칸 안 메모, `card` 는 회색 바탕 위에 띄우는 카드 바탕 상자. `class="bg-card"` 로 손칠하지 않는다). 문장으로 상태를 알리면 Panel 이 아니라 Alert.
 - `DialogScrollBody` — 대화상자 본문 스크롤(높이 65vh 한 값).
