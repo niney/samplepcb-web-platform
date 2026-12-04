@@ -26,7 +26,8 @@ if (!function_exists('sp_order_status_customer')) {
     }
 
     /** 진행 단계(stage) → 배지 색. 확인 구간=파일검사·EQ 색, 생산·조달=생산 색, 발송·운송=완료 색, 입고=상품준비 색.
-     *  BOM 단계(procure_*·packing·inbound)는 sp-node lib/bom-customer-progress 사전(08-25 §6.35). */
+     *  BOM 단계(procure_*·packing·inbound)는 sp-node lib/bom-customer-progress 사전(08-25 §6.35).
+     *  SMT 단계(smt_*)는 sp-node lib/smartsmt-assembly 사전(12-05, docs/SMARTSMT_INTEGRATION.md §13.7). */
     function sp_order_progress_cls($stage)
     {
         switch ($stage) {
@@ -35,18 +36,23 @@ if (!function_exists('sp_order_status_customer')) {
             case 'eq_done':          return 'status_03_1';
             case 'producing':
             case 'procuring':
-            case 'procure_confirmed': return 'status_03_2';
+            case 'procure_confirmed':
+            case 'smt_materials':
+            case 'smt_assembling':   return 'status_03_2';
+            case 'smt_inspecting':   return 'status_03_3';
             case 'produced':
             case 'shipping':
             case 'packing':
-            case 'inbound':          return 'status_03_4';
+            case 'inbound':
+            case 'smt_assembled':    return 'status_03_4';
             case 'received':
-            case 'procure_pending':  return 'status_03';
+            case 'procure_pending':
+            case 'smt_materials_ready': return 'status_03';
             default:                 return 'status_03';
         }
     }
 
-    /** 주문의 트랙 — 카트 it_id 로 판정(PCB 4종 · sp-bom-parts · 그 밖은 일반). 혼합 주문은 없다(D17). */
+    /** 주문의 트랙 — 카트 it_id 로 판정(PCB 4종 · sp-bom-parts · sp-smt-assy · 그 밖은 일반). 혼합 주문은 없다(D17 · 견적관리가 같은 유형끼리만 주문하게 한다). */
     function sp_order_track($od_id)
     {
         global $g5;
@@ -58,6 +64,7 @@ if (!function_exists('sp_order_status_customer')) {
         while ($r = sql_fetch_array($res)) {
             if (in_array($r['it_id'], $pcb, true)) return 'pcb';
             if ($r['it_id'] === 'sp-bom-parts') $track = 'bom';
+            if ($r['it_id'] === 'sp-smt-assy') $track = 'smt';
         }
         return $track;
     }
@@ -68,6 +75,7 @@ if (!function_exists('sp_order_status_customer')) {
         $rank = array(
             'eq_pending' => 0, 'eq' => 1, 'eq_done' => 2, 'producing' => 3, 'produced' => 4, 'shipping' => 5, 'received' => 6,
             'procure_pending' => 0, 'procuring' => 1, 'procure_confirmed' => 2, 'packing' => 3, 'inbound' => 4,
+            'smt_materials' => 0, 'smt_materials_ready' => 1, 'smt_assembling' => 2, 'smt_inspecting' => 3, 'smt_assembled' => 4,
         );
         $out = null;
         foreach ((array) $items as $it) {
@@ -95,6 +103,11 @@ if (!function_exists('sp_order_status_customer')) {
             $byStage = array('procure_pending' => 2, 'procuring' => 2, 'procure_confirmed' => 2, 'packing' => 3, 'inbound' => 3, 'received' => 4);
             // BOM A/S 는 배송 뒤 교환·재발송이라 '상품배송' 칸에 세우고 안내문을 붙인다.
             $byOd = array('입금' => 1, '준비' => 2, '가격확인' => 2, '파일검사' => 2, 'EQ' => 2, '생산시작' => 2, '생산중' => 2, '품질시험' => 2, '생산완료' => 3, 'A/S' => 5);
+        } else if ($track === 'smt') {
+            // SMT 조립 주문(12-05) — 자재(PCB · 부품 · 메탈마스크)가 모이면 직접 조립한다. 조립과 검사는 한 칸(배지가 둘을 가른다).
+            $steps = array('입금확인', '입금완료', '자재 준비', '자재 입고', '조립 · 검사', '조립 완료', '상품배송', '배송완료');
+            $byStage = array('smt_materials' => 2, 'smt_materials_ready' => 3, 'smt_assembling' => 4, 'smt_inspecting' => 4, 'smt_assembled' => 5);
+            $byOd = array('입금' => 1, '준비' => 2, '가격확인' => 2, '파일검사' => 2, 'EQ' => 2, '생산시작' => 4, '생산중' => 4, '품질시험' => 4, '생산완료' => 5, 'A/S' => 6);
         } else if ($track === 'pcb') {
             $steps = array('입금확인', '입금완료', '제조 확인', '생산', '생산완료', '입고 완료', '상품배송', '배송완료');
             $byStage = array('eq_pending' => 2, 'eq' => 2, 'eq_done' => 2, 'producing' => 3, 'produced' => 4, 'shipping' => 4, 'received' => 5);
@@ -146,6 +159,14 @@ if (!function_exists('sp_order_status_customer')) {
                 '부품 조달' => '공급처에 부품을 발주하고 확보하는 중입니다. 여러 공급처로 나뉘면 가장 늦은 쪽 기준으로 표시됩니다.',
                 '발송·운송' => '확보된 부품이 포장되어 저희 쪽으로 오고 있습니다. 해외 부품은 통관을 거칩니다.',
                 '입고 완료' => '부품이 모두 도착해 검수·포장하고 있습니다. 곧 발송됩니다.',
+            );
+        } else if ($track === 'smt') {
+            $mid = array(
+                '입금완료' => '입금(결제)이 확인되었습니다. 조립에 쓸 자재(PCB · 부품 · 메탈마스크) 준비를 시작합니다.',
+                '자재 준비' => 'PCB 를 제작하고 부품 · 메탈마스크를 확보하는 중입니다. 가장 늦은 자재를 기준으로 표시됩니다.',
+                '자재 입고' => '자재가 모두 도착했습니다. 조립 순서를 기다리고 있습니다.',
+                '조립 · 검사' => '부품을 실장(SMT)하고 검사하는 중입니다.',
+                '조립 완료' => '조립과 검사가 끝나 포장 · 출고를 준비합니다.',
             );
         } else if ($track === 'pcb') {
             $mid = array(

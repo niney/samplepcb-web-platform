@@ -1,15 +1,22 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { RouteLocationRaw } from 'vue-router';
-import { ArrowRightIcon } from '@lucide/vue';
+import { ArrowRightIcon, Undo2Icon } from '@lucide/vue';
 import {
+  SMT_ASSEMBLY_ERROR_LABELS,
+  SMT_ASSEMBLY_STAGE_LABELS,
   SMT_PART_BLOCK_LABELS,
   SMT_PART_KIND_LABELS,
   smartsmtLabel,
+  type AdminSmtAssemblyBodyType,
+  type AdminSmtAssemblyType,
   type AdminSmtPartType,
+  type SmtAssemblyStage,
   type SmtPartKind,
 } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
+import { usePcbCompleteCustomerOrder } from '@/admin/useAdminPcbOrders';
+import { confirmDialog, promptDialog } from '@/next/lib/dialog';
 import { NEXT_PCB_ROUTES } from '@/next/pcb-navigation';
 import { smartbomCaseTo } from '@/next/smartbom-navigation';
 import { Badge } from '@/next/components/ui/badge';
@@ -17,21 +24,36 @@ import { Button } from '@/next/components/ui/button';
 import { Spinner } from '@/next/components/ui/spinner';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
-import { useCreateSmtPart } from './useAdminSmt';
+import CustomerShipDialog from '@/next/components/pcb/CustomerShipDialog.vue';
+import { smtDateTime } from './smt-format';
+import { useCreateSmtPart, useMoveSmtAssembly, useRefreshSmt } from './useAdminSmt';
 
-// 「이행」 카드 — 결제된 SMT 의뢰의 PCB · 메탈마스크 · 부품을 기존 트랙에 맡긴다(docs/SMARTSMT_INTEGRATION.md §13.6).
-// 파트마다 그 트랙의 Case 하나(PCB · 메탈마스크 = PCB 협력 Case, 부품 = 스마트 BOM Case)를 만들고, 거기서 하던 대로
-// 협력사 견적 → 발주 → 입고를 한다. 이 카드는 만들기와 가는 길, 진행 한 줄만 보인다 — 일은 그 Case 에서 한다.
+// 「이행」 카드 — 결제된 SMT 의뢰가 끝까지 가는 길(docs/SMARTSMT_INTEGRATION.md §13.6 · §13.7).
+//   ① 자재: PCB · 메탈마스크 · 부품을 기존 트랙에 맡긴다. 파트마다 그 트랙의 Case 하나(PCB · 메탈마스크 = PCB 협력 Case,
+//      부품 = 스마트 BOM Case)를 만들고, 거기서 하던 대로 협력사 견적 → 발주 → 입고를 한다. 여기는 만들기와 가는 길,
+//      진행 한 줄, 입고 여부만 보인다 — 일은 그 Case 에서 한다.
+//   ② 조립: samplepcb 가 직접 한다. 자재가 모두 입고되면 조립 시작 → 검사 → 조립 완료로 한 칸씩 올린다(내릴 수도 있다).
+//      자재가 덜 들어왔는데 시작해야 하면(사급 · 부분 입고) 사유를 적고 시작한다.
+//   ③ 배송: 조립 완료 뒤에 고객에게 보낸다(통합 주문의 배송 처리 — PCB 고객 배송과 같은 대화상자).
 // 판매가는 이 견적의 확정 금액 하나다. 파트의 Case 는 원가만 다룬다.
 const props = defineProps<{
   /** 의뢰 행 번호(sp_smt_order.id). */
   orderRowId: number;
   parts: readonly AdminSmtPartType[];
+  /** SMT 조립 — 주문되지 않은 의뢰 · 읽지 못했으면 null(조립 줄을 그리지 않는다). */
+  assembly: AdminSmtAssemblyType | null;
+  /** 배송 대화상자에 보일 고객 · 의뢰 이름. */
+  customerLabel: string;
+  projectName: string;
 }>();
 
 const create = useCreateSmtPart();
+const move = useMoveSmtAssembly();
+const complete = usePcbCompleteCustomerOrder();
+const refresh = useRefreshSmt();
 const error = ref('');
 const pendingKind = ref<SmtPartKind | null>(null);
+const shipOdId = ref<string | null>(null);
 
 const caseTo = (part: AdminSmtPartType): RouteLocationRaw | null =>
   part.refId === null
@@ -52,6 +74,9 @@ const rows = computed(() =>
 );
 const madeCount = computed(() => props.parts.filter((part) => part.refId !== null).length);
 const requestedCount = computed(() => props.parts.filter((part) => part.requested).length);
+const receivedCount = computed(() => props.parts.filter((part) => part.requested && part.received).length);
+
+const failText = (e: unknown, fallback: string): string => (e instanceof ApiRequestError && e.message !== '' ? e.message : fallback);
 
 async function make(kind: SmtPartKind): Promise<void> {
   if (create.isPending.value) return;
@@ -60,9 +85,110 @@ async function make(kind: SmtPartKind): Promise<void> {
   try {
     await create.mutateAsync({ orderRowId: props.orderRowId, kind });
   } catch (e) {
-    error.value = e instanceof ApiRequestError && e.message !== '' ? e.message : 'Case 를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.';
+    error.value = failText(e, 'Case 를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.');
   } finally {
     pendingKind.value = null;
+  }
+}
+
+// ── 조립 ─────────────────────────────────────────────────────────────────────────────
+const NEXT_LABELS: Readonly<Record<SmtAssemblyStage, string>> = {
+  none: '조립 전으로',
+  assembling: '조립 시작',
+  inspecting: '검사 시작',
+  done: '조립 완료',
+};
+const stageVariant = (stage: SmtAssemblyStage): 'secondary' | 'info' | 'warning' | 'success' =>
+  stage === 'done' ? 'success' : stage === 'inspecting' ? 'warning' : stage === 'assembling' ? 'info' : 'secondary';
+
+const assemblyView = computed(() => {
+  const a = props.assembly;
+  if (a === null) return null;
+  // 자재가 덜 들어온 조립 전 — 시작하려면 사유를 적는다(강제 시작).
+  const needsForce = a.stage === 'none' && !a.materialsReady;
+  return {
+    a,
+    stageLabel: SMT_ASSEMBLY_STAGE_LABELS[a.stage],
+    stageVariant: stageVariant(a.stage),
+    needsForce,
+    nextLabel: a.next === null ? '' : needsForce ? '자재 입고 전 시작…' : NEXT_LABELS[a.next],
+    // 조립 전에는 자재가, 그 뒤에는 단계가 말한다.
+    note:
+      a.blockReason !== null
+        ? smartsmtLabel(SMT_ASSEMBLY_ERROR_LABELS, a.blockReason, '')
+        : a.stage !== 'none'
+          ? ''
+          : a.materialsReady
+            ? requestedCount.value === 0
+              ? '시킨 자재 파트가 없습니다 — 자재가 준비되면 시작해 주세요'
+              : '자재가 모두 입고됐습니다 — 조립을 시작할 수 있습니다'
+            : `입고 대기: ${a.waiting.map((kind) => SMT_PART_KIND_LABELS[kind]).join(' · ')}`,
+    history: [...a.history].reverse().slice(0, 5),
+  };
+});
+
+async function sendMove(body: AdminSmtAssemblyBodyType, fallback: string): Promise<void> {
+  await move.mutateAsync({ orderRowId: props.orderRowId, body }).catch((e: unknown) => {
+    throw new Error(failText(e, fallback));
+  });
+}
+
+async function advance(): Promise<void> {
+  const view = assemblyView.value;
+  if (view?.a.next == null || move.isPending.value) return;
+  error.value = '';
+  const to = view.a.next;
+  const fallback = '조립 단계를 바꾸지 못했습니다. 잠시 후 다시 시도해 주세요.';
+  if (view.needsForce) {
+    // 사유를 받는 대화상자가 열린 채로 저장한다 — 실패하면 적은 사유가 남는다.
+    await promptDialog({
+      title: '자재 입고 전에 조립 시작',
+      description: `아직 입고되지 않은 파트가 있습니다(${view.a.waiting.map((kind) => SMT_PART_KIND_LABELS[kind]).join(' · ')}). 고객이 자재를 보냈거나 먼저 들어온 자재로 시작하는 경우에만 사유를 적고 진행해 주세요.`,
+      confirmLabel: '조립 시작',
+      fields: [{ name: 'note', label: '사유', type: 'textarea', required: true, maxlength: 500, placeholder: '예: PCB 는 고객이 직접 보냄(12/5 도착)' }],
+      submit: (values) => sendMove({ to, force: true, note: values.note ?? '' }, fallback),
+      errorFallback: fallback,
+    });
+    return;
+  }
+  try {
+    await sendMove({ to }, fallback);
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : fallback;
+  }
+}
+
+async function revert(): Promise<void> {
+  const view = assemblyView.value;
+  if (view?.a.prev == null || move.isPending.value) return;
+  const to = view.a.prev;
+  if (!(await confirmDialog(`조립 단계를 「${SMT_ASSEMBLY_STAGE_LABELS[to]}」(으)로 되돌릴까요? 고객 주문내역의 진행 표시도 함께 바뀝니다.`))) return;
+  error.value = '';
+  const fallback = '조립 단계를 되돌리지 못했습니다. 잠시 후 다시 시도해 주세요.';
+  try {
+    await sendMove({ to }, fallback);
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : fallback;
+  }
+}
+
+// ── 고객 배송 ─────────────────────────────────────────────────────────────────────────
+function closeShip(): void {
+  shipOdId.value = null;
+  // 대화상자는 PCB 주문 훅으로 주문을 바꾼다 — SMT 화면(주문 상태 배지 · 조립 줄)은 따로 다시 부른다.
+  refresh();
+}
+
+async function finish(): Promise<void> {
+  const odId = props.assembly?.odId ?? null;
+  if (odId === null || complete.isPending.value) return;
+  if (!(await confirmDialog('배송 완료로 처리할까요? 주문이 「완료」가 됩니다.'))) return;
+  error.value = '';
+  try {
+    await complete.mutateAsync(odId);
+    refresh();
+  } catch (e) {
+    error.value = failText(e, '배송 완료로 처리하지 못했습니다.');
   }
 }
 </script>
@@ -71,7 +197,10 @@ async function make(kind: SmtPartKind): Promise<void> {
   <SectionCard data-testid="smt-fulfillment">
     <template #title>이행</template>
     <template #meta>
-      <span data-testid="smt-fulfillment-count">파트 {{ madeCount }} / {{ requestedCount }} — PCB · 부품은 각 Case 에서 하던 대로, SMT 조립은 자재가 입고된 뒤 직접 합니다</span>
+      <span data-testid="smt-fulfillment-count">
+        파트 {{ madeCount }} / {{ requestedCount }}<template v-if="requestedCount > 0"> · 입고 {{ receivedCount }} / {{ requestedCount }}</template>
+        — PCB · 부품은 각 Case 에서 하던 대로, SMT 조립은 자재가 입고된 뒤 직접 합니다
+      </span>
     </template>
     <!-- 띠 자리는 늘 둔다 — SectionCard 는 슬롯이 있는지를 처음 한 번만 본다. -->
     <template #notice>
@@ -82,12 +211,13 @@ async function make(kind: SmtPartKind): Promise<void> {
       <li
         v-for="row in rows"
         :key="row.part.kind"
-        class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 first:pt-0 last:pb-0"
+        class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 first:pt-0"
         :data-testid="`smt-part-${row.part.kind}`"
       >
         <span class="w-24 shrink-0 font-medium">{{ row.label }}</span>
         <template v-if="row.to !== null">
           <Badge variant="info">{{ row.caseName }}</Badge>
+          <Badge v-if="row.part.received" variant="success" data-testid="smt-part-received">입고 완료</Badge>
           <span class="text-muted-foreground min-w-0 flex-1" data-testid="smt-part-summary">{{ row.part.summary ?? '' }}</span>
           <Button variant="outline" size="xs" as-child>
             <RouterLink :to="row.to" data-testid="smt-part-open">
@@ -114,6 +244,67 @@ async function make(kind: SmtPartKind): Promise<void> {
           </Button>
         </template>
       </li>
+
+      <!-- SMT 조립(§13.7) — 자재가 모이면 직접 조립하고, 끝나면 고객에게 보낸다. -->
+      <li v-if="assemblyView !== null" class="flex flex-col gap-2 py-2 last:pb-0" data-testid="smt-assembly-track">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span class="w-24 shrink-0 font-medium">SMT 조립</span>
+          <Badge :variant="assemblyView.stageVariant" data-testid="smt-assembly-stage">{{ assemblyView.stageLabel }}</Badge>
+          <Badge v-if="assemblyView.a.odStatus === '배송'" variant="info">배송 중</Badge>
+          <Badge v-else-if="assemblyView.a.odStatus === '완료'" variant="success">배송 완료</Badge>
+          <span class="text-muted-foreground min-w-0 flex-1" data-testid="smt-assembly-note">{{ assemblyView.note }}</span>
+          <Button
+            v-if="assemblyView.a.prev !== null"
+            variant="ghost"
+            size="xs"
+            :disabled="move.isPending.value"
+            data-testid="smt-assembly-revert"
+            @click="void revert()"
+          >
+            <Undo2Icon />
+            되돌리기
+          </Button>
+          <Button
+            v-if="assemblyView.a.next !== null"
+            size="xs"
+            :variant="assemblyView.needsForce ? 'outline' : 'default'"
+            :disabled="move.isPending.value"
+            data-testid="smt-assembly-next"
+            @click="void advance()"
+          >
+            <Spinner v-if="move.isPending.value" />
+            {{ assemblyView.nextLabel }}
+          </Button>
+          <Button v-if="assemblyView.a.canShip" size="xs" data-testid="smt-assembly-ship" @click="shipOdId = assemblyView.a.odId">
+            배송 처리
+          </Button>
+          <Button
+            v-if="assemblyView.a.canComplete"
+            variant="outline"
+            size="xs"
+            :disabled="complete.isPending.value"
+            data-testid="smt-assembly-complete"
+            @click="void finish()"
+          >
+            배송 완료 처리
+          </Button>
+        </div>
+        <ol v-if="assemblyView.history.length > 0" class="text-muted-foreground flex flex-col gap-0.5 pl-27 text-xs" data-testid="smt-assembly-history">
+          <li v-for="event in assemblyView.history" :key="event.at">
+            {{ smtDateTime(event.at) }} · {{ event.by }} · {{ SMT_ASSEMBLY_STAGE_LABELS[event.from] }} → {{ SMT_ASSEMBLY_STAGE_LABELS[event.to] }}
+            <template v-if="event.forced"> · 자재 입고 전 시작</template>
+            <template v-if="event.note !== null"> — {{ event.note }}</template>
+          </li>
+        </ol>
+      </li>
     </ul>
+
+    <CustomerShipDialog
+      :od-id="shipOdId"
+      :incomplete-receipt="false"
+      :customer-label="customerLabel"
+      :project-name="projectName"
+      @close="closeShip"
+    />
   </SectionCard>
 </template>

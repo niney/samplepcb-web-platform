@@ -176,10 +176,12 @@ const draft = useSmtReviewDraft({
 // 영카트 주문 상태(§13) — 장바구니 · 주문됨(입금 대기 / 결제 완료) · 주문 취소. 담지 않았으면 배지가 없다.
 const shopOrder = computed(() => detail.value?.shopOrder ?? null);
 const shopBadge = computed(() => smtShopOrderBadge(shopOrder.value));
-// 「이행」 카드(§13.6) — 주문된 의뢰이거나 이미 만든 파트가 있을 때(주문이 취소된 뒤에도 만든 Case 로 가는 길은 남긴다).
+// 「이행」 카드(§13.6 · §13.7) — 주문된 의뢰이거나 이미 만든 파트가 있을 때(주문이 취소된 뒤에도 만든 Case 로 가는 길은 남긴다).
+// 조립 단계는 파트를 읽지 못했어도 보인다(조립만 시킨 의뢰 · 파트 읽기 실패).
 const showFulfillment = computed(() => {
   const parts = detail.value?.parts ?? [];
-  return parts.length > 0 && (shopOrder.value?.state === 'ordered' || parts.some((part) => part.refId !== null));
+  if (shopOrder.value?.state === 'ordered') return parts.length > 0 || detail.value?.assembly != null;
+  return parts.some((part) => part.refId !== null);
 });
 const shopTitle = computed(() => {
   const shop = shopOrder.value;
@@ -518,7 +520,14 @@ async function copyRaw(): Promise<void> {
       <div class="grid items-start gap-4 xl:grid-cols-3">
         <div class="order-last flex min-w-0 flex-col gap-3 xl:order-none xl:col-span-2" data-testid="smt-cards">
           <!-- 이행(§13.6) — 주문된 의뢰의 PCB · 메탈마스크 · 부품을 기존 트랙의 Case 로 맡긴다. 주문 전에는 보이지 않는다. -->
-          <SmtFulfillmentCard v-if="showFulfillment" :order-row-id="detail.order.id" :parts="detail.parts" />
+          <SmtFulfillmentCard
+            v-if="showFulfillment"
+            :order-row-id="detail.order.id"
+            :parts="detail.parts"
+            :assembly="detail.assembly"
+            :customer-label="detail.order.ownerName ?? detail.order.ownerMbId ?? ''"
+            :project-name="`SMT 의뢰 ${detail.order.orderId}`"
+          />
           <div class="flex items-center justify-between gap-2">
             <h2 class="text-sm font-semibold">주문 내용</h2>
             <Button variant="ghost" size="xs" data-testid="smt-cards-toggle" @click="toggleAllCards()">

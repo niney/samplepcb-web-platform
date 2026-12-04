@@ -6,6 +6,7 @@ import type {
 } from '@sp/api-contract';
 import { cartStateFromStatus, getCartOrderAttemptsByIoIds, getOrderHeadersLite, isPaidOrderLineStatus } from './g5-db';
 import { prisma } from './prisma';
+import { loadSmtProgressByOrderIds } from './smartsmt-assembly';
 import { smtOrderTitle } from './smartsmt-orders';
 import { smtIoId } from './smartsmt-shop-order';
 
@@ -13,6 +14,9 @@ import { smtIoId } from './smartsmt-shop-order';
 // 저장 없음: 카트에 담은 적이 있는 의뢰(ctId) → 고정 io_id 로 카트 줄(지난 주문 시도 포함) → 주문 헤더.
 // 스마트 BOM 주문 · 결제(routes/admin-bom-orders.ts)와 같은 방식이다. 규모가 작아 전체를 파생한 뒤 메모리에서 쪽을 나눈다.
 // 입금확인 같은 전이는 통합 주문의 PATCH /api/admin/orders/status 를 그대로 쓴다(조작 경로 하나).
+
+/** 배송 · 완료 · 취소 뒤에는 이행 진행을 붙이지 않는다 — 주문 상태가 정본이다(lib/order-progress.ts 와 같은 집합). */
+const PROGRESS_CLOSED_OD = new Set(['배송', '완료', '취소']);
 
 const activeLines = (item: AdminSmtPaymentItemType): AdminSmtPaymentLineType[] =>
   item.lines.filter((line) => line.isCurrentAttempt && !line.isCanceled);
@@ -65,12 +69,30 @@ export async function loadSmtPaymentItems(): Promise<AdminSmtPaymentItemType[]> 
         ctStatus: attempt.ctStatus,
         isCurrentAttempt: order.ctId === attempt.ctId,
         isCanceled: cartStateFromStatus(attempt.ctStatus) === 'canceled',
+        progress: null,
       });
       linesByOd.set(attempt.odId, lines);
     }
   }
 
   const headers = await getOrderHeadersLite([...linesByOd.keys()]);
+  // 이행 진행(§13.7) — 결제된 · 아직 배송 전인 지금 줄에만 붙인다. 그 밖(미입금 · 취소 · 배송 뒤)은 주문 상태가 말한다.
+  const inFulfillment = (odStatus: string | undefined, line: AdminSmtPaymentLineType): boolean =>
+    odStatus !== undefined &&
+    !PROGRESS_CLOSED_OD.has(odStatus) &&
+    line.isCurrentAttempt &&
+    !line.isCanceled &&
+    isPaidOrderLineStatus(line.ctStatus);
+  const progress = await loadSmtProgressByOrderIds(
+    [...linesByOd].flatMap(([odId, lines]) =>
+      lines.filter((line) => inFulfillment(headers.get(odId)?.odStatus, line)).map((line) => BigInt(line.orderRowId)),
+    ),
+  ).catch(() => new Map<bigint, { shortLabel: string }>());
+  for (const [odId, lines] of linesByOd) {
+    for (const line of lines) {
+      if (inFulfillment(headers.get(odId)?.odStatus, line)) line.progress = progress.get(BigInt(line.orderRowId))?.shortLabel ?? null;
+    }
+  }
   const items: AdminSmtPaymentItemType[] = [];
   for (const [odId, lines] of linesByOd) {
     const header = headers.get(odId);

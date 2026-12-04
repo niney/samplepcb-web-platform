@@ -104,17 +104,20 @@ if($od['od_pg'] == 'lg') {
     $sp_progress = function_exists('sp_pcb_progress') ? sp_pcb_progress($od_id) : array();
     $sp_progress_by_ct = array();
     $sp_progress_has_bom = false;
+    $sp_progress_has_smt = false;
     $sp_progress_has_file = false;
     foreach ($sp_progress as $sp_pg) {
         if (isset($sp_pg['ctId']) && $sp_pg['ctId'] !== null) $sp_progress_by_ct[(int) $sp_pg['ctId']] = $sp_pg;
         if (isset($sp_pg['track']) && $sp_pg['track'] === 'bom') $sp_progress_has_bom = true;
+        if (isset($sp_pg['track']) && $sp_pg['track'] === 'smt') $sp_progress_has_smt = true;
         if (!empty($sp_pg['coordFile'])) $sp_progress_has_file = true;
     }
     // 진행 카드 표시 규칙(08-25 보류 결정 ⑩ — 두 변형을 보고 고른다) — 줄 배지·스텝퍼가 같은 진행을 보이므로
     // 카드는 **더 말할 게 있을 때만**: 좌표파일 링크가 있거나, 줄이 둘 이상이라 줄마다 단계가 다를 수 있을 때.
+    // SMT 조립 주문은 줄이 하나여도 보인다 — 긴 문구가 자재마다의 단계를 말한다(배지의 짧은 문구에는 없다).
     // 'always' 로 바꾸면 예전처럼 진행이 있으면 항상 보인다.
     $sp_progress_card_mode = 'auto';
-    $sp_progress_card = $sp_progress && ($sp_progress_card_mode === 'always' || $sp_progress_has_file || count($sp_progress) >= 2);
+    $sp_progress_card = $sp_progress && ($sp_progress_card_mode === 'always' || $sp_progress_has_file || $sp_progress_has_smt || count($sp_progress) >= 2);
     // 스텝퍼(Figma 103:4561) — 트랙별 칸 세트 + od 축 + 가장 느린 진행. 지난 칸·앞 칸은 같은 회색, 현재 칸만 검정(시안대로).
     if (function_exists('sp_order_customer_steps')):
         $sp_track = sp_order_track($od_id);
@@ -311,7 +314,7 @@ if($od['od_pg'] == 'lg') {
         if ($sp_progress):
         ?>
         <section id="sp_progress_wrap"<?php echo $sp_progress_card ? '' : ' class="is-quiet"'; ?>>
-            <h2><?php echo $sp_progress_has_bom ? '진행 상황' : '제작 진행 상황'; ?></h2>
+            <h2><?php echo ($sp_progress_has_bom || $sp_progress_has_smt) ? '진행 상황' : '제작 진행 상황'; ?></h2>
             <ul class="sp_progress_list">
                 <?php foreach ($sp_progress as $pg): ?>
                 <li class="sp_progress_item">

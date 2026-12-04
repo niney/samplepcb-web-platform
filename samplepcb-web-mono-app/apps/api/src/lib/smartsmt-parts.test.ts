@@ -1,9 +1,10 @@
 import type { FastifyBaseLogger } from 'fastify';
 import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as Materials from './smartsmt-materials';
 
 // SMT 의뢰의 이행 파트 — 만들기와 요약(docs §13.6). DB · 파일서버 · 카트는 흉내다.
-const { db, tx, files, shopLink } = vi.hoisted(() => {
+const { db, tx, files, shopLink, materials } = vi.hoisted(() => {
   const txMock = {
     spQuote: { create: vi.fn() },
     spOrderSpec: { create: vi.fn() },
@@ -29,11 +30,18 @@ const { db, tx, files, shopLink } = vi.hoisted(() => {
     },
     files: { download: vi.fn(), upload: vi.fn(), remove: vi.fn() },
     shopLink: vi.fn(),
+    materials: { spec: vi.fn(), bom: vi.fn() },
   };
 });
 vi.mock('./prisma', () => ({ prisma: db }));
 vi.mock('./file-server', () => ({ downloadFromFileServer: files.download, uploadToFileServer: files.upload, deleteFromFileServer: files.remove }));
 vi.mock('./smartsmt-shop-order', () => ({ smtShopLinkOf: shopLink }));
+// 자재 입고 판정(docs §13.7)은 lib/smartsmt-materials.test.ts 가 본다 — 시킨 파트 읽기만 진짜를 쓴다.
+vi.mock('./smartsmt-materials', async (original) => ({
+  ...(await original<typeof Materials>()),
+  specMaterial: materials.spec,
+  bomMaterial: materials.bom,
+}));
 
 const { SMT_BOM_OWNER_MB_ID, createSmtPart, loadSmtParts, smtPcbSpecOf, smtStencilSpecOf } = await import('./smartsmt-parts');
 
@@ -131,6 +139,8 @@ beforeEach(() => {
   tx.spOrderSpec.create.mockResolvedValue({ id: 21800n });
   tx.spBomQuote.create.mockResolvedValue({ id: 1800n });
   shopLink.mockResolvedValue(PAID);
+  materials.spec.mockResolvedValue({ received: false, shortLabel: '생산 중' });
+  materials.bom.mockResolvedValue({ received: false, shortLabel: '조달 중' });
   files.download.mockResolvedValue({ buffer: Buffer.from('PK'), contentType: 'application/zip' });
   files.upload.mockResolvedValue([{ uploadFileName: 'stored.zip', originFileName: 'MAIN.zip', pathToken: 'copy-token', size: 2 }]);
   files.remove.mockResolvedValue(undefined);
@@ -139,9 +149,9 @@ beforeEach(() => {
 describe('이행 파트의 지금', () => {
   it('결제된 의뢰 — 시킨 공정은 만들 수 있다', async () => {
     expect(await loadSmtParts(7n)).toEqual([
-      { kind: 'pcb', requested: true, refId: null, creatable: true, blockReason: null, summary: null },
-      { kind: 'stencil', requested: true, refId: null, creatable: true, blockReason: null, summary: null },
-      { kind: 'parts', requested: true, refId: null, creatable: true, blockReason: null, summary: null },
+      { kind: 'pcb', requested: true, refId: null, creatable: true, blockReason: null, summary: null, received: false },
+      { kind: 'stencil', requested: true, refId: null, creatable: true, blockReason: null, summary: null, received: false },
+      { kind: 'parts', requested: true, refId: null, creatable: true, blockReason: null, summary: null, received: false },
     ]);
     // 재료는 주문한 견적에서 읽고, 제조 파일은 그 의뢰의 견적들 가운데 가장 최근 것을 쓴다.
     expect(db.spSmtQuote.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 70n } }));
@@ -184,10 +194,25 @@ describe('이행 파트의 지금', () => {
     );
     db.spBomRfq.count.mockResolvedValue(1);
     const parts = await loadSmtParts(7n);
-    expect(parts[0]).toEqual({ kind: 'pcb', requested: true, refId: 21800, creatable: false, blockReason: null, summary: '협력사 견적 2건 · 발주 2건 (확인 요청)' });
-    expect(parts[2]).toEqual({ kind: 'parts', requested: true, refId: 1800, creatable: false, blockReason: null, summary: '협력사 견적 1건 · 발주 전' });
+    expect(parts[0]).toEqual({ kind: 'pcb', requested: true, refId: 21800, creatable: false, blockReason: null, summary: '협력사 견적 2건 · 발주 2건 (확인 요청)', received: false });
+    expect(parts[2]).toEqual({ kind: 'parts', requested: true, refId: 1800, creatable: false, blockReason: null, summary: '협력사 견적 1건 · 발주 전', received: false });
     // 관리자 발주만 센다(MD 의 하위 발주는 빼고).
     expect(db.spPcbPo.findMany).toHaveBeenCalledWith({ where: { specId: 21800n, parentPartnerId: 0n }, select: { status: true } });
+  });
+
+  it('입고 확인된 파트는 그렇게 알린다 — 조립을 여는 신호(docs §13.7)', async () => {
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ parts: [{ kind: 'pcb', refId: 21800n }, { kind: 'parts', refId: 1800n }] }));
+    db.spPcbPo.findMany.mockResolvedValue([{ status: 'produced' }]);
+    db.spBomQuote.findUnique.mockImplementation(({ where }: { where: { id: bigint } }) =>
+      Promise.resolve(where.id === 1800n ? { status: 'reviewing' } : { id: 1747n, mbId: 'apibot' }),
+    );
+    db.spBomPo.count.mockResolvedValue(2);
+    materials.spec.mockResolvedValue({ received: true, shortLabel: '입고 완료' });
+    const parts = await loadSmtParts(7n);
+    expect(parts[0]).toMatchObject({ kind: 'pcb', received: true, summary: '협력사 견적 0건 · 발주 1건 (생산 완료) · 입고 완료' });
+    expect(parts[2]).toMatchObject({ kind: 'parts', received: false, summary: '협력사 견적 0건 · 발주 2건' });
+    expect(materials.spec).toHaveBeenCalledWith(21800n);
+    expect(materials.bom).toHaveBeenCalledWith(1800n);
   });
 
   it('그 트랙에서 Case 를 지웠으면 파트가 없는 것으로 본다 — 다시 만들 수 있다', async () => {

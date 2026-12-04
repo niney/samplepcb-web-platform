@@ -9,6 +9,7 @@ import { isPaidOrderLineStatus } from './g5-db';
 import { prisma } from './prisma';
 import { isServiceMbId } from './service-actor';
 import { SMARTSMT_FILE_REF_TYPE } from './smartsmt';
+import { bomMaterial, requestedSmtKinds, specMaterial } from './smartsmt-materials';
 import { smtOrderTitle } from './smartsmt-orders';
 import { readSmtPartsRef } from './smartsmt-parts-bom';
 import { smtShopLinkOf } from './smartsmt-shop-order';
@@ -208,8 +209,7 @@ async function loadPartSource(order: PartsOrder): Promise<PartSource> {
       : await prisma.spSmtQuote.findUnique({ where: { id: quoteRowId }, select: { processes: true, quantity: true, envelope: true } });
   const envelope = quote === null ? {} : parseEnvelope(quote.envelope);
   // 공정 목록이 없는 견적서는 전부 시킨 것으로 본다(견적서의 규칙 — smt-stencil.ts 와 같다).
-  const listed = Array.isArray(quote?.processes) ? quote.processes.filter((item): item is string => typeof item === 'string') : null;
-  const requested = new Set<SmtPartKind>(SMT_PART_KINDS.filter((kind) => listed === null || listed.includes(kind)));
+  const requested = new Set<SmtPartKind>(requestedSmtKinds(quote?.processes));
 
   // 제조 파일 — 가져온(pull) 견적에는 파일이 없다. 같은 의뢰에서 파일을 가진 가장 최근 견적의 것을 쓴다.
   const quotes = await prisma.spSmtQuote.findMany({ where: { orderRefId: order.id }, select: { id: true } });
@@ -237,13 +237,16 @@ async function loadPartSource(order: PartsOrder): Promise<PartSource> {
 }
 
 /** 살아 있는 파트만 — 그 트랙에서 Case 를 지웠으면(스펙 삭제 · 견적 취소) 파트가 없는 것으로 본다. */
-async function livePartSummaries(order: PartsOrder): Promise<Map<SmtPartKind, { refId: bigint; summary: string }>> {
-  const out = new Map<SmtPartKind, { refId: bigint; summary: string }>();
+async function livePartSummaries(order: PartsOrder): Promise<Map<SmtPartKind, { refId: bigint; summary: string; received: boolean }>> {
+  const out = new Map<SmtPartKind, { refId: bigint; summary: string; received: boolean }>();
   for (const part of order.parts) {
     const kind = SMT_PART_KINDS.find((value) => value === part.kind);
     if (kind === undefined) continue;
     const summary = kind === 'parts' ? await bomPartSummary(part.refId) : await specPartSummary(part.refId);
-    if (summary !== null) out.set(kind, { refId: part.refId, summary });
+    if (summary === null) continue;
+    // 입고 확인 — 조립을 여는 신호(§13.7). 그 트랙이 하던 입고 확인을 그대로 읽는다.
+    const received = (kind === 'parts' ? await bomMaterial(part.refId) : await specMaterial(part.refId))?.received === true;
+    out.set(kind, { refId: part.refId, summary: received ? `${summary} · 입고 완료` : summary, received });
   }
   return out;
 }
@@ -268,6 +271,7 @@ async function buildPartViews(order: PartsOrder, source: PartSource): Promise<Ad
       creatable: made === undefined && blockReason === null,
       blockReason,
       summary: made?.summary ?? null,
+      received: made?.received ?? false,
     };
   });
 }

@@ -210,7 +210,8 @@ export async function orderSmtOrder(
     log.error({ err, orderRowId: Number(order.id) }, 'g5_shop_cart INSERT 실패 (SMT 주문 담기)');
     return { ok: false, error: 'CART_INSERT_FAILED' };
   }
-  await prisma.spSmtOrder.update({ where: { id: order.id }, data: { ctId, orderedQuoteId: quote.id } });
+  // 새 주문은 조립 전에서 시작한다 — 취소한 주문에서 올려 둔 조립 단계를 물려받지 않는다(기록은 남긴다, §13.7).
+  await prisma.spSmtOrder.update({ where: { id: order.id }, data: { ctId, orderedQuoteId: quote.id, assemblyStatus: null } });
   return { ok: true, ctId };
 }
 

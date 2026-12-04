@@ -19,6 +19,8 @@ import {
   AdminOrderRefundBody,
   AdminOrderStatusRequest,
   ApiError,
+  SMT_ASSEMBLY_INCOMPLETE,
+  SMT_ASSEMBLY_INCOMPLETE_MESSAGE,
 } from '@sp/api-contract';
 import type {
   AdminOrderCartItemType,
@@ -28,6 +30,7 @@ import type {
 } from '@sp/api-contract';
 import { clientIp } from '../lib/client-ip';
 import { loadBomOrderShippingReadiness } from '../lib/bom-order-shipping';
+import { loadSmtOrderShippingReadiness } from '../lib/smartsmt-assembly';
 import {
   deleteOrders,
   getCartRowsByOdId,
@@ -761,6 +764,13 @@ export const adminOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
               ? '고객 부품 확인 요청이 끝나지 않았거나 모아서 받기로 한 입고 대기 부품이 아직 입고되지 않았습니다.'
               : '공급 부족 대체발주와 모든 발주서 입고가 끝난 뒤 배송·완료 처리할 수 있습니다.',
           });
+        }
+      }
+      // SMT 의뢰가 담긴 주문은 조립 완료 뒤에만 배송 · 완료한다(docs/SMARTSMT_INTEGRATION.md §13.7). 같은 자리의 같은 규칙.
+      if (target === '배송' || (target === '완료' && order.status !== '배송')) {
+        const smt = await loadSmtOrderShippingReadiness(odId);
+        if (smt.hasSmt && !smt.ready) {
+          return reply.status(409).send({ error: SMT_ASSEMBLY_INCOMPLETE, message: SMT_ASSEMBLY_INCOMPLETE_MESSAGE });
         }
       }
       const outcome = await setOrderForceStatus(

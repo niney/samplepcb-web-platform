@@ -193,7 +193,7 @@ describe('SMT 주문 — 카트에 담기', () => {
       option: '공정 PCB · 부품 · 메탈마스크 · SMT · 6세트 · VAT 포함',
       ip: '203.0.113.7',
     });
-    expect(db.spSmtOrder.update).toHaveBeenCalledWith({ where: { id: 7n }, data: { ctId: 501, orderedQuoteId: 70n } });
+    expect(db.spSmtOrder.update).toHaveBeenCalledWith({ where: { id: 7n }, data: { ctId: 501, orderedQuoteId: 70n, assemblyStatus: null } });
     // 담은 적이 없는 의뢰는 카트 상태를 묻지 않는다.
     expect(g5.getCartOrderLinks).not.toHaveBeenCalled();
   });
@@ -241,7 +241,7 @@ describe('SMT 주문 — 카트에 담기', () => {
     expect(await orderSmtOrder(order({ ctId: 501, orderedQuoteId: 70n }), input, log)).toEqual({ ok: true, ctId: 777 });
     expect(g5.deleteCartRowIfUnordered).toHaveBeenCalledWith(501, 'sp-smt-assy', 'smt-7');
     expect(g5.updateCartQuoteRow).not.toHaveBeenCalled();
-    expect(db.spSmtOrder.update).toHaveBeenCalledWith({ where: { id: 7n }, data: { ctId: 777, orderedQuoteId: 70n } });
+    expect(db.spSmtOrder.update).toHaveBeenCalledWith({ where: { id: 7n }, data: { ctId: 777, orderedQuoteId: 70n, assemblyStatus: null } });
   });
 
   it('옛 줄을 빼는 사이 주문이 됐으면 거절한다', async () => {
@@ -260,7 +260,7 @@ describe('SMT 주문 — 카트에 담기', () => {
     g5.insertCartRow.mockResolvedValue(777);
     expect(await orderSmtOrder(order({ ctId: 501, orderedQuoteId: 60n }), input, log)).toEqual({ ok: true, ctId: 777 });
     expect(g5.deleteCartRowIfUnordered).not.toHaveBeenCalled();
-    expect(db.spSmtOrder.update).toHaveBeenCalledWith({ where: { id: 7n }, data: { ctId: 777, orderedQuoteId: 70n } });
+    expect(db.spSmtOrder.update).toHaveBeenCalledWith({ where: { id: 7n }, data: { ctId: 777, orderedQuoteId: 70n, assemblyStatus: null } });
   });
 
   it('카트 담기가 실패하면 만든 옵션 행을 치우고 의뢰는 그대로 둔다', async () => {

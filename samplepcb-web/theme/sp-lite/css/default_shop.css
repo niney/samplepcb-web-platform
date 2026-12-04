@@ -2861,6 +2861,12 @@
 #sod_fin .sp_stage_procuring, #sod_fin .sp_stage_procure_confirmed { background: #ccfbf1; color: #0f766e; }
 #sod_fin .sp_stage_packing  { background: #d1fae5; color: #047857; }
 #sod_fin .sp_stage_inbound  { background: #e0f2fe; color: #0369a1; }
+/* SMT 조립 단계(12-05) — 자재 준비(청록)→자재 입고(초록)→조립(하늘)→검사(보라)→조립 완료(연초록) */
+#sod_fin .sp_stage_smt_materials { background: #ccfbf1; color: #0f766e; }
+#sod_fin .sp_stage_smt_materials_ready { background: #dcfce7; color: #15803d; }
+#sod_fin .sp_stage_smt_assembling { background: #e0f2fe; color: #0369a1; }
+#sod_fin .sp_stage_smt_inspecting { background: #f3e8ff; color: #7e22ce; }
+#sod_fin .sp_stage_smt_assembled { background: #d1fae5; color: #047857; }
 
 #sod_fin .sp_eq_no   { background: #fee2e2; color: #b91c1c; }
 #sod_fin .sp_eq_off  { background: #f3f4f6; color: #6b7280; }

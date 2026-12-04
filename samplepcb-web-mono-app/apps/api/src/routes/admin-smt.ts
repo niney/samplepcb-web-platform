@@ -3,6 +3,8 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import type { Prisma, SpSmtOrder, SpSmtReview } from '@prisma/client';
 import {
+  AdminSmtAssemblyBody,
+  AdminSmtAssemblyResponse,
   AdminSmtLinkStatusResponse,
   AdminSmtOrderDeleteBody,
   AdminSmtOrderDeleteResponse,
@@ -20,6 +22,7 @@ import {
   AdminSmtReviewBody,
   AdminSmtReviewResponse,
   ApiError,
+  SMT_ASSEMBLY_ERROR_LABELS,
   SMT_ORDER_LOCKED,
   SMT_ORDER_LOCKED_MESSAGE,
   SMT_PART_BLOCK_LABELS,
@@ -42,6 +45,7 @@ import { downloadFromFileServer } from '../lib/file-server';
 import { getMembersByIds } from '../lib/g5-db';
 import { prisma } from '../lib/prisma';
 import { SMARTSMT_FILE_REF_TYPE, SMARTSMT_FILE_SERVICE_TYPE } from '../lib/smartsmt';
+import { loadSmtAssembly, moveSmtAssembly } from '../lib/smartsmt-assembly';
 import { deleteSmartsmtOrders } from '../lib/smartsmt-delete';
 import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
 import { createSmtPart, loadSmtParts } from '../lib/smartsmt-parts';
@@ -306,6 +310,25 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
     },
   );
 
+  // SMT 조립 단계(§13.7) — 한 칸씩 올리고 내린다. 조립 시작은 자재가 모두 입고된 뒤(또는 사유를 적은 강제 시작).
+  // 고객 배송은 여기서 하지 않는다 — 조립 완료 뒤 통합 주문의 PATCH /api/admin/orders/:odId/force-status '배송'.
+  fastify.post(
+    '/smt/orders/:id/assembly',
+    {
+      schema: {
+        params: IdParams,
+        body: AdminSmtAssemblyBody,
+        response: { 200: AdminSmtAssemblyResponse, 404: ApiError, 409: ApiError },
+      },
+    },
+    async (request, reply) => {
+      const result = await moveSmtAssembly(request.params.id, request.body, request.user.mbId, request.log);
+      if (result.ok) return { result: true as const, data: { assembly: result.assembly } };
+      if (result.error === 'NOT_FOUND') return reply.notFound(SMT_ASSEMBLY_ERROR_LABELS.NOT_FOUND);
+      return reply.status(409).send({ error: result.error, message: SMT_ASSEMBLY_ERROR_LABELS[result.error] });
+    },
+  );
+
   // 주문 · 결제 큐(§13) — SMT 의뢰가 담긴 영카트 주문. 입금확인은 통합 주문의 PATCH /api/admin/orders/status 를 쓴다.
   fastify.get(
     '/smt/order-payments',
@@ -340,7 +363,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       if (quote === null) return reply.notFound('견적을 찾을 수 없습니다');
 
       // 수신 · 공급자 — 견적서에 없는 통합 견적서 칸(smteyes 와 같은 규칙, lib/smartsmt-parties.ts).
-      const [history, stored, members, recipient, supplier, shopOrders, parts] = await Promise.all([
+      const [history, stored, members, recipient, supplier, shopOrders, parts, assembly] = await Promise.all([
         prisma.spSmtQuote.findMany({
           where: { orderRefId: quote.orderRefId },
           select: QUOTE_SUMMARY_SELECT,
@@ -358,6 +381,11 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         loadSmtParts(quote.order.id).catch((err: unknown) => {
           request.log.warn({ err }, 'smartsmt: 이행 파트를 읽지 못했습니다');
           return [];
+        }),
+        // SMT 조립(§13.7) — 주문된 의뢰에만 있다. 읽지 못해도 화면은 뜬다.
+        loadSmtAssembly(quote.order.id).catch((err: unknown) => {
+          request.log.warn({ err }, 'smartsmt: 조립 단계를 읽지 못했습니다');
+          return null;
         }),
       ]);
       // 잠금은 견적마다 다르다 — 주문된 의뢰라도 주문한 견적이 아니면(이력의 옛 견적) 잠그지 않는다.
@@ -402,6 +430,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
           partsBom,
           shopOrder,
           parts,
+          assembly,
         },
       };
     },

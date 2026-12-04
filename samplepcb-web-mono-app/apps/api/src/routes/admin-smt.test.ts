@@ -5,10 +5,11 @@ import { Prisma } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import auth from '../plugins/auth';
 import { deleteFromFileServer, downloadFromFileServer } from '../lib/file-server';
-import type { AdminSmtShopOrderType } from '@sp/api-contract';
+import type { AdminSmtAssemblyType, AdminSmtShopOrderType } from '@sp/api-contract';
 import { getMembersByIds } from '../lib/g5-db';
 import type * as G5Db from '../lib/g5-db';
 import { buildSampleEnvelope } from '../lib/smartsmt-sample';
+import { loadSmtAssembly, moveSmtAssembly } from '../lib/smartsmt-assembly';
 import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
 import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
 import { createSmtPart, loadSmtParts } from '../lib/smartsmt-parts';
@@ -55,9 +56,13 @@ vi.mock('../lib/smartsmt-payments', async (original) => ({
 }));
 // 이행 파트(docs §13.6) — 만들기 · 요약은 lib/smartsmt-parts.test.ts 가 본다. 여기서는 라우트의 연결만.
 vi.mock('../lib/smartsmt-parts', () => ({ loadSmtParts: vi.fn(), createSmtPart: vi.fn() }));
+// SMT 조립(docs §13.7) — 전이 규칙은 lib/smartsmt-assembly.test.ts 가 본다. 여기서는 라우트의 연결만.
+vi.mock('../lib/smartsmt-assembly', () => ({ loadSmtAssembly: vi.fn(), moveSmtAssembly: vi.fn() }));
 
 const partsOf = vi.mocked(loadSmtParts);
 const makePart = vi.mocked(createSmtPart);
+const assemblyOf = vi.mocked(loadSmtAssembly);
+const moveAssembly = vi.mocked(moveSmtAssembly);
 const shopOrders = vi.mocked(loadSmtShopOrders);
 const shopLink = vi.mocked(smtShopLinkOf);
 const releaseCart = vi.mocked(releaseSmtCart);
@@ -147,6 +152,7 @@ beforeEach(() => {
   releaseCart.mockResolvedValue(true);
   paymentItems.mockResolvedValue([]);
   partsOf.mockResolvedValue([]);
+  assemblyOf.mockResolvedValue(null);
   db.spSmtPart.count.mockResolvedValue(0);
 });
 afterAll(async () => {
@@ -312,6 +318,7 @@ describe('SmartSMT 관리자 API — 이행 파트 (docs §13.6)', () => {
     creatable: false,
     blockReason: null as string | null,
     summary: '협력사 견적 0건 · 발주 전' as string | null,
+    received: false,
     ...over,
   });
   const make = (kind: unknown, id = '7') => call('POST', `/smt/orders/${id}/parts`, { body: { kind } });
@@ -366,6 +373,81 @@ describe('SmartSMT 관리자 API — 이행 파트 (docs §13.6)', () => {
   });
 });
 
+describe('SmartSMT 관리자 API — SMT 조립 (docs §13.7)', () => {
+  const assembly = (over: Partial<AdminSmtAssemblyType> = {}): AdminSmtAssemblyType => ({
+    stage: 'none',
+    materialsReady: true,
+    waiting: [],
+    next: 'assembling',
+    prev: null,
+    blockReason: null,
+    odId: '2026120512345678',
+    odStatus: '입금',
+    canShip: false,
+    canComplete: false,
+    history: [],
+    ...over,
+  });
+  const move = (body: unknown, id = '7') => call('POST', `/smt/orders/${id}/assembly`, { body });
+
+  it('단계를 바꾸고 새 조립 카드를 돌려준다 — 의뢰 행 번호 · 요청 · 누가 눌렀는지를 넘긴다', async () => {
+    const next = assembly({ stage: 'assembling', next: 'inspecting', prev: 'none' });
+    moveAssembly.mockResolvedValue({ ok: true, assembly: next });
+    const res = await move({ to: 'assembling' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json<Body>().data.assembly).toEqual(next);
+    expect(moveAssembly).toHaveBeenCalledWith(7n, { to: 'assembling' }, 'admin', expect.anything());
+  });
+
+  it('강제 시작은 사유와 함께 넘긴다', async () => {
+    moveAssembly.mockResolvedValue({ ok: true, assembly: assembly({ stage: 'assembling' }) });
+    await move({ to: 'assembling', force: true, note: ' 사급 자재 도착 ' });
+    expect(moveAssembly.mock.calls[0]?.[1]).toEqual({ to: 'assembling', force: true, note: '사급 자재 도착' });
+  });
+
+  it.each([
+    ['NOT_PAID', 409],
+    ['ORDER_CLOSED', 409],
+    ['ORDER_SHIPPED', 409],
+    ['INVALID_TRANSITION', 409],
+    ['MATERIALS_NOT_READY', 409],
+    ['NOTE_REQUIRED', 409],
+    ['NOT_FOUND', 404],
+  ] as const)('바꿀 수 없으면 이유를 알린다 — %s → %i', async (error, status) => {
+    moveAssembly.mockResolvedValue({ ok: false, error });
+    const res = await move({ to: 'assembling' });
+    expect(res.statusCode).toBe(status);
+    if (status === 409) expect(res.json<{ error: string; message: string }>()).toMatchObject({ error });
+    expect(res.json<{ message: string }>().message).not.toBe('');
+  });
+
+  it('모르는 단계 · 긴 사유는 400 — 관리자만 부른다', async () => {
+    expect((await move({ to: 'shipping' })).statusCode).toBe(400);
+    expect((await move({ to: 'assembling', note: 'x'.repeat(501) })).statusCode).toBe(400);
+    expect(moveAssembly).not.toHaveBeenCalled();
+    expect((await call('POST', '/smt/orders/7/assembly', { identity: null, body: { to: 'assembling' } })).statusCode).toBe(401);
+  });
+
+  it('견적 상세가 조립 카드를 함께 준다 — 주문되지 않았거나 읽지 못하면 null', async () => {
+    const detailRow = { ...quoteRow(), orderRefId: 7n, orderId: 'O-1', envelopeVersion: '14', lang: 'ko', finalSupplyPrice: null, finalVat: null, files: null, envelope: '{}', order: orderRow() };
+    db.spSmtQuote.findUnique.mockResolvedValue(detailRow);
+    db.spSmtQuote.findMany.mockResolvedValue([]);
+    db.spFile.findMany.mockResolvedValue([]);
+    partsOf.mockResolvedValue([]);
+    const card = assembly({ stage: 'done', next: null, prev: 'inspecting', canShip: true });
+    assemblyOf.mockResolvedValue(card);
+    expect((await call('GET', '/smt/quotes/70')).json<Body>().data.assembly).toEqual(card);
+    expect(assemblyOf).toHaveBeenCalledWith(7n);
+
+    assemblyOf.mockResolvedValue(null);
+    expect((await call('GET', '/smt/quotes/70')).json<Body>().data.assembly).toBeNull();
+    assemblyOf.mockRejectedValue(new Error('g5 down'));
+    const res = await call('GET', '/smt/quotes/70');
+    expect(res.statusCode).toBe(200);
+    expect(res.json<Body>().data.assembly).toBeNull();
+  });
+});
+
 describe('SmartSMT 관리자 API — 주문 · 결제 큐', () => {
   const line = (over: Record<string, unknown> = {}) => ({
     orderRowId: 7,
@@ -376,6 +458,7 @@ describe('SmartSMT 관리자 API — 주문 · 결제 큐', () => {
     ctStatus: '주문',
     isCurrentAttempt: true,
     isCanceled: false,
+    progress: null as string | null,
     ...over,
   });
   const item = (odId: string, odStatus: string, lines: ReturnType<typeof line>[], over: Record<string, unknown> = {}) => ({

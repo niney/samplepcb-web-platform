@@ -1,10 +1,11 @@
 import type { CustomerOrderProgressItemType } from '@sp/api-contract';
-import { BOM_PROGRESS_STAGES, PCB_PROGRESS_STAGES } from '@sp/api-contract';
+import { BOM_PROGRESS_STAGES, PCB_PROGRESS_STAGES, SMT_PROGRESS_STAGES } from '@sp/api-contract';
 import { listBomProgressForLines } from './bom-customer-progress';
 import { getCartRowByCtId, getOrderRow } from './g5-db';
 import { listPcbProgressForLines } from './pcb-customer-progress';
+import { listSmtProgressForLines } from './smartsmt-assembly';
 
-// ── 트랙 공용 주문 진행 — PCB(협력 트랙) + BOM(조달·물류) 파생을 한 목록으로 ───────────
+// ── 트랙 공용 주문 진행 — PCB(협력 트랙) + BOM(조달·물류) + SMT(자재 · 조립) 파생을 한 목록으로 ──
 // 주문내역(PHP)·/app/bom·관리자 드로어가 이 하나를 읽는다. 한 주문에 두 트랙이 섞이는
 // 일은 없지만(D17) 함수는 섞여도 동작한다 — 느린 줄 판정은 트랙별 순서표를 쓴다.
 
@@ -14,6 +15,7 @@ export const PROGRESS_CLOSED_OD = new Set(['배송', '완료', '취소']);
 const RANK: Record<string, number> = {
   ...Object.fromEntries(PCB_PROGRESS_STAGES.map((s, i) => [s, i])),
   ...Object.fromEntries(BOM_PROGRESS_STAGES.map((s, i) => [s, i])),
+  ...Object.fromEntries(SMT_PROGRESS_STAGES.map((s, i) => [s, i])),
 };
 
 export const listOrderProgressForLines = async (
@@ -21,12 +23,15 @@ export const listOrderProgressForLines = async (
   mbId: string | null,
   odStatus: string | null = null,
 ): Promise<CustomerOrderProgressItemType[]> => {
-  const [pcb, bomAll] = await Promise.all([
+  const [pcb, bomAll, smtAll] = await Promise.all([
     listPcbProgressForLines(lines, mbId),
     listBomProgressForLines(lines, mbId),
+    listSmtProgressForLines(lines, mbId),
   ]);
   // 미입금('주문')인데 발주 전이면 "조달 준비 중"은 거짓말이다 — 돈이 먼저(PCB 는 발주가 있어야 항목이 생겨 같은 문제가 없다).
   const bom = odStatus === '주문' ? bomAll.filter((b) => b.stage !== 'procure_pending') : bomAll;
+  // SMT 도 같다 — 자재 준비 · 조립은 입금 뒤의 일이다.
+  const smt = odStatus === '주문' ? [] : smtAll;
   return [
     ...pcb.map((p) => ({
       track: 'pcb' as const,
@@ -41,6 +46,7 @@ export const listOrderProgressForLines = async (
       coordFile: p.coordFile,
     })),
     ...bom,
+    ...smt,
   ];
 };
 

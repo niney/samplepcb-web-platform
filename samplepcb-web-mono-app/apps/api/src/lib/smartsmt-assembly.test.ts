@@ -1,0 +1,331 @@
+import type { FastifyBaseLogger } from 'fastify';
+import type { AdminSmtShopOrderType } from '@sp/api-contract';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as G5Db from './g5-db';
+import type { SmtMaterialRow } from './smartsmt-materials';
+
+// SMT 조립 단계 · 고객 진행 · 배송 게이트(docs §13.7). DB · 자재 판정 · 주문 상태는 흉내다.
+const { db, materialsOf, shopOrders, cartRows } = vi.hoisted(() => ({
+  db: {
+    spSmtOrder: { findUnique: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
+    spSmtQuote: { findUnique: vi.fn() },
+  },
+  materialsOf: vi.fn(),
+  shopOrders: vi.fn(),
+  cartRows: vi.fn(),
+}));
+vi.mock('./prisma', () => ({ prisma: db }));
+vi.mock('./file-server', () => ({ uploadToFileServer: vi.fn(), deleteFromFileServer: vi.fn() }));
+vi.mock('./g5-db', async (original) => ({ ...(await original<typeof G5Db>()), getCartRowsByOdId: cartRows }));
+// 자재 판정은 lib/smartsmt-materials.test.ts 가 본다.
+vi.mock('./smartsmt-materials', () => ({
+  loadSmtMaterials: materialsOf,
+  requestedSmtKinds: (processes: unknown): string[] =>
+    Array.isArray(processes) ? (processes as string[]).filter((kind) => kind !== 'smt') : ['pcb', 'stencil', 'parts'],
+}));
+vi.mock('./smartsmt-shop-order', () => ({ loadSmtShopOrders: shopOrders, smtOrderBlockReason: vi.fn() }));
+
+const {
+  listSmtProgressForLines,
+  loadSmtAssembly,
+  loadSmtOrderShippingReadiness,
+  loadSmtProgressByOrderIds,
+  moveSmtAssembly,
+  readSmtAssemblyHistory,
+  resolveSmtProgress,
+  smtAssemblyStageOf,
+} = await import('./smartsmt-assembly');
+
+const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as FastifyBaseLogger;
+
+const order = (over: Record<string, unknown> = {}) => ({
+  id: 7n,
+  orderId: 'O-1',
+  title: '의뢰 1',
+  ctId: 501,
+  orderedQuoteId: 70n,
+  latestQuoteId: 71n,
+  assemblyStatus: null as string | null,
+  assemblyHistory: null as unknown,
+  parts: [{ kind: 'pcb', refId: 21n }, { kind: 'parts', refId: 88n }],
+  latestQuote: { files: null },
+  ...over,
+});
+const shop = (over: Partial<AdminSmtShopOrderType> = {}): AdminSmtShopOrderType => ({
+  state: 'ordered',
+  quoteRowId: 70,
+  ctId: 501,
+  odId: '2026120512345678',
+  odStatus: '입금',
+  isPaid: true,
+  locked: true,
+  ...over,
+});
+const material = (kind: SmtMaterialRow['kind'], received: boolean, shortLabel = received ? '입고 완료' : '생산 중'): SmtMaterialRow => ({
+  kind,
+  refId: 1n,
+  received,
+  shortLabel,
+});
+const setShop = (value: AdminSmtShopOrderType | null): void => {
+  shopOrders.mockResolvedValue(value === null ? new Map() : new Map([[7n, value]]));
+};
+const ALL_IN = [material('pcb', true), material('parts', true)];
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  db.spSmtOrder.findUnique.mockResolvedValue(order());
+  db.spSmtOrder.findMany.mockResolvedValue([]);
+  db.spSmtOrder.updateMany.mockResolvedValue({ count: 1 });
+  db.spSmtQuote.findUnique.mockResolvedValue({ processes: ['pcb', 'parts', 'smt'] });
+  materialsOf.mockResolvedValue(ALL_IN);
+  setShop(shop());
+  cartRows.mockResolvedValue([]);
+});
+
+describe('고객에게 보이는 진행', () => {
+  it('조립 전에는 자재가 말한다 — 덜 들어온 파트를 한 줄로', () => {
+    expect(resolveSmtProgress('none', [material('pcb', false, '생산 중'), material('stencil', false, '준비 중'), material('parts', true)])).toEqual({
+      stage: 'smt_materials',
+      label: '자재 준비 중 — PCB 생산 중 · 메탈마스크 준비 중 · 부품 입고 완료',
+      shortLabel: '자재 준비',
+      partial: true,
+    });
+    expect(resolveSmtProgress('none', [material('pcb', false)]).partial).toBe(false);
+  });
+
+  it('모두 들어오면 조립 대기 — 시킨 파트가 없으면 입고를 말하지 않는다', () => {
+    expect(resolveSmtProgress('none', ALL_IN)).toMatchObject({ stage: 'smt_materials_ready', label: '자재 입고 완료 — 조립 대기', shortLabel: '자재 입고 완료' });
+    expect(resolveSmtProgress('none', [])).toMatchObject({ stage: 'smt_materials_ready', label: '조립 준비 중', shortLabel: '조립 준비' });
+  });
+
+  it('조립을 시작했으면 조립 단계가 말한다 — 자재가 덜 들어왔어도(강제 시작)', () => {
+    const late = [material('pcb', false)];
+    expect(resolveSmtProgress('assembling', late)).toMatchObject({ stage: 'smt_assembling', shortLabel: '조립 중' });
+    expect(resolveSmtProgress('inspecting', late)).toMatchObject({ stage: 'smt_inspecting', shortLabel: '검사 중' });
+    expect(resolveSmtProgress('done', late)).toMatchObject({ stage: 'smt_assembled', label: '조립 완료 — 배송 준비 중', shortLabel: '조립 완료' });
+  });
+
+  it('카트 줄 → 진행 항목 — 주인의 의뢰만, 취소된 줄은 내지 않는다', async () => {
+    db.spSmtOrder.findMany.mockResolvedValue([order({ assemblyStatus: 'assembling', title: null })]);
+    const items = await listSmtProgressForLines(
+      [{ ctId: 501, ctStatus: '입금' }, { ctId: 502, ctStatus: '취소' }],
+      'hong123',
+    );
+    expect((db.spSmtOrder.findMany.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({ ctId: { in: [501] }, ownerMbId: 'hong123' });
+    expect(items).toEqual([
+      {
+        track: 'smt',
+        refId: '7',
+        ctId: 501,
+        // 이름이 없으면 주문 번호.
+        projectName: 'O-1',
+        reorderRound: 0,
+        stage: 'smt_assembling',
+        label: 'SMT 조립 중',
+        shortLabel: '조립 중',
+        partial: false,
+        coordFile: null,
+      },
+    ]);
+    // 시킨 파트는 주문한 견적의 공정으로 본다.
+    expect(db.spSmtQuote.findUnique).toHaveBeenCalledWith({ where: { id: 70n }, select: { processes: true } });
+    expect(materialsOf).toHaveBeenCalledWith(['pcb', 'parts'], order().parts);
+  });
+
+  it('관리자는 주인 대조 없이 읽는다 — 줄이 없으면 DB 를 부르지 않는다', async () => {
+    await listSmtProgressForLines([{ ctId: 501, ctStatus: '입금' }], null);
+    expect((db.spSmtOrder.findMany.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({ ctId: { in: [501] } });
+    db.spSmtOrder.findMany.mockClear();
+    expect(await listSmtProgressForLines([{ ctId: 502, ctStatus: '반품' }], 'hong123')).toEqual([]);
+    expect(db.spSmtOrder.findMany).not.toHaveBeenCalled();
+  });
+
+  it('의뢰 행 번호로도 읽는다(관리자 주문 · 결제 큐)', async () => {
+    expect((await loadSmtProgressByOrderIds([])).size).toBe(0);
+    db.spSmtOrder.findMany.mockResolvedValue([order({ assemblyStatus: 'done' })]);
+    const map = await loadSmtProgressByOrderIds([7n, 7n]);
+    expect((db.spSmtOrder.findMany.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({ id: { in: [7n] } });
+    expect(map.get(7n)?.shortLabel).toBe('조립 완료');
+  });
+});
+
+describe('조립 카드', () => {
+  it('주문되지 않은 의뢰 · 없는 의뢰에는 조립이 없다', async () => {
+    setShop(shop({ state: 'cart', odId: null, odStatus: null, isPaid: false, locked: false }));
+    expect(await loadSmtAssembly(7n)).toBeNull();
+    setShop(shop({ state: 'none', ctId: null, odId: null, odStatus: null, isPaid: false, locked: false }));
+    expect(await loadSmtAssembly(7n)).toBeNull();
+    setShop(null);
+    expect(await loadSmtAssembly(7n)).toBeNull();
+    db.spSmtOrder.findUnique.mockResolvedValue(null);
+    expect(await loadSmtAssembly(7n)).toBeNull();
+  });
+
+  it('결제된 의뢰 — 자재가 다 들어왔으면 조립을 시작할 수 있다', async () => {
+    expect(await loadSmtAssembly(7n)).toEqual({
+      stage: 'none',
+      materialsReady: true,
+      waiting: [],
+      next: 'assembling',
+      prev: null,
+      blockReason: null,
+      odId: '2026120512345678',
+      odStatus: '입금',
+      canShip: false,
+      canComplete: false,
+      history: [],
+    });
+  });
+
+  it('덜 들어온 파트를 알린다 — 다음 단계는 그대로 준다(강제 시작은 화면이 사유를 받는다)', async () => {
+    materialsOf.mockResolvedValue([material('pcb', false), material('parts', true)]);
+    expect(await loadSmtAssembly(7n)).toMatchObject({ materialsReady: false, waiting: ['pcb'], next: 'assembling' });
+  });
+
+  it('미입금 · 취소 · 배송 뒤에는 단계를 바꿀 수 없다', async () => {
+    setShop(shop({ odStatus: '주문', isPaid: false }));
+    expect(await loadSmtAssembly(7n)).toMatchObject({ blockReason: 'NOT_PAID', next: null, prev: null });
+    setShop(shop({ state: 'canceled', odStatus: '취소', isPaid: false, locked: false }));
+    expect(await loadSmtAssembly(7n)).toMatchObject({ blockReason: 'ORDER_CLOSED', next: null, canShip: false, canComplete: false });
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ assemblyStatus: 'done' }));
+    setShop(shop({ odStatus: '배송' }));
+    expect(await loadSmtAssembly(7n)).toMatchObject({ stage: 'done', blockReason: 'ORDER_SHIPPED', next: null, prev: null, canShip: false, canComplete: true });
+    setShop(shop({ odStatus: '완료' }));
+    expect(await loadSmtAssembly(7n)).toMatchObject({ blockReason: 'ORDER_SHIPPED', canShip: false, canComplete: false });
+  });
+
+  it('조립 완료가 고객 배송을 연다 — 끝에서는 내릴 수만 있다', async () => {
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ assemblyStatus: 'done' }));
+    expect(await loadSmtAssembly(7n)).toMatchObject({ stage: 'done', next: null, prev: 'inspecting', canShip: true, canComplete: false });
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ assemblyStatus: 'inspecting' }));
+    expect(await loadSmtAssembly(7n)).toMatchObject({ next: 'done', prev: 'assembling', canShip: false });
+  });
+
+  it('기록을 읽는다 — 깨진 줄은 버리고 모르는 단계는 조립 전으로', () => {
+    expect(smtAssemblyStageOf('assembling')).toBe('assembling');
+    expect(smtAssemblyStageOf('nope')).toBe('none');
+    expect(smtAssemblyStageOf(null)).toBe('none');
+    expect(
+      readSmtAssemblyHistory([
+        { from: 'none', to: 'assembling', at: '2026-12-05T01:00:00.000Z', by: 'admin', note: '사급 도착', forced: true },
+        { from: 'assembling', to: 'nope', at: '2026-12-05T02:00:00.000Z' },
+        { from: 'none', to: 'assembling' },
+        'x',
+        null,
+      ]),
+    ).toEqual([
+      { from: 'none', to: 'assembling', at: '2026-12-05T01:00:00.000Z', by: 'admin', note: '사급 도착', forced: true },
+      { from: 'assembling', to: 'none', at: '2026-12-05T02:00:00.000Z', by: '', note: null, forced: false },
+    ]);
+    expect(readSmtAssemblyHistory(null)).toEqual([]);
+    expect(readSmtAssemblyHistory({ a: 1 })).toEqual([]);
+  });
+});
+
+describe('조립 단계 바꾸기', () => {
+  const updateArg = () => db.spSmtOrder.updateMany.mock.calls[0]?.[0] as { where: unknown; data: { assemblyStatus: string | null; assemblyHistory: unknown[] } };
+
+  it('자재가 다 들어왔으면 조립을 시작한다 — 읽은 단계 그대로일 때만 쓴다', async () => {
+    const result = await moveSmtAssembly(7n, { to: 'assembling' }, 'admin', log);
+    expect(result.ok).toBe(true);
+    const arg = updateArg();
+    expect(arg.where).toEqual({ id: 7n, assemblyStatus: null });
+    expect(arg.data.assemblyStatus).toBe('assembling');
+    expect(arg.data.assemblyHistory).toEqual([
+      expect.objectContaining({ from: 'none', to: 'assembling', by: 'admin', note: null, forced: false }),
+    ]);
+  });
+
+  it('자재가 덜 들어왔으면 시작하지 않는다 — 강제는 사유가 있어야 하고 기록에 남는다', async () => {
+    materialsOf.mockResolvedValue([material('pcb', false)]);
+    expect(await moveSmtAssembly(7n, { to: 'assembling' }, 'admin', log)).toEqual({ ok: false, error: 'MATERIALS_NOT_READY' });
+    expect(await moveSmtAssembly(7n, { to: 'assembling', force: true }, 'admin', log)).toEqual({ ok: false, error: 'NOTE_REQUIRED' });
+    expect(await moveSmtAssembly(7n, { to: 'assembling', force: true, note: '' }, 'admin', log)).toEqual({ ok: false, error: 'NOTE_REQUIRED' });
+    expect(db.spSmtOrder.updateMany).not.toHaveBeenCalled();
+
+    expect((await moveSmtAssembly(7n, { to: 'assembling', force: true, note: '고객 사급 PCB 도착' }, 'admin', log)).ok).toBe(true);
+    expect(updateArg().data.assemblyHistory).toEqual([expect.objectContaining({ forced: true, note: '고객 사급 PCB 도착' })]);
+  });
+
+  it('시작한 뒤에는 자재를 다시 묻지 않는다 — 한 칸씩 올리고 내린다', async () => {
+    materialsOf.mockResolvedValue([material('pcb', false)]);
+    const before = [{ from: 'none', to: 'assembling', at: '2026-12-05T01:00:00.000Z', by: 'admin', note: '사급', forced: true }];
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ assemblyStatus: 'assembling', assemblyHistory: before }));
+    expect((await moveSmtAssembly(7n, { to: 'inspecting', note: '1차 완료' }, 'kim', log)).ok).toBe(true);
+    const arg = updateArg();
+    expect(arg.where).toEqual({ id: 7n, assemblyStatus: 'assembling' });
+    expect(arg.data.assemblyStatus).toBe('inspecting');
+    // 기록은 이어 붙인다.
+    expect(arg.data.assemblyHistory).toEqual([before[0], expect.objectContaining({ from: 'assembling', to: 'inspecting', by: 'kim', note: '1차 완료', forced: false })]);
+  });
+
+  it('조립 전으로 내리면 칸을 비운다', async () => {
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ assemblyStatus: 'assembling' }));
+    expect((await moveSmtAssembly(7n, { to: 'none' }, 'admin', log)).ok).toBe(true);
+    expect(updateArg().data.assemblyStatus).toBeNull();
+  });
+
+  it.each([
+    ['none', 'inspecting'],
+    ['none', 'done'],
+    ['none', 'none'],
+    ['assembling', 'done'],
+    ['done', 'assembling'],
+  ] as const)('두 칸 · 제자리는 안 된다 — %s → %s', async (from, to) => {
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ assemblyStatus: from === 'none' ? null : from }));
+    expect(await moveSmtAssembly(7n, { to }, 'admin', log)).toEqual({ ok: false, error: 'INVALID_TRANSITION' });
+    expect(db.spSmtOrder.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('그사이 다른 사람이 바꿨으면 쓰지 않는다', async () => {
+    db.spSmtOrder.updateMany.mockResolvedValue({ count: 0 });
+    expect(await moveSmtAssembly(7n, { to: 'assembling' }, 'admin', log)).toEqual({ ok: false, error: 'INVALID_TRANSITION' });
+  });
+
+  it('없는 의뢰 · 주문 전 · 미입금 · 취소 · 배송 뒤에는 바꾸지 않는다', async () => {
+    setShop(shop({ odStatus: '주문', isPaid: false }));
+    expect(await moveSmtAssembly(7n, { to: 'assembling' }, 'admin', log)).toEqual({ ok: false, error: 'NOT_PAID' });
+    setShop(shop({ state: 'cart', odId: null, odStatus: null, isPaid: false, locked: false }));
+    expect(await moveSmtAssembly(7n, { to: 'assembling' }, 'admin', log)).toEqual({ ok: false, error: 'NOT_PAID' });
+    setShop(shop({ state: 'canceled', odStatus: '취소', isPaid: false, locked: false }));
+    expect(await moveSmtAssembly(7n, { to: 'assembling' }, 'admin', log)).toEqual({ ok: false, error: 'ORDER_CLOSED' });
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ assemblyStatus: 'done' }));
+    setShop(shop({ odStatus: '배송' }));
+    expect(await moveSmtAssembly(7n, { to: 'inspecting' }, 'admin', log)).toEqual({ ok: false, error: 'ORDER_SHIPPED' });
+    db.spSmtOrder.findUnique.mockResolvedValue(null);
+    expect(await moveSmtAssembly(7n, { to: 'assembling' }, 'admin', log)).toEqual({ ok: false, error: 'NOT_FOUND' });
+    expect(db.spSmtOrder.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('기록은 최근 50건만 남긴다', async () => {
+    const old = Array.from({ length: 50 }, (_, i) => ({ from: 'none', to: 'assembling', at: `2026-12-01T00:00:${String(i).padStart(2, '0')}.000Z`, by: 'a', note: null, forced: false }));
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ assemblyHistory: old }));
+    await moveSmtAssembly(7n, { to: 'assembling' }, 'admin', log);
+    const history = updateArg().data.assemblyHistory;
+    expect(history).toHaveLength(50);
+    expect(history[0]).toEqual(old[1]);
+  });
+});
+
+describe('고객 배송 게이트', () => {
+  const row = (ctId: number, ctStatus: string) => ({ ctId, ctStatus });
+
+  it('SMT 의뢰가 없는 주문은 대상이 아니다', async () => {
+    expect(await loadSmtOrderShippingReadiness('OD-1')).toEqual({ hasSmt: false, ready: true });
+    expect(db.spSmtOrder.findMany).not.toHaveBeenCalled();
+    cartRows.mockResolvedValue([row(900, '입금')]);
+    expect(await loadSmtOrderShippingReadiness('OD-1')).toEqual({ hasSmt: false, ready: true });
+  });
+
+  it('살아 있는 줄의 의뢰가 모두 조립 완료여야 한다 — 취소된 줄은 세지 않는다', async () => {
+    cartRows.mockResolvedValue([row(501, '입금'), row(502, '입금'), row(503, '취소'), row(504, '쇼핑')]);
+    db.spSmtOrder.findMany.mockResolvedValue([{ assemblyStatus: 'done' }, { assemblyStatus: 'inspecting' }]);
+    expect(await loadSmtOrderShippingReadiness('OD-1')).toEqual({ hasSmt: true, ready: false });
+    expect((db.spSmtOrder.findMany.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({ ctId: { in: [501, 502] } });
+    db.spSmtOrder.findMany.mockResolvedValue([{ assemblyStatus: 'done' }, { assemblyStatus: 'done' }]);
+    expect(await loadSmtOrderShippingReadiness('OD-1')).toEqual({ hasSmt: true, ready: true });
+    db.spSmtOrder.findMany.mockResolvedValue([{ assemblyStatus: null }]);
+    expect(await loadSmtOrderShippingReadiness('OD-1')).toEqual({ hasSmt: true, ready: false });
+  });
+});

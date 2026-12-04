@@ -1,6 +1,7 @@
 import { computed, type Ref } from 'vue';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import {
+  AdminSmtAssemblyResponse,
   AdminSmtLinkStatusResponse,
   AdminOrderActionResponse,
   AdminSmtOrderDeleteResponse,
@@ -12,6 +13,7 @@ import {
   AdminSmtReceiveLogResponse,
   AdminSmtReviewResponse,
   apiRoutes,
+  type AdminSmtAssemblyBodyType,
   type AdminSmtOrderTab,
   type AdminSmtPaymentTab,
   type AdminSmtReviewBodyType,
@@ -116,6 +118,29 @@ export function useCreateSmtPart() {
       void qc.invalidateQueries({ queryKey: SMT_KEY });
     },
   });
+}
+
+/**
+ * SMT 조립 단계(docs §13.7) — 한 칸씩 올리고 내린다. 조립 시작은 자재가 모두 입고된 뒤(또는 사유를 적은 강제 시작).
+ * 서버가 409 로 이유를 준다. 성공하면 상세 · 주문 · 결제 큐를 다시 부른다.
+ */
+export function useMoveSmtAssembly() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { orderRowId: number; body: AdminSmtAssemblyBodyType }) =>
+      apiSend('POST', `${base}/orders/${String(input.orderRowId)}/assembly`, input.body, AdminSmtAssemblyResponse),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: SMT_KEY });
+    },
+  });
+}
+
+/** SMT 화면을 다시 부르는 손잡이 — 통합 주문의 전이(배송 · 완료)처럼 다른 모듈의 훅으로 주문을 바꾼 뒤에 쓴다. */
+export function useRefreshSmt(): () => void {
+  const qc = useQueryClient();
+  return () => {
+    void qc.invalidateQueries({ queryKey: SMT_KEY });
+  };
 }
 
 /** 견적 상세 — 견적서 전체 + 동봉 파일 + 같은 주문의 견적 이력. id 는 sp_smt_quote 행 번호. */

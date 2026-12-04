@@ -17,19 +17,32 @@ export const BOM_PROGRESS_STAGES = [
 ] as const;
 export type BomProgressStageType = (typeof BOM_PROGRESS_STAGES)[number];
 
-export const ORDER_PROGRESS_TRACKS = ['pcb', 'bom'] as const;
+/**
+ * SMT 조립 주문의 단계(docs/SMARTSMT_INTEGRATION.md §13.7) — 자재(PCB · 메탈마스크 · 부품)가 samplepcb 에 모이면 직접 조립한다.
+ * 다른 트랙의 단계 이름과 겹치지 않게 smt_ 를 붙인다(순서표 · PHP 미러가 이름 하나로 찾는다).
+ */
+export const SMT_PROGRESS_STAGES = [
+  'smt_materials', // 입금 확인됨 — 자재를 조달 · 제작 · 입고하는 중
+  'smt_materials_ready', // 자재가 모두 들어옴 — 조립 대기
+  'smt_assembling', // 조립 중
+  'smt_inspecting', // 검사 중
+  'smt_assembled', // 조립 완료 — 배송 준비
+] as const;
+export type SmtProgressStageType = (typeof SMT_PROGRESS_STAGES)[number];
+
+export const ORDER_PROGRESS_TRACKS = ['pcb', 'bom', 'smt'] as const;
 export type OrderProgressTrackType = (typeof ORDER_PROGRESS_TRACKS)[number];
 
-export const OrderProgressStage = z.enum([...PCB_PROGRESS_STAGES, ...BOM_PROGRESS_STAGES]);
+export const OrderProgressStage = z.enum([...PCB_PROGRESS_STAGES, ...BOM_PROGRESS_STAGES, ...SMT_PROGRESS_STAGES]);
 export type OrderProgressStageType = z.infer<typeof OrderProgressStage>;
 
 export const CustomerOrderProgressItem = z.object({
   track: z.enum(ORDER_PROGRESS_TRACKS),
-  /** pcb=sp_order_spec.id · bom=sp_bom_quote.id (문자열 — BigInt 안전). */
+  /** pcb=sp_order_spec.id · bom=sp_bom_quote.id · smt=sp_smt_order.id (문자열 — BigInt 안전). */
   refId: z.string(),
   /** 이 항목의 카트 줄 — 줄 배지 조인 키. */
   ctId: z.number().nullable(),
-  /** pcb=프로젝트명 · bom=견적 제목. */
+  /** pcb=프로젝트명 · bom=견적 제목 · smt=의뢰 이름. */
   projectName: z.string(),
   reorderRound: z.number().int(), // pcb 만 의미(0=원주문) — bom 은 0
   stage: OrderProgressStage,

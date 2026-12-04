@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AdminCaseCustomer, AdminEstimateCompany } from './admin';
 import { AdminSmtReview } from './smartsmt-review';
-import { AdminSmtPart, AdminSmtShopOrder } from './smartsmt-shop-order';
+import { AdminSmtAssembly, AdminSmtPart, AdminSmtShopOrder } from './smartsmt-shop-order';
 
 // SmartSMT 연동 — 견적서 수신 계약 (docs/SMARTSMT_INTEGRATION.md).
 //
@@ -326,6 +326,8 @@ export const AdminSmtQuoteDetailResponse = z.object({
      * 읽지 못하면 빈 목록(화면은 「이행」 카드를 그리지 않는다).
      */
     parts: z.array(AdminSmtPart),
+    /** SMT 조립(§13.7) — 주문되지 않은 의뢰 · 읽지 못했으면 null. */
+    assembly: AdminSmtAssembly.nullable().default(null),
   }),
 });
 export type AdminSmtQuoteDetailResponseType = z.infer<typeof AdminSmtQuoteDetailResponse>;

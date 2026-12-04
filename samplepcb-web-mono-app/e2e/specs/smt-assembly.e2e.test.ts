@@ -1,0 +1,414 @@
+// SMT 조립 · 자재 입고 게이트 · 고객 진행 표시 · 고객 배송 (docs/SMARTSMT_INTEGRATION.md §13.7)
+//
+// 무엇을 지키는가:
+//   ① 주문 전에는 조립이 없다. 결제된 의뢰는 '자재 준비' — 고객 주문내역이 파트마다의 단계를 말한다. 미입금이면 진행을 말하지 않는다
+//   ② 자재 입고 게이트 — 시킨 파트(PCB)가 입고 확인되기 전에는 조립을 시작할 수 없다(MATERIALS_NOT_READY).
+//      먼저 시작하려면 사유가 필요하다(NOTE_REQUIRED). PCB Case 의 입고 확인이 그대로 신호다
+//   ③ 조립 단계는 한 칸씩 올리고 내린다(조립 전 → 조립 중 → 검사 중 → 조립 완료) · 기록이 쌓인다
+//   ④ 고객 배송 게이트 — 조립이 끝나지 않은 SMT 주문은 통합 주문의 force-status 로도 배송 · 완료할 수 없다
+//   ⑤ 고객 주문내역(PHP) — 목록 · 줄 배지, 진행 카드, SMT 스텝퍼가 같은 단계를 보인다
+//   ⑥ 관리자 화면 — 「이행」 카드에서 조립 완료 → 배송 처리 → 배송 완료. 주문 · 결제 큐가 이행 진행을 보인다.
+//      배송한 뒤에는 조립 단계를 바꿀 수 없다
+//
+// 준비: PCB + SMT 만 시킨 견적서 1건을 SmartSMT 처럼 보내고 확정 · 카트에 담는다. 결제는 시험용 주문 헤더(입금)에 SMT 카트 줄을 옮겨 만든다.
+// PCB 의 발주 · 선적은 직접 넣는다(협력 트랙의 길은 pcb 여정이 본다) — 여기서는 그 결과를 SMT 가 어떻게 읽는지만 본다.
+// 주문 번호는 SIM-E2E-<실행 꼬리>- 로 시작한다. 정리(afterAll)는 실패해도 돌고, 이 실행이 만든 것만 지운다.
+//
+// 실행: cd e2e && PORTAL_E2E=1 NODE_OPTIONS=--use-system-ca npx vitest run smt-assembly
+// 사전: API(3333) · 웹(5173) · nginx · PHP · 파일서버 · apps/api/.env 의 SMARTSMT_SHARED_SECRET · 결제용 고정 상품(smartsmt:seed-anchor) · 협력1 조직 · e2e 고객 계정
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import {
+  API_URL,
+  BASE_URL,
+  RUN,
+  api,
+  apiDir,
+  cleanupPcbPos,
+  closeBrowser,
+  createG5OrderFixture,
+  createPcbPo,
+  deleteOrderHard,
+  disconnectPrisma,
+  getPartner,
+  getPrisma,
+  gotoApp,
+  newPhpSession,
+  newSession,
+  requireCustomerCreds,
+  signJwt,
+  snap,
+  type E2eSession,
+} from '../helpers';
+import { buildSampleEnvelope, buildSampleMultipart, sampleFiles } from '../../apps/api/src/lib/smartsmt-sample';
+import { SMARTSMT_PEER, SMARTSMT_SELF, signSmartsmtToken } from '../../apps/api/src/lib/smartsmt-token';
+
+function readApiEnv(key: string): string | null {
+  const text = readFileSync(join(apiDir, '.env'), 'utf8');
+  const value = new RegExp(`^${key}=(.*)$`, 'm').exec(text)?.[1]?.trim().replace(/^"|"$/g, '') ?? '';
+  return value === '' ? null : value;
+}
+
+const RUN_TAG = Date.now().toString(36).toUpperCase();
+const PREFIX = `SIM-E2E-${RUN_TAG}-`;
+const ORDER = `${PREFIX}ASM`;
+const QUOTE = `Q-E2E-${RUN_TAG}-ASM`;
+const TITLE = `E2E-조립-${RUN_TAG}`;
+const BUYER = `E2E SMT ASM ${RUN_TAG}`;
+const CART_ID = `7${String(Date.now())}`; // 시험용 장바구니 번호(이 실행만 쓴다)
+const ANCHOR = 'sp-smt-assy';
+const FILE_SERVER_URL = process.env.FILE_SERVER_URL ?? readApiEnv('FILE_SERVER_URL') ?? 'https://file.samplepcb.kr';
+const ADMIN = { mbId: 'e2e-admin', isAdmin: true } as const;
+const CONFIRM = { lineAmounts: { 'SMT-P03': 30000 }, blockAmounts: { SHIPPING: 5000 }, customerNote: '', confirm: true };
+
+interface Assembly {
+  stage: string;
+  materialsReady: boolean;
+  waiting: string[];
+  next: string | null;
+  prev: string | null;
+  blockReason: string | null;
+  odId: string | null;
+  odStatus: string | null;
+  canShip: boolean;
+  canComplete: boolean;
+  history: { from: string; to: string; by: string; note: string | null; forced: boolean }[];
+}
+interface Progress {
+  track: string;
+  ctId: number | null;
+  projectName: string;
+  stage: string;
+  label: string;
+  shortLabel: string;
+}
+
+let secret = '';
+const admin = (): string => signJwt(ADMIN);
+const peerToken = (): string => signSmartsmtToken(secret, { iss: SMARTSMT_PEER, aud: SMARTSMT_SELF });
+const deleteStoredFile = async (pathToken: string): Promise<void> => {
+  await fetch(`${FILE_SERVER_URL}/api/delete/${encodeURIComponent(pathToken)}`).catch(() => null);
+};
+
+describe.skipIf(!RUN)('SMT 조립 — 자재 입고 게이트 · 고객 진행 표시 · 고객 배송', () => {
+  let session: E2eSession;
+  let owner = '';
+  let partnerId = 0n;
+  let orderRowId = 0n;
+  let quoteRowId = 0n;
+  let smtCtId = 0;
+  let odId = '';
+  let specId = 0n;
+  let poId = 0n;
+
+  const detail = async (): Promise<{ assembly: Assembly | null; parts: { kind: string; requested: boolean; refId: number | null; received: boolean; summary: string | null }[] }> => {
+    const res = await api(admin(), 'GET', `/api/admin/smt/quotes/${String(quoteRowId)}`);
+    expect(res.status, JSON.stringify(res.json).slice(0, 300)).toBe(200);
+    return (res.json as { data: { assembly: Assembly | null; parts: never[] } }).data;
+  };
+  const assemblyOf = async (): Promise<Assembly> => {
+    const found = (await detail()).assembly;
+    if (found === null) throw new Error('조립 카드가 없습니다');
+    return found;
+  };
+  const move = (body: Record<string, unknown>) => api(admin(), 'POST', `/api/admin/smt/orders/${String(orderRowId)}/assembly`, body);
+  /** 고객이 보는 진행 — 주문내역(PHP)이 부르는 그 API. */
+  const progressOf = async (): Promise<Progress[]> => {
+    const res = await api(signJwt({ mbId: owner }), 'GET', `/api/order-progress?odId=${odId}`);
+    expect(res.status, JSON.stringify(res.json).slice(0, 300)).toBe(200);
+    return (res.json as { data: { items: Progress[] } }).data.items;
+  };
+  const force = (target: string) => api(admin(), 'PATCH', `/api/admin/orders/${odId}/force-status`, { target });
+  const setLine = async (ctStatus: string, odStatus: string): Promise<void> => {
+    const prisma = getPrisma();
+    await prisma.$executeRawUnsafe(`UPDATE g5_shop_cart SET ct_status = ? WHERE ct_id = ?`, ctStatus, smtCtId);
+    await prisma.$executeRawUnsafe(`UPDATE g5_shop_order SET od_status = ? WHERE od_id = ?`, odStatus, odId);
+  };
+  const odStatusOf = async (): Promise<string> => {
+    const rows = (await getPrisma().$queryRawUnsafe(`SELECT od_status FROM g5_shop_order WHERE od_id = ?`, odId)) as { od_status: string }[];
+    return rows[0]?.od_status ?? '';
+  };
+
+  beforeAll(async () => {
+    const found = readApiEnv('SMARTSMT_SHARED_SECRET');
+    if (found === null) throw new Error('apps/api/.env 에 SMARTSMT_SHARED_SECRET 이 없습니다');
+    secret = found;
+    owner = requireCustomerCreds().id;
+    partnerId = (await getPartner('협력1')).id;
+    session = await newSession(ADMIN, { localStorage: { 'sp-theme': 'light' } });
+    const prisma = getPrisma();
+
+    // SmartSMT 처럼 보낸다 — PCB 와 SMT 만 시킨 의뢰(부품 · 메탈마스크는 고객이 보낸다).
+    const files = sampleFiles();
+    const envelope = buildSampleEnvelope({ review: true, orderId: ORDER, quoteId: QUOTE, ownerMbId: owner, ownerName: 'E2E 고객', files }) as {
+      header: Record<string, unknown>;
+    };
+    envelope.header.title = TITLE;
+    envelope.header.processes = ['pcb', 'smt'];
+    const { boundary, body } = buildSampleMultipart(envelope, files, { quoteId: QUOTE, orderId: ORDER });
+    const sent = await fetch(`${API_URL}/api/smartsmt/quotes`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${peerToken()}`, 'content-type': `multipart/form-data; boundary=${boundary}` },
+      body: new Uint8Array(body),
+    });
+    expect(sent.status, await sent.text()).toBe(200);
+    const order = (await prisma.spSmtOrder.findUnique({ where: { orderId: ORDER }, select: { id: true, latestQuoteId: true } })) as { id: bigint; latestQuoteId: bigint };
+    orderRowId = order.id;
+    quoteRowId = order.latestQuoteId;
+
+    // 확정 → 카트에 담는다(고객 토큰 + 시험용 장바구니 번호).
+    expect((await api(admin(), 'PUT', `/api/admin/smt/quotes/${String(quoteRowId)}/review`, CONFIRM)).status).toBe(200);
+    const placed = await api(signJwt({ mbId: owner, cartId: CART_ID }), 'POST', '/api/smt/orders/order', { orderIds: [ORDER] });
+    expect(placed.status, JSON.stringify(placed.json)).toBe(200);
+    smtCtId = (placed.json as { data: { orderedCtIds: number[] } }).data.orderedCtIds[0] ?? 0;
+  });
+
+  afterAll(async () => {
+    const prisma = getPrisma();
+    try {
+      // PCB 파트 — 발주 · 선적(직접 넣은 것) → 프로젝트(스펙 · 견적 · 파일).
+      if (poId !== 0n) await cleanupPcbPos([poId]);
+      const parts = (await prisma.spSmtPart.findMany({ where: { orderRefId: orderRowId }, select: { kind: true, refId: true } })) as { kind: string; refId: bigint }[];
+      for (const id of [...new Set([specId, ...parts.filter((part) => part.kind !== 'parts').map((part) => part.refId)])]) {
+        if (id === 0n) continue;
+        const spec = (await prisma.spOrderSpec.findUnique({ where: { id }, select: { quoteId: true } })) as { quoteId: string } | null;
+        const files = (await prisma.spFile.findMany({ where: { refType: 'sp_order_spec', refId: id }, select: { pathToken: true } })) as { pathToken: string }[];
+        for (const file of files) await deleteStoredFile(file.pathToken);
+        await prisma.spFile.deleteMany({ where: { refType: 'sp_order_spec', refId: id } });
+        await prisma.spOrderSpec.deleteMany({ where: { id, mbId: null } });
+        if (spec !== null) await prisma.spQuote.deleteMany({ where: { id: spec.quoteId } });
+      }
+      // 영카트 — 시험용 주문 · 카트 줄 · 옵션 행.
+      if (odId !== '') await deleteOrderHard(odId);
+      await prisma.$executeRawUnsafe(`DELETE FROM g5_shop_cart WHERE it_id = ? AND io_id = ?`, ANCHOR, `smt-${String(orderRowId)}`);
+      await prisma.$executeRawUnsafe(`DELETE FROM g5_shop_item_option WHERE it_id = ? AND io_id = ?`, ANCHOR, `smt-${String(orderRowId)}`);
+      // SMT 의뢰 — 동봉 파일 · 의뢰(견적 · 확정 · 파트는 cascade) · 수신 기록.
+      const quotes = (await prisma.spSmtQuote.findMany({ where: { orderId: { startsWith: PREFIX } }, select: { id: true } })) as { id: bigint }[];
+      const stored = (await prisma.spFile.findMany({ where: { refType: 'sp_smt_quote', refId: { in: quotes.map((quote) => quote.id) } }, select: { id: true, pathToken: true } })) as { id: bigint; pathToken: string }[];
+      for (const file of stored) await deleteStoredFile(file.pathToken);
+      if (stored.length > 0) await prisma.spFile.deleteMany({ where: { id: { in: stored.map((file) => file.id) } } });
+      await prisma.spSmtOrder.deleteMany({ where: { orderId: { startsWith: PREFIX } } });
+      await prisma.spSmtReceiveLog.deleteMany({ where: { orderId: { startsWith: PREFIX } } });
+    } finally {
+      await session?.close();
+      await closeBrowser();
+      await disconnectPrisma();
+    }
+  });
+
+  test('① 주문 전에는 조립이 없다 — 결제되면 자재 준비, 미입금이면 진행을 말하지 않는다', async () => {
+    const prisma = getPrisma();
+    // 장바구니에만 담긴 의뢰.
+    expect((await detail()).assembly).toBeNull();
+    expect((await move({ to: 'assembling' })).json).toMatchObject({ error: 'NOT_PAID' });
+
+    // 결제를 만든다 — 시험용 주문 헤더(입금)에 SMT 카트 줄을 옮긴다.
+    const fixture = await createG5OrderFixture(owner, BUYER);
+    odId = fixture.odId;
+    await prisma.$executeRawUnsafe(`DELETE FROM g5_shop_cart WHERE ct_id = ?`, fixture.ctId);
+    await prisma.$executeRawUnsafe(`UPDATE g5_shop_cart SET od_id = ?, ct_status = '입금' WHERE ct_id = ?`, odId, smtCtId);
+
+    // 시킨 파트는 PCB 뿐이다 — 메탈마스크 · 부품은 자재로 기다리지 않는다.
+    const { assembly, parts } = await detail();
+    expect(parts.map((part) => [part.kind, part.requested, part.received])).toEqual([
+      ['pcb', true, false],
+      ['stencil', false, false],
+      ['parts', false, false],
+    ]);
+    expect(assembly).toMatchObject({
+      stage: 'none', materialsReady: false, waiting: ['pcb'], next: 'assembling', prev: null, blockReason: null, odId, odStatus: '입금', canShip: false, canComplete: false, history: [],
+    });
+    // 고객 주문내역 — SMT 트랙 한 줄, 아직 Case 가 없는 파트는 '준비 중'.
+    expect(await progressOf()).toEqual([
+      expect.objectContaining({ track: 'smt', ctId: smtCtId, projectName: TITLE, stage: 'smt_materials', label: '자재 준비 중 — PCB 준비 중', shortLabel: '자재 준비' }),
+    ]);
+
+    // 미입금 — 조립을 올릴 수 없고, 고객에게 진행을 말하지 않는다(돈이 먼저다).
+    await setLine('주문', '주문');
+    expect(await assemblyOf()).toMatchObject({ blockReason: 'NOT_PAID', next: null });
+    const unpaid = await move({ to: 'assembling', force: true, note: '미입금 강제' });
+    expect(unpaid.status).toBe(409);
+    expect(unpaid.json).toMatchObject({ error: 'NOT_PAID' });
+    expect(await progressOf()).toEqual([]);
+    await setLine('입금', '입금');
+  });
+
+  test('② 자재 입고 게이트 — PCB 가 입고 확인되기 전에는 조립을 시작할 수 없다', async () => {
+    const prisma = getPrisma();
+    const made = await api(admin(), 'POST', `/api/admin/smt/orders/${String(orderRowId)}/parts`, { kind: 'pcb' });
+    expect(made.status, JSON.stringify(made.json)).toBe(200);
+    specId = BigInt((made.json as { data: { part: { refId: number } } }).data.part.refId);
+    expect((await progressOf())[0]?.label).toBe('자재 준비 중 — PCB 발주 준비');
+
+    // 발주(생산 중) — 협력 트랙의 단계가 고객 문구에 실린다.
+    const po = (await createPcbPo({ specId, partnerId, status: 'producing' })) as { id: bigint };
+    poId = po.id;
+    expect((await progressOf())[0]).toMatchObject({ stage: 'smt_materials', label: '자재 준비 중 — PCB 생산 중' });
+    expect(await assemblyOf()).toMatchObject({ materialsReady: false, waiting: ['pcb'] });
+
+    // 자재 전에는 시작하지 않는다 — 강제는 사유가 있어야 한다.
+    const refused = await move({ to: 'assembling' });
+    expect(refused.status).toBe(409);
+    expect(refused.json).toMatchObject({ error: 'MATERIALS_NOT_READY' });
+    expect((await move({ to: 'assembling', force: true })).json).toMatchObject({ error: 'NOTE_REQUIRED' });
+    expect((await assemblyOf()).stage).toBe('none');
+
+    // 생산 완료 → 선적(운송 중) — 아직 입고가 아니다.
+    await prisma.spPcbPo.update({ where: { id: poId }, data: { status: 'produced' } });
+    const shipment = (await prisma.spPcbShipment.create({
+      data: { poId, specId, mode: 'domestic', status: 'shipping', receiverKind: 'admin', shippedAt: new Date(), pos: { create: { poId } } },
+      select: { id: true },
+    })) as { id: bigint };
+    expect((await progressOf())[0]?.label).toBe('자재 준비 중 — PCB 입고 중');
+    expect((await move({ to: 'assembling' })).json).toMatchObject({ error: 'MATERIALS_NOT_READY' });
+
+    // 입고 확인 — PCB Case 가 하던 그 확인이 조립을 연다.
+    await prisma.spPcbShipment.update({ where: { id: shipment.id }, data: { status: 'delivered', receivedAt: new Date() } });
+    const { assembly, parts } = await detail();
+    expect(parts[0]).toMatchObject({ kind: 'pcb', received: true });
+    expect(parts[0]?.summary).toContain('입고 완료');
+    expect(assembly).toMatchObject({ stage: 'none', materialsReady: true, waiting: [], next: 'assembling' });
+    expect((await progressOf())[0]).toMatchObject({ stage: 'smt_materials_ready', label: '자재 입고 완료 — 조립 대기', shortLabel: '자재 입고 완료' });
+  });
+
+  test('③ 조립 단계는 한 칸씩 올리고 내린다 — 기록이 쌓인다', async () => {
+    const started = await move({ to: 'assembling' });
+    expect(started.status, JSON.stringify(started.json)).toBe(200);
+    expect((started.json as { data: { assembly: Assembly } }).data.assembly).toMatchObject({ stage: 'assembling', next: 'inspecting', prev: 'none', canShip: false });
+    expect((await progressOf())[0]).toMatchObject({ stage: 'smt_assembling', label: 'SMT 조립 중', shortLabel: '조립 중' });
+
+    // 두 칸은 안 된다.
+    const skipped = await move({ to: 'done' });
+    expect(skipped.status).toBe(409);
+    expect(skipped.json).toMatchObject({ error: 'INVALID_TRANSITION' });
+    expect((await move({ to: 'shipping' })).status).toBe(400);
+
+    expect((await move({ to: 'inspecting', note: '1차 실장 끝' })).status).toBe(200);
+    expect((await move({ to: 'done' })).status).toBe(200);
+    expect(await assemblyOf()).toMatchObject({ stage: 'done', next: null, prev: 'inspecting', canShip: true, canComplete: false });
+    expect((await progressOf())[0]).toMatchObject({ stage: 'smt_assembled', label: '조립 완료 — 배송 준비 중' });
+
+    // 내려서 고친다 — 검사 중으로.
+    expect((await move({ to: 'inspecting', note: '재검사' })).status).toBe(200);
+    const assembly = await assemblyOf();
+    expect(assembly).toMatchObject({ stage: 'inspecting', next: 'done', prev: 'assembling', canShip: false });
+    expect(assembly.history.map((event) => [event.from, event.to, event.by, event.note, event.forced])).toEqual([
+      ['none', 'assembling', 'e2e-admin', null, false],
+      ['assembling', 'inspecting', 'e2e-admin', '1차 실장 끝', false],
+      ['inspecting', 'done', 'e2e-admin', null, false],
+      ['done', 'inspecting', 'e2e-admin', '재검사', false],
+    ]);
+    // 주문 상태(od)는 건드리지 않는다.
+    expect(await odStatusOf()).toBe('입금');
+  });
+
+  test('④ 고객 배송 게이트 — 조립이 끝나지 않은 SMT 주문은 배송 · 완료할 수 없다', async () => {
+    for (const target of ['배송', '완료']) {
+      const refused = await force(target);
+      expect(refused.status, target).toBe(409);
+      expect(refused.json).toMatchObject({ error: 'SMT_ASSEMBLY_INCOMPLETE' });
+    }
+    expect(await odStatusOf()).toBe('입금');
+    // 다른 전이는 막지 않는다(준비 등 배송 전 상태).
+    expect((await force('준비')).status).toBe(200);
+    expect((await force('입금')).status).toBe(200);
+  });
+
+  test('⑤ 고객 주문내역 — 목록 · 줄 배지, 진행 카드, SMT 스텝퍼가 같은 단계를 보인다', async () => {
+    const customer = await newPhpSession(requireCustomerCreds());
+    try {
+      const page = customer.page;
+      await page.goto(`${BASE_URL}/shop/orderinquiryview.php?od_id=${odId}`, { waitUntil: 'domcontentloaded' });
+      const view = await page.evaluate(() => {
+        const text = (el: Element | null | undefined): string => (el?.textContent ?? '').trim().replace(/\s+/g, ' ');
+        return {
+          track: document.querySelector('.sp-steps-wrap')?.getAttribute('data-track') ?? '',
+          steps: [...document.querySelectorAll('.sp-steps__item .sp-steps__dot')].map((el) => text(el)),
+          current: text(document.querySelector('.sp-steps__item.is-current .sp-steps__dot')),
+          line: text(document.querySelector('#sod_fin_list td[headers="th_itst"]')),
+          cardQuiet: document.querySelector('#sp_progress_wrap')?.classList.contains('is-quiet') ?? null,
+          cardTitle: text(document.querySelector('#sp_progress_wrap h2')),
+          card: [...document.querySelectorAll('#sp_progress_wrap .sp_eq_badge')].map((el) => ({ label: text(el), cls: el.className })),
+        };
+      });
+      expect(view.track).toBe('smt');
+      expect(view.steps).toEqual(['입금확인', '입금완료', '자재 준비', '자재 입고', '조립 · 검사', '조립 완료', '상품배송', '배송완료']);
+      expect(view.current).toBe('조립 · 검사');
+      expect(view.line).toBe('검사 중');
+      // SMT 주문은 줄이 하나여도 진행 카드를 보인다(긴 문구).
+      expect(view.cardQuiet).toBe(false);
+      expect(view.cardTitle).toBe('진행 상황');
+      expect(view.card).toEqual([{ label: 'SMT 조립 검사 중', cls: expect.stringContaining('sp_stage_smt_inspecting') }]);
+      await snap(page, 'smt-assembly-customer-detail');
+
+      // SMT 탭 — 시험용 주문 번호는 자릿수가 달라 전체 목록의 첫 쪽에 없을 수 있다.
+      await page.goto(`${BASE_URL}/shop/orderinquiry.php?track=smt`, { waitUntil: 'domcontentloaded' });
+      const listed = await page.evaluate((id: string) => {
+        const row = [...document.querySelectorAll('tr')].find((tr) => (tr.textContent ?? '').includes(id));
+        return (row?.querySelector('.sod_col_status span')?.textContent ?? '').trim();
+      }, odId);
+      expect(listed).toBe('검사 중');
+      await snap(page, 'smt-assembly-customer-list');
+    } finally {
+      await customer.close();
+    }
+  });
+
+  test('⑥ 관리자 화면 — 조립 완료 → 배송 처리 → 배송 완료, 배송 뒤에는 단계를 바꿀 수 없다', async () => {
+    const page = session.page;
+    // 주문 · 결제 큐가 이행 진행을 보인다.
+    await gotoApp(page, '/admin/smt/orders?tab=paid');
+    const queueRow = page.getByTestId(`smt-payment-${odId}`);
+    await queueRow.waitFor();
+    expect((await queueRow.getByTestId('smt-payment-progress').innerText()).trim()).toBe('검사 중');
+    await snap(page, 'smt-assembly-admin-queue');
+
+    await gotoApp(page, `/admin/smt/quotes/${String(quoteRowId)}`);
+    const row = page.getByTestId('smt-assembly-track');
+    await row.waitFor();
+    expect((await page.getByTestId('smt-fulfillment-count').innerText()).trim()).toContain('파트 1 / 1 · 입고 1 / 1');
+    expect(await page.getByTestId('smt-part-pcb').getByTestId('smt-part-received').count()).toBe(1);
+    expect((await row.getByTestId('smt-assembly-stage').innerText()).trim()).toBe('검사 중');
+    expect(await row.getByTestId('smt-assembly-ship').count()).toBe(0);
+    expect(await row.getByTestId('smt-assembly-history').locator('li').count()).toBe(4);
+    await snap(page, 'smt-assembly-admin-inspecting');
+
+    // 조립 완료 → 배송 처리가 열린다.
+    await row.getByTestId('smt-assembly-next').click();
+    await row.getByTestId('smt-assembly-ship').waitFor({ timeout: 30_000 });
+    expect((await row.getByTestId('smt-assembly-stage').innerText()).trim()).toBe('조립 완료');
+    expect(await row.getByTestId('smt-assembly-next').count()).toBe(0);
+    await snap(page, 'smt-assembly-admin-done');
+
+    await row.getByTestId('smt-assembly-ship').click();
+    const dialog = page.getByRole('dialog');
+    await dialog.waitFor();
+    await dialog.locator('#pcb-ship-company').fill('CJ대한통운');
+    await dialog.locator('#pcb-ship-invoice').fill(`E2E${RUN_TAG}`);
+    await snap(page, 'smt-assembly-admin-ship-dialog');
+    await dialog.getByRole('button', { name: '배송 처리', exact: true }).click();
+    await row.getByTestId('smt-assembly-complete').waitFor({ timeout: 30_000 });
+    expect(await odStatusOf()).toBe('배송');
+    // 배송한 뒤에는 조립 단계를 바꿀 수 없다 — 단추가 없고 서버도 거절한다.
+    expect(await row.getByTestId('smt-assembly-revert').count()).toBe(0);
+    expect(await row.getByTestId('smt-assembly-ship').count()).toBe(0);
+    const locked = await move({ to: 'inspecting' });
+    expect(locked.status).toBe(409);
+    expect(locked.json).toMatchObject({ error: 'ORDER_SHIPPED' });
+    expect(await assemblyOf()).toMatchObject({ stage: 'done', blockReason: 'ORDER_SHIPPED', canShip: false, canComplete: true, odStatus: '배송' });
+    // 배송 뒤에는 주문 상태가 정본 — 진행 카드를 접는다.
+    expect(await progressOf()).toEqual([]);
+    await snap(page, 'smt-assembly-admin-shipped');
+
+    // 배송 완료.
+    await row.getByTestId('smt-assembly-complete').click();
+    const confirm = page.getByRole('alertdialog');
+    await confirm.waitFor();
+    await confirm.getByRole('button', { name: '확인', exact: true }).click();
+    await row.getByTestId('smt-assembly-complete').waitFor({ state: 'detached', timeout: 30_000 });
+    expect(await odStatusOf()).toBe('완료');
+    expect(await assemblyOf()).toMatchObject({ stage: 'done', canShip: false, canComplete: false, odStatus: '완료' });
+    await snap(page, 'smt-assembly-admin-completed');
+  });
+});

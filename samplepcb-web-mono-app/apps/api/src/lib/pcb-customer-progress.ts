@@ -170,26 +170,9 @@ export const listPcbProgressForLines = async (
   });
   const out: CustomerPcbProgressItemType[] = [];
   for (const spec of specs) {
-    // 최상위 발주의 최신 회차 — A/S 진행 중이면 그 회차가 고객이 기다리는 물건이다.
-    const po = await prisma.spPcbPo.findFirst({
-      where: { specId: spec.id, parentPartnerId: 0n },
-      orderBy: { reorderRound: 'desc' },
-    });
-    if (po === null) continue;
-    // 관리자향(고객 배송으로 이어지는) 발송 신호 — 회차 발주의 소속 발송에서 찾는다.
-    const link = await prisma.spPcbShipmentPo.findFirst({
-      where: { poId: po.id },
-      orderBy: { id: 'desc' },
-    });
-    let shipment: ShipmentSignal | null = null;
-    if (link !== null) {
-      const row = await prisma.spPcbShipment.findFirst({
-        where: { id: link.shipmentId, receiverKind: 'admin' },
-        select: { status: true, receivedAt: true },
-      });
-      if (row !== null) shipment = { status: row.status, receivedAt: row.receivedAt };
-    }
-    const stage = resolvePcbProgressStage(po.status, shipment);
+    const found = await loadPcbSpecStage(spec.id);
+    if (found === null) continue;
+    const { po, stage } = found;
     const directShip = po.destinationCountry !== null;
     const track = resolvePcbPoTrack(spec.category);
     out.push({
@@ -204,6 +187,33 @@ export const listPcbProgressForLines = async (
     });
   }
   return out;
+};
+
+/**
+ * 스펙 하나의 진행 단계 — 최상위 발주의 최신 회차 + 관리자향 발송 신호. 발주 전이면 null.
+ * 고객 진행 카드와 SMT 의뢰의 자재 입고 판정(lib/smartsmt-materials.ts)이 같은 판정을 쓴다.
+ */
+export const loadPcbSpecStage = async (specId: bigint) => {
+  // 최상위 발주의 최신 회차 — A/S 진행 중이면 그 회차가 고객이 기다리는 물건이다.
+  const po = await prisma.spPcbPo.findFirst({
+    where: { specId, parentPartnerId: 0n },
+    orderBy: { reorderRound: 'desc' },
+  });
+  if (po === null) return null;
+  // 관리자향(고객 배송으로 이어지는) 발송 신호 — 회차 발주의 소속 발송에서 찾는다.
+  const link = await prisma.spPcbShipmentPo.findFirst({
+    where: { poId: po.id },
+    orderBy: { id: 'desc' },
+  });
+  let shipment: ShipmentSignal | null = null;
+  if (link !== null) {
+    const row = await prisma.spPcbShipment.findFirst({
+      where: { id: link.shipmentId, receiverKind: 'admin' },
+      select: { status: true, receivedAt: true },
+    });
+    if (row !== null) shipment = { status: row.status, receivedAt: row.receivedAt };
+  }
+  return { po, stage: resolvePcbProgressStage(po.status, shipment) };
 };
 
 /** 고객 라우트용 — 소유 판정 필수. */

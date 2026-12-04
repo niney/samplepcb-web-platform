@@ -198,6 +198,8 @@ async function confirmReceipt(item: AdminSmtPaymentItemType): Promise<void> {
                     {{ entry.line.title }}
                   </span>
                   <Badge :variant="entry.badge.variant">{{ entry.badge.label }}</Badge>
+                  <!-- 이행 진행(§13.7) — 결제된 줄이 자재 준비 · 조립 · 검사 가운데 어디에 있는가. -->
+                  <Badge v-if="entry.line.progress !== null" variant="info" data-testid="smt-payment-progress">{{ entry.line.progress }}</Badge>
                 </li>
               </ul>
             </TableCell>

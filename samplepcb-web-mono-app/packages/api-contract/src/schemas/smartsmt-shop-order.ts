@@ -156,6 +156,8 @@ export const AdminSmtPart = z.object({
   blockReason: z.string().nullable(),
   /** Case 의 진행 한 줄(협력사 견적 · 발주 · 입고). Case 가 없으면 null. */
   summary: z.string().nullable(),
+  /** 이 파트의 자재가 samplepcb 에 입고 확인됐는가 — 조립을 여는 신호(§13.7). Case 가 없으면 false. */
+  received: z.boolean().default(false),
 });
 export type AdminSmtPartType = z.infer<typeof AdminSmtPart>;
 
@@ -188,6 +190,108 @@ export const AdminSmtPartCreateResponse = z.object({
 });
 export type AdminSmtPartCreateResponseType = z.infer<typeof AdminSmtPartCreateResponse>;
 
+// ── 관리자 — SMT 조립 (docs §13.7) ───────────────────────────────────────────────────────
+// SMT 조립은 samplepcb 가 직접 한다 — 협력 트랙이 없어 단계를 의뢰(sp_smt_order.assemblyStatus)에 직접 적는다.
+//   조립 전(none) → 조립 중 → 검사 중 → 조립 완료. 한 칸씩 올리고 내린다.
+//   조립 시작은 시킨 파트(PCB · 메탈마스크 · 부품)가 모두 입고 확인된 뒤에 열린다. 사급 · 부분 입고처럼 먼저 시작해야 하면
+//   사유를 적고 강제로 시작한다(force). 조립 완료 뒤에 고객 배송(통합 주문의 force-status '배송')이 열린다.
+
+export const SMT_ASSEMBLY_STAGES = ['none', 'assembling', 'inspecting', 'done'] as const;
+export type SmtAssemblyStage = (typeof SMT_ASSEMBLY_STAGES)[number];
+
+export const SMT_ASSEMBLY_STAGE_LABELS: Readonly<Record<SmtAssemblyStage, string>> = {
+  none: '조립 전',
+  assembling: '조립 중',
+  inspecting: '검사 중',
+  done: '조립 완료',
+};
+
+/**
+ * 조립 단계를 바꿀 수 없는 이유.
+ *  NOT_FOUND            없는 의뢰
+ *  NOT_PAID             결제(입금 확인) 전
+ *  ORDER_CLOSED         주문이 취소됐다
+ *  ORDER_SHIPPED        이미 고객에게 배송했다(배송 · 완료) — 단계를 더 바꾸지 않는다
+ *  INVALID_TRANSITION   한 칸씩만 올리고 내린다 · 그사이 다른 사람이 바꿨다
+ *  MATERIALS_NOT_READY  시킨 파트의 자재가 다 들어오지 않았다(force 로 넘길 수 있다)
+ *  NOTE_REQUIRED        강제로 시작할 때는 사유를 적는다
+ */
+export const SMT_ASSEMBLY_ERRORS = [
+  'NOT_FOUND',
+  'NOT_PAID',
+  'ORDER_CLOSED',
+  'ORDER_SHIPPED',
+  'INVALID_TRANSITION',
+  'MATERIALS_NOT_READY',
+  'NOTE_REQUIRED',
+] as const;
+export type SmtAssemblyError = (typeof SMT_ASSEMBLY_ERRORS)[number];
+
+export const SMT_ASSEMBLY_ERROR_LABELS: Readonly<Record<SmtAssemblyError, string>> = {
+  NOT_FOUND: '의뢰를 찾을 수 없습니다',
+  NOT_PAID: '결제(입금 확인) 뒤에 조립을 진행할 수 있습니다',
+  ORDER_CLOSED: '주문이 취소됐습니다',
+  ORDER_SHIPPED: '이미 고객에게 배송한 주문입니다 — 조립 단계를 바꿀 수 없습니다',
+  INVALID_TRANSITION: '조립 단계는 한 칸씩 바꿉니다 — 화면을 새로 고쳐 지금 단계를 확인해 주세요',
+  MATERIALS_NOT_READY: '자재가 모두 입고되지 않았습니다 — 입고 확인 뒤에 시작하거나, 사유를 적고 먼저 시작해 주세요',
+  NOTE_REQUIRED: '자재 입고 전에 시작하는 사유를 적어 주세요',
+};
+
+/** 배송 · 완료 처리(통합 주문 force-status)를 막는 오류 코드 — 조립이 끝나지 않은 SMT 주문. */
+export const SMT_ASSEMBLY_INCOMPLETE = 'SMT_ASSEMBLY_INCOMPLETE';
+export const SMT_ASSEMBLY_INCOMPLETE_MESSAGE =
+  'SMT 조립이 끝나지 않았습니다 — SMT 견적의 「이행」 카드에서 조립 완료로 올린 뒤 배송 처리해 주세요';
+
+export const AdminSmtAssemblyEvent = z.object({
+  from: z.enum(SMT_ASSEMBLY_STAGES),
+  to: z.enum(SMT_ASSEMBLY_STAGES),
+  /** ISO 시각 */
+  at: z.string(),
+  by: z.string(),
+  note: z.string().nullable(),
+  /** 자재 입고 전에 강제로 시작했다. */
+  forced: z.boolean(),
+});
+export type AdminSmtAssemblyEventType = z.infer<typeof AdminSmtAssemblyEvent>;
+
+export const AdminSmtAssembly = z.object({
+  stage: z.enum(SMT_ASSEMBLY_STAGES),
+  /** 시킨 파트의 자재가 모두 입고 확인됐는가(시킨 파트가 없으면 true — 자재는 고객이 보낸다). */
+  materialsReady: z.boolean(),
+  /** 아직 입고되지 않은 파트. */
+  waiting: z.array(z.enum(SMT_PART_KINDS)),
+  /** 올릴 다음 단계 · 내릴 이전 단계 — 끝이면 null. */
+  next: z.enum(SMT_ASSEMBLY_STAGES).nullable(),
+  prev: z.enum(SMT_ASSEMBLY_STAGES).nullable(),
+  /** 단계를 바꿀 수 없는 이유(NOT_PAID · ORDER_CLOSED · ORDER_SHIPPED). 바꿀 수 있으면 null. */
+  blockReason: z.string().nullable(),
+  /** 영카트 주문 번호 · 상태 — 배송 처리에 쓴다. */
+  odId: z.string().nullable(),
+  odStatus: z.string().nullable(),
+  /** 고객 배송을 열 수 있는가(조립 완료 · 결제됨 · 아직 배송 전). */
+  canShip: z.boolean(),
+  /** 배송 완료(구매확정)로 올릴 수 있는가(주문이 '배송'). */
+  canComplete: z.boolean(),
+  /** 단계 변경 기록 — 오래된 것부터. */
+  history: z.array(AdminSmtAssemblyEvent),
+});
+export type AdminSmtAssemblyType = z.infer<typeof AdminSmtAssembly>;
+
+/** POST /api/admin/smt/orders/:id/assembly — 조립 단계를 한 칸 올리거나 내린다. :id 는 의뢰 행 번호(sp_smt_order.id). */
+export const AdminSmtAssemblyBody = z.object({
+  to: z.enum(SMT_ASSEMBLY_STAGES),
+  /** 자재가 다 들어오지 않았는데 조립을 시작한다(사급 · 부분 입고) — note 가 필요하다. */
+  force: z.boolean().optional(),
+  note: z.string().trim().max(500).optional(),
+});
+export type AdminSmtAssemblyBodyType = z.infer<typeof AdminSmtAssemblyBody>;
+
+export const AdminSmtAssemblyResponse = z.object({
+  result: z.literal(true),
+  data: z.object({ assembly: AdminSmtAssembly }),
+});
+export type AdminSmtAssemblyResponseType = z.infer<typeof AdminSmtAssemblyResponse>;
+
 // ── 관리자 — GET /api/admin/smt/order-payments (주문 · 결제 큐) ──────────────────────────
 // 영카트 주문 한 건이 한 줄이다. 한 주문에 SMT 의뢰가 여럿 담길 수 있다(같이 고른 의뢰).
 // 입금확인은 통합 주문의 전이(PATCH /api/admin/orders/status)를 그대로 쓴다.
@@ -215,6 +319,8 @@ export const AdminSmtPaymentLine = z.object({
   /** 지금 그 의뢰가 가리키는 카트 줄인가(취소 뒤 다시 주문하면 옛 줄은 false). */
   isCurrentAttempt: z.boolean(),
   isCanceled: z.boolean(),
+  /** 이행 진행의 짧은 문구(자재 준비 · 자재 입고 완료 · 조립 중 · 검사 중 · 조립 완료) — 결제 전 · 취소 · 옛 줄이면 null. */
+  progress: z.string().nullable().default(null),
 });
 export type AdminSmtPaymentLineType = z.infer<typeof AdminSmtPaymentLine>;
 
