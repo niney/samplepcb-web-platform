@@ -59,6 +59,7 @@ import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
 import { loadSmtTrackPrices, smtTrackAmountsOf } from '../lib/smartsmt-pricing';
 import { SMT_PAYMENT_TAB_FILTERS, countSmtPayments, loadSmtPaymentItems } from '../lib/smartsmt-payments';
 import { pullSmartsmtQuote, smartsmtBaseUrl, smartsmtTimeoutMs } from '../lib/smartsmt-pull';
+import { fillSmartsmtPulledQuote } from '../lib/smartsmt-replay';
 import { countSmtQueue, loadSmtQueueItems } from '../lib/smartsmt-queue';
 import { isSmtOrderedQuote, loadSmtShopOrders, releaseSmtCart, smtShopLinkOf } from '../lib/smartsmt-shop-order';
 import type { SmtOrderCartRef } from '../lib/smartsmt-shop-order';
@@ -650,9 +651,23 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         return reply.status(result.status).send({ error: result.error, message: result.message });
       }
       request.log.info({ ...result, by: request.user.mbId }, 'smartsmt: 견적서 가져오기');
+      // 되받을 환경이 설정된 로컬 개발기에서만 — 없는 동봉 파일을 그 환경에서 받아 붙인다(§13.17). 실패해도 가져오기는 성공이다.
+      const filled = await fillSmartsmtPulledQuote(result.quoteId, request.log).catch((err: unknown) => {
+        request.log.warn({ err, orderId: result.orderId }, 'smartsmt: 가져온 견적의 동봉 파일 채우기 실패');
+        return null;
+      });
+      if (filled !== null && !filled.ok) {
+        request.log.warn({ orderId: result.orderId, error: filled.error }, `smartsmt: 가져온 견적의 동봉 파일을 받지 못했습니다 — ${filled.message}`);
+      }
+      const replay =
+        filled === null
+          ? undefined
+          : filled.ok
+            ? { host: filled.host, files: filled.files, missing: filled.missing, error: null }
+            : { host: filled.host, files: [], missing: [], error: filled.message };
       return {
         result: true as const,
-        data: { quoteId: result.quoteId, orderId: result.orderId, duplicate: result.duplicate },
+        data: { quoteId: result.quoteId, orderId: result.orderId, duplicate: result.duplicate, ...(replay === undefined ? {} : { replay }) },
       };
     },
   );

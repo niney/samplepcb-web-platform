@@ -15,7 +15,7 @@ import { SMARTSMT_PEER, SMARTSMT_SELF, signSmartsmtToken, smartsmtSecret } from 
 // SmartSMT 견적서 가져오기 — 우리가 SmartSMT 를 부른다 (docs/SMARTSMT_INTEGRATION.md §3 · §4.5).
 //   GET {SMARTSMT_BASE_URL}/api/pricing/envelope?orderId=…   Authorization: Bearer (iss=samplepcb, aud=smartsmt)
 //
-// 전송(SmartSMT → 우리)을 놓쳤을 때의 보완 수단이다. 견적서만 오고 파일은 오지 않으며,
+// 전송(SmartSMT → 우리)을 놓쳤을 때의 보완 수단이다. 견적서만 오고 파일은 오지 않으며(로컬 개발기는 가져온 뒤 되받을 환경에서 채운다 — §13.17),
 // SmartSMT 의 보관 기간(24시간)이 지나면 가져올 수 없다.
 //
 // SmartSMT 의 답(원문 문서 「API 요청 주소 0.1」): 200 견적서 / 403 키 불일치 / 404 주문 없음·만료 /

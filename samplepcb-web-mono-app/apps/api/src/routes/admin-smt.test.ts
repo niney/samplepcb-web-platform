@@ -18,6 +18,7 @@ import type * as SmartsmtPricing from '../lib/smartsmt-pricing';
 import { loadSmtPaymentItems } from '../lib/smartsmt-payments';
 import type * as SmartsmtPayments from '../lib/smartsmt-payments';
 import { pullSmartsmtQuote } from '../lib/smartsmt-pull';
+import { fillSmartsmtPulledQuote } from '../lib/smartsmt-replay';
 import { loadSmtQueueItems } from '../lib/smartsmt-queue';
 import type * as SmartsmtQueue from '../lib/smartsmt-queue';
 import type * as SmartsmtPull from '../lib/smartsmt-pull';
@@ -43,6 +44,8 @@ vi.mock('../lib/g5-db', async (original) => ({ ...(await original<typeof G5Db>()
 vi.mock('../lib/smartsmt-parties', () => ({ readSmtRecipient: vi.fn(), readSmtSupplier: vi.fn() }));
 vi.mock('../lib/smartsmt-parts-bom', () => ({ readSmtPartsBom: vi.fn() }));
 vi.mock('../lib/file-server', () => ({ downloadFromFileServer: vi.fn(), uploadToFileServer: vi.fn(), deleteFromFileServer: vi.fn() }));
+// 가져온 견적의 동봉 파일 채우기(§13.17) — 채우기 자체는 smartsmt-replay 시험이 지킨다.
+vi.mock('../lib/smartsmt-replay', () => ({ fillSmartsmtPulledQuote: vi.fn(() => Promise.resolve(null)) }));
 vi.mock('../lib/smartsmt-pull', async (original) => ({
   ...(await original<typeof SmartsmtPull>()),
   pullSmartsmtQuote: vi.fn(),
@@ -94,6 +97,7 @@ const cartLink = (state: SmtShopLink['state']): SmtShopLink => ({
   odId: state === 'cart' ? null : '2026120512345678',
 });
 const pull = vi.mocked(pullSmartsmtQuote);
+const fill = vi.mocked(fillSmartsmtPulledQuote);
 const members = vi.mocked(getMembersByIds);
 const recipientOf = vi.mocked(readSmtRecipient);
 const supplierOf = vi.mocked(readSmtSupplier);
@@ -780,10 +784,31 @@ describe('SmartSMT 관리자 API — 견적서 가져오기', () => {
     pull.mockResolvedValue({ ok: true, quoteId: 'Q-1', orderId: 'O-1', duplicate: false });
     const res = await call('POST', '/smt/pull', { body: { orderId: '  O-1  ' } });
     expect(res.statusCode).toBe(200);
+    // 되받을 환경이 없으면(운영 · 개발 서버) 파일 채우기 결과는 실리지 않는다.
     expect(res.json()).toEqual({ result: true, data: { quoteId: 'Q-1', orderId: 'O-1', duplicate: false } });
     // 앞뒤 공백을 뗀 주문 번호로 부른다.
     expect(pull.mock.calls[0]?.[0]).toBe('O-1');
+    expect(fill).toHaveBeenCalledWith('Q-1', expect.anything());
     expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('되받을 환경에서 동봉 파일을 채운 결과를 함께 돌려준다 — 채우지 못해도 가져오기는 성공이다(§13.17)', async () => {
+    pull.mockResolvedValue({ ok: true, quoteId: 'Q-1', orderId: 'O-1', duplicate: true });
+    fill.mockResolvedValueOnce({ ok: true, host: 'source.test', files: ['gerber_archive'], missing: ['cpl'] });
+    expect((await call('POST', '/smt/pull', { body: { orderId: 'O-1' } })).json()).toEqual({
+      result: true,
+      data: { quoteId: 'Q-1', orderId: 'O-1', duplicate: true, replay: { host: 'source.test', files: ['gerber_archive'], missing: ['cpl'], error: null } },
+    });
+
+    fill.mockResolvedValueOnce({ ok: false, host: 'source.test', error: 'UNREACHABLE', message: '접속하지 못했습니다', transient: true });
+    const failed = await call('POST', '/smt/pull', { body: { orderId: 'O-1' } });
+    expect(failed.statusCode).toBe(200);
+    expect(failed.json()).toMatchObject({ data: { replay: { host: 'source.test', files: [], missing: [], error: '접속하지 못했습니다' } } });
+
+    fill.mockRejectedValueOnce(new Error('boom'));
+    const thrown = await call('POST', '/smt/pull', { body: { orderId: 'O-1' } });
+    expect(thrown.statusCode).toBe(200);
+    expect(thrown.json()).toEqual({ result: true, data: { quoteId: 'Q-1', orderId: 'O-1', duplicate: true } });
   });
 
   it.each([

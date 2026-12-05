@@ -32,6 +32,7 @@ vi.mock('./smartsmt-attach', async (original) => ({ ...(await original<typeof Sm
 
 const {
   SMARTSMT_REPLAY_ADDR_PREFIX,
+  fillSmartsmtPulledQuote,
   pollSmartsmtReplay,
   replaySmartsmtOrder,
   resetSmartsmtReplayPoll,
@@ -53,14 +54,15 @@ interface RemoteOrder {
   requestedAt?: string;
   envelope?: Record<string, unknown>;
   state?: unknown;
-  /** 내주는 파일 — 기본은 견본 파일 셋. 내용을 바꾸면 견적서의 해시와 어긋난다. */
-  files?: { part: string; name: string; buffer: Buffer }[];
+  /** 내주는 파일 — 기본은 견본 파일 셋. 내용을 바꾸면 견적서의 해시와 어긋난다. sha256 은 목록에 실어 주는 해시(없으면 null). */
+  files?: { part: string; name: string; buffer: Buffer; sha256?: string }[];
 }
 
 /** 되받을 환경을 흉내 낸다 — 의뢰 목록 · 한 건 · 원본 파일. 받은 요청은 calls 에 쌓인다. */
 const remote = (orders: RemoteOrder[], options: { status?: number } = {}) => {
   const calls: { url: string; init: RequestInit }[] = [];
-  const filesOf = (order: RemoteOrder) => order.files ?? sampleFiles().map((file) => ({ part: file.part, name: file.filename, buffer: file.buffer }));
+  const filesOf = (order: RemoteOrder): NonNullable<RemoteOrder['files']> =>
+    order.files ?? sampleFiles().map((file) => ({ part: file.part, name: file.filename, buffer: file.buffer }));
   const envelopeOf = (order: RemoteOrder) => order.envelope ?? buildSampleEnvelope({ orderId: order.orderId, quoteId: order.quoteId });
   const fetchImpl = ((url: string, init: RequestInit) => {
     calls.push({ url, init });
@@ -101,7 +103,7 @@ const remote = (orders: RemoteOrder[], options: { status?: number } = {}) => {
           envelope: envelopeOf(order),
           confirmed_envelope: null,
           state: order.state ?? null,
-          files: filesOf(order).map((file) => ({ part: file.part, name: file.name, bytes: file.buffer.length, sha256: null })),
+          files: filesOf(order).map((file) => ({ part: file.part, name: file.name, bytes: file.buffer.length, sha256: file.sha256 ?? null })),
         },
       }),
     );
@@ -268,6 +270,94 @@ describe('한 건 되받기', () => {
     const { fetchImpl } = remote([{ orderId: ORDER, quoteId: 'Q-X', envelope: buildSampleEnvelope({ orderId: 'other-order', quoteId: 'Q-X' }) }]);
     expect(await replaySmartsmtOrder(ORDER, OWNER, log, fetchImpl)).toMatchObject({ ok: false, error: 'BAD_RESPONSE' });
     expect(db.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe('[가져오기] 뒤 — 없는 동봉 파일을 되받을 환경에서 채운다', () => {
+  const PULLED = 'Q-PULLED';
+  /** 가져온 견적 — 파일은 목록만 있고 전부 없다(bom 은 이미 붙어 있다). */
+  const pulled = (over: Record<string, unknown> = {}): void => {
+    db.spSmtQuote.findUnique.mockResolvedValue({
+      id: 55n,
+      orderId: ORDER,
+      orderRefId: 5n,
+      state: null,
+      envelope: JSON.stringify(buildSampleEnvelope({ orderId: ORDER, quoteId: PULLED, madeAt: '2026-12-05T12:30:35+09:00' })),
+      files: [
+        { part: 'gerber_archive', name: 'g.zip', bytes: 1, sha256: 'aa', check: 'missing' },
+        { part: 'bom', name: 'b.csv', bytes: 1, sha256: 'bb', check: 'match' },
+        { part: 'cpl', name: 'c.csv', bytes: 1, sha256: 'cc', check: 'missing' },
+      ],
+      order: { ownerMbId: OWNER },
+      ...over,
+    });
+  };
+
+  it('없는 파트만 받아 붙이고 파트를 잇는다 — 내용이 같으면 작업 상태도 채운다', async () => {
+    pulled();
+    attach.mockResolvedValue({ ok: true, attached: [{ part: 'gerber_archive', name: 'g.zip' }, { part: 'cpl', name: 'c.csv' }], already: ['bom'], missing: [], unmatched: [] });
+    const { fetchImpl, calls } = remote([{ orderId: ORDER, quoteId: 'Q-PUSHED', state: { step: 1 } }]);
+
+    expect(await fillSmartsmtPulledQuote(PULLED, log, fetchImpl)).toEqual({ ok: true, host: 'source.test', files: ['gerber_archive', 'cpl'], missing: [] });
+    // 의뢰한 회원의 읽기 주소를 부르고, 이미 있는 bom 은 받지 않는다.
+    expect(calls.map((call) => `${new URL(call.url).pathname}${new URL(call.url).search}`)).toEqual([
+      `/api/smartsmt/orders/${ORDER}?owner=${OWNER}`,
+      `/api/smartsmt/orders/${ORDER}/files/gerber_archive?owner=${OWNER}`,
+      `/api/smartsmt/orders/${ORDER}/files/cpl?owner=${OWNER}`,
+    ]);
+    expect(attach).toHaveBeenCalledWith(55n, [expect.objectContaining({ part: 'gerber_archive' }), expect.objectContaining({ part: 'cpl' })], 'replay', log);
+    expect(db.spSmtQuote.update).toHaveBeenCalledWith({ where: { id: 55n }, data: { state: '{"step":1}' } });
+    expect(syncParts).toHaveBeenCalledWith(5n, log);
+    // 그 환경의 견적번호로 기록한다 — 폴러가 같은 의뢰를 새 견적으로 또 받지 않는다.
+    expect(receiveLogs()).toEqual([
+      expect.objectContaining({ result: 'duplicate', quoteId: 'Q-PUSHED', orderId: ORDER, remoteAddr: `${SMARTSMT_REPLAY_ADDR_PREFIX}source.test` }),
+    ]);
+  });
+
+  it('견적 내용이 다르면 파일만 붙이고 작업 상태는 두지 않는다', async () => {
+    pulled();
+    attach.mockResolvedValue({ ok: true, attached: [{ part: 'gerber_archive', name: 'g.zip' }], already: ['bom'], missing: ['cpl'], unmatched: [] });
+    const changed = buildSampleEnvelope({ orderId: ORDER, quoteId: 'Q-PUSHED' });
+    (changed.quote as Record<string, unknown>).total = 1;
+    const { fetchImpl } = remote([{ orderId: ORDER, quoteId: 'Q-PUSHED', envelope: changed, state: { step: 1 } }]);
+
+    expect(await fillSmartsmtPulledQuote(PULLED, log, fetchImpl)).toEqual({ ok: true, host: 'source.test', files: ['gerber_archive'], missing: ['cpl'] });
+    expect(db.spSmtQuote.update).not.toHaveBeenCalled();
+  });
+
+  it('그 환경이 알려 준 해시가 견적서와 다르면 받지도 않는다', async () => {
+    pulled();
+    const files = [
+      { part: 'gerber_archive', name: 'other.zip', buffer: Buffer.from('다른 파일'), sha256: 'zz' },
+      { part: 'cpl', name: 'c.csv', buffer: Buffer.from('c'), sha256: 'cc' },
+    ];
+    attach.mockResolvedValue({ ok: true, attached: [{ part: 'cpl', name: 'c.csv' }], already: ['bom'], missing: ['gerber_archive'], unmatched: [] });
+    const { fetchImpl, calls } = remote([{ orderId: ORDER, quoteId: 'Q-PUSHED', files }]);
+
+    expect(await fillSmartsmtPulledQuote(PULLED, log, fetchImpl)).toEqual({ ok: true, host: 'source.test', files: ['cpl'], missing: ['gerber_archive'] });
+    expect(calls.map((call) => new URL(call.url).pathname)).toEqual([`/api/smartsmt/orders/${ORDER}`, `/api/smartsmt/orders/${ORDER}/files/cpl`]);
+  });
+
+  it('되받을 주소가 없는 환경 · 없는 파일이 없는 견적은 아무것도 부르지 않는다', async () => {
+    const { fetchImpl, calls } = remote([{ orderId: ORDER, quoteId: 'Q-PUSHED' }]);
+    pulled({ files: [{ part: 'bom', name: 'b.csv', bytes: 1, sha256: 'bb', check: 'match' }] });
+    expect(await fillSmartsmtPulledQuote(PULLED, log, fetchImpl)).toBeNull();
+    pulled();
+    vi.stubEnv('SMARTSMT_REPLAY_SOURCE_URL', '');
+    expect(await fillSmartsmtPulledQuote(PULLED, log, fetchImpl)).toBeNull();
+    expect(calls).toEqual([]);
+    expect(attach).not.toHaveBeenCalled();
+  });
+
+  it('받지 못하면 사유를 돌려주고 기록하지 않는다 — 그 환경에 없는 의뢰 · 접속 실패 · 회원 모름', async () => {
+    pulled();
+    expect(await fillSmartsmtPulledQuote(PULLED, log, remote([]).fetchImpl)).toMatchObject({ ok: false, error: 'NOT_FOUND', host: 'source.test' });
+    const down = (() => Promise.reject(new Error('ECONNREFUSED'))) as unknown as typeof fetch;
+    expect(await fillSmartsmtPulledQuote(PULLED, log, down)).toMatchObject({ ok: false, error: 'UNREACHABLE', transient: true });
+    pulled({ order: { ownerMbId: null } });
+    expect(await fillSmartsmtPulledQuote(PULLED, log, down)).toMatchObject({ ok: false, error: 'NOT_FOUND' });
+    expect(attach).not.toHaveBeenCalled();
+    expect(receiveLogs()).toEqual([]);
   });
 });
 

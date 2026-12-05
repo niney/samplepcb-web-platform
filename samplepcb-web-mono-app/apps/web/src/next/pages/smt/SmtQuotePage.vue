@@ -83,7 +83,7 @@ import { readSmtPcba } from '@/next/components/smt/smt-pcba';
 import { useSmtReviewDraft } from '@/next/components/smt/smt-review-draft';
 import { readSmtStencil } from '@/next/components/smt/smt-stencil';
 import { smtDeleteConfirmMessage, smtDeleteOutcome } from '@/next/components/smt/smt-delete';
-import { smtAmount, smtBytes, smtDateTime, smtEstimate } from '@/next/components/smt/smt-format';
+import { smtAmount, smtBytes, smtDateTime, smtEstimate, smtPullReplayNote } from '@/next/components/smt/smt-format';
 import {
   downloadAdminSmtFile,
   findSmtQuoteRowId,
@@ -292,6 +292,8 @@ const customerFields = computed<SmtField[]>(() => {
 interface PullNotice {
   duplicate: boolean;
   quoteId: string;
+  /** 동봉 파일을 되받을 환경에서 채운 결과 한 줄(로컬 개발기에서만, §13.17). */
+  fileNote: string | null;
 }
 const pull = usePullSmtQuote();
 const pullNotice = ref<PullNotice | null>(null);
@@ -316,7 +318,7 @@ async function repull(): Promise<void> {
     const { data } = await pull.mutateAsync(orderId);
     const rowId = data.duplicate ? null : await findSmtQuoteRowId(data.orderId, data.quoteId).catch(() => null);
     if (rowId !== null && rowId !== quoteRowId.value) await router.push(smtQuoteTo(rowId, returnTo.value));
-    pullNotice.value = { duplicate: data.duplicate, quoteId: data.quoteId };
+    pullNotice.value = { duplicate: data.duplicate, quoteId: data.quoteId, fileNote: smtPullReplayNote(data.replay) };
   } catch (e) {
     pullError.value = e instanceof ApiRequestError && e.message !== '' ? e.message : '견적서를 가져오지 못했습니다.';
   }
@@ -549,6 +551,7 @@ async function copyRaw(): Promise<void> {
       <AlertDescription>
         {{ pullNotice.duplicate ? '이미 받아 둔 견적입니다' : '견적서를 가져왔습니다' }} — 견적
         <span class="font-mono">{{ pullNotice.quoteId }}</span>
+        <span v-if="pullNotice.fileNote !== null" data-testid="smt-pull-file-note"> · {{ pullNotice.fileNote }}</span>
       </AlertDescription>
     </Alert>
 

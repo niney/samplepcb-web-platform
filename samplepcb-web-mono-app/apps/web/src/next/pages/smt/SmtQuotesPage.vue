@@ -36,7 +36,7 @@ import {
   smtSourceBadge,
 } from '@/next/components/smt/smt-badges';
 import { smtDeleteConfirmMessage, smtDeleteOutcome, type SmtDeleteOutcome } from '@/next/components/smt/smt-delete';
-import { smtAmount, smtCount, smtDateTime, smtEstimate } from '@/next/components/smt/smt-format';
+import { smtAmount, smtCount, smtDateTime, smtEstimate, smtPullReplayNote } from '@/next/components/smt/smt-format';
 import {
   findSmtQuoteRowId,
   useAdminSmtOrders,
@@ -195,6 +195,8 @@ interface PullNotice {
   orderId: string;
   quoteId: string;
   quoteRowId: number | null;
+  /** 동봉 파일을 되받을 환경에서 채운 결과 한 줄(로컬 개발기에서만, §13.17). */
+  fileNote: string | null;
 }
 const pull = usePullSmtQuote();
 const pullNotice = ref<PullNotice | null>(null);
@@ -220,7 +222,13 @@ async function openPull(): Promise<void> {
     await router.push(smtQuoteTo(rowId, route.fullPath));
     return;
   }
-  pullNotice.value = { duplicate: result.duplicate, orderId: result.orderId, quoteId: result.quoteId, quoteRowId: rowId };
+  pullNotice.value = {
+    duplicate: result.duplicate,
+    orderId: result.orderId,
+    quoteId: result.quoteId,
+    quoteRowId: rowId,
+    fileNote: smtPullReplayNote(result.replay),
+  };
   searchText.value = result.orderId;
   tab.value = 'all';
   applySearch();
@@ -255,6 +263,7 @@ function openPulledQuote(): void {
             {{ pullNotice.duplicate ? '이미 받아 둔 견적입니다' : '견적서를 가져왔습니다' }} — 주문
             <span class="font-mono">{{ pullNotice.orderId }}</span> · 견적
             <span class="font-mono">{{ pullNotice.quoteId }}</span>
+            <span v-if="pullNotice.fileNote !== null" data-testid="smt-pull-file-note"> · {{ pullNotice.fileNote }}</span>
           </span>
           <Button v-if="pullNotice.quoteRowId !== null" variant="link" size="xs" @click="openPulledQuote">
             견적 보기

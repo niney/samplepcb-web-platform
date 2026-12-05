@@ -12,6 +12,7 @@ import { prisma } from './prisma';
 import {
   checkSmartsmtFiles,
   findSmartsmtSameContent,
+  isSameSmartsmtContent,
   recordSmartsmtReceive,
   saveSmartsmtQuote,
   smartsmtQuoteExists,
@@ -298,6 +299,106 @@ export async function replaySmartsmtOrder(
   await record('accepted', 200, null, `되받기 — 파일: ${parts.join(', ') || '없음'}`, received.reduce((sum, file) => sum + file.buffer.length, 0));
   log.info({ orderId, quoteId: summary.quoteId, files: parts }, 'smartsmt: 되받기 — 새 견적을 받았다');
   return { ok: true, outcome: 'saved', quoteId: summary.quoteId, ...ids, files: parts };
+}
+
+// ── [가져오기] 뒤 — 없는 동봉 파일을 되받을 환경에서 채운다 (§13.17) ────────────────────────────
+
+export type SmartsmtPullFillResult =
+  | {
+      ok: true;
+      /** 파일을 받아 온 환경의 호스트. */
+      host: string;
+      /** 이번에 붙인 파트. */
+      files: string[];
+      /** 여전히 없는 파트 — 되받을 환경에도 같은 파일이 없다. */
+      missing: string[];
+    }
+  | (ReplayFailure & { host: string });
+
+/**
+ * [가져오기]로 받은 견적의 없는 동봉 파일을 되받을 환경에서 받아 붙인다.
+ * SmartSMT 의 가져오기 주소는 견적서(파일의 이름 · 크기 · 해시)만 주고 원본은 주지 않는다 — 원본은 전송을 받은 환경에만 있다.
+ *  · 견적서가 적어 둔 **해시와 같은 파일만** 붙는다(attachSmartsmtFiles) — 그 환경이 다른 파일을 갖고 있으면 붙지 않는다.
+ *  · 작업 상태는 견적 내용이 같을 때만 채운다(그 환경의 상태는 그 환경이 받은 견적의 것이다).
+ *  · 그 환경의 견적번호를 수신 기록에 남긴다 — 폴러가 같은 의뢰를 새 견적으로 또 받지 않게.
+ * 되받을 주소가 없는 환경(운영 · 개발 서버), 없는 파일이 없는 견적은 아무 일도 하지 않는다(null).
+ */
+export async function fillSmartsmtPulledQuote(
+  quoteId: string,
+  log: FastifyBaseLogger,
+  fetchImpl: typeof fetch = fetch,
+): Promise<SmartsmtPullFillResult | null> {
+  const startedAt = performance.now();
+  const source = smartsmtReplaySource();
+  const secret = smartsmtSecret();
+  if (source === null || secret === null) return null;
+  const quote = await prisma.spSmtQuote.findUnique({
+    where: { quoteId },
+    select: { id: true, orderId: true, orderRefId: true, files: true, state: true, envelope: true, order: { select: { ownerMbId: true } } },
+  });
+  if (quote === null) return null;
+  // 해시가 없는 목록 항목은 대조할 값이 없어 붙일 수 없다.
+  const lacking = readSmartsmtFileChecks(quote.files).filter((check) => check.check === 'missing' && check.sha256 !== null);
+  if (lacking.length === 0) return null;
+
+  const host = new URL(source).host;
+  const failed = (failure: ReplayFailure): SmartsmtPullFillResult => ({ ...failure, host });
+  const owner = quote.order.ownerMbId ?? '';
+  // 읽기 주소는 회원 단위다 — 누구의 의뢰인지 모르면 물을 수 없다.
+  if (owner === '') return failed(fail('NOT_FOUND', '의뢰한 회원을 알 수 없어 되받을 환경에 물을 수 없습니다'));
+  const remote: Remote = { source, secret, fetchImpl };
+  const got = await remoteJson(remote, `/api/smartsmt/orders/${encodeURIComponent(quote.orderId)}?${ownerQuery(owner)}`);
+  if (!got.ok) return failed(got);
+  const detail = SmartsmtOrderDetailResponse.safeParse(got.json);
+  if (!detail.success) return failed(fail('BAD_RESPONSE', '되받을 환경의 의뢰를 읽을 수 없습니다'));
+  const data: SmartsmtOrderDetailResponseType['data'] = detail.data.data;
+
+  // 없는 파트만 받는다. 그 환경이 해시를 알려 주면 다른 파일은 받지도 않는다.
+  const wantedHash = new Map(lacking.map((check) => [check.part, check.sha256]));
+  const wanted = data.files
+    .filter((file) => SMARTSMT_FILE_PART_PATTERN.test(file.part) && wantedHash.has(file.part))
+    .filter((file) => file.sha256 === null || file.sha256 === wantedHash.get(file.part))
+    .slice(0, SMARTSMT_MAX_FILE_PARTS);
+  let attachedParts: string[] = [];
+  if (wanted.length > 0) {
+    const inputs = await downloadParts(remote, owner, quote.orderId, wanted);
+    if (inputs === null) return failed(fail('UNREACHABLE', '되받을 환경에서 원본 파일을 받지 못했습니다', true));
+    const attached = await attachSmartsmtFiles(quote.id, inputs, REPLAY_ACTOR, log);
+    if (!attached.ok) return failed(fail('FILE_STORE_FAILED', '받은 파일을 파일서버에 저장하지 못했습니다', true));
+    attachedParts = attached.attached.map((file) => file.part);
+  }
+
+  const stateText = stateTextOf(data.state);
+  if (quote.state === null && stateText !== null) {
+    let same = false;
+    try {
+      same = isSameSmartsmtContent(JSON.parse(quote.envelope), data.envelope);
+    } catch {
+      // 보관한 견적서를 읽지 못하면 같은지 알 수 없다 — 채우지 않는다.
+    }
+    if (same) await prisma.spSmtQuote.update({ where: { id: quote.id }, data: { state: stateText } });
+  }
+  // 파일이 생겼으면 그 파일이 있어야 만들 수 있던 파트(PCB · 메탈마스크)를 잇는다.
+  if (attachedParts.length > 0) await syncSmtParts(quote.orderRefId, log);
+
+  const attachedSet = new Set(attachedParts);
+  const missing = lacking.map((check) => check.part).filter((part) => !attachedSet.has(part));
+  await recordSmartsmtReceive(
+    {
+      result: 'duplicate',
+      reason: null,
+      httpStatus: 200,
+      quoteId: data.quote_id,
+      orderId: quote.orderId,
+      bytes: null,
+      durationMs: performance.now() - startedAt,
+      remoteAddr: replayAddr(source),
+      message: `가져오기 — 견적 ${quoteId} 에 채움: ${attachedParts.join(', ') || '파일 없음'}`,
+    },
+    log,
+  );
+  log.info({ orderId: quote.orderId, quoteId, files: attachedParts, missing }, 'smartsmt: 가져온 견적의 동봉 파일을 되받을 환경에서 채웠다');
+  return { ok: true, host, files: attachedParts, missing };
 }
 
 // ── 폴러 — 새로 들어온 의뢰를 알아서 되받는다 ──────────────────────────────────────────────

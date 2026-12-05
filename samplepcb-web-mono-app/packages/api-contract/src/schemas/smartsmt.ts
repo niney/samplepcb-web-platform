@@ -85,6 +85,18 @@ export const AdminSmtPullBody = z.object({
 });
 export type AdminSmtPullBodyType = z.infer<typeof AdminSmtPullBody>;
 
+/**
+ * 가져온 견적에 없는 동봉 파일을 **되받을 환경**(개발 서버)에서 받아 붙인 결과 — 그 환경이 설정된 로컬 개발기에서만 온다
+ * (docs/SMARTSMT_INTEGRATION.md §13.17). files 이번에 붙인 파트 · missing 여전히 없는 파트 · error 받지 못한 사유(없으면 null).
+ */
+export const AdminSmtPullReplay = z.object({
+  host: z.string(),
+  files: z.array(z.string()),
+  missing: z.array(z.string()),
+  error: z.string().nullable(),
+});
+export type AdminSmtPullReplayType = z.infer<typeof AdminSmtPullReplay>;
+
 /** duplicate=true 는 SmartSMT 가 준 견적(quote_id)을 이미 갖고 있는 경우 — 새로 저장하지 않는다. */
 export const AdminSmtPullResponse = z.object({
   result: z.literal(true),
@@ -92,6 +104,7 @@ export const AdminSmtPullResponse = z.object({
     quoteId: z.string(),
     orderId: z.string(),
     duplicate: z.boolean(),
+    replay: AdminSmtPullReplay.optional(),
   }),
 });
 export type AdminSmtPullResponseType = z.infer<typeof AdminSmtPullResponse>;
