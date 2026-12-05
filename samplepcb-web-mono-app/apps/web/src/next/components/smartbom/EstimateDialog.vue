@@ -136,7 +136,7 @@ usePrintIsolation(PRINT_STYLE_ID, PRINT_CSS, () => props.open);
 
 <template>
   <Dialog :open="open" @update:open="onOpenChange">
-    <DialogScrollContent class="max-w-fit" data-bom-estimate-host>
+    <DialogScrollContent class="max-w-fit" overlay-class="z-[60]" data-bom-estimate-host>
       <DialogHeader data-no-print>
         <DialogTitle>견적서</DialogTitle>
         <DialogDescription>인쇄하면 견적서만 A4 로 나옵니다.</DialogDescription>

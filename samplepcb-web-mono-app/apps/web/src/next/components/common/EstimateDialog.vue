@@ -77,7 +77,7 @@ usePrintIsolation(PRINT_STYLE_ID, PRINT_CSS);
 
 <template>
   <Dialog :open="true" @update:open="onOpenChange">
-    <DialogScrollContent class="max-w-fit" data-estimate-host>
+    <DialogScrollContent class="max-w-fit" overlay-class="z-[60]" data-estimate-host>
       <DialogHeader data-no-print>
         <DialogTitle>견적서</DialogTitle>
         <DialogDescription>인쇄하면 견적서만 A4 로 나옵니다.</DialogDescription>
