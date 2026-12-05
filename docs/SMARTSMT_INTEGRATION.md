@@ -1899,3 +1899,32 @@ pnpm --dir samplepcb-web-mono-app/apps/api smartsmt:replay --recent          # �
 - API: `GET · POST /api/admin/smt/orders/:id/bom-build` → `{state, step, message, bomQuoteId}`, `state` = `unavailable · idle · running · failed · linked`.
 
 **시험** — 단위: `smartsmt-bom-build.test.ts` 16건(수량 읽기 · 상태 · 새로 만들기의 호출 순서 · 재사용 · 엔진 꺼짐 · 분석 실패 · 이어받기 기한 · 겹쳐 누르기), `admin-smt.test.ts`(라우트). e2e: `smt-bom-build` 4건 — **고른 사람만 돈다**(`SMT_BOM_BUILD_E2E=1`, 엔진 · 공급사 조회 2줄). 실측: `62ff87972330` 을 로컬 견적 #2276(같은 파일)으로 이어 BOM Case 생성.
+
+### 13.19 e2e — 한 건을 처음부터 끝까지 (2026-12-05)
+
+**왜** — 구간별 스펙(`smt-order-flow` · `smt-linked` · `smt-eq` · `smt-assembly` · `smt-claim`)은 앞 단계를 DB 로 건너뛴다. 그래서 "PCB 트랙이 실제로 만든 입고가 SMT 조립을 여는가", "주문서로 낸 주문이 트랙의 발주 게이트를 여는가" 같은 **이음매**와, 부품 발주 → 입고 → 조립 게이트 구간은 시험이 없었다.
+
+**무엇을**
+
+| 파일 | 내용 |
+|---|---|
+| `e2e/helpers/smt-journey.ts` | 단계 도구 — 각 단계를 트랙의 **실제 API** 로 밟는다(DB 로 상태를 꽂지 않는다). 수신 `receiveSmtQuote` · 견적 `quotePcbPartByPartner` `quoteBomPartByPartner` · 확정 `confirmSmtReview` · 주문 `orderSmtViaShop`(주문서) `orderSmtByFixture`(지름길) · PCB `fulfillPcbPart`(발주→EQ→생산→선적→입고) · 부품 `fulfillBomPart`(발주→확인→발송→입고) · 사급 `recordSmtSupplied` · 조립 `moveSmtAssembly` · 배송 `shipSmtOrder` `completeSmtOrder` · 정리 `cleanupSmtJourney`(남은 행 수를 돌려준다) |
+| `specs/smt-lifecycle-turnkey` | 턴키 한 건, 13단계 — 수신 → 두 트랙 견적 → SMT 확정 → **고객 주문서(무통장)** → 입금 전 게이트 → **관리자 입금확인** → PCB 이행(고객 제조 확인은 **SMT 주문의 주문내역에서 승인**) → 부품 이행 → 메탈마스크 입고 → 고객 확인 요청 한 회차 → 조립 → 배송 → A/S 재작업 → 끝 상태. 고객(영카트 화면) · 관리자(/app/admin) · 협력사(포털 API) · SmartSMT(수신 주소)가 번갈아 움직인다 |
+| `specs/smt-lifecycle-combos` | 공정 조합 5개 × 5단계 — 자재 게이트가 조합마다 무엇을 기다리는지 |
+
+| 조합 | 공정 | 기다리는 자재 | 사급 |
+|---|---|---|---|
+| KITL | 턴키 + 고객이 보내는 부품 줄 3 | PCB · 메탈마스크 · 부품 | 메탈마스크 `in_house` · 부품 `customer_lines` |
+| PCBA | PCB + 조립 | PCB | 메탈마스크 · 부품 `not_ordered` |
+| NOST | PCB + 부품 + 조립 | PCB · 부품 | 메탈마스크 `not_ordered` |
+| ASSY | 조립만 | (Case 없음) | 전부 `not_ordered` |
+| NOAS | PCB + 부품 + 메탈마스크(조립 안 시킴) | PCB · 메탈마스크 · 부품 | 메탈마스크 `in_house` 뿐 |
+
+- **견본의 조합** — 공정 목록(`header.processes`)만 줄이면 안 시킨 블록의 금액이 합계에 남는다. 실제 견적서처럼 그 블록을 `included=false` + 사유(`CUSTOMER_SUPPLIED` · `NOT_ORDERED`)로 싣는다.
+- **협력사 경로만** — 견적 · 발주는 협력사(`협력1`)로 간다. 공급사(Mouser · DigiKey) 발주서는 실제 카트 API 를 부르므로 타지 않는다.
+- **범위 밖** — smteyes 화면(수신 주소부터 시작) · 카드 결제(무통장만) · 실제 전송분 회귀(견적서 판이 바뀔 때 `smartsmt:replay` 로 따로).
+- **정리** — 조합의 주문 번호는 `SIM-E2E-<실행>-<조합>`. `cleanupSmtPartCases` 가 번호의 앞머리로 거르므로 조합 이름이 서로의 앞머리가 되면 안 된다.
+
+**실행** — `cd e2e && PORTAL_E2E=1 NODE_OPTIONS=--use-system-ca npx vitest run smt-lifecycle`. 턴키 13건 약 17초, 조합 25건 약 10초. 두 스펙 모두 끝에서 잔재 0 을 단언한다.
+
+**시험하다 본 것** — 조립을 시키지 않은 의뢰(NOAS)도 조립 단계(조립 중 → 검사 중 → 조립 완료)를 밟아야 [배송 처리]가 열린다(`canShip` = 단계가 `done`). 조립 없는 의뢰가 실제로 들어오기 시작하면 단계를 건너뛰게 할지 정한다 — 지금은 스펙이 있는 그대로를 고정한다.
