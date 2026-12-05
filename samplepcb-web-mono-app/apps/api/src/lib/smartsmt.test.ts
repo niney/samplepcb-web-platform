@@ -6,7 +6,7 @@ import { buildSampleEnvelope, sampleFiles } from './smartsmt-sample';
 vi.mock('./prisma', () => ({ prisma: {} }));
 vi.mock('./file-server', () => ({ uploadToFileServer: vi.fn(), deleteFromFileServer: vi.fn() }));
 
-const { checkSmartsmtFiles, smartsmtContentKey, summarizeSmartsmtEnvelope } = await import('./smartsmt');
+const { checkSmartsmtFiles, isSameSmartsmtContent, smartsmtContentKey, summarizeSmartsmtEnvelope } = await import('./smartsmt');
 
 const summarize = (envelope: unknown) => summarizeSmartsmtEnvelope(SmartsmtEnvelope.parse(envelope));
 
@@ -202,6 +202,24 @@ describe('SmartSMT 견적서 — 내용 비교 (가져오기 중복 판별)', ()
           ? Object.fromEntries(Object.entries(value).reverse().map(([key, item]) => [key, reversed(item)]))
           : value;
     expect(smartsmtContentKey(reversed(second))).toBe(smartsmtContentKey(first));
+  });
+
+  it('서명은 내용이 아니다 — 번호 · 시각으로 만든 값이라 읽을 때마다 다르다(버전 14)', () => {
+    const signed = (value: string): Record<string, unknown> => ({ ...buildSampleEnvelope({ review: true }), signature: { algorithm: 'HS256', value } });
+    expect(smartsmtContentKey(signed('aaa'))).toBe(smartsmtContentKey(signed('bbb')));
+    expect(smartsmtContentKey(signed('aaa'))).toBe(smartsmtContentKey(buildSampleEnvelope({ review: true })));
+  });
+
+  it('보낸 단계(send_stage)는 한쪽에만 있으면 같은 견적이고, 둘 다 있고 다르면 다른 견적이다', () => {
+    const staged = (stage?: string): Record<string, unknown> => ({ ...buildSampleEnvelope({ review: true }), ...(stage === undefined ? {} : { send_stage: stage }) });
+    // 전송으로 받은 것(REQUESTED)과 가져온 것(칸 없음).
+    expect(isSameSmartsmtContent(staged('REQUESTED'), staged())).toBe(true);
+    expect(isSameSmartsmtContent(staged(), staged('REQUESTED'))).toBe(true);
+    expect(isSameSmartsmtContent(staged('REQUESTED'), staged('REQUESTED'))).toBe(true);
+    expect(isSameSmartsmtContent(staged('REVIEWING'), staged('REQUESTED'))).toBe(false);
+    const changed = staged() as { quote: Record<string, unknown> };
+    changed.quote.estimated_total = 1;
+    expect(isSameSmartsmtContent(changed, staged())).toBe(false);
   });
 
   it('금액이나 주문 번호가 다르면 다른 내용이다', () => {

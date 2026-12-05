@@ -85,6 +85,7 @@ import { adminDevelopQuoteRoutes } from './routes/admin-develop-quotes';
 import { adminDevelopDocRoutes } from './routes/admin-develop-docs';
 import { smartsmtInboundRoutes } from './routes/smartsmt-inbound';
 import { smartsmtOrderRoutes } from './routes/smartsmt-orders';
+import { pollSmartsmtReplay, smartsmtReplayPoll } from './lib/smartsmt-replay';
 import { smtOrderRoutes } from './routes/smt-orders';
 import { adminSmtRoutes } from './routes/admin-smt';
 import { adminSmtEqRoutes } from './routes/admin-smt-eqs';
@@ -325,6 +326,28 @@ const canceledQuoteCleanupTimer = setInterval(
   CANCELED_QUOTE_CLEANUP_INTERVAL_MS,
 );
 canceledQuoteCleanupTimer.unref();
+
+// SmartSMT 견적서 되받기 — 개발 전용(docs/SMARTSMT_INTEGRATION.md §13.11). 로컬 개발기는 SmartSMT 의 전송을 받지 못하므로
+// 개발 서버가 받아 둔 것을 주기적으로 읽어 와 다시 받는다. SMARTSMT_REPLAY_POLL=1 과 주소 · 회원이 설정된 곳에서만 돈다
+// (운영 · 개발 서버에는 넣지 않는다 — 설정이 없으면 타이머도 만들지 않는다).
+const smartsmtReplay = smartsmtReplayPoll();
+if (smartsmtReplay !== null) {
+  let smartsmtReplayRunning = false;
+  const runSmartsmtReplay = async (): Promise<void> => {
+    if (smartsmtReplayRunning) return;
+    smartsmtReplayRunning = true;
+    try {
+      await pollSmartsmtReplay(app.log, smartsmtReplay);
+    } catch (error) {
+      app.log.warn({ err: String(error) }, 'smartsmt: 되받기 폴러 실패');
+    } finally {
+      smartsmtReplayRunning = false;
+    }
+  };
+  app.log.info({ everySeconds: smartsmtReplay.intervalMs / 1_000 }, 'smartsmt: 되받기 폴러 켜짐 (개발 전용)');
+  void runSmartsmtReplay();
+  setInterval(() => void runSmartsmtReplay(), smartsmtReplay.intervalMs).unref();
+}
 
 // 놓친 Promise 거절 하나가 프로세스를 내리지 않게 한다. 핸들러가 없으면 Node 는 거절을
 // 예외로 승격해 종료하는데(기본 --unhandled-rejections=throw), 이 서버에는 응답 뒤에

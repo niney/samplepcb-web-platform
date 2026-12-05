@@ -467,7 +467,7 @@ export const SMARTSMT_QUOTE_STATUS_LABELS: Readonly<Record<string, string>> = {
   REVIEW_REQUIRED: '검토 필요',
 };
 export const SMARTSMT_STRATEGY_LABELS: Readonly<Record<string, string>> = { SAMPLE: '샘플', MASS: '양산' };
-export const SMARTSMT_SOURCE_LABELS: Readonly<Record<string, string>> = { push: '전송', pull: '가져오기' };
+export const SMARTSMT_SOURCE_LABELS: Readonly<Record<string, string>> = { push: '전송', pull: '가져오기', replay: '되받기' };
 export const SMARTSMT_ORDER_SCENARIO_LABELS: Readonly<Record<string, string>> = {
   NEW_OR_CHANGED: '신규 · 변경',
   REORDER_SAME_REVISION: '재주문 (동일 리비전)',

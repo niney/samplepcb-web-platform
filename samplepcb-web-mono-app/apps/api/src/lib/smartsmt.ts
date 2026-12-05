@@ -340,7 +340,8 @@ export async function saveSmartsmtQuote(
   input: {
     summary: SmartsmtEnvelopeSummary;
     envelopeText: string;
-    source: 'push' | 'pull';
+    /** push 전송 · pull 가져오기 · replay 되받기(개발 — 다른 환경이 받은 전송분을 다시 받음, docs §13.11). */
+    source: 'push' | 'pull' | 'replay';
     files: readonly SmartsmtReceivedFile[];
     fileChecks: readonly SmartsmtFileCheck[];
     /** 작업 상태(state 파트). 가져오기(pull)에는 없다. */
@@ -480,6 +481,10 @@ export function stableJson(value: unknown): string {
 /**
  * 견적서의 "내용" — 견적번호와 만든 시각을 뺀 나머지. SmartSMT 는 같은 주문을 읽을 때마다 이 두 칸만 새로 만든다
  * (2026-11-19 실측: 5분 간격으로 두 번 읽은 견적서의 차이가 header.quote_id · header.made_at 둘뿐).
+ *
+ * 버전 14 부터 두 칸이 더 흔들린다(2026-12-05 실측 — 같은 의뢰를 전송으로 받은 것과 가져온 것의 차이):
+ *  · signature — 번호 · 시각을 넣어 만든 서명이라 읽을 때마다 값이 다르다. 내용이 아니므로 뺀다.
+ *  · send_stage — 전송에만 실린다(가져온 견적서에는 없다). 여기서 빼고, 같은 견적인지 가릴 때 따로 견준다.
  */
 export function smartsmtContentKey(envelope: unknown): string {
   const root = asObject(envelope);
@@ -489,7 +494,21 @@ export function smartsmtContentKey(envelope: unknown): string {
   const rest: JsonObject = { ...header };
   delete rest.quote_id;
   delete rest.made_at;
-  return stableJson({ ...root, header: rest });
+  const body: JsonObject = { ...root, header: rest };
+  delete body.signature;
+  delete body.send_stage;
+  return stableJson(body);
+}
+
+/**
+ * 두 견적서가 같은 내용인가. 보낸 단계(send_stage)는 한쪽에만 있으면 따지지 않는다 — 전송으로 받은 것과 가져온 것은
+ * 그 칸만 다르다. 둘 다 있고 서로 다르면(자동 전달 → 고객 요청) 다른 견적이다.
+ */
+export function isSameSmartsmtContent(a: unknown, b: unknown): boolean {
+  if (smartsmtContentKey(a) !== smartsmtContentKey(b)) return false;
+  const stageA = asText(asObject(a)?.send_stage, 32);
+  const stageB = asText(asObject(b)?.send_stage, 32);
+  return stageA === null || stageB === null || stageA === stageB;
 }
 
 /**
@@ -509,7 +528,7 @@ export async function findSmartsmtSameContent(orderId: string, envelope: unknown
   } catch {
     return null;
   }
-  return smartsmtContentKey(stored) === smartsmtContentKey(envelope) ? latest.quoteId : null;
+  return isSameSmartsmtContent(stored, envelope) ? latest.quoteId : null;
 }
 
 // ── 수신 기록 ─────────────────────────────────────────────────────────────────────────

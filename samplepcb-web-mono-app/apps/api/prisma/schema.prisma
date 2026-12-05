@@ -2658,7 +2658,7 @@ model SpSmtQuote {
   orderRefId       BigInt
   quoteId          String      @unique @db.VarChar(100) // header.quote_id
   orderId          String      @db.VarChar(100) // header.order_id (조인 없이 찾기 위한 사본)
-  source           String      @db.VarChar(8) // push(SmartSMT 가 보냄) | pull(관리자가 가져옴 — 파일 없음)
+  source           String      @db.VarChar(8) // push(SmartSMT 가 보냄) | pull(관리자가 가져옴 — 파일 없음) | replay(개발 — 다른 환경이 받은 전송분을 되받음)
   envelopeVersion  String      @db.VarChar(16)
   madeAt           DateTime? // header.made_at — 읽지 못하면 null
   currency         String?     @db.VarChar(8)
