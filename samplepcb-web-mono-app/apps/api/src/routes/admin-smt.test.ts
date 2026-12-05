@@ -21,6 +21,7 @@ import { pullSmartsmtQuote } from '../lib/smartsmt-pull';
 import { fillSmartsmtPulledQuote } from '../lib/smartsmt-replay';
 import { getSmtBomBuild, startSmtBomBuild } from '../lib/smartsmt-bom-build';
 import { loadSmtQueueItems } from '../lib/smartsmt-queue';
+import { loadSmtBadgeCounts } from '../lib/smartsmt-badges';
 import type * as SmartsmtQueue from '../lib/smartsmt-queue';
 import type * as SmartsmtPull from '../lib/smartsmt-pull';
 import { loadSmtShopOrders, releaseSmtCart, smtShopLinkOf } from '../lib/smartsmt-shop-order';
@@ -77,6 +78,8 @@ vi.mock('../lib/smartsmt-assembly', () => ({ loadSmtAssembly: vi.fn(), moveSmtAs
 vi.mock('../lib/smartsmt-claim', () => ({ deleteSmtClaimFilesOfOrders: vi.fn() }));
 // 조립 · 배송 큐 — 줄을 만드는 일은 lib 시험이 본다. 칸 세기(countSmtQueue)는 진짜를 쓴다.
 vi.mock('../lib/smartsmt-queue', async (original) => ({ ...(await original<typeof SmartsmtQueue>()), loadSmtQueueItems: vi.fn() }));
+// 메뉴 배지(§13.20) — 세는 규칙은 lib/smartsmt-badges.test.ts 가 본다. 여기서는 라우트의 연결만.
+vi.mock('../lib/smartsmt-badges', () => ({ loadSmtBadgeCounts: vi.fn() }));
 
 const partsOf = vi.mocked(loadSmtParts);
 const makePart = vi.mocked(createSmtPart);
@@ -91,6 +94,7 @@ const shopLink = vi.mocked(smtShopLinkOf);
 const releaseCart = vi.mocked(releaseSmtCart);
 const paymentItems = vi.mocked(loadSmtPaymentItems);
 const queueItems = vi.mocked(loadSmtQueueItems);
+const badgeCounts = vi.mocked(loadSmtBadgeCounts);
 /** 카트 줄의 상태 흉내 — 줄 번호 501. */
 const cartLink = (state: SmtShopLink['state']): SmtShopLink => ({
   state,
@@ -214,6 +218,7 @@ describe('SmartSMT 관리자 API — 권한', () => {
     ['POST', '/smt/orders/delete'],
     ['GET', '/smt/order-payments'],
     ['GET', '/smt/assembly-queue'],
+    ['GET', '/smt/badge-counts'],
     ['POST', '/smt/orders/7/parts'],
     ['GET', '/smt/orders/7/bom-build'],
     ['POST', '/smt/orders/7/bom-build'],
@@ -236,6 +241,7 @@ describe('SmartSMT 관리자 API — 권한', () => {
       else for (const fn of Object.values(model)) expect(fn).not.toHaveBeenCalled();
     }
     expect(pull).not.toHaveBeenCalled();
+    expect(badgeCounts).not.toHaveBeenCalled();
     expect(download).not.toHaveBeenCalled();
     expect(removeStored).not.toHaveBeenCalled();
   });
@@ -302,15 +308,16 @@ describe('SmartSMT 관리자 API — 받은 견적 목록', () => {
     });
   });
 
-  it('탭과 검색어가 조건으로 들어간다', async () => {
+  it('탭과 검색어가 조건으로 들어간다 — 검토 필요 · 합계 미확정은 담당자가 확정해 보낸 견적을 뺀다(§13.20)', async () => {
+    const notConfirmed = { OR: [{ review: { is: null } }, { review: { is: { status: { not: 'confirmed' } } } }] };
     await call('GET', '/smt/orders?tab=review');
     expect((db.spSmtOrder.findMany.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({
-      latestQuote: { is: { quoteStatus: 'REVIEW_REQUIRED' } },
+      latestQuote: { is: { quoteStatus: 'REVIEW_REQUIRED', ...notConfirmed } },
     });
     await call('GET', '/smt/orders?tab=undetermined&search=hong&page=2&pageSize=10');
     const args = db.spSmtOrder.findMany.mock.calls[1]?.[0] as { where: Record<string, unknown>; skip: number; take: number };
     expect(args.where).toEqual({
-      latestQuote: { is: { finalTotal: null } },
+      latestQuote: { is: { finalTotal: null, ...notConfirmed } },
       OR: [{ orderId: { contains: 'hong' } }, { ownerMbId: { contains: 'hong' } }, { ownerName: { contains: 'hong' } }],
     });
     expect(args).toMatchObject({ skip: 10, take: 10 });
@@ -437,6 +444,25 @@ describe('SmartSMT 관리자 API — 조립 · 배송 큐 (docs §13.9)', () => 
     expect(ready.json<Body>().data).toMatchObject({ total: 2, page: 2, counts: { ready: 2, all: 5 } });
     expect(ready.json<Body>().data.items).toEqual([expect.objectContaining({ orderRowId: 3, bucket: 'ready' })]);
     expect((await call('GET', '/smt/assembly-queue?tab=nope')).statusCode).toBe(400);
+  });
+});
+
+describe('SmartSMT 관리자 API — 메뉴 배지 (docs §13.20)', () => {
+  it('세어 둔 수를 그대로 준다 — 저장하지 않는다(no-store)', async () => {
+    const counts = {
+      pricing: { smt: 3, parts: 1 },
+      pos: { pcb: 2, parts: 1, smt: 0 },
+      logistics: { pcb: 0, parts: 1 },
+      orders: 1,
+      assembly: 2,
+      claims: 0,
+    };
+    badgeCounts.mockResolvedValue(counts);
+    const res = await call('GET', '/smt/badge-counts');
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.json<{ data: unknown }>().data).toEqual(counts);
+    expect(badgeCounts).toHaveBeenCalledTimes(1);
   });
 });
 

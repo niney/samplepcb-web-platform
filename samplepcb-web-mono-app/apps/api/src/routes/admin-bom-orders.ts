@@ -14,7 +14,7 @@ import type {
   AdminBomOrderListItemType,
 } from '@sp/api-contract';
 import { clientIp } from '../lib/client-ip';
-import { loadSmtPaidParts } from '../lib/smartsmt-part-gate';
+import { loadSmtBomAwaiting } from '../lib/smartsmt-part-gate';
 import { prisma } from '../lib/prisma';
 import { loadOpenShortageCounts, loadReceivedPoCounts } from '../lib/bom-po';
 import { areAllBomOrderCasesReceived } from '../lib/bom-order-shipping';
@@ -229,26 +229,9 @@ export const adminBomOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
 
       // SMT 의뢰의 부품 파트(docs/SMARTSMT_INTEGRATION.md §13.12) — 자기 카트 줄이 없어 위 주문 축에 없다(고객이 결제한 것은 SMT 주문
       // 한 줄). 결제 · 고객 배송은 SMT 메뉴의 일이라 그 탭들에는 싣지 않고 **발주 대기에만** 낀다: 상위 SMT 주문이 결제됐고 그 견적에
-      // 발주서가 없는 것. 주문 칸(주문번호 · 고객 · 금액)은 SMT 주문의 것이다.
-      const smtParts = await loadSmtPaidParts('bom');
-      const smtQuoteIds = smtParts.map((part) => part.refId);
-      const [smtQuotes, smtPoGroups, smtHeaders] = smtParts.length === 0
-        ? [[], [], new Map<string, never>()]
-        : await Promise.all([
-            prisma.spBomQuote.findMany({
-              where: { id: { in: smtQuoteIds } },
-              select: { id: true, title: true, requestedAt: true, createdAt: true, confirmedTotal: true },
-            }),
-            prisma.spBomPo.groupBy({ by: ['quoteId'], where: { quoteId: { in: smtQuoteIds } }, _count: { _all: true } }),
-            getOrderHeadersLite([...new Set(smtParts.map((part) => part.odId))]),
-          ]);
-      const smtQuoteById = new Map(smtQuotes.map((quote) => [quote.id, quote]));
-      const smtIssued = new Set(smtPoGroups.map((group) => group.quoteId));
+      // 발주서가 없는 것. 주문 칸(주문번호 · 고객 · 금액)은 SMT 주문의 것이다. 고르는 규칙은 SMT 메뉴 배지와 같은 함수다.
       const smtAwaiting: AdminBomOrderListItemType[] = [];
-      for (const part of smtParts) {
-        const quote = smtQuoteById.get(part.refId);
-        const header = smtHeaders.get(part.odId);
-        if (quote === undefined || header === undefined || header.odStatus === '취소' || smtIssued.has(part.refId)) continue;
+      for (const { part, quote, header } of await loadSmtBomAwaiting()) {
         const shippingPrice = header.sendCost + header.sendCost2;
         smtAwaiting.push({
           odId: part.odId,

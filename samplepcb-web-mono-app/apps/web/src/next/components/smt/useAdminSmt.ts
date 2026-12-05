@@ -2,6 +2,7 @@ import { computed, type Ref } from 'vue';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import {
   AdminSmtAssemblyResponse,
+  AdminSmtBadgeCountsResponse,
   AdminSmtBomBuildResponse,
   AdminSmtEqListResponse,
   AdminSmtEqOrderResponse,
@@ -84,13 +85,16 @@ export function useAdminSmtPayments(filters: Ref<AdminSmtPaymentFilters>) {
   });
 }
 
-/** 메뉴 배지용 입금 대기 수 — counts 만 필요해 가장 작은 쪽으로 묻는다(스마트 BOM 주문 · 결제와 같은 방식). */
-export function useSmtPaymentsAwaitingCount(enabled: Ref<boolean>) {
+/**
+ * SMT 메뉴 배지 · 단계 화면의 바깥 탭 건수(docs §13.20) — 지금 관리자 차례인 일. 숫자의 정의는 서버 한 곳(GET /smt/badge-counts)이다.
+ * 메뉴와 단계 화면이 같은 키를 써서 요청은 한 번 나간다. SMT 의 조작은 ['admin','smt'] 를 무효화하므로 함께 새로 읽힌다.
+ */
+export function useSmtBadgeCounts(enabled: Ref<boolean>) {
   return useQuery({
-    queryKey: [...SMT_KEY, 'payments', 'badge-counts'],
-    queryFn: () => apiGet(paymentListPath({ page: 1, pageSize: 1, tab: 'all' }), AdminSmtPaymentListResponse),
+    queryKey: [...SMT_KEY, 'badge-counts'],
+    queryFn: () => apiGet(`${base}/badge-counts`, AdminSmtBadgeCountsResponse),
     enabled,
-    select: (res) => res.data.counts.awaitingPayment,
+    select: (res) => res.data,
     refetchInterval: 60_000,
   });
 }

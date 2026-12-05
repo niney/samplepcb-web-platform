@@ -45,6 +45,7 @@ import {
   openShortageCount,
 } from '@/next/components/smartbom/logistics/order-receipt';
 import { confirmDialog } from '@/next/lib/dialog';
+import { useAdminOrigin } from '@/next/lib/admin-origin';
 import { NEXT_SMARTBOM_ROUTES, smartbomCaseTo } from '@/next/smartbom-navigation';
 
 // 선적·배송 워크큐 — 물류 담당의 화면(옛 pages/admin/AdminSmartbomLogistics.vue 의 짝). 흐름이 위→아래로
@@ -154,7 +155,9 @@ function openShipment(item: AdminBomShipmentCrossItemType): void {
 // ── ② 고객 배송 — 주문 축(to_ship=배송 처리 대기 / shipping=배송 중) ─────────
 type OrderTab = 'to_ship' | 'shipping';
 const orderFilters = ref<AdminBomOrderFilters>({ page: 1, pageSize: 20, tab: 'to_ship' });
-const orderQuery = useAdminBomOrders(orderFilters);
+// SMT 메뉴의 탭 안(§13.20)에서는 이 칸을 그리지 않는다 — SMT 의뢰의 고객 배송은 SMT 「조립·배송」에서 한다(SMT 파트는 이 주문 축에 없다).
+const embedded = useAdminOrigin() !== null;
+const orderQuery = useAdminBomOrders(orderFilters, !embedded);
 const orderItems = computed(() => orderQuery.data.value?.data.items ?? []);
 const orderTotal = computed(() => orderQuery.data.value?.data.total ?? 0);
 const orderTab = computed<OrderTab>({
@@ -203,7 +206,11 @@ const shipStateBadge = (item: AdminBomOrderListItemType) =>
   <div class="flex flex-col gap-8">
     <PageHeader
       title="선적·배송"
-      description="위에서 아래로 이어지는 물류 흐름 — 조달 선적을 입고까지 처리하고, 입고 끝난 주문을 고객에게 발송합니다."
+      :description="
+        embedded
+          ? '조달 선적을 입고까지 처리합니다. SMT 의뢰의 고객 배송은 「조립·배송」에서 합니다.'
+          : '위에서 아래로 이어지는 물류 흐름 — 조달 선적을 입고까지 처리하고, 입고 끝난 주문을 고객에게 발송합니다.'
+      "
     />
 
     <!-- 통합 스캔 박스(D42) — 우리 포장 QR 은 추적 화면으로, 공급사 봉투 라벨은 입고 패널로. -->
@@ -356,7 +363,7 @@ const shipStateBadge = (item: AdminBomOrderListItemType) =>
     </SectionCard>
 
     <!-- ② 고객 배송 -->
-    <SectionCard title="고객 배송 — 입고 끝난 주문 발송" flush>
+    <SectionCard v-if="!embedded" title="고객 배송 — 입고 끝난 주문 발송" flush>
       <div class="flex flex-col gap-3 p-4">
         <QueueTabs v-model="orderTab" :tabs="orderTabs" />
         <Alert v-if="actionError !== ''" variant="destructive" size="sm">

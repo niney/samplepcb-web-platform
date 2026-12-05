@@ -26,6 +26,7 @@ import {
   type AdminPcbOrderFilters,
 } from '@/admin/useAdminPcbOrders';
 import { confirmDialog } from '@/next/lib/dialog';
+import { useAdminOrigin } from '@/next/lib/admin-origin';
 import { pcbCaseTo, queryPage, queryString, queryTab, replacePcbListQuery } from '@/next/pcb-navigation';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
 import { Badge } from '@/next/components/ui/badge';
@@ -59,8 +60,10 @@ type ShipTabKey = AdminPcbShipmentTabType | 'to_ship';
 
 const route = useRoute();
 const router = useRouter();
+// SMT 메뉴의 탭 안(§13.20)이면 관리자 차례(입고·처리 대기)로 연다 — 바깥 탭의 건수가 그 칸의 건수다.
+const embedded = useAdminOrigin() !== null;
 const tab = ref<ShipTabKey>(
-  queryTab(route.query.tab, ['to_ship', 'pending', 'active', 'received', 'all'] as const, 'to_ship'),
+  queryTab(route.query.tab, ['to_ship', 'pending', 'active', 'received', 'all'] as const, embedded ? 'pending' : 'to_ship'),
 );
 const initialPage = queryPage(route.query.page);
 const initialSearch = queryString(route.query.q);
@@ -146,7 +149,8 @@ const orderFilters = ref<AdminPcbOrderFilters>({
   tab: queryTab(route.query.customerTab, ['to_ship', 'shipping'] as const, 'to_ship'),
   q: initialSearch,
 });
-const orderQuery = useAdminPcbOrderWork(orderFilters);
+// SMT 메뉴의 탭 안(§13.20)에서는 이 칸을 그리지 않는다 — SMT 의뢰의 고객 배송은 SMT 「조립·배송」에서 하고, 이 칸의 주문 축은 출처로 거를 수 없다.
+const orderQuery = useAdminPcbOrderWork(orderFilters, !embedded);
 const orderRows = computed(() => orderQuery.data.value?.data.items ?? []);
 const orderTotal = computed(() => orderQuery.data.value?.data.total ?? 0);
 const orderTab = computed<OrderTabKey>({
@@ -242,7 +246,11 @@ function openCase(specId: number): void {
   <div class="flex flex-col gap-8">
     <PageHeader
       title="PCB 선적·배송"
-      description="들어오는 것(협력사 → 자사 입고)과 나갈 것(자사 → 고객)을 위아래로 봅니다 — 협력사 선적 조작은 Case 상세, 고객 발송·구매확정은 여기서 합니다."
+      :description="
+        embedded
+          ? '협력사 → 자사 입고를 봅니다 — 협력사 선적 조작은 Case 상세에서 합니다. SMT 의뢰의 고객 배송은 「조립·배송」에서 합니다.'
+          : '들어오는 것(협력사 → 자사 입고)과 나갈 것(자사 → 고객)을 위아래로 봅니다 — 협력사 선적 조작은 Case 상세, 고객 발송·구매확정은 여기서 합니다.'
+      "
     />
 
     <TooltipProvider>
@@ -512,7 +520,7 @@ function openCase(specId: number): void {
 
       <!-- ② 고객 배송(P4.6) — 입고 끝난 주문을 고객에게 발송(주문 축). 판정은 협력 축 입고확인(관리자
            수신 선적 receivedAt)이라 이관·수동 처리 건은 여기 안 뜬다. -->
-      <SectionCard title="고객 배송 — 입고 끝난 주문 발송" flush>
+      <SectionCard v-if="!embedded" title="고객 배송 — 입고 끝난 주문 발송" flush>
         <div class="flex flex-col gap-3 p-4">
           <QueueTabs v-model="orderTab" :tabs="orderTabs" />
           <Alert v-if="actionError !== ''" variant="destructive" size="sm">

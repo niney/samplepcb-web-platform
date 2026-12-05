@@ -12,8 +12,7 @@ import { useBomQuotesRequestedCount, useBomShipmentPendingCount } from '@/admin/
 import { useBomOrdersAwaitingCount, useBomPosAwaitingCount } from '@/admin/useAdminBomOrders';
 import { useBomClaimsPendingCount } from '@/admin/useAdminBomClaims';
 import { useBomConfirmsNeedsActionCount } from '@/admin/useAdminBomConfirms';
-import { useSmtPaymentsAwaitingCount } from '@/next/components/smt/useAdminSmt';
-import { useSmtClaimsPendingCount } from '@/next/components/smt/useAdminSmtClaims';
+import { useSmtBadgeCounts } from '@/next/components/smt/useAdminSmt';
 import type { NextMenuBadge } from '@/next/admin-menu';
 
 // 리뉴얼 셸 메뉴 배지 — 옛 AdminLayout 과 같은 훅·같은 합산식(옛 화면과 숫자가 어긋나면 안 된다).
@@ -49,10 +48,11 @@ export function useNextMenuBadges(): ComputedRef<Record<NextMenuBadge, number>> 
   const { data: bomShipmentPending } = useBomShipmentPendingCount(isAdminUser);
   const { data: bomClaimsPending } = useBomClaimsPendingCount(isAdminUser);
 
-  // SMT — 입금 대기(주문·결제, docs/SMARTSMT_INTEGRATION.md §13).
-  const { data: smtOrdersAwaiting } = useSmtPaymentsAwaitingCount(isAdminUser);
-  // SMT 클레임 — 접수됨 + 검토 중 + 재작업 진행 중(§13.14).
-  const { data: smtClaimsPending } = useSmtClaimsPendingCount(isAdminUser);
+  // SMT — 메뉴마다 「지금 관리자 차례」 한 벌(docs/SMARTSMT_INTEGRATION.md §13.20). 단계 화면(견적 · 발주·EQ · 선적·입고)의
+  // 배지는 그 화면 바깥 탭 [SMT | PCB | 부품] 건수의 합이다 — 같은 수가 그 트랙의 메뉴(PCB · 스마트 BOM) 배지에도 든다.
+  const { data: smt } = useSmtBadgeCounts(isAdminUser);
+  const sum = (values: Record<string, number> | undefined): number =>
+    values === undefined ? 0 : Object.values(values).reduce((total, value) => total + value, 0);
 
   return computed(() => ({
     rfqCount: rfqCount.value ?? 0,
@@ -74,7 +74,11 @@ export function useNextMenuBadges(): ComputedRef<Record<NextMenuBadge, number>> 
     bomConfirmsNeedsAction: bomConfirmsNeedsAction.value ?? 0,
     bomShipmentPending: bomShipmentPending.value ?? 0,
     bomClaimsPending: bomClaimsPending.value ?? 0,
-    smtOrdersAwaiting: smtOrdersAwaiting.value ?? 0,
-    smtClaimsPending: smtClaimsPending.value ?? 0,
+    smtPricing: sum(smt.value?.pricing),
+    smtOrdersAwaiting: smt.value?.orders ?? 0,
+    smtPos: sum(smt.value?.pos),
+    smtLogistics: sum(smt.value?.logistics),
+    smtAssembly: smt.value?.assembly ?? 0,
+    smtClaimsPending: smt.value?.claims ?? 0,
   }));
 }

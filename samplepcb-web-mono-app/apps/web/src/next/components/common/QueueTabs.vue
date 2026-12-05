@@ -20,7 +20,15 @@ const select = (value: string | number): void => {
   <div class="flex flex-wrap items-end justify-between gap-x-3 gap-y-2 border-b">
     <Tabs :model-value="model" class="min-w-0" @update:model-value="select">
       <TabsList>
-        <TabsTrigger v-for="tab in tabs" :key="tab.key" :value="tab.key">
+        <!-- data-tab · data-count · data-attention — 배지 숫자와 탭 숫자를 대조하는 e2e 가 읽는다(docs/SMARTSMT_INTEGRATION.md §13.20). -->
+        <TabsTrigger
+          v-for="tab in tabs"
+          :key="tab.key"
+          :value="tab.key"
+          :data-tab="tab.key"
+          :data-count="tab.count ?? undefined"
+          :data-attention="tab.attention === true ? 'true' : undefined"
+        >
           {{ tab.label }}
           <Badge
             v-if="tab.count !== null && tab.count !== undefined"

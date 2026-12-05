@@ -71,10 +71,11 @@ const rows = computed(() => list.data.value?.data.items ?? []);
 const total = computed(() => list.data.value?.data.total ?? 0);
 const counts = computed(() => list.data.value?.data.counts ?? null);
 
-// 건수는 검색어를 뺀 탭별 주문 수(서버). 검토 필요는 담당자가 볼 차례라 건수를 강조한다.
+// 건수는 검색어를 뺀 탭별 주문 수(서버). 검토 필요 · 보내기 전은 담당자가 볼 차례라 건수를 강조한다 — 둘 다 확정 전인 견적이다.
+// 「견적」 단계 화면의 탭으로 열리면 강조는 보내기 전 하나다: 그 수가 바깥 탭 · 메뉴 배지의 수이고(§13.20), 검토 필요는 그 안에 든다.
 const tabs = computed<QueueTab<AdminSmtOrderTab>[]>(() => [
   { key: 'all', label: '전체', count: counts.value?.all ?? null },
-  { key: 'review', label: '검토 필요', count: counts.value?.review ?? null, attention: true },
+  { key: 'review', label: '검토 필요', count: counts.value?.review ?? null, attention: !embedded },
   { key: 'undetermined', label: '합계 미확정', count: counts.value?.undetermined ?? null },
   // 지금 견적을 고객에게 보냈는가 — PCB · 부품의 확정가가 모이면 보낸다(§13.8).
   { key: 'unsent', label: '견적 보내기 전', count: counts.value?.unsent ?? null, attention: true },

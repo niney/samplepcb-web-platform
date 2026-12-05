@@ -22,10 +22,12 @@ export interface AdminBomOrderFilters {
   tab: AdminBomOrderListQueryType['tab'];
 }
 
-export function useAdminBomOrders(filters: Ref<AdminBomOrderFilters>) {
+/** enabled — 그 칸을 그리지 않는 화면(SMT 메뉴의 탭 안의 고객 배송)에서는 끈다. */
+export function useAdminBomOrders(filters: Ref<AdminBomOrderFilters>, enabled = true) {
   // SMT 메뉴의 탭 안이면 SMT 의뢰의 파트만(§13.8) — 발주 대기에만 있다(§13.12).
   const origin = useAdminOrigin();
   return useQuery({
+    enabled,
     queryKey: ['admin', 'bom-orders', 'list', filters, origin],
     queryFn: () => {
       const params = new URLSearchParams({

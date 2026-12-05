@@ -225,7 +225,8 @@ async function freshResult(eqId: bigint): Promise<SmtEqResult> {
   return { ok: true, eq: toAdmin(row), odId: (await linkOf(row.order))?.odId ?? null };
 }
 
-const TAB_WHERE: Readonly<Record<AdminSmtEqTab, Prisma.SpSmtEqWhereInput>> = {
+/** 확인 요청 목록의 탭 — SMT 메뉴 배지(lib/smartsmt-badges.ts)가 같은 조건으로 센다. */
+export const SMT_EQ_TAB_WHERE: Readonly<Record<AdminSmtEqTab, Prisma.SpSmtEqWhereInput>> = {
   requested: { status: 'requested' },
   answered: { status: 'answered' },
   done: { status: { in: [...DONE_STATUSES] } },
@@ -240,16 +241,16 @@ export async function listAdminSmtEqs(
 ): Promise<{ items: AdminSmtEqType[]; total: number; counts: AdminSmtEqCountsType }> {
   const [rows, total, requested, answered, done, all] = await Promise.all([
     prisma.spSmtEq.findMany({
-      where: TAB_WHERE[tab],
+      where: SMT_EQ_TAB_WHERE[tab],
       select: EQ_SELECT,
       orderBy: { id: 'desc' },
       skip: (page - 1) * pageSize,
       take: pageSize,
     }),
-    prisma.spSmtEq.count({ where: TAB_WHERE[tab] }),
-    prisma.spSmtEq.count({ where: TAB_WHERE.requested }),
-    prisma.spSmtEq.count({ where: TAB_WHERE.answered }),
-    prisma.spSmtEq.count({ where: TAB_WHERE.done }),
+    prisma.spSmtEq.count({ where: SMT_EQ_TAB_WHERE[tab] }),
+    prisma.spSmtEq.count({ where: SMT_EQ_TAB_WHERE.requested }),
+    prisma.spSmtEq.count({ where: SMT_EQ_TAB_WHERE.answered }),
+    prisma.spSmtEq.count({ where: SMT_EQ_TAB_WHERE.done }),
     prisma.spSmtEq.count(),
   ]);
   return { items: rows.map(toAdmin), total, counts: { requested, answered, done, all } };

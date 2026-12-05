@@ -15,6 +15,7 @@ import {
   AdminSmtBomBuildResponse,
   AdminSmtPartCreateResponse,
   AdminSmtPaymentListQuery,
+  AdminSmtBadgeCountsResponse,
   AdminSmtPaymentListResponse,
   AdminSmtPullBody,
   AdminSmtQueueListQuery,
@@ -41,7 +42,6 @@ import {
 } from '@sp/api-contract';
 import type {
   SmartsmtReceiveResult,
-  AdminSmtOrderTab,
   AdminSmtOrderType,
   AdminSmtQuoteFileType,
   AdminSmtQuoteSummaryType,
@@ -63,6 +63,8 @@ import { SMT_PAYMENT_TAB_FILTERS, countSmtPayments, loadSmtPaymentItems } from '
 import { pullSmartsmtQuote, smartsmtBaseUrl, smartsmtTimeoutMs } from '../lib/smartsmt-pull';
 import { fillSmartsmtPulledQuote } from '../lib/smartsmt-replay';
 import { countSmtQueue, loadSmtQueueItems } from '../lib/smartsmt-queue';
+import { SMT_ORDER_TAB_WHERE } from '../lib/smartsmt-order-tabs';
+import { loadSmtBadgeCounts } from '../lib/smartsmt-badges';
 import { isSmtOrderedQuote, loadSmtShopOrders, releaseSmtCart, smtShopLinkOf } from '../lib/smartsmt-shop-order';
 import type { SmtOrderCartRef } from '../lib/smartsmt-shop-order';
 import { smartsmtSecret } from '../lib/smartsmt-token';
@@ -204,15 +206,8 @@ async function dropStaleCart(order: SmtOrderCartRef, log: FastifyBaseLogger): Pr
   }
 }
 
-const TAB_WHERE: Record<AdminSmtOrderTab, Prisma.SpSmtOrderWhereInput> = {
-  all: {},
-  review: { latestQuote: { is: { quoteStatus: 'REVIEW_REQUIRED' } } },
-  // 최종 금액이 미정 — 합계가 막혔거나(blocked_by) 금액이 오지 않은 견적.
-  undetermined: { latestQuote: { is: { finalTotal: null } } },
-  // 지금 견적을 고객에게 보냈는가(§13.8) — 확정(confirmed)이 보낸 것이다. 확정이 없거나 임시 저장이면 보내기 전.
-  unsent: { latestQuote: { is: { OR: [{ review: { is: null } }, { review: { is: { status: { not: 'confirmed' } } } }] } } },
-  sent: { latestQuote: { is: { review: { is: { status: 'confirmed' } } } } },
-};
+// 받은 견적의 탭 조건 — SMT 메뉴 배지와 같이 쓴다(lib/smartsmt-order-tabs.ts).
+const TAB_WHERE = SMT_ORDER_TAB_WHERE;
 
 /** sp_smt_quote.files(대조 결과)에 저장된 파일 행을 이어 붙인다 — 파일 행이 있으면 내려받을 수 있다. */
 function toQuoteFiles(
@@ -413,6 +408,12 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       };
     },
   );
+
+  // 메뉴 배지 · 단계 화면의 탭 건수(§13.20) — 지금 관리자 차례인 일을 화면마다 센다. 숫자는 각 목록 라우트와 같은 조건이다.
+  fastify.get('/smt/badge-counts', { schema: { response: { 200: AdminSmtBadgeCountsResponse } } }, async (_request, reply) => {
+    reply.header('cache-control', 'no-store');
+    return { result: true as const, data: await loadSmtBadgeCounts() };
+  });
 
   // 주문 · 결제 큐(§13) — SMT 의뢰가 담긴 영카트 주문. 입금확인은 통합 주문의 PATCH /api/admin/orders/status 를 쓴다.
   fastify.get(

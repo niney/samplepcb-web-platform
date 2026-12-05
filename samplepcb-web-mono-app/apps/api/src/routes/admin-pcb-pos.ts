@@ -30,7 +30,7 @@ import {
   resolvePcbPoTrack,
 } from '@sp/api-contract';
 import { ADMIN_CASE_ORIGINS } from '@sp/api-contract';
-import { matchesOrigin } from '../lib/smartsmt-part-gate';
+import { matchesBundleOrigin, matchesOrigin } from '../lib/smartsmt-part-gate';
 import { prisma } from '../lib/prisma';
 import {
   advancePcbPoEq,
@@ -711,7 +711,7 @@ export const adminPcbPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
     async (request) => {
       const origin = request.query.origin;
       const all = (await loadAdminPcbShipmentWorkItems()).filter(
-        ({ item }) => origin === 'all' || (origin === 'smt') === item.members.some((member) => member.smt !== null),
+        ({ item }) => matchesBundleOrigin(origin, item.members),
       );
       // 검색 — 전량 로드 후 메모리 페이징 구조라 필터도 메모리(LIKE 이스케이프 함정 없음).
       // 묶음의 **구성원(다른 고객 포함) 필드까지** 훑는다 — 대표만 맞춰 보면 동반 건이

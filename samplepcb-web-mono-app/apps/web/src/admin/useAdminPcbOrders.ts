@@ -33,11 +33,13 @@ const listPath = (f: AdminPcbOrderFilters): string => {
   return `${apiRoutes.adminPcbOrders}?${params.toString()}`;
 };
 
-export function useAdminPcbOrderWork(filters: Ref<AdminPcbOrderFilters>) {
+/** enabled — 그 칸을 그리지 않는 화면(SMT 메뉴의 탭 안)에서는 끈다. */
+export function useAdminPcbOrderWork(filters: Ref<AdminPcbOrderFilters>, enabled = true) {
   return useQuery({
     queryKey: ['admin', 'pcbOrder', 'work', filters],
     queryFn: () => apiGet(listPath(filters.value), AdminPcbOrderListResponse),
     placeholderData: keepPreviousData,
+    enabled,
   });
 }
 

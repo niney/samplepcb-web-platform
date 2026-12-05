@@ -6,6 +6,7 @@ import { isPcbDeliveryOverdue, type AdminPcbPoTabType, type AdminPcbPoWorkItemTy
 import { fmtKstDate as fmtDate, kstDateOnly, kstToday } from '@sp/utils';
 import { useAdminPcbPoWork, type AdminPcbPoWorkFilters } from '@/admin/useAdminPcbPos';
 import { useAdminPcbTodoCounts } from '@/admin/useAdminPcbCases';
+import { useListOrigin } from '@/next/lib/admin-origin';
 import { fmtPcbAmount, pcbKrwSuffix } from '@/lib/pcb-money';
 import { pcbCaseTo, queryPage, queryString, queryTab, replacePcbListQuery } from '@/next/pcb-navigation';
 import { Badge } from '@/next/components/ui/badge';
@@ -46,7 +47,8 @@ const filters = ref<AdminPcbPoWorkFilters>({
 });
 const list = useAdminPcbPoWork(filters);
 const isAdminUser = computed(() => true); // 이 화면 자체가 관리자 전용 라우트
-const { todoPo } = useAdminPcbTodoCounts(isAdminUser);
+// 발주 대기 탭의 목록(TodoQueue)과 같은 출처로 센다 — SMT 메뉴의 탭 안에서는 SMT 건만.
+const { todoPo } = useAdminPcbTodoCounts(isAdminUser, useListOrigin());
 
 const rows = computed(() => list.data.value?.data.items ?? []);
 const total = computed(() => list.data.value?.data.total ?? 0);

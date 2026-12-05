@@ -44,16 +44,7 @@ export function useAdminSmtClaims(filters: Ref<AdminSmtClaimFilters>) {
   });
 }
 
-/** 메뉴 배지 — 할 일이 남은 클레임(접수됨 + 검토 중 + 재작업 진행 중). */
-export function useSmtClaimsPendingCount(enabled: Ref<boolean>) {
-  return useQuery({
-    queryKey: [...SMT_KEY, 'claims', 'badge-counts'],
-    queryFn: () => apiGet(listPath({ page: 1, pageSize: 1, tab: 'pending' }), AdminSmtClaimListResponse),
-    enabled,
-    select: (res) => res.data.counts.pending,
-    refetchInterval: 60_000,
-  });
-}
+// 메뉴 배지(할 일 = 접수됨 + 검토 중 + 재작업 진행 중)는 SMT 메뉴 배지 한 벌(useSmtBadgeCounts, §13.20)이 함께 센다.
 
 function useClaimMutation<T>(send: (input: T) => Promise<unknown>) {
   const qc = useQueryClient();

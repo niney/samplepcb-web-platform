@@ -81,6 +81,8 @@ watch(
                 <RouterLink
                   :to="item.to(props.ctx)"
                   :title="item.legacy === true ? '아직 이전 디자인 화면입니다' : undefined"
+                  :data-menu="item.key"
+                  :data-badge="badgeCount(item)"
                 >
                   <component :is="item.icon" />
                   <span>{{ $t(item.labelKey) }}</span>

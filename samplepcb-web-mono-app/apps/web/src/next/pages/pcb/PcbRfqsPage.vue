@@ -7,6 +7,7 @@ import { pcbMarginPercent } from '@sp/api-contract';
 import { fmtKstDate as fmtDate } from '@sp/utils';
 import { useAdminPcbRfqCases, type AdminPcbRfqCaseFilters } from '@/admin/useAdminPcbRfqs';
 import { useAdminPcbTodoCounts } from '@/admin/useAdminPcbCases';
+import { useListOrigin } from '@/next/lib/admin-origin';
 import { useRowSelection } from '@/admin/useRowSelection';
 import { fmtPcbAmount, pcbKrwSuffix } from '@/lib/pcb-money';
 import { pcbCaseTo, queryPage, queryString, queryTab, replacePcbListQuery } from '@/next/pcb-navigation';
@@ -48,7 +49,8 @@ const filters = ref<AdminPcbRfqCaseFilters>({
 });
 const list = useAdminPcbRfqCases(filters);
 const isAdminUser = computed(() => true); // 이 화면 자체가 관리자 전용 라우트
-const { todoRfq } = useAdminPcbTodoCounts(isAdminUser);
+// 요청 대기 탭의 목록(TodoQueue)과 같은 출처로 센다.
+const { todoRfq } = useAdminPcbTodoCounts(isAdminUser, useListOrigin());
 
 const rows = computed(() => list.data.value?.data.items ?? []);
 const total = computed(() => list.data.value?.data.total ?? 0);

@@ -5,6 +5,7 @@ import { ADMIN_ORIGIN_KEY } from '@/next/lib/admin-origin';
 import { queryTab } from '@/next/lib/list-query';
 import QueueTabs from '@/next/components/common/QueueTabs.vue';
 import type { QueueTab } from '@/next/components/common/queue-tabs';
+import { useSmtBadgeCounts } from '@/next/components/smt/useAdminSmt';
 import { SMT_TRACK_STAGES, type SmtTrackStage } from '@/next/smt-navigation';
 
 // SMT 메뉴의 단계 화면 — 견적 · 발주·EQ · 선적·입고 (docs/SMARTSMT_INTEGRATION.md §13.8).
@@ -15,6 +16,9 @@ import { SMT_TRACK_STAGES, type SmtTrackStage } from '@/next/smt-navigation';
 //
 // 주소: ?track=pcb|parts|smt 가 이 화면의 탭이다. 안쪽 목록은 자기 상태(tab · page · q)를 같은 주소에 싣는다 —
 // 탭을 바꾸면 안쪽 상태는 버린다(다른 목록의 탭 이름이 섞이지 않게).
+//
+// 탭 건수(§13.20) = 그 탭 안 화면의 강조 칸 건수(SMT 건만) — 왼쪽 메뉴 배지는 이 건수의 합이다. 숫자는 서버 한 곳(/smt/badge-counts)이
+// 안쪽 목록과 같은 조건으로 센다. 강조 칸이 없는 화면(견적의 PCB = 진행현황)은 건수를 비운다.
 const props = defineProps<{ stage: SmtTrackStage }>();
 
 provide(ADMIN_ORIGIN_KEY, 'smt');
@@ -57,7 +61,16 @@ const track = computed<TrackKey>({
   // 안쪽 목록의 탭 · 쪽 · 검색어는 버린다 — 탭마다 다른 목록이다.
   set: (key) => void router.replace({ query: { track: key } }),
 });
-const queueTabs = computed<QueueTab<TrackKey>[]>(() => tabs.value.map((tab) => ({ key: tab.key, label: tab.label })));
+const badges = useSmtBadgeCounts(computed(() => true));
+const tabCount = (key: TrackKey): number | null => {
+  const counts = badges.data.value;
+  if (counts === undefined) return null;
+  const stage: Partial<Record<TrackKey, number>> = counts[props.stage];
+  return stage[key] ?? null;
+};
+const queueTabs = computed<QueueTab<TrackKey>[]>(() =>
+  tabs.value.map((tab) => ({ key: tab.key, label: tab.label, count: tabCount(tab.key), attention: true })),
+);
 const active = computed(() => tabs.value.find((tab) => tab.key === track.value) ?? tabs.value[0]);
 const stageLabel = computed(() => SMT_TRACK_STAGES[props.stage]);
 </script>

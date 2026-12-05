@@ -41,7 +41,8 @@ const TAB_LABELS: Record<AdminSmtPaymentTab, string> = {
 
 const route = useRoute();
 const router = useRouter();
-const tab = ref<AdminSmtPaymentTab>(queryTab(route.query.tab, ADMIN_SMT_PAYMENT_TABS, 'all'));
+// 처음 여는 칸은 입금 대기 — 메뉴 배지가 센 칸이다(§13.20).
+const tab = ref<AdminSmtPaymentTab>(queryTab(route.query.tab, ADMIN_SMT_PAYMENT_TABS, 'awaiting_payment'));
 const filters = ref<AdminSmtPaymentFilters>({ page: queryPage(route.query.page), pageSize: 20, tab: tab.value });
 const { data, isFetching } = useAdminSmtPayments(filters);
 

@@ -43,7 +43,8 @@ const ATTENTION: readonly AdminSmtQueueTab[] = ['ready', 'to_ship'];
 
 const route = useRoute();
 const router = useRouter();
-const tab = ref<AdminSmtQueueTab>(queryTab(route.query.tab, ADMIN_SMT_QUEUE_TABS, 'all'));
+// 처음 여는 칸은 조립 대기 — 메뉴 배지(조립 대기 + 배송 대기)가 센 칸의 앞쪽이다(§13.20).
+const tab = ref<AdminSmtQueueTab>(queryTab(route.query.tab, ADMIN_SMT_QUEUE_TABS, 'ready'));
 const filters = ref<AdminSmtQueueFilters>({ page: queryPage(route.query.page), pageSize: 20, tab: tab.value });
 const { data, isFetching } = useAdminSmtQueue(filters);
 

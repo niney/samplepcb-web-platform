@@ -1,4 +1,4 @@
-import type { AdminSmtQueueCountsType, AdminSmtQueueItemType, AdminSmtQueueTab } from '@sp/api-contract';
+import type { AdminSmtPaymentItemType, AdminSmtQueueCountsType, AdminSmtQueueItemType, AdminSmtQueueTab } from '@sp/api-contract';
 import { isPaidOrderLineStatus } from './g5-db';
 import { loadSmtQueueStates } from './smartsmt-assembly';
 import { loadSmtPaymentItems } from './smartsmt-payments';
@@ -34,9 +34,12 @@ export const countSmtQueue = (items: readonly AdminSmtQueueItemType[]): AdminSmt
   };
 };
 
-/** 결제된 SMT 의뢰 전부 — 최근 주문부터. 취소된 주문 · 미입금 줄 · 옛 주문 시도는 싣지 않는다. */
-export async function loadSmtQueueItems(): Promise<AdminSmtQueueItemType[]> {
-  const payments = await loadSmtPaymentItems();
+/**
+ * 결제된 SMT 의뢰 전부 — 최근 주문부터. 취소된 주문 · 미입금 줄 · 옛 주문 시도는 싣지 않는다.
+ * 주문 · 결제 큐를 이미 읽었으면 넘긴다(메뉴 배지가 두 큐를 함께 셀 때 한 번만 읽게).
+ */
+export async function loadSmtQueueItems(loaded?: readonly AdminSmtPaymentItemType[]): Promise<AdminSmtQueueItemType[]> {
+  const payments = loaded ?? (await loadSmtPaymentItems());
   const rows = payments
     .filter((item) => item.odStatus !== '취소')
     .flatMap((item) =>

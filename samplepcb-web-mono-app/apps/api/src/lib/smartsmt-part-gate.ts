@@ -1,5 +1,5 @@
 import type { AdminSmtParentType, AdminSmtTagType } from '@sp/api-contract';
-import { getCartOrderLinks, getOrderInfoByCtId, isPaidOrderLineStatus } from './g5-db';
+import { getCartOrderLinks, getOrderHeadersLite, getOrderInfoByCtId, isPaidOrderLineStatus } from './g5-db';
 import { prisma } from './prisma';
 
 // SMT 의뢰의 이행 파트가 보는 "주문" (docs/SMARTSMT_INTEGRATION.md §13.6).
@@ -181,9 +181,42 @@ export async function loadSmtPaidParts(track: SmtPartTrack): Promise<SmtPaidPart
   });
 }
 
+/** 발주 대기 줄이 그리는 부품 견적의 칸. */
+const SMT_BOM_AWAITING_QUOTE_SELECT = { id: true, title: true, requestedAt: true, createdAt: true, confirmedTotal: true } as const;
+
+/**
+ * 스마트 BOM 「발주 대기」에 끼는 SMT 부품 파트(§13.12) — 상위 SMT 주문이 결제됐고(주문 취소가 아니고) 그 견적에 발주서가 없는 것.
+ * 발주 대기 목록(routes/admin-bom-orders.ts)과 SMT 메뉴 배지(lib/smartsmt-badges.ts)가 같이 쓴다 — 두 곳이 따로 세면 숫자가 어긋난다.
+ */
+export async function loadSmtBomAwaiting() {
+  const parts = await loadSmtPaidParts('bom');
+  if (parts.length === 0) return [];
+  const ids = parts.map((part) => part.refId);
+  const [quotes, poGroups, headers] = await Promise.all([
+    prisma.spBomQuote.findMany({ where: { id: { in: ids } }, select: SMT_BOM_AWAITING_QUOTE_SELECT }),
+    prisma.spBomPo.groupBy({ by: ['quoteId'], where: { quoteId: { in: ids } }, _count: { _all: true } }),
+    getOrderHeadersLite([...new Set(parts.map((part) => part.odId))]),
+  ]);
+  const quoteById = new Map(quotes.map((quote) => [quote.id, quote]));
+  const issued = new Set(poGroups.map((group) => group.quoteId));
+  return parts.flatMap((part) => {
+    const quote = quoteById.get(part.refId);
+    const header = headers.get(part.odId);
+    if (quote === undefined || header === undefined || header.odStatus === '취소' || issued.has(part.refId)) return [];
+    return [{ part, quote, header }];
+  });
+}
+
+
 /** 출처로 거른다(§13.8) — smt 는 표지가 있는 것, direct 는 없는 것. 목록 라우트가 탭 · 쪽을 나누기 전에 부른다. */
 export const matchesOrigin = (origin: 'all' | 'direct' | 'smt', smt: AdminSmtTagType | null): boolean =>
   origin === 'all' || (origin === 'smt') === (smt !== null);
+
+/** 선적 묶음의 출처 — 구성원 가운데 SMT 의뢰의 파트가 하나라도 있으면 SMT 건이다(다른 고객 것과 한 상자일 수 있다). */
+export const matchesBundleOrigin = (
+  origin: 'all' | 'direct' | 'smt',
+  members: readonly { smt: AdminSmtTagType | null }[],
+): boolean => origin === 'all' || (origin === 'smt') === members.some((member) => member.smt !== null);
 
 /** 그 스펙 · 견적들 가운데 SMT 의뢰의 파트인 것의 상위 주문 카트 줄 — key = String(refId). 담은 적이 없으면 맵에 없다. */
 export async function loadSmtParentCtIds(track: SmtPartTrack, refIds: readonly (bigint | number)[]): Promise<Map<string, number>> {

@@ -202,9 +202,12 @@ export const adminBomQuoteRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
     const { status, page, pageSize, origin } = request.query;
     // draft 는 고객 작업중 문서 — 관리자 목록에서는 요청 이후 상태만 보인다(명시 필터 제외)
     // SMT 의뢰의 부품 파트(§13.8)는 내부 소유(smt-order)의 견적이다 — 출처로 거를 때 그 소유자를 본다.
+    // 출처는 목록과 탭 건수에 똑같이 건다 — 건수만 전체로 세면 [SMT] 로 거른 화면의 탭 숫자가 목록과 어긋난다(§13.20).
+    const originWhere =
+      origin === 'smt' ? { mbId: SMT_BOM_OWNER_MB_ID } : origin === 'direct' ? { mbId: { not: SMT_BOM_OWNER_MB_ID } } : {};
     const where = {
       ...(status !== undefined ? { status } : { status: { not: 'draft' } }),
-      ...(origin === 'smt' ? { mbId: SMT_BOM_OWNER_MB_ID } : origin === 'direct' ? { mbId: { not: SMT_BOM_OWNER_MB_ID } } : {}),
+      ...originWhere,
     };
     const [rows, total, grouped] = await Promise.all([
       prisma.spBomQuote.findMany({
@@ -218,8 +221,8 @@ export const adminBomQuoteRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
         take: pageSize,
       }),
       prisma.spBomQuote.count({ where }),
-      // 진행현황 요약 카드·탭 — 상태별 전체 분포(상태 필터 미반영, draft 포함 집계)
-      prisma.spBomQuote.groupBy({ by: ['status'], _count: { _all: true } }),
+      // 진행현황 요약 카드·탭 — 상태별 분포(상태 필터 미반영, draft 포함 집계). 출처는 반영한다.
+      prisma.spBomQuote.groupBy({ by: ['status'], where: originWhere, _count: { _all: true } }),
     ]);
     const counts: AdminBomQuoteCountsType = {
       all: 0,
