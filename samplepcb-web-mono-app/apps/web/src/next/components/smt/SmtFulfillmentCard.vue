@@ -32,6 +32,7 @@ import { Spinner } from '@/next/components/ui/spinner';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
 import CustomerShipDialog from '@/next/components/pcb/CustomerShipDialog.vue';
+import SmtBomBuild from './SmtBomBuild.vue';
 import SmtSuppliedRow from './SmtSuppliedRow.vue';
 import { smtDateTime } from './smt-format';
 import { useCreateSmtPart, useMoveSmtAssembly, useRecordSmtSupplied, useRefreshSmt } from './useAdminSmt';
@@ -384,6 +385,8 @@ async function finish(): Promise<void> {
           <span class="text-muted-foreground min-w-0 flex-1" data-testid="smt-part-reason">
             {{ row.part.creatable ? '아직 Case 가 없습니다' : row.reason }}
           </span>
+          <!-- 다른 환경의 SmartSMT 에서 받은 견적 — 붙어 있는 BOM 파일로 이 환경의 견적을 만든다(로컬 개발 전용, §13.18). -->
+          <SmtBomBuild v-if="row.part.kind === 'parts' && row.part.blockReason === 'NO_BOM_QUOTE'" :order-row-id="orderRowId" />
           <Button
             size="xs"
             :disabled="!row.part.creatable || create.isPending.value"

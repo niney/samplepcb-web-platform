@@ -2,6 +2,7 @@ import { computed, type Ref } from 'vue';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import {
   AdminSmtAssemblyResponse,
+  AdminSmtBomBuildResponse,
   AdminSmtEqListResponse,
   AdminSmtEqOrderResponse,
   AdminSmtEqResponse,
@@ -110,6 +111,30 @@ export function useConfirmSmtReceipt() {
       ),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: SMT_KEY });
+    },
+  });
+}
+
+/**
+ * 부품 견적(BOM) 만들기의 상태 — 로컬 개발 전용(docs §13.18). 만드는 중에는 3초마다 다시 읽는다.
+ * 되받을 환경이 없는 곳(운영 · 개발 서버)은 늘 unavailable 이라 화면에 아무것도 나오지 않는다.
+ */
+export function useSmtBomBuild(orderRowId: Ref<number>, enabled: Ref<boolean>) {
+  return useQuery({
+    queryKey: [...SMT_KEY, 'bom-build', orderRowId],
+    queryFn: () => apiGet(`${base}/orders/${String(orderRowId.value)}/bom-build`, AdminSmtBomBuildResponse),
+    enabled,
+    refetchInterval: (query) => (query.state.data?.data.state === 'running' ? 3_000 : false),
+  });
+}
+
+/** 부품 견적(BOM) 만들기 시작 — 뒤에서 돈다. 응답은 시작한 뒤의 상태다. */
+export function useStartSmtBomBuild() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (orderRowId: number) => apiSend('POST', `${base}/orders/${String(orderRowId)}/bom-build`, undefined, AdminSmtBomBuildResponse),
+    onSuccess: (_data, orderRowId) => {
+      void qc.invalidateQueries({ queryKey: [...SMT_KEY, 'bom-build', orderRowId] });
     },
   });
 }

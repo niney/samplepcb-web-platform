@@ -19,6 +19,7 @@ import { loadSmtPaymentItems } from '../lib/smartsmt-payments';
 import type * as SmartsmtPayments from '../lib/smartsmt-payments';
 import { pullSmartsmtQuote } from '../lib/smartsmt-pull';
 import { fillSmartsmtPulledQuote } from '../lib/smartsmt-replay';
+import { getSmtBomBuild, startSmtBomBuild } from '../lib/smartsmt-bom-build';
 import { loadSmtQueueItems } from '../lib/smartsmt-queue';
 import type * as SmartsmtQueue from '../lib/smartsmt-queue';
 import type * as SmartsmtPull from '../lib/smartsmt-pull';
@@ -44,6 +45,8 @@ vi.mock('../lib/g5-db', async (original) => ({ ...(await original<typeof G5Db>()
 vi.mock('../lib/smartsmt-parties', () => ({ readSmtRecipient: vi.fn(), readSmtSupplier: vi.fn() }));
 vi.mock('../lib/smartsmt-parts-bom', () => ({ readSmtPartsBom: vi.fn() }));
 vi.mock('../lib/file-server', () => ({ downloadFromFileServer: vi.fn(), uploadToFileServer: vi.fn(), deleteFromFileServer: vi.fn() }));
+// 부품 견적(BOM) 만들기(§13.18) — 만들기 자체는 smartsmt-bom-build 시험이 지킨다.
+vi.mock('../lib/smartsmt-bom-build', () => ({ getSmtBomBuild: vi.fn(), startSmtBomBuild: vi.fn() }));
 // 가져온 견적의 동봉 파일 채우기(§13.17) — 채우기 자체는 smartsmt-replay 시험이 지킨다.
 vi.mock('../lib/smartsmt-replay', () => ({ fillSmartsmtPulledQuote: vi.fn(() => Promise.resolve(null)) }));
 vi.mock('../lib/smartsmt-pull', async (original) => ({
@@ -98,6 +101,8 @@ const cartLink = (state: SmtShopLink['state']): SmtShopLink => ({
 });
 const pull = vi.mocked(pullSmartsmtQuote);
 const fill = vi.mocked(fillSmartsmtPulledQuote);
+const bomBuild = vi.mocked(getSmtBomBuild);
+const bomBuildStart = vi.mocked(startSmtBomBuild);
 const members = vi.mocked(getMembersByIds);
 const recipientOf = vi.mocked(readSmtRecipient);
 const supplierOf = vi.mocked(readSmtSupplier);
@@ -210,6 +215,8 @@ describe('SmartSMT 관리자 API — 권한', () => {
     ['GET', '/smt/order-payments'],
     ['GET', '/smt/assembly-queue'],
     ['POST', '/smt/orders/7/parts'],
+    ['GET', '/smt/orders/7/bom-build'],
+    ['POST', '/smt/orders/7/bom-build'],
   ] as const)('%s %s — 비로그인 401, 일반 회원 403, 아무것도 조회하지 않는다', async (method, url) => {
     // 본문 검증은 권한 검사(preHandler)보다 먼저 돈다 — 올바른 모양을 보내야 401·403 까지 닿는다.
     const body =
@@ -829,6 +836,34 @@ describe('SmartSMT 관리자 API — 견적서 가져오기', () => {
     expect((await call('POST', '/smt/pull', { body: {} })).statusCode).toBe(400);
     expect((await call('POST', '/smt/pull', { body: { orderId: 'x'.repeat(101) } })).statusCode).toBe(400);
     expect(pull).not.toHaveBeenCalled();
+  });
+});
+
+describe('SmartSMT 관리자 API — 부품 견적(BOM) 만들기(로컬 개발 전용, §13.18)', () => {
+  const idle = { state: 'idle' as const, step: null, message: '같은 BOM 파일로 만든 이 환경의 견적 #2276 을 씁니다', bomQuoteId: '2276' };
+
+  it('상태를 그대로 돌려준다 — 없는 의뢰는 404', async () => {
+    bomBuild.mockResolvedValueOnce(idle);
+    const res = await call('GET', '/smt/orders/7/bom-build');
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ result: true, data: idle });
+    expect(bomBuild).toHaveBeenCalledWith(7n);
+    expect(res.headers['cache-control']).toBe('no-store');
+
+    bomBuild.mockResolvedValueOnce(null);
+    expect((await call('GET', '/smt/orders/7/bom-build')).statusCode).toBe(404);
+  });
+
+  it('시작은 이 서버의 /api/svc 주소와 누른 사람을 넘기고, 시작한 뒤의 상태를 준다', async () => {
+    const running = { state: 'running' as const, step: '준비하는 중', message: null, bomQuoteId: null };
+    bomBuildStart.mockResolvedValueOnce({ status: running, done: Promise.resolve() });
+    const res = await call('POST', '/smt/orders/7/bom-build');
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ result: true, data: running });
+    expect(bomBuildStart).toHaveBeenCalledWith(7n, expect.any(String), expect.anything(), { selfBase: expect.stringContaining('http://127.0.0.1:') as string });
+
+    bomBuildStart.mockResolvedValueOnce(null);
+    expect((await call('POST', '/smt/orders/7/bom-build')).statusCode).toBe(404);
   });
 });
 

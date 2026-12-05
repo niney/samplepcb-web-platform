@@ -236,6 +236,23 @@ export const AdminSmtPartCreateResponse = z.object({
 });
 export type AdminSmtPartCreateResponseType = z.infer<typeof AdminSmtPartCreateResponse>;
 
+// ── 관리자 — 부품 견적(BOM) 만들기: 로컬 개발 전용 (docs §13.18) ─────────────────
+// 다른 환경의 SmartSMT 에서 받은 견적서는 부품 견적 번호(quote_ref)가 그 환경의 것이라 이 환경에 없다. 붙어 있는 BOM 파일로
+// 이 환경의 BOM 견적을 만들어 부품 파트에 잇는다. 되받을 환경이 설정된 곳에서만 된다 — 그 밖에서는 늘 unavailable.
+//   unavailable 만들 수 없다(설정 없음 · 부품을 안 시킴 · 이 환경에 그 견적이 있음 · BOM 파일 없음 — 파일이 없을 때만 message)
+//   idle 만들 수 있다(message = 무엇을 할지) · running 만드는 중(step) · failed 실패(message) · linked 부품 파트가 이어졌다
+export const SMT_BOM_BUILD_STATES = ['unavailable', 'idle', 'running', 'failed', 'linked'] as const;
+export const AdminSmtBomBuild = z.object({
+  state: z.enum(SMT_BOM_BUILD_STATES),
+  step: z.string().nullable(),
+  message: z.string().nullable(),
+  /** 쓰는(쓸) 이 환경의 BOM 견적 번호. */
+  bomQuoteId: z.string().nullable(),
+});
+export type AdminSmtBomBuildType = z.infer<typeof AdminSmtBomBuild>;
+export const AdminSmtBomBuildResponse = z.object({ result: z.literal(true), data: AdminSmtBomBuild });
+export type AdminSmtBomBuildResponseType = z.infer<typeof AdminSmtBomBuildResponse>;
+
 // ── 관리자 — 트랙의 금액 (docs §13.8) ────────────────────────────────────────────────────
 // SMT 견적서의 PCB · 부품 블록은 그 트랙에서 확정한 값을 읽어 온다. 화면은 이 값으로 "어느 트랙이 아직 값을 안 정했나"를 보인다.
 

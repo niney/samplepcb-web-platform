@@ -12,6 +12,7 @@ import {
   AdminSmtOrderListQuery,
   AdminSmtOrderListResponse,
   AdminSmtPartCreateBody,
+  AdminSmtBomBuildResponse,
   AdminSmtPartCreateResponse,
   AdminSmtPaymentListQuery,
   AdminSmtPaymentListResponse,
@@ -54,6 +55,7 @@ import { SMARTSMT_FILE_REF_TYPE, SMARTSMT_FILE_SERVICE_TYPE } from '../lib/smart
 import { loadSmtAssembly, moveSmtAssembly, recordSmtSupplied } from '../lib/smartsmt-assembly';
 import { deleteSmartsmtOrders } from '../lib/smartsmt-delete';
 import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
+import { getSmtBomBuild, startSmtBomBuild } from '../lib/smartsmt-bom-build';
 import { createSmtPart, loadSmtParts } from '../lib/smartsmt-parts';
 import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
 import { loadSmtTrackPrices, smtTrackAmountsOf } from '../lib/smartsmt-pricing';
@@ -323,6 +325,32 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         return reply.status(502).send({ error: result.error, message: '제조 파일의 사본을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.' });
       }
       return reply.status(409).send({ error: result.error, message: SMT_PART_BLOCK_LABELS[result.error] });
+    },
+  );
+
+  // 부품 견적(BOM) 만들기 — 로컬 개발 전용(§13.18). 다른 환경의 SmartSMT 에서 받은 견적서는 부품 견적 번호가 그 환경의 것이라
+  // 이 환경에 없다 — 붙어 있는 BOM 파일로 이 환경의 BOM 견적을 만들어 부품 파트에 잇는다. 뒤에서 돌고, 화면이 GET 으로 지켜본다.
+  // 되받을 환경이 설정되지 않은 곳(운영 · 개발 서버)에서는 늘 unavailable 이고 POST 도 아무것도 하지 않는다.
+  fastify.get(
+    '/smt/orders/:id/bom-build',
+    { schema: { params: IdParams, response: { 200: AdminSmtBomBuildResponse, 404: ApiError } } },
+    async (request, reply) => {
+      reply.header('cache-control', 'no-store');
+      const data = await getSmtBomBuild(request.params.id);
+      if (data === null) return reply.notFound('의뢰를 찾을 수 없습니다');
+      return { result: true as const, data };
+    },
+  );
+  fastify.post(
+    '/smt/orders/:id/bom-build',
+    { schema: { params: IdParams, response: { 200: AdminSmtBomBuildResponse, 404: ApiError } } },
+    async (request, reply) => {
+      reply.header('cache-control', 'no-store');
+      // 이 서버의 /api/svc 를 부른다 — SmartSMT 가 부품 견적을 만들 때 부르는 그 주소다.
+      const selfBase = `http://127.0.0.1:${String(process.env.PORT ?? 3333)}`;
+      const started = await startSmtBomBuild(request.params.id, request.user.mbId, request.log, { selfBase });
+      if (started === null) return reply.notFound('의뢰를 찾을 수 없습니다');
+      return { result: true as const, data: started.status };
     },
   );
 
