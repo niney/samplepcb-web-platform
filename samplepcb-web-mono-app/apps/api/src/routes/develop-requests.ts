@@ -159,7 +159,6 @@ const RequestMilestoneParams = z.object({ id: z.string().regex(/^\d+$/), mid: z.
 const RequestEventParams = z.object({ id: z.string().regex(/^\d+$/), eventId: z.string().regex(/^\d+$/) });
 const RequestDocParams = z.object({ id: z.string().regex(/^\d+$/), docId: z.string().regex(/^\d+$/) });
 
-const WEB_BASE_URL = process.env.WEB_BASE_URL ?? 'https://local-web.samplepcb.co.kr';
 // 취소류 카트 라인(마켓 checkout 관례) — 이 상태면 재주입 대상.
 const CANCELLED_ROW_STATUSES = new Set(['삭제', '취소', '반품', '품절']);
 
@@ -1203,7 +1202,7 @@ export const developRequestRoutes: FastifyPluginCallbackZod = (fastify, _opts, d
       }
       if (ctId === null) return reply.status(500).send({ result: false, error: 'CHECKOUT_FAILED' });
       await selectCartRows(cartId, [ctId]);
-      return { result: true as const, data: { redirectUrl: `${WEB_BASE_URL}/shop/orderform.php` } };
+      return { result: true as const, data: { redirectUrl: '/shop/orderform.php' } };
     },
   );
 

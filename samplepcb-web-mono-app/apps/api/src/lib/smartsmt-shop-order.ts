@@ -29,10 +29,9 @@ import { prisma } from './prisma';
 //   · 주문을 지울 수 없다                                                    → deleteSmartsmtOrders
 // 카트에만 담긴 의뢰(아직 주문 전)는 잠그지 않는다 — 견적이나 확정이 바뀌면 그 카트 줄을 빼서 옛 금액으로 주문되지 않게 한다.
 
-const WEB_BASE_URL = process.env.WEB_BASE_URL ?? 'https://local-web.samplepcb.co.kr';
 
-/** 영카트 주문서 주소 — 담은 뒤 화면이 이리로 간다. */
-export const smtOrderformUrl = `${WEB_BASE_URL}/shop/orderform.php`;
+/** 영카트 주문서 주소(같은 도메인 상대경로) — 담은 뒤 화면이 이리로 간다. */
+export const smtOrderformUrl = '/shop/orderform.php';
 
 /** 의뢰의 카트 옵션 번호 — 의뢰마다 하나, 다시 주문해도 같다. */
 export const smtIoId = (orderRowId: bigint | number): string => `smt-${String(orderRowId)}`;

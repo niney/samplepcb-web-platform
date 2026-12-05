@@ -109,7 +109,6 @@ import { chosenConfirmOption, parseConfirmOptions } from './bom-confirm-gates';
 
 const OPEN_ISSUE_STATUSES: ReadonlySet<string> = new Set(['pending', 'decided']);
 const TERMINAL_ISSUE_STATUSES: ReadonlySet<string> = new Set(['applied', 'closed', 'canceled']);
-const WEB_BASE_URL = process.env.WEB_BASE_URL ?? 'https://local-web.samplepcb.co.kr';
 
 export const confirmIssueActiveKey = (quoteItemId: bigint): string => `item:${String(quoteItemId)}`;
 
@@ -1862,7 +1861,7 @@ export async function checkoutChargeSettlement(
   }
   if (ctId === null) return { ok: false, error: 'CART_INSERT_FAILED' };
   await selectCartRows(cartId, [ctId]);
-  return { ok: true, redirectUrl: `${WEB_BASE_URL}/shop/orderform.php` };
+  return { ok: true, redirectUrl: '/shop/orderform.php' };
 }
 
 // ── 고객: 목록 ───────────────────────────────────────────────────────────────

@@ -44,7 +44,6 @@ import { signedThumbUrl } from '../lib/thumb-url';
 //      cartId(= PHP 세션 ss_cart_id) 클레임 사용. cart.php 는 무변경으로 행이 보인다.
 // 인증: 회원 전용(JWT 필수). 비회원 주문은 현재 미사용 — 확장 시 HANDOFF "비회원" 참고.
 
-const WEB_BASE_URL = process.env.WEB_BASE_URL ?? 'https://local-web.samplepcb.co.kr';
 const FILE_SERVICE_TYPE = process.env.FILE_SERVICE_TYPE ?? 'gerber';
 const QUOTE_TTL_HOURS = 72;
 
@@ -296,7 +295,7 @@ export const pcbProjectRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
         eta: quote.eta,
         cartAdded,
         // 담기 성공 → 장바구니, 그 외(rfq/실패)는 견적관리(/shop/quotes)
-        redirectUrl: cartAdded ? `${WEB_BASE_URL}/shop/cart.php` : `${WEB_BASE_URL}/shop/quotes`,
+        redirectUrl: cartAdded ? '/shop/cart.php' : '/shop/quotes',
         ...(unknownSpecKeys.length > 0 ? { unknownSpecKeys } : {}),
       },
     };
@@ -577,7 +576,7 @@ export const pcbProjectRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
       }
       return {
         result: true as const,
-        data: { ctId: added.ctId, redirectUrl: `${WEB_BASE_URL}/shop/cart.php` },
+        data: { ctId: added.ctId, redirectUrl: '/shop/cart.php' },
       };
     },
   );
@@ -642,7 +641,7 @@ export const pcbProjectRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
         result: true as const,
         data: {
           orderedCtIds: ctIds,
-          redirectUrl: `${WEB_BASE_URL}/shop/orderform.php`,
+          redirectUrl: '/shop/orderform.php',
           ...(failed.length > 0 ? { failed } : {}),
         },
       };

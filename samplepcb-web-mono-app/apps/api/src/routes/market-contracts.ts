@@ -43,7 +43,6 @@ import { prisma } from '../lib/prisma';
 // 모든 전이 가드는 ensureContractLazy(paid·자동확정 승격) 뒤에서 판정한다(H1). 에러 봉투는
 // 회원 라우트 관례(pcb-projects): { result:false, error:'CODE' }.
 
-const WEB_BASE_URL = process.env.WEB_BASE_URL ?? 'https://local-web.samplepcb.co.kr';
 
 // checkout/취소에서 "재주입 가능"으로 보는 카트행 상태(취소류) — 정상 주문 라인이 아님.
 const CANCELLED_ROW_STATUSES = new Set(['삭제', '취소', '반품', '품절']);
@@ -195,7 +194,7 @@ export const marketContractRoutes: FastifyPluginCallbackZod = (fastify, _opts, d
       await selectCartRows(cartId, [ctId]);
       return {
         result: true as const,
-        data: { redirectUrl: `${WEB_BASE_URL}/shop/orderform.php` },
+        data: { redirectUrl: '/shop/orderform.php' },
       };
     },
   );

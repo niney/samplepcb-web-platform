@@ -17,7 +17,6 @@ import {
 // 주문·결제 상태는 저장하지 않고 ct/od 조인 파생(g5 미러 금지 D10).
 // ct_select(주문 대상 선택)는 호출자 몫 — 단건은 [ctId] 하나, 배치(D17)는 전체를 한 번에.
 
-const WEB_BASE_URL = process.env.WEB_BASE_URL ?? 'https://local-web.samplepcb.co.kr';
 
 export type BomOrderError =
   | 'NOT_ANSWERED'
@@ -32,8 +31,8 @@ export type BomOrderResult =
 
 type QuoteWithLines = SpBomQuote & { items: SpBomQuoteItem[]; sheets: SpBomQuoteSheet[] };
 
-/** 영카트 주문서 URL — 단건·배치 주문 라우트가 공유한다. */
-export const bomOrderformUrl = `${WEB_BASE_URL}/shop/orderform.php`;
+/** 영카트 주문서 URL(같은 도메인 상대경로) — 단건·배치 주문 라우트가 공유한다. */
+export const bomOrderformUrl = '/shop/orderform.php';
 
 export async function orderBomQuote(
   quote: QuoteWithLines,
