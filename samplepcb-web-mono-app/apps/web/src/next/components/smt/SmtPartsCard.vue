@@ -15,6 +15,7 @@ import SectionCard from '@/next/components/common/SectionCard.vue';
 import { smtBlockReasonLabel, smtBomAttentionReasons, smtBomReviewBadge } from './smt-badges';
 import { smtAmount } from './smt-format';
 import type { SmtPartsBomLine, SmtPartsBomView, SmtPartsCardView, SmtPartsPriceImport } from './smt-parts';
+import SmtSourceMark from './SmtSourceMark.vue';
 
 // 「부품 구매」 카드 — smteyes Order 화면의 부품 구매 카드와 같은 내용(docs/SMARTSMT_INTEGRATION.md §12.6):
 // 머리 "141종 · 695개 부품 가격도급 (샘플피씨비 구매) - C1, C2 외 140종" · 금액, 본문 "부품 조달 방식 및 예비품" 표(도급 · 사급 · 예비품) · 대체품.
@@ -134,6 +135,7 @@ const unitWon = (value: number | null): string =>
         <Badge v-if="bom.review.pending > 0" variant="warning" data-testid="smt-parts-warn">확인 {{ bom.review.pending }}</Badge>
         <span v-if="bom.substitutes.length > 0" class="text-info text-xs" data-testid="smt-parts-substitute-count">대체품 {{ bom.substitutes.length }}종</span>
         <span v-if="parts.unpriced.lines > 0" class="text-warning text-xs">가격 없음 {{ parts.unpriced.lines }}종 별도</span>
+        <SmtSourceMark :sources="parts.sources" :currency="parts.currency" :track-label="parts.amount === null ? 'BOM 확정 전' : 'BOM 확정가'" />
         <span class="text-base font-semibold whitespace-nowrap tabular-nums" data-testid="smt-parts-card-amount">{{ smtAmount(parts.amount, parts.currency) }}</span>
       </span>
     </template>

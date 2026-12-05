@@ -1,6 +1,7 @@
 import { SMARTSMT_PARTS_BLOCK } from '@sp/api-contract';
 import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
 import { smtRefsHeadline } from './smt-nc';
+import { smtSourceNote, type SmtSourceNote } from './smt-source';
 
 // 견적 상세의 「수삽」 카드 — smteyes Order 화면의 수삽 카드와 같은 것을 견적서에서 읽는다(docs/SMARTSMT_INTEGRATION.md §12.9).
 //
@@ -47,6 +48,8 @@ export interface SmtHandSolderView {
   totalPins: number | null;
   unitPrice: number | null;
   amount: number | null;
+  /** 반영본에서 바뀐 금액의 SmartSMT 값(§9.7) — 받은 견적서면 빈 목록. */
+  sources: SmtSourceNote[];
   formula: string;
   /** 머리의 hand_solder_pins — 사람이 넣은 장당 핀 수. null 이면 라이브러리 추정. */
   manualPins: number | null;
@@ -148,6 +151,7 @@ export function readSmtHandSolder(envelope: Readonly<Record<string, unknown>>): 
     totalPins: pins === null || sets === null ? null : pins * sets,
     unitPrice: asNumber(line.unit_price),
     amount: asNumber(line.amount),
+    sources: [smtSourceNote(line, asText(line.item) ?? '수삽')].flatMap((note) => note ?? []),
     formula: asText(line.formula) ?? '',
     manualPins: asNumber(header.hand_solder_pins),
     code: asText(line.code) ?? 'POST-01',

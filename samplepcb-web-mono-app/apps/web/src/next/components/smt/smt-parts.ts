@@ -5,6 +5,7 @@ import {
   type SmartsmtPartsBomState,
 } from '@sp/api-contract';
 import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
+import { smtSourceNote, type SmtSourceNote } from './smt-source';
 
 // 견적 상세의 「부품 구매」 카드 — smteyes Order 화면의 부품 구매 카드(조달 방식 · 예비품)와 같은 것을 견적서에서 읽는다
 // (docs/SMARTSMT_INTEGRATION.md §12.6). 부품 줄 전부는 「예상 견적」 창의 BOM 견적서가 보이고, 줄별 수량 · 단가는 「견적 확정」 표의 부품 줄에서 고친다(§9.6 · §12.21).
@@ -22,6 +23,8 @@ export interface SmtPartsCardView {
   /** false = 이 주문에서 부품을 사지 않음(included=false — 사유 NOT_ORDERED · CUSTOMER_SUPPLIED …). 카드는 머리 한 줄. */
   ordered: boolean;
   amount: number | null;
+  /** 반영본에서 바뀐 금액의 SmartSMT 값(§9.7) — 받은 견적서면 빈 목록. */
+  sources: SmtSourceNote[];
   currency: string | null;
   /** 부품 줄 수(turnkey_line_count, 없으면 줄 수) · REF 수(줄의 REF 합, 없으면 people_mark_keys 수) — smteyes 머리 숫자. */
   total: SmtPartsCount;
@@ -101,6 +104,7 @@ export function readSmtPartsCard(envelope: Readonly<Record<string, unknown>>): S
   return {
     ordered: block.included === true,
     amount,
+    sources: [smtSourceNote(block, '부품 구매')].flatMap((note) => note ?? []),
     currency: asText(block.amount_currency) ?? asText(header.currency),
     total: { lines: lineCount, refs: refCount },
     headline:

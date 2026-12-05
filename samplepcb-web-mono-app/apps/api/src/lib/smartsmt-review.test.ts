@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applySmartsmtDraft,
   applySmartsmtReview,
+  applySmartsmtTrackAmounts,
   computeSmartsmtParts,
   computeSmartsmtSheet,
   pickSmartsmtSheetEdits,
   readSmartsmtPartLineEdits,
+  readSmartsmtSource,
   readSmartsmtSheetInput,
   smartsmtAddonDefault,
   smartsmtPartLineAmount,
 } from '@sp/api-contract';
-import type { SmartsmtSheetInput } from '@sp/api-contract';
+import type { SmartsmtSheetEdits, SmartsmtSheetInput } from '@sp/api-contract';
 import { buildSampleEnvelope } from './smartsmt-sample';
 
 // 관리자 확정의 계산 — 항목 금액에서 합계를 낸다(계약 smartsmt-review.ts). 순수 함수만 본다.
@@ -432,5 +435,71 @@ describe('SmartSMT 견적서에 확정 금액 채우기', () => {
       const filled = applySmartsmtReview(broken, review);
       expect(filled).toMatchObject({ review_status: 'CONFIRMED', quote: { quote_status: 'CALCULATED', total: 0 } });
     }
+  });
+});
+
+describe('SmartSMT 반영본 — 관리자 화면이 고친 금액으로 그리는 견적서', () => {
+  // 견본(판 9 모양): 줄 STN-01 120,000 · SMT-P03 미정(UNKNOWN_INPUT), 블록 PCB 87,000 · 부품 15,360 · 배송 미정, 요율 8 · 10 · 10.
+  interface Applied {
+    quote: {
+      quote_status: string;
+      unknown_lines: unknown[];
+      direct_cost: number | null;
+      supply_price: number | null;
+      estimated_supply_price: number | null;
+      lines: Record<string, unknown>[];
+      subtotals: { label: string; amount: number | null; known_amount: number; unknown_count: number }[];
+      integrated: { blocked_by: unknown[]; totals: Record<string, unknown>; blocks: Record<string, unknown>[] };
+    };
+  }
+  const draftOf = (edits: Partial<SmartsmtSheetEdits>, tracked: Record<string, number | null> = {}) => {
+    const original = buildSampleEnvelope({ review: true });
+    const applied = applySmartsmtTrackAmounts(readSmartsmtSheetInput(original), { ...NONE, ...edits }, tracked);
+    const out = applySmartsmtDraft(original, { ...applied, tracked: Object.keys(tracked) }) as unknown as Applied;
+    return { original, applied, out };
+  };
+  const lineOf = (out: Applied, code: string) => out.quote.lines.find((line) => line.code === code);
+  const blockOf = (out: Applied, name: string) => out.quote.integrated.blocks.find((block) => block.block === name);
+
+  it('빈 줄을 채워도 다른 빈 항목이 남으면 합계는 추정으로 둔다 — 미정을 0 으로 채우지 않는다', () => {
+    const { original, out } = draftOf({ lineAmounts: { 'SMT-P03': 30000 } });
+    expect(original).toEqual(buildSampleEnvelope({ review: true }));
+    expect(lineOf(out, 'SMT-P03')).toMatchObject({ amount: 30000, status: '', formula: '담당자 확정 금액' });
+    expect(readSmartsmtSource(lineOf(out, 'SMT-P03'))).toEqual({ amount: null, status: 'UNKNOWN_INPUT', from: 'edit' });
+    expect(readSmartsmtSource(lineOf(out, 'STN-01'))).toBeNull();
+    expect(out.quote.subtotals.find((entry) => entry.label === 'SMT')).toMatchObject({ amount: 30000, known_amount: 30000, unknown_count: 0 });
+    // SMT 작업비는 다 정해졌다 — 150,000 → 간접 12,000 · 이윤 16,200 → 178,200. 배송이 미정이라 통합 합계는 추정.
+    expect(out.quote).toMatchObject({ direct_cost: 150000, supply_price: 178200, unknown_lines: [] });
+    expect(out.quote.quote_status).toBe('REVIEW_REQUIRED');
+    expect(blockOf(out, 'SHIPPING')).toMatchObject({ amount: null, reason: 'MISSING_INPUT' });
+    expect(out.quote.integrated.blocked_by).toEqual(['SHIPPING']);
+    expect(out.quote.integrated.totals).toMatchObject({ supply_price: null, total: null, estimated_supply_price: 280560 });
+    expect(out.quote.integrated.totals.estimated_blocks).not.toContain('DETAIL');
+  });
+
+  it('다 채우면 확정 견적서와 같은 합계 — 바꾼 블록에 원래 값을 남긴다', () => {
+    const edits = { lineAmounts: { 'SMT-P03': 30000 }, blockAmounts: { SHIPPING: 5000 } };
+    const { original, out } = draftOf(edits);
+    const confirmed = applySmartsmtReview(original, { ...NONE, ...edits, customerNote: '', reviewedAt: '' }) as unknown as Applied;
+    expect(out.quote.integrated.totals).toMatchObject({ supply_price: 285560, vat: 28556, total: 314116 });
+    expect(out.quote.integrated.totals).toMatchObject({
+      supply_price: confirmed.quote.integrated.totals.supply_price,
+      total: confirmed.quote.integrated.totals.total,
+    });
+    expect(out.quote).toMatchObject({ quote_status: 'CALCULATED', supply_price: confirmed.quote.supply_price });
+    expect(out.quote.integrated.blocked_by).toEqual([]);
+    expect(blockOf(out, 'SHIPPING')).toMatchObject({ amount: 5000, reason: null, valuation: 'CONFIRMED' });
+    expect(readSmartsmtSource(blockOf(out, 'SHIPPING'))).toEqual({ amount: null, status: 'MISSING_INPUT', from: 'edit' });
+    expect(readSmartsmtSource(blockOf(out, 'PCB'))).toBeNull();
+  });
+
+  it('트랙의 확정가 — 정해졌으면 그 값, 확정 전이면 SmartSMT 금액 대신 미정(어디서 왔는지 남긴다)', () => {
+    const { out } = draftOf({ lineAmounts: { 'SMT-P03': 30000 }, blockAmounts: { SHIPPING: 5000 } }, { PCB: 90000, PARTS: null });
+    expect(blockOf(out, 'PCB')).toMatchObject({ amount: 90000, valuation: 'CONFIRMED' });
+    expect(readSmartsmtSource(blockOf(out, 'PCB'))).toMatchObject({ amount: 87000, from: 'track' });
+    expect(blockOf(out, 'PARTS')).toMatchObject({ amount: null });
+    expect(readSmartsmtSource(blockOf(out, 'PARTS'))).toMatchObject({ amount: 15360, from: 'track' });
+    expect(out.quote.integrated.blocked_by).toEqual(['PARTS']);
+    expect(out.quote.integrated.totals).toMatchObject({ supply_price: null, estimated_supply_price: 178200 + 90000 + 5000 });
   });
 });

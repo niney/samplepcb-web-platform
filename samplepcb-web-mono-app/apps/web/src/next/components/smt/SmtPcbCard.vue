@@ -12,6 +12,7 @@ import SectionCard from '@/next/components/common/SectionCard.vue';
 import { smtBlockReasonLabel } from './smt-badges';
 import { smtAmount } from './smt-format';
 import type { SmtPcbView } from './smt-pcb';
+import SmtSourceMark from './SmtSourceMark.vue';
 
 // 「PCB 제작」 카드 — smteyes Order 화면의 PCB 제작 카드와 같은 내용(docs/SMARTSMT_INTEGRATION.md §12.3).
 // 머리: 등급(Standard · Advance) · 금액(없으면 smteyes 처럼 "담당자 견적") / 본문: 장 수 · 요약 · 제작 사양 20칸(smteyes 순서) ·
@@ -53,6 +54,7 @@ const sizeText = (w: number | null, h: number | null): string =>
     </template>
     <template v-if="pcb.ordered" #actions>
       <Badge v-if="pcb.warnings.length > 0" variant="warning" data-testid="smt-pcb-warn">확인 {{ pcb.warnings.length }}</Badge>
+      <SmtSourceMark :sources="pcb.sources" :currency="pcb.currency" :track-label="pcb.amount === null ? 'PCB 확정 전' : 'PCB 확정가'" />
       <span
         class="text-base font-semibold whitespace-nowrap tabular-nums"
         :class="pcb.amount === null ? 'text-warning' : ''"

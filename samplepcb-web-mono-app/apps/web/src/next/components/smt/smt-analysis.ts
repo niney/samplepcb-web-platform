@@ -2,6 +2,7 @@ import {
   SMARTSMT_CHECK_LABELS,
   SMARTSMT_LOAD_FAILED_LABELS,
   SMARTSMT_PART_MATCH_LABELS,
+  readSmartsmtSource,
   smartsmtLabel,
 } from '@sp/api-contract';
 import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
@@ -136,12 +137,9 @@ const warnCount = (items: readonly SmtCheckItem[]): number => items.filter((item
 
 /**
  * 견적서의 분석 결과 — 견적 줄도 통합 블록도 없으면 null(카드를 그리지 않는다).
- * lineAmounts — 견적 확정에서 담당자가 넣은 줄 금액(코드 → 금액). 금액 없는 SMT 줄을 채웠으면 그 줄은 확인할 것에서 빠진다.
+ * 반영본(§9.7)을 주면 고친 금액 · 트랙의 확정가로 센다(금액 없는 SMT 줄을 채웠으면 확인할 것에서 빠진다).
  */
-export function readSmtAnalysis(
-  envelope: Readonly<Record<string, unknown>>,
-  lineAmounts: Readonly<Record<string, number>> = {},
-): SmtAnalysisView | null {
+export function readSmtAnalysis(envelope: Readonly<Record<string, unknown>>): SmtAnalysisView | null {
   const quote = asRecord(envelope.quote);
   const integrated = asRecord(quote.integrated);
   const blocks = asArray(integrated.blocks).filter(isRecord);
@@ -320,9 +318,10 @@ export function readSmtAnalysis(
   }
 
   // 금액이 없는 SMT 줄 — smteyes SMT 조립 카드의 "확인 필요 N건"(오른쪽 SMT 확인에는 안 나온다).
-  // 견적 확정에서 담당자가 금액을 넣은 줄은 확인할 것이 아니다 — 알림으로 따로 보인다.
-  const unknownSmt = lines.filter((line) => bucketOf(asText(line.code) ?? '') === 'smt' && asNumber(line.amount) === null);
-  const isFilled = (line: Readonly<Record<string, unknown>>): boolean => typeof lineAmounts[asText(line.code) ?? ''] === 'number';
+  // 반영본(§9.7)에서 담당자가 금액을 넣은 줄은 확인할 것이 아니다 — 알림으로 따로 보인다.
+  const smtLines = lines.filter((line) => bucketOf(asText(line.code) ?? '') === 'smt');
+  const unknownSmt = smtLines.filter((line) => asNumber(line.amount) === null);
+  const filledSmt = smtLines.filter((line) => asNumber(line.amount) !== null && readSmartsmtSource(line)?.amount === null);
   const lineItems = (key: string, label: string, list: readonly Readonly<Record<string, unknown>>[], tone: SmtCheckTone): void => {
     if (list.length === 0) return;
     smtItems.push({
@@ -333,8 +332,8 @@ export function readSmtAnalysis(
       tone,
     });
   };
-  lineItems('smt_unknown_lines', '금액 없는 SMT 줄', unknownSmt.filter((line) => !isFilled(line)), 'warn');
-  lineItems('smt_filled_lines', '담당자가 금액 입력', unknownSmt.filter(isFilled), 'info');
+  lineItems('smt_unknown_lines', '금액 없는 SMT 줄', unknownSmt, 'warn');
+  lineItems('smt_filled_lines', '담당자가 금액 입력', filledSmt, 'info');
   const smallChip = asRecord(quote.small_chip);
   if (smallChip.recommended === true) {
     smtItems.push({

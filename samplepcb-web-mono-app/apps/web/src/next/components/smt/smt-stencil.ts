@@ -1,4 +1,5 @@
 import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
+import { smtSourceNote, type SmtSourceNote } from './smt-source';
 
 // 견적 상세의 「메탈마스크」 카드 — smteyes Order 화면의 메탈마스크 카드와 같은 것을 견적서에서 읽는다(docs/SMARTSMT_INTEGRATION.md §12.8).
 //
@@ -24,6 +25,8 @@ export interface SmtStencilView {
   countUnit: string;
   unitPrice: number | null;
   amount: number | null;
+  /** 반영본에서 바뀐 금액의 SmartSMT 값(§9.7) — 받은 견적서면 빈 목록. */
+  sources: SmtSourceNote[];
   /** 요율 stencil.fixed(SET 당). */
   rate: number | null;
   warnings: string[];
@@ -77,6 +80,7 @@ export function readSmtStencil(envelope: Readonly<Record<string, unknown>>): Smt
     countUnit: asText(line.count_unit) ?? '',
     unitPrice: asNumber(line.unit_price),
     amount: asNumber(line.amount),
+    sources: [smtSourceNote(line, asText(line.item) ?? '메탈마스크 제작')].flatMap((note) => note ?? []),
     rate,
     warnings,
   };

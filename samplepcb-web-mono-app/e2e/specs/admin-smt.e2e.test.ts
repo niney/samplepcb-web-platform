@@ -366,12 +366,24 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     for (const text of ['견적서 정보', 'PRICING_V1', '양면', '도급', '대기', 'E2E 고객', member]) expect(body).toContain(text);
 
     // 예상 견적 창 — 통합 견적서(보기만 한다, 입력칸 없음). 줄 120,000 · 간접비 63,840 · 기업이윤 86,184(받은 값 그대로).
+    // 이 견적은 PCB 가 트랙에 이어져 있어 반영 금액(기본, §9.7)은 다시 계산한다 — 받은 값은 SmartSMT 원본으로 본다.
+    await page.getByTestId('smt-view-source').click();
+    await page.getByTestId('smt-view-source-notice').waitFor();
     await page.getByTestId('smt-estimate-open').click();
     const estimateA2 = page.getByTestId('smt-estimate-dialog');
     await estimateA2.waitFor();
     const tableA2 = (await estimateA2.getByTestId('smt-estimate-table').innerText()).replace(/\s+/g, ' ');
     for (const text of ['메탈마스크 제작', '120,000원 × 1 SET', '간접비', '63,840원', '기업이윤', '86,184원']) expect(tableA2).toContain(text);
     expect(await estimateA2.getByRole('textbox').count()).toBe(0);
+    await estimateA2.getByTestId('smt-estimate-close').click();
+    await estimateA2.waitFor({ state: 'detached' });
+    // 반영 금액 — 트랙의 PCB 가 확정 전이라 PCB 는 미정, 간접비 · 이윤은 줄에서 다시 낸다(120,000 × 8% = 9,600).
+    await page.getByTestId('smt-view-applied').click();
+    expect(await page.getByTestId('smt-view-source-notice').count()).toBe(0);
+    await page.getByTestId('smt-estimate-open').click();
+    await estimateA2.waitFor();
+    const appliedA2 = (await estimateA2.getByTestId('smt-estimate-table').innerText()).replace(/\s+/g, ' ');
+    for (const text of ['PCB 금액 미정', '9,600원', '12,960원']) expect(appliedA2).toContain(text);
     await estimateA2.getByTestId('smt-estimate-close').click();
     await estimateA2.waitFor({ state: 'detached' });
 
@@ -690,8 +702,14 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     expect(await page.getByTestId('smt-panel-empty').count()).toBe(0);
     expect(await confirm.isDisabled()).toBe(false);
     expect((await page.getByTestId('smt-panel-state').textContent()) ?? '').toContain('저장하지 않은 변경');
-
-    // 숫자가 아니면 저장할 수 없다(표 · 패널 둘 다).
+    // 머리 · 카드도 반영 금액이다(§9.7) — SmartSMT 의 검토 필요 · 합계 막힘 대신 담당자 쪽 상태, SMT 조립 카드에 넣은 금액.
+    expect((await page.getByTestId('smt-review-badge').textContent()) ?? '').toContain('저장하지 않은 변경');
+    expect(await page.getByTestId('smt-empty-badge').count()).toBe(0);
+    expect(((await page.getByTestId('smt-assembly-total').textContent()) ?? '').trim()).toBe('30,000원');
+    await page.getByTestId('smt-view-source').click();
+    expect((await page.getByTestId('smt-assembly-total').textContent()) ?? '').toContain('확인 필요 1건');
+    expect(await page.getByTestId('smt-review-badge').count()).toBe(0);
+    await page.getByTestId('smt-view-applied').click();
     await page.getByTestId('smt-row-STN-01').getByRole('textbox').fill('십만원');
     await page.getByText('0 이상의 숫자로 넣어 주세요').waitFor();
     expect(await page.getByTestId('smt-review-save').isDisabled()).toBe(true);
@@ -721,6 +739,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     await expect.poll(panelStatus).toContain('확정');
     expect((await page.getByTestId('smt-panel-notice').textContent()) ?? '').toContain('확정했습니다.');
     expect(await page.getByTestId('smt-panel-confirm').isDisabled()).toBe(true); // 확정한 그대로면 다시 누를 것이 없다
+    expect((await page.getByTestId('smt-review-badge').textContent()) ?? '').toContain('담당자 확정 314,116원');
     await page.getByTestId('smt-estimate-open').click();
     expect((await page.getByTestId('smt-estimate-confirmed').innerText()).replace(/\s+/g, ' ')).toContain('관리자 확정 합계 314,116원');
     await page.getByTestId('smt-estimate-close').click();
@@ -1531,7 +1550,13 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     expect(await flat('smt-parts-bom-summary')).toContain('BOM 에서는 가격이 붙음 1종');
     const drift = await flat('smt-parts-bom-drift');
     for (const text of ['부품값 합이 견적서를 만든 뒤 바뀌었습니다', '15,360원']) expect(drift).toContain(text);
+    // 반영 금액(기본, §9.7) — 이어진 BOM 견적의 확정가가 부품 금액이다. 아직 확정 전이라 미정이고, 견적서 금액은 원본으로 보면 그대로다.
+    expect((await page.getByTestId('smt-parts-card-amount').textContent()) ?? '').toContain('미정');
+    expect((await page.getByTestId('smt-parts-card').getByTestId('smt-source-mark').textContent()) ?? '').toContain('BOM 확정 전');
+    await page.getByTestId('smt-view-source').click();
     expect((await page.getByTestId('smt-parts-card-amount').textContent()) ?? '').toContain('15,360원');
+    expect(await page.getByTestId('smt-parts-card').getByTestId('smt-source-mark').count()).toBe(0);
+    await page.getByTestId('smt-view-applied').click();
     const after = await readPartsBom();
     expect(after.state).toBe('linked');
     expect(after.rows[3]?.offer).not.toBeNull();

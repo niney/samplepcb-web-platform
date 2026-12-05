@@ -1,5 +1,6 @@
 import { SMARTSMT_PARTS_BLOCK } from '@sp/api-contract';
 import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
+import { smtSourceNote, type SmtSourceNote } from './smt-source';
 
 // 견적 상세의 「SMT 조립」 카드 — smteyes Order 화면의 SMT 조립 카드("SMT 산출 상세내역")와 같은 것을 견적서에서 읽는다
 // (docs/SMARTSMT_INTEGRATION.md §12.7). 이 카드는 보기만 한다(금액 수정 · 확정 화면은 2026-12-04 에 걷어냈다 — §9).
@@ -33,6 +34,8 @@ export interface SmtPlacementRow {
   amount: number | null;
   /** 합친 줄의 내역(IC = 일반 IC + QFN …) — 둘 이상일 때만. */
   parts: { item: string; count: number | null; unit: string; amount: number | null }[];
+  /** 반영본에서 바뀐 줄의 SmartSMT 금액(§9.7) — 받은 견적서면 빈 목록. */
+  sources: SmtSourceNote[];
 }
 
 export interface SmtPrepRow {
@@ -42,12 +45,14 @@ export interface SmtPrepRow {
   quantity: string;
   unitPrice: number | null;
   amount: number | null;
+  sources: SmtSourceNote[];
 }
 
 export interface SmtOtherRow {
   code: string;
   item: string;
   amount: number | null;
+  sources: SmtSourceNote[];
 }
 
 export interface SmtAssemblyView {
@@ -79,6 +84,7 @@ interface Line {
   amount: number | null;
   status: string;
   refs: string[];
+  source: SmtSourceNote | null;
 }
 
 const refsOf = (value: unknown): string[] =>
@@ -97,8 +103,11 @@ const readLine = (value: unknown): Line | null => {
     amount: asNumber(value.amount),
     status: asText(value.status) ?? '',
     refs: refsOf(value.refs),
+    source: smtSourceNote(value, asText(value.item) ?? code),
   };
 };
+
+const sourcesOf = (lines: readonly Line[]): SmtSourceNote[] => lines.flatMap((line) => line.source ?? []);
 
 const sumOf = (lines: readonly { amount: number | null }[]): SmtAmountSum => ({
   known: lines.reduce((sum, line) => sum + (line.amount ?? 0), 0),
@@ -139,6 +148,7 @@ function placementRow(label: string, lines: readonly Line[], sets: number | null
       counted.length > 1
         ? counted.map((line) => ({ item: line.item, count: line.count, unit: line.unit, amount: line.amount }))
         : [],
+    sources: sourcesOf(lines),
   };
 }
 
@@ -173,12 +183,13 @@ export function readSmtAssembly(envelope: Readonly<Record<string, unknown>>): Sm
     quantity: line.count === null ? '—' : `${String(line.count)}${line.unit}`,
     unitPrice: line.unitPrice,
     amount: line.amount,
+    sources: sourcesOf([line]),
   }));
 
   const otherLines = smt.filter((line) => !placementCodes.has(line.code) && !PREP_CODES.includes(line.code));
   const others = otherLines
     .filter((line) => line.amount === null || line.amount !== 0)
-    .map((line) => ({ code: line.code, item: line.item, amount: line.amount }));
+    .map((line) => ({ code: line.code, item: line.item, amount: line.amount, sources: sourcesOf([line]) }));
 
   const pitchLines = placementLines.filter((line) => line.status === 'ESTIMATED_PITCH');
   const pitchUnknown =

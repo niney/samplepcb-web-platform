@@ -341,6 +341,8 @@ export function applySmartsmtTrackAmounts(
 
 /** 끈 줄의 식. */
 export const SMARTSMT_LINE_OFF_FORMULA = '선택 안 함';
+/** 담당자가 금액을 정한 줄의 식 — 견적서의 식(수량 × 단가)이 그 금액을 설명하지 않을 때. */
+export const SMARTSMT_EDITED_FORMULA = '담당자 확정 금액';
 
 /** 켜고 끄는 추가 작업 · 검사 줄의 코드. 육안 검사(QA-00)는 0원이라 금액으로 가를 수 없어 뺀다. */
 export const SMARTSMT_ADDON_LINE_CODES: readonly string[] = [
@@ -413,7 +415,7 @@ function applyAddonChoice(line: Json, amount: number, fallback: SmartsmtAddonDef
     if (perPcba) line.per_pcba_amount = 0;
     return;
   }
-  line.formula = fallback !== null && fallback.amount === amount ? fallback.formula : '담당자 확정 금액';
+  line.formula = fallback !== null && fallback.amount === amount ? fallback.formula : SMARTSMT_EDITED_FORMULA;
   // 지그는 안 만들 때 0 SET 으로 온다 — 켜면 1 SET.
   if (asAmount(line.count) === 0) line.count = 1;
   if (line.code === FIXTURE_LINE && asAmount(line.unit_price) === null) line.unit_price = amount;
@@ -543,4 +545,168 @@ export function applySmartsmtReview(envelope: unknown, review: SmartsmtReviewToA
   root.customer_note = review.customerNote;
   root.reviewed_at = review.reviewedAt;
   return root;
+}
+
+// ── 반영본 — 관리자 화면이 고친 금액으로 그리는 견적서 ─────────────────────────────────────────
+// 견적 상세의 카드 · 창은 견적서를 읽어 그린다. 담당자가 고친 금액 · 트랙의 확정가를 넣은 사본을 주면 카드가 그 값을 그린다
+// (화면의 [반영 금액], docs/SMARTSMT_INTEGRATION.md §9.7). 확정 견적서(applySmartsmtReview)와 다른 점:
+//   · 아직 정하지 않은 금액은 미정(null)으로 남긴다 — 0 으로 채우지 않는다. 합계도 그때는 추정(estimated_*)으로 둔다.
+//   · 바꾼 칸에는 SmartSMT 가 보낸 값을 SMARTSMT_SOURCE_KEY 에 남긴다 — 카드가 "고침"과 원래 값을 보인다.
+//   · 바꾸지 않은 줄의 상태(피치 추정 등)는 그대로 둔다. 금액이 없던 줄을 채우면 그 줄의 상태만 지운다.
+
+/** 반영본에서 바꾼 칸에 남기는 SmartSMT 원래 값의 이름. SmartSMT 로 보내는 견적서에는 없다. */
+export const SMARTSMT_SOURCE_KEY = '_source';
+
+/** 바꾼 칸의 원래 값 — 줄은 금액 · 상태, 블록은 금액 · 사유와 어디서 왔는가(트랙의 확정가 · 담당자가 넣은 값). */
+export interface SmartsmtSourceValue {
+  amount: number | null;
+  /** 줄의 status · 블록의 reason. 없으면 빈 글자. */
+  status: string;
+  from: 'edit' | 'track';
+}
+
+export interface SmartsmtDraftToApply {
+  /** 트랙의 값을 끼운 계산 재료(applySmartsmtTrackAmounts 의 결과). */
+  input: SmartsmtSheetInput;
+  edits: SmartsmtSheetEdits;
+  /** 트랙이 정하는 블록 이름 — 값이 같아도 원래 값을 남긴다(카드가 "확정가"라고 말하게). */
+  tracked: readonly string[];
+}
+
+/** 받은 견적서에 고친 금액 · 트랙의 확정가를 넣은 사본(반영본). 받은 견적서는 바꾸지 않는다. 순수 함수. */
+export function applySmartsmtDraft(envelope: unknown, draft: SmartsmtDraftToApply): Record<string, unknown> {
+  const copy: unknown = JSON.parse(JSON.stringify(envelope ?? {}));
+  const root: Json = isJson(copy) ? copy : {};
+  const { input, edits } = draft;
+  const tracked = new Set(draft.tracked);
+  const totals = computeSmartsmtSheet(input, edits);
+  const parts = computeSmartsmtParts(input, edits);
+  const sets = readSmartsmtSetQty(root);
+
+  const quote = isJson(root.quote) ? root.quote : {};
+  root.quote = quote;
+  const amountOf = new Map<string, number | null>();
+  for (const entry of asList(quote.lines)) {
+    if (!isJson(entry) || typeof entry.code !== 'string') continue;
+    const received = asAmount(entry.amount);
+    const edited = edits.lineAmounts[entry.code];
+    if (edited !== undefined && edited !== received) {
+      const status = typeof entry.status === 'string' ? entry.status : '';
+      const switched = received === null || (edited === 0) !== (received === 0);
+      // 식 — 추가 작업 줄을 켜고 끈 것은 그 식으로, 그 밖에 고친 줄은 견적서의 식이 금액을 설명하지 않는다.
+      if (switched && SMARTSMT_ADDON_LINE_CODES.includes(entry.code)) {
+        applyAddonChoice(entry, edited, smartsmtAddonDefault(envelope, entry.code), sets);
+      } else {
+        entry.formula = SMARTSMT_EDITED_FORMULA;
+      }
+      entry[SMARTSMT_SOURCE_KEY] = { amount: received, status, from: 'edit' } satisfies SmartsmtSourceValue;
+      entry.amount = edited;
+      if (received === null) entry.status = '';
+    }
+    amountOf.set(entry.code, asAmount(entry.amount));
+  }
+  for (const entry of asList(quote.subtotals)) {
+    if (!isJson(entry)) continue;
+    let known = 0;
+    let unknown = 0;
+    for (const code of asList(entry.codes)) {
+      if (typeof code !== 'string' || !amountOf.has(code)) continue;
+      const amount = amountOf.get(code) ?? null;
+      if (amount === null) unknown += 1;
+      else known += amount;
+    }
+    entry.known_amount = known;
+    entry.unknown_count = unknown;
+    entry.amount = unknown > 0 ? null : known;
+  }
+
+  // SMT 작업비 — 빈 줄이 남았으면 추정으로 둔다(SmartSMT 가 보내는 모양과 같게). SmartSMT 가 추정도 주지 않았으면 미정 그대로.
+  const smtOpen = totals.unknownLines.length > 0;
+  const smtVat = Math.round((totals.smtSupplyPrice * totals.rates.vat) / 100);
+  const smtTotals = {
+    indirect_cost: totals.indirectCost,
+    profit: totals.profit,
+    supply_price: totals.smtSupplyPrice,
+    vat: smtVat,
+    total: totals.smtSupplyPrice + smtVat,
+  };
+  quote.known_subtotal = totals.directCost;
+  quote.unknown_lines = [...totals.unknownLines];
+  quote.direct_cost = smtOpen ? null : totals.directCost;
+  for (const [key, value] of Object.entries(smtTotals)) {
+    quote[key] = smtOpen ? null : value;
+    const estimatedKey = `estimated_${key}`;
+    quote[estimatedKey] = smtOpen && asAmount(quote[estimatedKey]) === null ? null : value;
+  }
+  if (totals.complete) quote.quote_status = 'CALCULATED';
+
+  const integrated = isJson(quote.integrated) ? quote.integrated : {};
+  quote.integrated = integrated;
+  const changedBlocks = new Set<string>();
+  for (const entry of asList(integrated.blocks)) {
+    if (!isJson(entry) || entry.included !== true || typeof entry.block !== 'string') continue;
+    const name = entry.block;
+    const isParts = name === SMARTSMT_PARTS_BLOCK;
+    const received = asAmount(entry.amount);
+    const base = input.blocks.find((block) => block.block === name)?.amount ?? null;
+    const amount = edits.blockAmounts[name] ?? (isParts ? parts.blockAmount : base);
+    const partsEdited = isParts && parts.editedCount > 0;
+    if (amount === received && !tracked.has(name) && !partsEdited) continue;
+    changedBlocks.add(name);
+    const status = typeof entry.reason === 'string' ? entry.reason : '';
+    entry[SMARTSMT_SOURCE_KEY] = { amount: received, status, from: tracked.has(name) ? 'track' : 'edit' } satisfies SmartsmtSourceValue;
+    entry.amount = amount;
+    if (amount !== null) {
+      entry.reason = null;
+      entry.request_status = 'DONE';
+      entry.valuation = 'CONFIRMED';
+      entry.completeness = 'COMPLETE';
+      const sourceQty = asAmount(entry.source_qty);
+      if (amount !== received && typeof entry.display_only_unit_price === 'number' && sourceQty !== null && sourceQty > 0) {
+        entry.display_only_unit_price = Math.round((amount / sourceQty) * 100) / 100;
+      }
+    }
+    if (partsEdited && isJson(entry.detail)) {
+      const detail = entry.detail;
+      for (const [index, line] of asList(detail.lines).entries()) {
+        const key = String(index);
+        const edit = edits.partLines[key];
+        if (!isJson(line) || !isPartLineEdited(edit)) continue;
+        line[SMARTSMT_SOURCE_KEY] = { amount: asAmount(line.amount), status: '', from: 'edit' } satisfies SmartsmtSourceValue;
+        if (edit.qty !== null) line.qty = edit.qty;
+        if (edit.unitPrice !== null) line.unit_price = edit.unitPrice;
+        line.amount = parts.amounts[key] ?? null;
+      }
+      if (typeof detail.items_total_krw === 'number') {
+        detail.items_total_krw = Math.max(0, detail.items_total_krw + parts.sum - parts.originalSum);
+      }
+    }
+  }
+
+  const sums = isJson(integrated.totals) ? integrated.totals : {};
+  integrated.totals = sums;
+  for (const [key, value] of Object.entries({ supply_price: totals.supplyPrice, vat: totals.vat, total: totals.total })) {
+    sums[key] = totals.complete ? value : null;
+    // 빈 항목이 남았을 때 — SmartSMT 가 추정 합계를 주지 않았으면(막혀서) 우리도 아는 금액의 합을 추정이라 부르지 않는다.
+    const estimatedKey = `estimated_${key}`;
+    sums[estimatedKey] = !totals.complete && asAmount(sums[estimatedKey]) === null ? null : value;
+  }
+  // 추정에 든 블록 — 담당자 값 · 트랙의 확정가로 바꾼 블록은 빼고, SMT 작업비(DETAIL)는 빈 줄이 남았을 때만.
+  sums.estimated_blocks = asList(sums.estimated_blocks).filter(
+    (name) => typeof name === 'string' && !changedBlocks.has(name) && (name !== 'DETAIL' || smtOpen),
+  );
+  integrated.blocked_by = [...totals.unknownBlocks, ...(smtOpen ? ['DETAIL'] : [])];
+  return root;
+}
+
+/** 반영본의 칸(줄 · 블록 · 부품 줄)에서 SmartSMT 원래 값을 읽는다 — 바꾸지 않은 칸이면 null. */
+export function readSmartsmtSource(value: unknown): SmartsmtSourceValue | null {
+  const raw = asRecord(value)[SMARTSMT_SOURCE_KEY];
+  if (!isJson(raw)) return null;
+  const source = raw;
+  return {
+    amount: asAmount(source.amount),
+    status: typeof source.status === 'string' ? source.status : '',
+    from: source.from === 'track' ? 'track' : 'edit',
+  };
 }

@@ -30,6 +30,7 @@ import { NEXT_SMT_ROUTES, safeSmtReturnTo, smtQuoteTo, smtReturnLabel } from '@/
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
 import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
+import { ButtonGroup } from '@/next/components/ui/button-group';
 import { Spinner } from '@/next/components/ui/spinner';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
@@ -140,9 +141,9 @@ const sendStageTitle = computed(() =>
     : '고객이 smteyes 에서 견적 요청을 누른 견적서입니다',
 );
 // 주문 내용 — smteyes Order 화면의 카드(docs/SMARTSMT_INTEGRATION.md §12.1). 지금은 PCB 제작 · NC · 부품 구매 · SMT 조립 · 메탈마스크 · 수삽 · 추가 작업 · 검사 · 기본 제공 작업.
-const pcb = computed(() => (detail.value === null ? null : readSmtPcb(detail.value.envelope)));
-const nc = computed(() => (detail.value === null ? null : readSmtNc(detail.value.envelope)));
-const partsCard = computed(() => (detail.value === null ? null : readSmtPartsCard(detail.value.envelope)));
+const pcb = computed(() => (shownEnvelope.value === null ? null : readSmtPcb(shownEnvelope.value)));
+const nc = computed(() => (shownEnvelope.value === null ? null : readSmtNc(shownEnvelope.value)));
+const partsCard = computed(() => (shownEnvelope.value === null ? null : readSmtPartsCard(shownEnvelope.value)));
 // 부품 블록이 가리키는 우리 BOM 견적(§12.17) — 가격 없는 줄에 BOM 쪽의 검토 상태 · 후보 수를 붙인다.
 const partsBom = computed(() => (detail.value === null ? null : readSmtPartsBom(detail.value.envelope, detail.value.partsBom)));
 // 「부품 품목 확인」(§12.18) — 그 BOM 견적을 관리자 BOM 상세와 같은 표 · 후보 서랍으로 본다. 열 때만 마운트한다(BOM 견적 전체를 읽는다).
@@ -164,9 +165,9 @@ watch(quoteRowId, () => {
   partsReviewFocus.value = null;
   sheetOpen.value = false;
 });
-const assembly = computed(() => (detail.value === null ? null : readSmtAssembly(detail.value.envelope)));
-const stencil = computed(() => (detail.value === null ? null : readSmtStencil(detail.value.envelope)));
-const handSolder = computed(() => (detail.value === null ? null : readSmtHandSolder(detail.value.envelope)));
+const assembly = computed(() => (shownEnvelope.value === null ? null : readSmtAssembly(shownEnvelope.value)));
+const stencil = computed(() => (shownEnvelope.value === null ? null : readSmtStencil(shownEnvelope.value)));
+const handSolder = computed(() => (shownEnvelope.value === null ? null : readSmtHandSolder(shownEnvelope.value)));
 // ── 견적 확정 — 담당자가 고치는 항목 금액 한 벌(§9 · §12.21). 표 · 추가 작업 카드 · BOM 단가 가져오기가 같은 값을 고친다. ──
 const draft = useSmtReviewDraft({
   quoteRowId: () => quoteRowId.value,
@@ -176,6 +177,22 @@ const draft = useSmtReviewDraft({
   locked: () => detail.value?.shopOrder?.locked === true,
   // PCB · 부품 블록은 그 트랙의 확정가다(§13.8).
   trackPrices: () => detail.value?.trackPrices ?? [],
+});
+// ── 보기 기준(§9.7) — [반영 금액](기본): 카드 · 창 · 머리가 견적 확정 표의 지금 값(고친 금액 · 트랙의 확정가)으로 그린다.
+// [SmartSMT 원본]: SmartSMT 가 보낸 값 · 상태 그대로(고치지 못한다). 견적 확정 표 · 패널은 두 기준을 늘 나란히 보인다.
+type SmtViewMode = 'applied' | 'source';
+const viewMode = ref<SmtViewMode>('applied');
+const shownEnvelope = computed<Readonly<Record<string, unknown>> | null>(() =>
+  detail.value === null ? null : viewMode.value === 'source' ? detail.value.envelope : draft.appliedEnvelope,
+);
+/** 머리의 확정 배지 — 반영 금액으로 볼 때 SmartSMT 의 견적 상태 · 합계 막힘 대신 보인다. */
+const reviewBadge = computed<{ label: string; variant: 'secondary' | 'success' | 'warning' } | null>(() => {
+  if (draft.allRows.length === 0) return null;
+  if (draft.dirty) return { label: '저장하지 않은 변경', variant: 'warning' };
+  const saved = draft.review;
+  if (saved?.status === 'confirmed') return { label: `담당자 확정 ${smtAmount(saved.totals.total, currency.value)}`, variant: 'success' };
+  if (saved !== null) return { label: '임시 저장', variant: 'warning' };
+  return { label: '담당자 확정 전', variant: 'secondary' };
 });
 // 영카트 주문 상태(§13) — 장바구니 · 주문됨(입금 대기 / 결제 완료) · 주문 취소. 담지 않았으면 배지가 없다.
 const shopOrder = computed(() => detail.value?.shopOrder ?? null);
@@ -201,7 +218,9 @@ const shopTitle = computed(() => {
   return parts.filter((part) => part !== '').join(' · ');
 });
 // 추가 작업 · 검사 — 담당자가 넣은 줄 금액을 겹쳐 읽는다(체크를 켜고 끈 것이 카드에 바로 보인다).
-const addons = computed(() => (detail.value === null ? null : readSmtAddons(detail.value.envelope, draft.edits.lineAmounts)));
+const addons = computed(() =>
+  detail.value === null ? null : readSmtAddons(detail.value.envelope, viewMode.value === 'source' ? {} : draft.edits.lineAmounts),
+);
 // 「견적 확정」 표 — 머리(상태 · 확정 합계)만 보이고 [상세보기]로 편다. 패널의 [견적서 표] · 부품 구매 카드가 펴고 그리로 옮긴다.
 const sheetOpen = ref(false);
 const sheetEl = ref<HTMLElement | null>(null);
@@ -230,12 +249,10 @@ function importBomPrices(): void {
   openPartsSignal.value += 1;
 }
 // 분석 결과 — smteyes 오른쪽 패널(주문 정보 · 확인 필요 · 합계). 화면 오른쪽에 붙어 스크롤을 따라온다.
-// 견적 확정에서 금액을 넣은 SMT 줄은 "금액 없는 줄" 경고에서 빠진다(입력하는 대로).
-const analysis = computed(() =>
-  detail.value === null ? null : readSmtAnalysis(detail.value.envelope, draft.edits.lineAmounts),
-);
+// 반영 금액으로 보면 금액을 넣은 SMT 줄은 "금액 없는 줄" 경고에서 빠진다(입력하는 대로).
+const analysis = computed(() => (shownEnvelope.value === null ? null : readSmtAnalysis(shownEnvelope.value)));
 // PCBA Details — smteyes [PCBA Details] 창.
-const pcba = computed(() => (detail.value === null ? null : readSmtPcba(detail.value.envelope)));
+const pcba = computed(() => (shownEnvelope.value === null ? null : readSmtPcba(shownEnvelope.value)));
 
 // 창 — smteyes 의 진입점과 같은 세 단추. 열 때만 마운트한다(인쇄 규칙의 수명 = 창의 수명).
 type SmtDialog = 'pcba' | 'estimate' | 'report';
@@ -395,8 +412,16 @@ async function copyRaw(): Promise<void> {
           <span v-if="quote !== null" class="text-muted-foreground font-mono text-sm font-medium">{{ quote.quoteId }}</span>
         </h1>
         <template v-if="quote !== null">
-          <Badge :variant="smtQuoteStatusBadge(quote.quoteStatus).variant">{{ smtQuoteStatusBadge(quote.quoteStatus).label }}</Badge>
-          <Badge v-if="blockedBadge !== null" :variant="blockedBadge.variant">{{ blockedBadge.label }}</Badge>
+          <template v-if="viewMode === 'applied' && reviewBadge !== null">
+            <Badge :variant="reviewBadge.variant" data-testid="smt-review-badge">{{ reviewBadge.label }}</Badge>
+            <Badge v-if="draft.emptyItems.length > 0" variant="warning" :title="draft.emptyItems.join(', ')" data-testid="smt-empty-badge">
+              미정 {{ draft.emptyItems.length }}건
+            </Badge>
+          </template>
+          <template v-else>
+            <Badge :variant="smtQuoteStatusBadge(quote.quoteStatus).variant">{{ smtQuoteStatusBadge(quote.quoteStatus).label }}</Badge>
+            <Badge v-if="blockedBadge !== null" :variant="blockedBadge.variant">{{ blockedBadge.label }}</Badge>
+          </template>
           <Badge v-if="sendStage !== null" :variant="sendStage.variant" :title="sendStageTitle" data-testid="smt-send-stage">{{ sendStage.label }}</Badge>
           <Badge :variant="smtSourceBadge(quote.source).variant">{{ smtSourceBadge(quote.source).label }}</Badge>
           <Badge v-if="!quote.isLatest" variant="warning" title="같은 주문에 더 나중에 받은 견적이 있습니다">최신 견적 아님</Badge>
@@ -406,6 +431,31 @@ async function copyRaw(): Promise<void> {
           </RouterLink>
         </template>
         <div v-if="detail !== null" class="ml-auto flex items-center gap-2">
+          <!-- 보기 기준(§9.7) — 카드 · 창 · 머리 배지가 따른다. 견적 확정을 시작하지 않은 견적은 두 기준이 같다. -->
+          <ButtonGroup v-if="draft.allRows.length > 0" aria-label="금액 보기 기준" data-testid="smt-view-mode">
+            <Button
+              type="button"
+              size="sm"
+              :variant="viewMode === 'applied' ? 'secondary' : 'outline'"
+              :aria-pressed="viewMode === 'applied'"
+              title="견적 확정 표의 지금 값 — 담당자가 고친 금액 · PCB · BOM 확정가"
+              data-testid="smt-view-applied"
+              @click="viewMode = 'applied'"
+            >
+              반영 금액
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              :variant="viewMode === 'source' ? 'secondary' : 'outline'"
+              :aria-pressed="viewMode === 'source'"
+              title="SmartSMT 가 보낸 견적서 그대로"
+              data-testid="smt-view-source"
+              @click="viewMode = 'source'"
+            >
+              SmartSMT 원본
+            </Button>
+          </ButtonGroup>
           <!-- smteyes Order 화면의 진입점과 같은 세 단추 — 모두 창으로 연다. -->
           <Button
             v-if="pcba !== null"
@@ -468,8 +518,8 @@ async function copyRaw(): Promise<void> {
     <template v-if="detail !== null">
       <SmtPcbaDialog v-if="dialog === 'pcba' && pcba !== null" :pcba="pcba" :currency="currency" @close="dialog = null" />
       <SmtEstimateDialog
-        v-if="dialog === 'estimate'"
-        :envelope="detail.envelope"
+        v-if="dialog === 'estimate' && shownEnvelope !== null"
+        :envelope="shownEnvelope"
         :recipient="detail.recipient"
         :supplier="detail.supplier"
         :owner-name="detail.order.ownerName"
@@ -477,8 +527,8 @@ async function copyRaw(): Promise<void> {
         @close="dialog = null"
       />
       <SmtReportDialog
-        v-if="dialog === 'report'"
-        :envelope="detail.envelope"
+        v-if="dialog === 'report' && shownEnvelope !== null"
+        :envelope="shownEnvelope"
         :files="detail.files"
         :review="detail.review"
         @close="dialog = null"
@@ -529,6 +579,10 @@ async function copyRaw(): Promise<void> {
     </Alert>
 
     <template v-else-if="detail !== null && quote !== null && view !== null">
+      <NoticeBand v-if="viewMode === 'source'" tone="muted" data-testid="smt-view-source-notice">
+        SmartSMT 가 보낸 견적서 그대로입니다 — 담당자가 고친 금액 · PCB · BOM 확정가가 들어 있지 않고, 여기서는 고칠 수 없습니다.
+        <Button variant="link" size="xs" @click="viewMode = 'applied'">반영 금액으로 보기</Button>
+      </NoticeBand>
       <!-- 본문 — smteyes Order 화면과 같은 두 칸: 왼쪽 주문 내용 카드, 오른쪽 분석 결과 패널(좁은 화면에서는 패널이 위로). -->
       <div class="grid items-start gap-4 xl:grid-cols-3">
         <div class="order-last flex min-w-0 flex-col gap-3 xl:order-none xl:col-span-2" data-testid="smt-cards">
@@ -577,6 +631,7 @@ async function copyRaw(): Promise<void> {
             :currency="currency"
             :draft="draft"
             :reset-key="quoteRowId"
+            :readonly="viewMode === 'source'"
           />
           <!-- 기본 제공 작업 — smteyes 도 고정 문구(견적서에 칸 없음). SMT 를 시킨 주문에만. -->
           <SmtBasicWorkCard v-if="assembly !== null" />

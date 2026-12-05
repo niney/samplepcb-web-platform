@@ -158,7 +158,8 @@ const CUSTOMER_NOTES = [
     </section>
 
     <div class="text-muted-foreground flex flex-col gap-1 border-t pt-3 text-xs">
-      <ul>
+      <!-- 가견적에만 — 반영 금액으로 다 정해졌으면(확정 합계) smteyes 의 가견적 안내는 맞지 않는다. -->
+      <ul v-if="!analysis.confirmed">
         <li v-for="note in CUSTOMER_NOTES" :key="note">· {{ note }}</li>
       </ul>
       <p>smteyes 와 달리 수삽을 따로 떼고 배송 · 간접비 · 기업이윤 줄을 더했습니다 — 줄의 합이 공급가액입니다.</p>

@@ -1,5 +1,6 @@
 import { pcbSpecValueLabel } from '@/lib/pcb-spec';
 import { asArray, asNumber, asRecord, asText, isRecord, rawText } from './smt-envelope';
+import { smtSourceNote, type SmtSourceNote } from './smt-source';
 
 // 견적 상세의 「PCB 제작」 카드 — smteyes Order 화면의 PCB 제작 카드와 같은 것을 견적서에서 읽는다(docs/SMARTSMT_INTEGRATION.md §12.3).
 //
@@ -40,6 +41,8 @@ export interface SmtPcbView {
   /** '조립 6세트 (제작 5 + 예비 1) → PCB 가격 10장' — 세트 수와 가격 수량이 모두 있을 때. */
   qtyBasis: string | null;
   amount: number | null;
+  /** 반영본에서 바뀐 금액의 SmartSMT 값(§9.7) — 받은 견적서면 빈 목록. */
+  sources: SmtSourceNote[];
   unitPrice: number | null;
   currency: string | null;
   reason: string | null;
@@ -247,6 +250,7 @@ export function readSmtPcb(envelope: Readonly<Record<string, unknown>>): SmtPcbV
     qty,
     qtyBasis: setsText !== null && priceQty !== null ? `${setsText} → PCB 가격 ${String(priceQty)}장` : null,
     amount: asNumber(pcb.amount),
+    sources: [smtSourceNote(pcb, 'PCB 제작')].flatMap((note) => note ?? []),
     unitPrice: asNumber(pcb.display_only_unit_price),
     currency: asText(pcb.amount_currency) ?? asText(header.currency),
     reason,

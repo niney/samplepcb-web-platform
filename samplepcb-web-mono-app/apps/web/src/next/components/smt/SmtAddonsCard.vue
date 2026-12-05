@@ -33,6 +33,8 @@ const props = defineProps<{
   draft: SmtReviewDraft;
   /** 바뀌면(다른 견적으로 옮김) 카드 안의 임시 표시를 지운다. */
   resetKey: number | null;
+  /** SmartSMT 원본으로 볼 때 — 체크 · 금액을 고치지 못한다. */
+  readonly?: boolean;
 }>();
 // 머리(요약 · 금액)만 보이고 [상세보기]로 편다 — smteyes Order 화면의 카드와 같은 모양(docs §12.16). 화면이 v-model:open 으로 한꺼번에 편다.
 const open = defineModel<boolean>('open', { default: false });
@@ -149,7 +151,7 @@ const lockedTitle = (item: SmtAddonItem): string =>
                 <Checkbox
                   class="mt-0.5"
                   :model-value="isOn(item)"
-                  :disabled="!item.switchable"
+                  :disabled="readonly || !item.switchable"
                   :aria-label="`${item.label} 선택`"
                   :title="lockedTitle(item)"
                   :data-testid="`smt-addon-check-${item.key}`"
@@ -173,6 +175,7 @@ const lockedTitle = (item: SmtAddonItem): string =>
               <RadioGroup
                 v-if="item.kind === 'exam' && item.switchable && isOn(item)"
                 :model-value="examValue(item)"
+                :disabled="readonly"
                 aria-label="X-ray · FCT 가운데 하나"
                 @update:model-value="(value) => pickExam(item, String(value))"
               >
@@ -184,7 +187,7 @@ const lockedTitle = (item: SmtAddonItem): string =>
                   />
                   <label :for="`smt-addon-pick-${line.code}`" class="min-w-0">{{ lineText(line) }}</label>
                   <Input
-                    v-if="showsAmount(item, line)"
+                    v-if="!readonly && showsAmount(item, line)"
                     :model-value="amountText(line)"
                     inputmode="numeric"
                     class="ml-auto h-7 w-24 shrink-0 text-right tabular-nums"
@@ -200,7 +203,7 @@ const lockedTitle = (item: SmtAddonItem): string =>
                 <span v-for="line in ownLines(item)" :key="line.code" class="flex items-center gap-2" :title="line.code">
                   <span class="min-w-0">{{ lineText(line) }}</span>
                   <Input
-                    v-if="showsAmount(item, line)"
+                    v-if="!readonly && showsAmount(item, line)"
                     :model-value="amountText(line)"
                     inputmode="numeric"
                     class="ml-auto h-7 w-24 shrink-0 text-right tabular-nums"
@@ -221,13 +224,13 @@ const lockedTitle = (item: SmtAddonItem): string =>
                 <Checkbox
                   :id="`smt-addon-extra-${item.key}`"
                   :model-value="extraOn(item)"
-                  :disabled="!item.switchable"
+                  :disabled="readonly || !item.switchable"
                   :data-testid="`smt-addon-extra-${item.key}`"
                   @update:model-value="(value) => toggleExtra(item, value === true)"
                 />
                 <label :for="`smt-addon-extra-${item.key}`" class="min-w-0">{{ lineText(item.extra) }}</label>
                 <Input
-                  v-if="showsAmount(item, item.extra)"
+                  v-if="!readonly && showsAmount(item, item.extra)"
                   :model-value="amountText(item.extra)"
                   inputmode="numeric"
                   class="ml-auto h-7 w-24 shrink-0 text-right tabular-nums"

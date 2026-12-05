@@ -3,6 +3,7 @@ import {
   SMARTSMT_PARTS_BLOCK,
   SMARTSMT_REVIEW_STATUS_LABELS,
   SMT_PART_KIND_LABELS,
+  applySmartsmtDraft,
   applySmartsmtTrackAmounts,
   computeSmartsmtParts,
   computeSmartsmtSheet,
@@ -174,6 +175,15 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
   const totals = computed(() => computeSmartsmtSheet(applied.value.input, applied.value.edits));
   /** 부품 줄의 합 — 줄마다의 금액과, 줄에서 계산한 부품 금액. */
   const parts = computed(() => computeSmartsmtParts(applied.value.input, applied.value.edits));
+  /**
+   * 반영본 — 고친 금액 · 트랙의 확정가를 넣은 견적서 사본. 상세의 카드 · 창이 [반영 금액]으로 볼 때 이것을 읽는다(§9.7).
+   * 고친 것도 트랙이 정하는 블록도 없으면 받은 견적서 그대로다.
+   */
+  const appliedEnvelope = computed<Readonly<Record<string, unknown>>>(() => {
+    const tracked = Object.keys(trackAmounts.value);
+    if (editCount.value === 0 && tracked.length === 0) return envelope.value;
+    return applySmartsmtDraft(envelope.value, { ...applied.value, tracked });
+  });
   const partsOverridden = computed(() => typeof parsed.value.get(`block:${SMARTSMT_PARTS_BLOCK}`) === 'number');
 
   // 저장된 것과 달라졌는가 — 고친 금액과 안내 글.
@@ -299,6 +309,7 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
     base,
     totals,
     parts,
+    appliedEnvelope,
     partsOverridden,
     tracks,
     trackAmounts,

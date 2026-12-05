@@ -7,6 +7,7 @@ import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
 import { smtAmount, smtCount } from './smt-format';
 import type { SmtStencilView } from './smt-stencil';
+import SmtSourceMark from './SmtSourceMark.vue';
 
 // 「메탈마스크」 카드 — smteyes Order 화면의 메탈마스크 카드와 같은 내용(docs/SMARTSMT_INTEGRATION.md §12.8):
 // 머리 "TOP/BOTTOM 2개 · 미적용 (안 시킨 공정)" · 금액, 본문 "재료비" 표 한 줄.
@@ -35,6 +36,7 @@ const unitText = computed(() =>
     <template #meta>{{ metaText }}</template>
     <template #actions>
       <Badge v-if="stencil.warnings.length > 0" variant="warning" data-testid="smt-stencil-warn">확인 {{ stencil.warnings.length }}</Badge>
+      <SmtSourceMark :sources="stencil.sources" :currency="currency" />
       <span class="text-base font-semibold whitespace-nowrap tabular-nums" data-testid="smt-stencil-amount">
         {{ smtAmount(stencil.amount, currency) }}
       </span>

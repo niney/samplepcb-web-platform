@@ -1,4 +1,4 @@
-import { SMARTSMT_ADDON_LINE_CODES, SMARTSMT_LINE_OFF_FORMULA, smartsmtAddonDefault } from '@sp/api-contract';
+import { SMARTSMT_ADDON_LINE_CODES, SMARTSMT_EDITED_FORMULA, SMARTSMT_LINE_OFF_FORMULA, smartsmtAddonDefault } from '@sp/api-contract';
 import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
 
 // 견적 상세의 「추가 작업 · 검사」 카드 — smteyes Order 화면의 같은 카드("작업 선택 및 상세내역" 체크 10개)를 견적서에서 읽는다
@@ -92,7 +92,7 @@ const ITEMS: readonly { key: string; label: string; kind: SmtAddonKind; codes: r
 // 금액이 SMT 조립 묶음에 드는 줄.
 const ELSEWHERE: ReadonlySet<string> = new Set(['SMT-M03', 'JIG-01']);
 /** 담당자가 금액을 넣었는데 기본 금액과 다를 때의 식 — 확정 견적서(계약 applySmartsmtReview)와 같은 글. */
-const EDITED_FORMULA = '담당자 확정 금액';
+const EDITED_FORMULA = SMARTSMT_EDITED_FORMULA;
 
 const receivedStateOf = (line: Readonly<Record<string, unknown>>, nitrogen: boolean): SmtAddonState => {
   if (line.code === 'SMT-M03') return nitrogen ? 'selected' : 'off';

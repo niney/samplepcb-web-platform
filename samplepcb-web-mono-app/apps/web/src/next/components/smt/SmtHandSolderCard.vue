@@ -6,6 +6,7 @@ import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
 import { smtAmount, smtCount } from './smt-format';
 import type { SmtHandSolderRow, SmtHandSolderView } from './smt-handsolder';
+import SmtSourceMark from './SmtSourceMark.vue';
 
 // 「수삽」 카드 — smteyes Order 화면의 수삽 카드와 같은 내용(docs/SMARTSMT_INTEGRATION.md §12.9):
 // 머리 "12 EA · CON1, CON2 외 8종 · 총 Pin 수 402개" · 금액, 본문 "수삽 부품" 표(REF · 부품 · 핀 수).
@@ -55,6 +56,7 @@ const pinsText = computed(() => {
     <template #meta>{{ metaText }}</template>
     <template #actions>
       <Badge v-if="warnCount > 0" variant="warning" data-testid="smt-handsolder-warn">확인 {{ warnCount }}</Badge>
+      <SmtSourceMark :sources="solder.sources" :currency="currency" />
       <span class="text-base font-semibold whitespace-nowrap tabular-nums" data-testid="smt-handsolder-amount">
         {{ smtAmount(solder.amount, currency) }}
       </span>

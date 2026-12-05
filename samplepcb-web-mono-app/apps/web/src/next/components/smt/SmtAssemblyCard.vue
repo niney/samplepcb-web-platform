@@ -7,6 +7,7 @@ import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
 import type { SmtAmountSum, SmtAssemblyView } from './smt-assembly';
 import { smtAmount, smtCount } from './smt-format';
+import SmtSourceMark from './SmtSourceMark.vue';
 
 // 「SMT 조립」 카드 — smteyes Order 화면의 SMT 조립 카드("SMT 산출 상세내역")와 같은 표(docs/SMARTSMT_INTEGRATION.md §12.7):
 // 부품 실장 비용(분류 표) · 작업 준비 비용 · 소계 넷. 관리자에게 더 보이는 것: 그 밖의 비용의 줄(smteyes 는 "견적 미리보기 확인"),
@@ -86,6 +87,7 @@ const subtotals = computed(() => [
             <TableCell class="text-right tabular-nums">{{ smtCount(row.total) }}{{ row.unit }}</TableCell>
             <TableCell class="text-right tabular-nums">{{ row.unitPrice === null ? '—' : money(row.unitPrice) }}</TableCell>
             <TableCell class="text-right font-medium tabular-nums" :class="row.amount === null ? 'text-warning' : ''">
+              <SmtSourceMark :sources="row.sources" :currency="currency" class="mr-1.5" />
               {{ row.amount === null ? '확인 필요' : money(row.amount) }}
             </TableCell>
           </TableRow>
@@ -111,6 +113,7 @@ const subtotals = computed(() => [
             <TableCell class="text-right tabular-nums">{{ row.quantity }}</TableCell>
             <TableCell class="text-right tabular-nums">{{ row.unitPrice === null ? '—' : money(row.unitPrice) }}</TableCell>
             <TableCell class="text-right font-medium tabular-nums" :class="row.amount === null ? 'text-warning' : ''">
+              <SmtSourceMark :sources="row.sources" :currency="currency" class="mr-1.5" />
               {{ row.amount === null ? '확인 필요' : money(row.amount) }}
             </TableCell>
           </TableRow>
@@ -125,6 +128,7 @@ const subtotals = computed(() => [
         <div v-for="row in assembly.others" :key="row.code" class="flex items-baseline justify-between gap-3 border-b py-1.5">
           <dt class="text-muted-foreground" :title="row.code">{{ row.item }}</dt>
           <dd class="font-medium tabular-nums" :class="row.amount === null ? 'text-warning' : ''">
+            <SmtSourceMark :sources="row.sources" :currency="currency" class="mr-1.5" />
             {{ row.amount === null ? '확인 필요' : money(row.amount) }}
           </dd>
         </div>
