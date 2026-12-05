@@ -121,7 +121,7 @@ const shipmentBadge = (item: AdminBomPoCrossItemType): string | null => {
             </tr>
           </thead>
           <tbody class="divide-y divide-gray-100">
-            <tr v-for="item in awaitingItems" :key="item.odId" class="hover:bg-blue-50/30">
+            <tr v-for="item in awaitingItems" :key="`${item.odId}:${String(item.smt?.orderRowId ?? 0)}`" class="hover:bg-blue-50/30">
               <td class="whitespace-nowrap px-4 py-2.5 font-mono text-xs text-gray-600">{{ item.odId }}</td>
               <td class="px-4 py-2.5 text-gray-600">{{ item.mbId }}</td>
               <td class="px-4 py-2.5">

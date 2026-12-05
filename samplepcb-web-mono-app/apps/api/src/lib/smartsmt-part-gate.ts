@@ -1,5 +1,5 @@
 import type { AdminSmtParentType, AdminSmtTagType } from '@sp/api-contract';
-import { getOrderInfoByCtId, isPaidOrderLineStatus } from './g5-db';
+import { getCartOrderLinks, getOrderInfoByCtId, isPaidOrderLineStatus } from './g5-db';
 import { prisma } from './prisma';
 
 // SMT 의뢰의 이행 파트가 보는 "주문" (docs/SMARTSMT_INTEGRATION.md §13.6).
@@ -134,6 +134,50 @@ export async function loadSmtTags(track: SmtPartTrack, refIds: readonly (bigint 
     });
   }
   return out;
+}
+
+export interface SmtPaidPart {
+  /** 파트의 스펙(pcb) · 견적(bom). */
+  refId: bigint;
+  /** 상위 SMT 주문의 카트 줄 — 읽기 전용(머리말의 ⚠). */
+  ctId: number;
+  odId: string;
+  ctStatus: string;
+  tag: AdminSmtTagType;
+}
+
+/**
+ * 결제된 SMT 주문의 파트(§13.12) — 트랙의 "발주 대기" 큐가 자기 카트 줄이 없는 파트를 찾을 때 쓴다.
+ * 상위 주문의 카트 줄이 입금 단계인 것만 준다(장바구니 · 미입금 · 취소 줄은 뺀다). 주문 헤더의 취소는 호출부가 헤더와 함께 본다.
+ */
+export async function loadSmtPaidParts(track: SmtPartTrack): Promise<SmtPaidPart[]> {
+  const parts = await prisma.spSmtPart.findMany({
+    where: { kind: { in: [...KINDS[track]] }, order: { ctId: { not: null } } },
+    select: {
+      refId: true,
+      order: { select: { id: true, orderId: true, title: true, ctId: true, orderedQuoteId: true, latestQuoteId: true, ownerMbId: true, ownerName: true } },
+    },
+  });
+  const links = await getCartOrderLinks([...new Set(parts.flatMap((part) => (part.order.ctId === null ? [] : [part.order.ctId])))]);
+  return parts.flatMap(({ refId, order }) => {
+    const link = order.ctId === null ? undefined : links.get(order.ctId);
+    if (order.ctId === null || link === undefined || !link.ordered || !isPaidOrderLineStatus(link.ctStatus)) return [];
+    const quoteRowId = order.orderedQuoteId ?? order.latestQuoteId;
+    return [{
+      refId,
+      ctId: order.ctId,
+      odId: link.odId,
+      ctStatus: link.ctStatus,
+      tag: {
+        orderRowId: Number(order.id),
+        orderId: order.orderId,
+        title: order.title,
+        quoteRowId: quoteRowId === null ? null : Number(quoteRowId),
+        ownerMbId: order.ownerMbId,
+        ownerName: order.ownerName,
+      },
+    }];
+  });
 }
 
 /** 출처로 거른다(§13.8) — smt 는 표지가 있는 것, direct 는 없는 것. 목록 라우트가 탭 · 쪽을 나누기 전에 부른다. */

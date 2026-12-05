@@ -11,6 +11,7 @@ import {
   type AdminBomOrderListQueryType,
   type AdminOrderForceStatusRequestType,
 } from '@sp/api-contract';
+import { useAdminOrigin, withOrigin } from '@/next/lib/admin-origin';
 
 // 스마트 BOM 주문·결제(주문 축, D19) — 목록은 /api/admin/bom-orders 파생,
 // 입금확인·배송·완료는 기존 /api/admin/orders/status 재사용(조작 경로 단일, D21-3).
@@ -22,15 +23,17 @@ export interface AdminBomOrderFilters {
 }
 
 export function useAdminBomOrders(filters: Ref<AdminBomOrderFilters>) {
+  // SMT 메뉴의 탭 안이면 SMT 의뢰의 파트만(§13.8) — 발주 대기에만 있다(§13.12).
+  const origin = useAdminOrigin();
   return useQuery({
-    queryKey: ['admin', 'bom-orders', 'list', filters],
+    queryKey: ['admin', 'bom-orders', 'list', filters, origin],
     queryFn: () => {
       const params = new URLSearchParams({
         page: String(filters.value.page),
         pageSize: String(filters.value.pageSize),
         tab: filters.value.tab,
       });
-      return apiGet(`${apiRoutes.adminBomOrders}?${params.toString()}`, AdminBomOrderListResponse);
+      return apiGet(withOrigin(`${apiRoutes.adminBomOrders}?${params.toString()}`, origin), AdminBomOrderListResponse);
     },
     placeholderData: keepPreviousData,
   });

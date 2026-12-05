@@ -21,7 +21,8 @@ import { smtShopLinkOf } from './smartsmt-shop-order';
 //   · PCB · 메탈마스크 → PCB 프로젝트(sp_quote + sp_order_spec + 제조 파일 사본). 자동 견적가 없이 '견적 대기(rfq)'로 만든다 —
 //     관리자가 PCB 협력 Case 에서 하던 대로 협력사 견적 → 발주 → EQ · 생산 → 선적 → 입고를 한다.
 //   · 부품 → 견적서가 가리키는 BOM 견적(서비스 계정의 초안)의 **복제본**. 원본은 smteyes 가 계속 고칠 수 있어 그대로 둔다.
-//     복제본은 견적 줄만 가진다(후보 · 분석 · 원본 파일은 옮기지 않는다) — 협력사 RFQ · 발주 · 입고에 필요한 것은 줄뿐이다.
+//     복제본은 견적 줄과 그 줄의 후보(다른 공급 조건)를 가진다 — 분석 · 원본 파일은 옮기지 않는다. 후보가 있어야 그 Case 에서
+//     관리자가 다른 후보로 바꿀 수 있다(§13.12).
 // 그 Case 는 **자기 카트 줄이 없고**(ctId null) 고객에게 보이지 않는다(스펙은 mbId null, BOM 은 내부 소유자).
 // 결제 · 취소는 상위 SMT 주문으로 읽는다(lib/smartsmt-part-gate.ts). 판매가는 SMT 확정 견적서 하나다 — 여기서는 원가만 다룬다.
 
@@ -457,7 +458,67 @@ async function createSpecPart(order: PartsOrder, source: PartSource, kind: 'pcb'
 const jsonOrDbNull = (value: Prisma.JsonValue | null): Prisma.InputJsonValue | typeof Prisma.DbNull =>
   value ?? Prisma.DbNull;
 
-/** 부품 — 견적서가 가리키는 BOM 견적을 복제한다(견적 줄만). 만든 견적 번호를 준다. */
+/** 후보 한 묶음의 줄 수 — payload 가 커서 한 INSERT 로 보내면 max_allowed_packet 을 넘는다(lib/bom-quote.ts 와 같은 값). */
+const CANDIDATE_COPY_BATCH_SIZE = 20;
+
+/**
+ * 원본 줄의 후보(다른 공급 조건)를 복제본의 줄로 옮긴다 — 그 Case 의 후보 서랍에서 관리자가 다른 후보로 바꿀 수 있게(§13.12).
+ * createMany 는 넣은 순서대로 번호를 준다 — 줄 수와 줄의 자리(rowIdx · 시트 · MPN)가 맞는 것을 확인하고 짝짓는다.
+ * 어긋나면 옮기지 않는다(줄은 그대로다 — 후보 없이도 협력사 견적 · 발주는 된다). 옮긴 후보 수를 준다.
+ */
+async function copyBomCandidates(
+  tx: Prisma.TransactionClient,
+  originalQuoteId: bigint,
+  cloneQuoteId: bigint,
+  rows: readonly { id: bigint; rowIdx: number; sourceSheetIndex: number | null; mpn: string | null }[],
+): Promise<number> {
+  const created = await tx.spBomQuoteItem.findMany({
+    where: { quoteId: cloneQuoteId },
+    orderBy: { id: 'asc' },
+    select: { id: true, rowIdx: true, sourceSheetIndex: true, mpn: true },
+  });
+  const idMap = new Map<bigint, bigint>();
+  for (const [index, row] of rows.entries()) {
+    const made = created[index];
+    if (created.length !== rows.length || made === undefined) return 0;
+    if (made.rowIdx !== row.rowIdx || made.sourceSheetIndex !== row.sourceSheetIndex || made.mpn !== row.mpn) return 0;
+    idMap.set(row.id, made.id);
+  }
+  let copied = 0;
+  let cursor: bigint | null = null;
+  for (;;) {
+    const batch: Awaited<ReturnType<typeof tx.spBomQuoteCandidate.findMany>> = await tx.spBomQuoteCandidate.findMany({
+      where: { quoteId: originalQuoteId, quoteItemId: { in: [...idMap.keys()] } },
+      orderBy: { id: 'asc' },
+      take: CANDIDATE_COPY_BATCH_SIZE,
+      ...(cursor === null ? {} : { cursor: { id: cursor }, skip: 1 }),
+    });
+    const last = batch.at(-1);
+    if (last === undefined) return copied;
+    cursor = last.id;
+    const data = batch.flatMap((candidate) => {
+      const quoteItemId = idMap.get(candidate.quoteItemId);
+      if (quoteItemId === undefined) return [];
+      return [{
+        quoteId: cloneQuoteId,
+        quoteItemId,
+        candidateKey: candidate.candidateKey,
+        technicalRank: candidate.technicalRank,
+        status: candidate.status,
+        selectionMode: candidate.selectionMode,
+        safety: candidate.safety,
+        autoEligible: candidate.autoEligible,
+        mpn: candidate.mpn,
+        manufacturerName: candidate.manufacturerName,
+        payload: candidate.payload ?? Prisma.JsonNull,
+      }];
+    });
+    if (data.length > 0) await tx.spBomQuoteCandidate.createMany({ data });
+    copied += data.length;
+  }
+}
+
+/** 부품 — 견적서가 가리키는 BOM 견적을 복제한다(견적 줄과 그 줄의 후보). 만든 견적 번호를 준다. */
 async function cloneBomPart(order: PartsOrder, source: PartSource): Promise<bigint | null> {
   if (source.bomQuoteId === null) return null;
   const original = await prisma.spBomQuote.findUnique({
@@ -490,7 +551,7 @@ async function cloneBomPart(order: PartsOrder, source: PartSource): Promise<bigi
         exchangeRateSnapshot: jsonOrDbNull(original.exchangeRateSnapshot),
         partnerFxRates: jsonOrDbNull(original.partnerFxRates),
         uncostedCount: original.uncostedCount,
-        adminMemo: `${provenance(order, 'parts')} 원본 BOM 견적 #${String(original.id)}(SmartSMT 가 만든 초안)의 복제본 — 줄만 옮겼습니다.`,
+        adminMemo: `${provenance(order, 'parts')} 원본 BOM 견적 #${String(original.id)}(SmartSMT 가 만든 초안)의 복제본 — 줄과 후보를 옮겼습니다.`,
         requestedAt: now,
       },
       select: { id: true },
@@ -526,9 +587,11 @@ async function cloneBomPart(order: PartsOrder, source: PartSource): Promise<bigi
           sourceSheetName: row.sourceSheetName,
         })),
       });
+      await copyBomCandidates(tx, original.id, quote.id, rows);
     }
     return quote.id;
-  });
+    // 후보 payload 가 크다(견적 하나에 수 MB) — 기본 제한 시간(5초)으로는 모자랄 수 있다.
+  }, { maxWait: 10_000, timeout: 60_000 });
 }
 
 /** 만든 Case 를 되돌린다(파트 줄을 잇지 못했을 때) — 방금 만든 것만 지운다. */

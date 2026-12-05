@@ -39,7 +39,7 @@ const router = useRouter();
 const tab = ref<TabKey>(queryTab(route.query.tab, TAB_KEYS, 'awaiting'));
 const initialPage = queryPage(route.query.page);
 
-// 발주 대기 = 주문 축(paid_unissued — PO 가 아직 없어 주문으로 센다)
+// 발주 대기 = 주문 축(paid_unissued — PO 가 아직 없어 주문으로 센다). SMT 의뢰의 부품 파트도 여기 낀다 — 주문 칸은 SMT 주문의 것(§13.12).
 const orderFilters = ref<AdminBomOrderFilters>({
   page: tab.value === 'awaiting' ? initialPage : 1,
   pageSize: 20,
@@ -119,9 +119,12 @@ function openCasePo(quoteId: string): void {
             </TableRow>
           </TableHeader>
           <TableBody>
-            <TableRow v-for="item in awaitingItems" :key="item.odId">
+            <TableRow v-for="item in awaitingItems" :key="`${item.odId}:${String(item.smt?.orderRowId ?? 0)}`" data-testid="bom-po-awaiting-row">
               <TableCell>
-                <span class="text-muted-foreground font-mono text-xs">{{ item.odId }}</span>
+                <span class="flex items-center gap-1.5">
+                  <SmtTagLink v-if="item.smt !== null" :smt="item.smt" />
+                  <span class="text-muted-foreground font-mono text-xs">{{ item.odId }}</span>
+                </span>
               </TableCell>
               <TableCell>
                 <CustomerCell :name="item.customerName" :mb-id="item.mbId" />

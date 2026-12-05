@@ -14,6 +14,7 @@ import type {
   AdminBomOrderListItemType,
 } from '@sp/api-contract';
 import { clientIp } from '../lib/client-ip';
+import { loadSmtPaidParts } from '../lib/smartsmt-part-gate';
 import { prisma } from '../lib/prisma';
 import { loadOpenShortageCounts, loadReceivedPoCounts } from '../lib/bom-po';
 import { areAllBomOrderCasesReceived } from '../lib/bom-order-shipping';
@@ -99,7 +100,7 @@ export const adminBomOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
     '/bom-orders',
     { schema: { querystring: AdminBomOrderListQuery, response: { 200: AdminBomOrderListResponse } } },
     async (request) => {
-      const { page, pageSize, tab } = request.query;
+      const { page, pageSize, tab, origin } = request.query;
 
       const quotes = await prisma.spBomQuote.findMany({
         where: { ctId: { not: null } },
@@ -216,13 +217,77 @@ export const adminBomOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
           receiptPrice: header.receiptPrice,
           misu: header.misu,
           cases,
+          smt: null,
         });
       }
-      all.sort((a, b) => {
+      const byRecentOrder = (a: AdminBomOrderListItemType, b: AdminBomOrderListItemType): number => {
         const left = a.orderedAt ?? '';
         const right = b.orderedAt ?? '';
         return left < right ? 1 : left > right ? -1 : (a.odId < b.odId ? 1 : -1);
-      });
+      };
+      all.sort(byRecentOrder);
+
+      // SMT 의뢰의 부품 파트(docs/SMARTSMT_INTEGRATION.md §13.12) — 자기 카트 줄이 없어 위 주문 축에 없다(고객이 결제한 것은 SMT 주문
+      // 한 줄). 결제 · 고객 배송은 SMT 메뉴의 일이라 그 탭들에는 싣지 않고 **발주 대기에만** 낀다: 상위 SMT 주문이 결제됐고 그 견적에
+      // 발주서가 없는 것. 주문 칸(주문번호 · 고객 · 금액)은 SMT 주문의 것이다.
+      const smtParts = await loadSmtPaidParts('bom');
+      const smtQuoteIds = smtParts.map((part) => part.refId);
+      const [smtQuotes, smtPoGroups, smtHeaders] = smtParts.length === 0
+        ? [[], [], new Map<string, never>()]
+        : await Promise.all([
+            prisma.spBomQuote.findMany({
+              where: { id: { in: smtQuoteIds } },
+              select: { id: true, title: true, requestedAt: true, createdAt: true, confirmedTotal: true },
+            }),
+            prisma.spBomPo.groupBy({ by: ['quoteId'], where: { quoteId: { in: smtQuoteIds } }, _count: { _all: true } }),
+            getOrderHeadersLite([...new Set(smtParts.map((part) => part.odId))]),
+          ]);
+      const smtQuoteById = new Map(smtQuotes.map((quote) => [quote.id, quote]));
+      const smtIssued = new Set(smtPoGroups.map((group) => group.quoteId));
+      const smtAwaiting: AdminBomOrderListItemType[] = [];
+      for (const part of smtParts) {
+        const quote = smtQuoteById.get(part.refId);
+        const header = smtHeaders.get(part.odId);
+        if (quote === undefined || header === undefined || header.odStatus === '취소' || smtIssued.has(part.refId)) continue;
+        const shippingPrice = header.sendCost + header.sendCost2;
+        smtAwaiting.push({
+          odId: part.odId,
+          orderedAt: header.orderedAt,
+          mbId: header.mbId,
+          customerName: header.customerName,
+          customerEmail: header.customerEmail,
+          customerPhone: firstNonEmpty(header.customerHp, header.customerTel),
+          recipientName: header.recipientName,
+          recipientPhone: firstNonEmpty(header.recipientHp, header.recipientTel),
+          recipientZip: joinNonEmpty([header.recipientZip1, header.recipientZip2], '-'),
+          recipientAddress: joinNonEmpty([header.recipientAddr1, header.recipientAddr2, header.recipientAddr3], ' '),
+          odStatus: header.odStatus,
+          isPaid: true,
+          settleCase: header.settleCase,
+          cartPrice: header.cartPrice,
+          cancelPrice: header.cancelPrice,
+          shippingPrice,
+          orderPrice: Math.max(0, header.cartPrice - header.cancelPrice) + shippingPrice,
+          receiptPrice: header.receiptPrice,
+          misu: header.misu,
+          cases: [{
+            quoteId: String(quote.id),
+            // 상위 SMT 주문의 카트 줄 — 이 Case 의 것이 아니다(읽기 전용).
+            ctId: part.ctId,
+            title: quote.title,
+            requestedAt: quote.requestedAt?.toISOString() ?? null,
+            createdAt: quote.createdAt.toISOString(),
+            confirmedTotal: quote.confirmedTotal,
+            ctStatus: part.ctStatus,
+            isCurrentAttempt: true,
+            isCanceled: false,
+            poCount: 0,
+            poReceivedCount: 0,
+            openShortageCount: 0,
+          }],
+          smt: part.tag,
+        });
+      }
 
       // 탭 판정 — 역할별 메뉴가 나눠 쓴다: 주문·결제(awaiting_payment|paid|completed),
       // 발주(paid_unissued), 선적·배송 고객 배송 큐(to_ship=전 Case 전 발주 입고 완료,
@@ -251,14 +316,17 @@ export const adminBomOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
         activeCases(item).length > 0 && item.odStatus === '배송';
       const isCompleted = (item: AdminBomOrderListItemType): boolean =>
         activeCases(item).length > 0 && item.odStatus === '완료';
+      // 출처 거르기(§13.8) — 스마트 BOM 에서 바로 주문한 건(direct)과 SMT 파트(smt). 건수도 거른 뒤에 센다.
+      const direct = origin === 'smt' ? [] : all;
+      const paidUnissued = [...direct.filter(isPaidUnissued), ...(origin === 'direct' ? [] : smtAwaiting)].sort(byRecentOrder);
       const counts: AdminBomOrderCountsType = {
-        all: all.length,
-        awaitingPayment: all.filter(isAwaiting).length,
-        paid: all.filter(isPaid).length,
-        paidUnissued: all.filter(isPaidUnissued).length,
-        toShip: all.filter(isToShip).length,
-        shipping: all.filter(isShipping).length,
-        completed: all.filter(isCompleted).length,
+        all: direct.length,
+        awaitingPayment: direct.filter(isAwaiting).length,
+        paid: direct.filter(isPaid).length,
+        paidUnissued: paidUnissued.length,
+        toShip: direct.filter(isToShip).length,
+        shipping: direct.filter(isShipping).length,
+        completed: direct.filter(isCompleted).length,
       };
 
       const TAB_FILTERS = {
@@ -269,7 +337,7 @@ export const adminBomOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
         shipping: isShipping,
         completed: isCompleted,
       } as const;
-      const filtered = tab === 'all' ? all : all.filter(TAB_FILTERS[tab]);
+      const filtered = tab === 'all' ? direct : tab === 'paid_unissued' ? paidUnissued : direct.filter(TAB_FILTERS[tab]);
       const items = filtered.slice((page - 1) * pageSize, page * pageSize);
 
       return {

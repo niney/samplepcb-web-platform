@@ -2,11 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as G5Db from './g5-db';
 
 // SMT 의뢰의 이행 파트가 보는 "주문"(docs §13.6) — 자기 카트 줄이 없는 스펙 · 견적은 상위 SMT 주문의 카트 줄로 결제를 본다.
-const { db, orderInfo } = vi.hoisted(() => ({ db: { spSmtPart: { findFirst: vi.fn(), findMany: vi.fn() } }, orderInfo: vi.fn() }));
+const { db, orderInfo, cartLinks } = vi.hoisted(() => ({ db: { spSmtPart: { findFirst: vi.fn(), findMany: vi.fn() } }, orderInfo: vi.fn(), cartLinks: vi.fn() }));
 vi.mock('./prisma', () => ({ prisma: db }));
-vi.mock('./g5-db', async (original) => ({ ...(await original<typeof G5Db>()), getOrderInfoByCtId: orderInfo }));
+vi.mock('./g5-db', async (original) => ({ ...(await original<typeof G5Db>()), getOrderInfoByCtId: orderInfo, getCartOrderLinks: cartLinks }));
 
-const { loadSmtParent, loadSmtPartRefsOfOwner, orderGateCtId, smtParentCtId, smtPartOwnerMbId } = await import('./smartsmt-part-gate');
+const { loadSmtPaidParts, loadSmtParent, loadSmtPartRefsOfOwner, orderGateCtId, smtParentCtId, smtPartOwnerMbId } = await import('./smartsmt-part-gate');
 
 const part = (ctId: number | null, over: Record<string, unknown> = {}) => ({
   quoteRefId: 70n,
@@ -110,5 +110,30 @@ describe('관리자 Case 상세의 상위 SMT 의뢰', () => {
     expect(orderInfo).not.toHaveBeenCalled();
     db.spSmtPart.findFirst.mockResolvedValue({ quoteRefId: null, order: { id: 7n, orderId: 'O-1', title: null, ctId: 501, orderedQuoteId: null, latestQuoteId: 71n } });
     expect(await loadSmtParent('pcb', 1n)).toMatchObject({ quoteRowId: 71, title: null, isPaid: false });
+  });
+});
+
+describe('결제된 SMT 주문의 파트 — 트랙의 발주 대기 큐(§13.12)', () => {
+  const row = (refId: bigint, orderRowId: bigint, ctId: number | null) => ({
+    refId,
+    order: { id: orderRowId, orderId: `O-${String(orderRowId)}`, title: '의뢰', ctId, orderedQuoteId: 70n, latestQuoteId: 71n, ownerMbId: 'kim', ownerName: '김고객' },
+  });
+
+  it('상위 주문의 카트 줄이 입금 단계인 파트만 준다 — 장바구니 · 미입금 · 취소 줄과 카트에 없는 줄은 뺀다', async () => {
+    db.spSmtPart.findMany.mockResolvedValue([row(1800n, 7n, 501), row(1801n, 8n, 502), row(1802n, 9n, 503), row(1803n, 10n, 504), row(1804n, 11n, 505)]);
+    cartLinks.mockResolvedValue(
+      new Map([
+        [501, { odId: 'OD-1', ctStatus: '입금', ordered: true }],
+        [502, { odId: 'OD-2', ctStatus: '주문', ordered: true }],
+        [503, { odId: '', ctStatus: '쇼핑', ordered: false }],
+        [504, { odId: 'OD-4', ctStatus: '취소', ordered: true }],
+        // 505 — 카트 줄이 지워졌다.
+      ]),
+    );
+    expect(await loadSmtPaidParts('bom')).toEqual([
+      { refId: 1800n, ctId: 501, odId: 'OD-1', ctStatus: '입금', tag: { orderRowId: 7, orderId: 'O-7', title: '의뢰', quoteRowId: 70, ownerMbId: 'kim', ownerName: '김고객' } },
+    ]);
+    expect((db.spSmtPart.findMany.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['parts'] }, order: { ctId: { not: null } } });
+    expect(cartLinks).toHaveBeenCalledWith([501, 502, 503, 504, 505]);
   });
 });

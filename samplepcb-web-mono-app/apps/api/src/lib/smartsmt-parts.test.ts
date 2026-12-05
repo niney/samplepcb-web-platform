@@ -10,7 +10,8 @@ const { db, tx, files, shopLink, materials, unconfirm } = vi.hoisted(() => {
     spOrderSpec: { create: vi.fn() },
     spFile: { create: vi.fn() },
     spBomQuote: { create: vi.fn() },
-    spBomQuoteItem: { createMany: vi.fn() },
+    spBomQuoteItem: { createMany: vi.fn(), findMany: vi.fn() },
+    spBomQuoteCandidate: { findMany: vi.fn(), createMany: vi.fn() },
   };
   return {
     tx: txMock,
@@ -143,6 +144,8 @@ beforeEach(() => {
   tx.spQuote.create.mockResolvedValue({ id: 'quote-uuid' });
   tx.spOrderSpec.create.mockResolvedValue({ id: 21800n });
   tx.spBomQuote.create.mockResolvedValue({ id: 1800n });
+  tx.spBomQuoteItem.findMany.mockResolvedValue([]);
+  tx.spBomQuoteCandidate.findMany.mockResolvedValue([]);
   shopLink.mockResolvedValue(PAID);
   materials.spec.mockResolvedValue({ received: false, shortLabel: '생산 중' });
   materials.bom.mockResolvedValue({ received: false, shortLabel: '조달 중' });
@@ -284,7 +287,24 @@ describe('이행 파트 만들기', () => {
             },
       ),
     );
+    // 복제본의 줄은 넣은 순서대로 번호를 받는다(줄 0 → 5000, 줄 2 → 5001). 원본 후보는 줄 0 에 둘, 줄 2 에 하나.
+    tx.spBomQuoteItem.findMany.mockResolvedValue([
+      { id: 5000n, rowIdx: 0, sourceSheetIndex: 0, mpn: 'MPN-0' },
+      { id: 5001n, rowIdx: 2, sourceSheetIndex: null, mpn: 'MPN-2' },
+    ]);
+    const candidate = (id: bigint, quoteItemId: bigint, candidateKey: string) => ({
+      id, quoteId: 1747n, quoteItemId, candidateKey, technicalRank: 1, status: 'ok', selectionMode: 'exact', safety: 'safe', autoEligible: true,
+      mpn: 'MPN', manufacturerName: 'Yageo', payload: { candidateKey, offers: [{ supplier: 'Mouser' }] },
+    });
+    tx.spBomQuoteCandidate.findMany
+      .mockResolvedValueOnce([candidate(1n, 0n, 'a'), candidate(2n, 0n, 'b'), candidate(3n, 2n, 'c')])
+      .mockResolvedValueOnce([]);
     await createSmtPart(7n, 'parts', 'admin', log);
+    // 후보(다른 공급 조건)도 옮긴다 — 고른 줄의 후보만 읽고, 복제본의 줄 번호로 바꿔 넣는다(§13.12).
+    expect(tx.spBomQuoteCandidate.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { quoteId: 1747n, quoteItemId: { in: [0n, 2n] } } }));
+    const copied = (tx.spBomQuoteCandidate.createMany.mock.calls[0]?.[0] as { data: Record<string, unknown>[] }).data;
+    expect(copied.map((row) => [row.quoteId, row.quoteItemId, row.candidateKey])).toEqual([[1800n, 5000n, 'a'], [1800n, 5000n, 'b'], [1800n, 5001n, 'c']]);
+    expect(copied[0]).toMatchObject({ technicalRank: 1, selectionMode: 'exact', safety: 'safe', autoEligible: true, payload: { candidateKey: 'a', offers: [{ supplier: 'Mouser' }] } });
     const quote = (tx.spBomQuote.create.mock.calls[0]?.[0] as { data: Record<string, unknown> }).data;
     expect(quote).toMatchObject({ mbId: SMT_BOM_OWNER_MB_ID, title: '[SMT] MAIN', status: 'requested', buildStatus: 'ready', setQty: 5, spareQty: 1, itemsTotal: 690191 });
     expect(quote).not.toHaveProperty('ctId');
@@ -298,6 +318,27 @@ describe('이행 파트 만들기', () => {
     expect(db.spSmtPart.create).toHaveBeenCalledWith({ data: { orderRefId: 7n, kind: 'parts', refId: 1800n, quoteRefId: 70n, createdBy: 'admin' } });
     // 파일은 건드리지 않는다.
     expect(files.upload).not.toHaveBeenCalled();
+  });
+
+  it('부품 — 복제본의 줄이 원본과 짝이 맞지 않으면 후보를 옮기지 않는다(줄은 그대로)', async () => {
+    db.spBomQuote.findUnique.mockImplementation(({ include }: { include?: unknown }) =>
+      Promise.resolve(
+        include === undefined
+          ? { id: 1747n, mbId: 'apibot' }
+          : {
+              id: 1747n, mbId: 'apibot', sourceKind: 'upload', fileName: 'bom.xlsx', procurementMode: 'sample', setQty: 5, spareQty: 1, itemsTotal: 1,
+              shippingFee: 0, managementFee: 0, finalTotal: 1, usdKrwRateUsed: null, exchangeRateSnapshot: null, partnerFxRates: null, uncostedCount: 0,
+              items: [{ id: 1n, quoteId: 1747n, rowIdx: 0, mpn: 'MPN-0', sourceSheetIndex: null, included: true, bomQty: 1, orderQty: 6, matchStatus: 'auto' }],
+              sheets: [],
+            },
+      ),
+    );
+    // 번호 순서로 읽은 줄의 MPN 이 다르다.
+    tx.spBomQuoteItem.findMany.mockResolvedValue([{ id: 5000n, rowIdx: 0, sourceSheetIndex: null, mpn: 'OTHER' }]);
+    expect(await createSmtPart(7n, 'parts', 'admin', log)).toMatchObject({ ok: true });
+    expect(tx.spBomQuoteItem.createMany).toHaveBeenCalledTimes(1);
+    expect(tx.spBomQuoteCandidate.findMany).not.toHaveBeenCalled();
+    expect(tx.spBomQuoteCandidate.createMany).not.toHaveBeenCalled();
   });
 
   it('만들 수 없는 파트는 이유를 준다 — 아무것도 만들지 않는다', async () => {

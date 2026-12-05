@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ADMIN_CASE_ORIGINS, AdminSmtTag } from './smartsmt-shop-order';
 
 // ── 스마트 BOM 주문·결제(주문 축) — 계약 (D19, docs/SMARTBOM_PARTNER_RFQ.md §6.2) ──
 // 전부 파생(저장 없음): sp_bom_quote.ctId → 카트(od_id) → od 헤더. D17 배치 주문으로
@@ -52,6 +53,11 @@ export const AdminBomOrderListItem = z.object({
   receiptPrice: z.number(),
   misu: z.number(),
   cases: z.array(AdminBomOrderCase), // 연결 Case(배치 주문이면 여러 개)
+  /**
+   * SMT 의뢰의 부품 파트일 때 그 의뢰의 표지(docs/SMARTSMT_INTEGRATION.md §13.12) — 이 줄의 주문은 SMT 주문이고 Case 는 자기 카트 줄이 없다.
+   * **발주 대기(paid_unissued)에만 낀다** — 결제 · 고객 배송은 SMT 메뉴의 일이라 다른 탭에는 없다. 그 밖의 줄은 null.
+   */
+  smt: AdminSmtTag.nullable(),
 });
 export type AdminBomOrderListItemType = z.infer<typeof AdminBomOrderListItem>;
 
@@ -74,6 +80,8 @@ export const AdminBomOrderListQuery = z.object({
   tab: z
     .enum(['all', 'awaiting_payment', 'paid', 'paid_unissued', 'to_ship', 'shipping', 'completed'])
     .default('all'),
+  /** 출처 거르기(§13.8) — smt 는 SMT 의뢰의 파트만(발주 대기에만 있다), direct 는 스마트 BOM 에서 바로 주문한 건만. */
+  origin: z.enum(ADMIN_CASE_ORIGINS).default('all'),
 });
 export type AdminBomOrderListQueryType = z.infer<typeof AdminBomOrderListQuery>;
 

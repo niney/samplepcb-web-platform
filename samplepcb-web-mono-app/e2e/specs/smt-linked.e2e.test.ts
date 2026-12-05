@@ -26,6 +26,8 @@ import {
   cleanupSmtPartCases,
   closeBrowser,
   confirmSmtBomPart,
+  createG5OrderFixture,
+  deleteOrderHard,
   disconnectPrisma,
   getPrisma,
   gotoApp,
@@ -314,6 +316,60 @@ describe.skipIf(!RUN)('SMT 의뢰와 PCB · 스마트 BOM 프로세스의 연계
     expect(frozen.status).toBe(409);
     expect(frozen.json).toMatchObject({ error: 'IN_CART' });
     expect(await getPrisma().spOrderSpec.findUnique({ where: { id: specId }, select: { finalPrice: true } })).toEqual({ finalPrice: 110_000 });
+  });
+
+  test('④-2 결제된 SMT 의뢰의 부품 파트는 스마트 BOM 「발주 대기」에 뜬다 — 결제 · 배송 탭에는 없다', async () => {
+    const prisma = getPrisma();
+    interface OrderRow { odId: string; isPaid: boolean; smt: SmtTag | null; cases: { quoteId: string; poCount: number }[] }
+    interface OrderList { items: OrderRow[]; total: number; counts: Record<string, number> }
+    const orders = async (tab: string, origin: string): Promise<OrderList> => {
+      const res = await api(admin(), 'GET', `/api/admin/bom-orders?tab=${tab}&origin=${origin}&pageSize=100`);
+      expect(res.status, JSON.stringify(res.json).slice(0, 200)).toBe(200);
+      return (res.json as { data: OrderList }).data;
+    };
+    const mine = (list: OrderList): OrderRow | undefined => list.items.find((row) => row.smt?.orderId === ORDER);
+
+    // 담기만 한 의뢰 — 발주 대기가 아니다.
+    expect(mine(await orders('paid_unissued', 'smt'))).toBeUndefined();
+
+    // 결제를 만든다 — 시험용 주문 헤더(입금)에 SMT 카트 줄을 옮긴다(smt-assembly 와 같은 방식). 끝나면 되돌린다:
+    // 뒤 시험(새 견적 · 삭제)은 주문되지 않은 의뢰를 쓴다.
+    const { ctId: smtCtId } = (await prisma.spSmtOrder.findUnique({ where: { id: orderRowId }, select: { ctId: true } })) as { ctId: number };
+    const [before] = (await prisma.$queryRawUnsafe(`SELECT od_id, ct_status FROM g5_shop_cart WHERE ct_id = ?`, smtCtId)) as { od_id: string | bigint; ct_status: string }[];
+    if (before === undefined) throw new Error('SMT 카트 줄이 없습니다');
+    const fixture = await createG5OrderFixture(owner, OWNER_NAME);
+    try {
+      await prisma.$executeRawUnsafe(`DELETE FROM g5_shop_cart WHERE ct_id = ?`, fixture.ctId);
+      await prisma.$executeRawUnsafe(`UPDATE g5_shop_cart SET od_id = ?, ct_status = '입금' WHERE ct_id = ?`, fixture.odId, smtCtId);
+
+      const smtOnly = await orders('paid_unissued', 'smt');
+      // 주문 칸은 SMT 주문의 것이고, Case 는 부품 파트(복제본)다.
+      expect(mine(smtOnly)).toMatchObject({ odId: fixture.odId, isPaid: true, smt: { orderId: ORDER, ownerName: OWNER_NAME }, cases: [{ quoteId: String(cloneId), poCount: 0 }] });
+      expect(smtOnly.items.every((row) => row.smt !== null)).toBe(true);
+      // 건수도 거른 뒤에 센다 — SMT 파트는 발주 대기에만 있다.
+      expect(smtOnly.counts).toMatchObject({ paidUnissued: smtOnly.total, all: 0, awaitingPayment: 0, paid: 0, toShip: 0, shipping: 0, completed: 0 });
+      expect(mine(await orders('paid_unissued', 'all'))).toBeDefined();
+      expect(mine(await orders('paid_unissued', 'direct'))).toBeUndefined();
+      // 결제 · 고객 배송은 SMT 메뉴의 일이다 — 스마트 BOM 의 그 탭들에는 이 주문이 없다.
+      for (const tab of ['all', 'paid', 'to_ship']) {
+        expect((await orders(tab, 'all')).items.some((row) => row.odId === fixture.odId), tab).toBe(false);
+      }
+
+      // 화면 — 발주 화면의 「발주 대기」에 [SMT] 표지와 함께 뜬다. SMT 메뉴의 부품 탭도 같은 줄을 보인다.
+      const page = session.page;
+      await gotoApp(page, '/admin/smartbom/pos?tab=awaiting');
+      const row = page.getByTestId('bom-po-awaiting-row').filter({ hasText: fixture.odId });
+      await row.waitFor();
+      await row.getByTestId('smt-tag').waitFor();
+      await snap(page, 'smt-linked-bom-po-awaiting');
+      await gotoApp(page, '/admin/smt/pos?track=parts&tab=awaiting');
+      await page.getByTestId('bom-po-awaiting-row').filter({ hasText: fixture.odId }).waitFor();
+      expect(await page.getByTestId('bom-po-awaiting-row').count()).toBe(await page.getByTestId('bom-po-awaiting-row').filter({ has: page.getByTestId('smt-tag') }).count());
+    } finally {
+      await prisma.$executeRawUnsafe(`UPDATE g5_shop_cart SET od_id = ?, ct_status = ? WHERE ct_id = ?`, before.od_id, before.ct_status, smtCtId);
+      await deleteOrderHard(fixture.odId);
+    }
+    expect(mine(await orders('paid_unissued', 'smt'))).toBeUndefined();
   });
 
   test('⑤ 화면 — PCB 진행현황의 [SMT] 표지에서 의뢰로 건너가고, SMT 상세가 트랙의 금액을, PCB Case 가 상위 의뢰를 보인다', async () => {
