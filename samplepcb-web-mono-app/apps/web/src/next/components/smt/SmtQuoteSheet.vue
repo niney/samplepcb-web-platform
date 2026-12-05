@@ -48,6 +48,11 @@ const setText = (row: SmtSheetRow, value: string | number): void => {
 const parsedOf = (row: SmtSheetRow): number | null | undefined => props.draft.parsed.get(smtSheetRowKey(row));
 const isInvalid = (row: SmtSheetRow): boolean => parsedOf(row) === undefined;
 const isEdited = (row: SmtSheetRow): boolean => typeof parsedOf(row) === 'number';
+/** 고친 줄의 툴팁 — SmartSMT 가 보낸 상태. 확정 줄이면 SmartSMT 금액만. */
+const sourceStatusOf = (row: SmtSheetRow): string => {
+  const status = row.status === null || row.status === '' ? '' : ` · ${smtLineStatusBadge(row.status).label}`;
+  return `SmartSMT ${row.original === null ? '금액 없음' : smtAmount(row.original, props.currency)}${status}`;
+};
 
 const isPartsRow = (row: SmtSheetRow): boolean => row.kind === 'block' && row.key === SMARTSMT_PARTS_BLOCK;
 /** 그 블록은 트랙(PCB 견적요청 · 스마트 BOM 견적관리)이 값을 정한다(§13.8) — 여기서 고치지 않는다. */
@@ -226,13 +231,19 @@ const hasRows = computed(() => props.draft.allRows.length > 0);
               />
             </TableCell>
             <TableCell>
-              <span class="inline-flex flex-wrap items-center gap-1">
-                <Badge v-if="isEdited(row)" variant="info">고침</Badge>
-                <Badge v-if="row.status !== null && row.status !== ''" :variant="smtLineStatusBadge(row.status).variant">
-                  {{ smtLineStatusBadge(row.status).label }}
-                </Badge>
-                <span v-if="!isEdited(row) && (row.status === null || row.status === '')" class="text-muted-foreground">—</span>
-              </span>
+              <!-- 금액을 넣으면 그 금액이 이 줄의 값이다 — SmartSMT 의 상태(입력값 없음 · 요율 없음 …)는 툴팁으로만 남긴다. -->
+              <Badge
+                v-if="isEdited(row)"
+                variant="info"
+                :title="sourceStatusOf(row)"
+                :data-testid="`smt-row-state-${row.key}`"
+              >
+                {{ row.original === null ? '담당자 입력' : '고침' }}
+              </Badge>
+              <Badge v-else-if="row.status !== null && row.status !== ''" :variant="smtLineStatusBadge(row.status).variant">
+                {{ smtLineStatusBadge(row.status).label }}
+              </Badge>
+              <span v-else class="text-muted-foreground">—</span>
             </TableCell>
           </TableRow>
           <TableRow :data-testid="`smt-subtotal-${group.key}`">

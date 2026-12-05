@@ -670,8 +670,16 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     expect(await confirm.isDisabled()).toBe(true);
 
     // 빈 항목 둘을 채운다 — 피더 작업비 30,000 · 배송 5,000. 패널의 합계가 같이 바뀐다.
+    const smtCheckText = async (): Promise<string> => (await page.getByTestId('smt-analysis-SMT').innerText()).replace(/\s+/g, ' ');
+    expect((await page.getByTestId('smt-row-SMT-P03').textContent()) ?? '').toContain('입력값 없음');
+    expect(await smtCheckText()).toContain('금액 없는 SMT 줄');
     await page.getByTestId('smt-row-SMT-P03').getByRole('textbox').fill('30,000');
     await expect.poll(totalText).toBe('308,616원');
+    // 금액을 넣은 줄은 SmartSMT 의 "입력값 없음"이 아니라 "담당자 입력"이다 — 분석 카드의 경고에서도 빠진다.
+    expect((await page.getByTestId('smt-row-state-SMT-P03').textContent()) ?? '').toContain('담당자 입력');
+    expect((await page.getByTestId('smt-row-SMT-P03').textContent()) ?? '').not.toContain('입력값 없음');
+    expect(await smtCheckText()).toContain('담당자가 금액 입력 1건 — 피더 작업비');
+    expect(await smtCheckText()).not.toMatch(/금액 없는 SMT 줄 \d+건 — [^—]*피더 작업비/);
     await page.getByTestId('smt-row-SHIPPING').getByRole('textbox').fill('5000');
     // 줄 150,000 → 간접비 12,000 · 이윤 16,200, + 87,000 + 15,360 + 5,000 = 285,560 → 부가세 28,556 → 314,116.
     await expect.poll(totalText).toBe('314,116원');

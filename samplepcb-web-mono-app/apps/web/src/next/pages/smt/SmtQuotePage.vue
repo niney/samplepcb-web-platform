@@ -230,7 +230,10 @@ function importBomPrices(): void {
   openPartsSignal.value += 1;
 }
 // 분석 결과 — smteyes 오른쪽 패널(주문 정보 · 확인 필요 · 합계). 화면 오른쪽에 붙어 스크롤을 따라온다.
-const analysis = computed(() => (detail.value === null ? null : readSmtAnalysis(detail.value.envelope)));
+// 견적 확정에서 금액을 넣은 SMT 줄은 "금액 없는 줄" 경고에서 빠진다(입력하는 대로).
+const analysis = computed(() =>
+  detail.value === null ? null : readSmtAnalysis(detail.value.envelope, draft.edits.lineAmounts),
+);
 // PCBA Details — smteyes [PCBA Details] 창.
 const pcba = computed(() => (detail.value === null ? null : readSmtPcba(detail.value.envelope)));
 

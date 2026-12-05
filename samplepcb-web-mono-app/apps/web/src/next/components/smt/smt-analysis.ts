@@ -134,8 +134,14 @@ function checkItem(key: string, value: unknown): SmtCheckItem | null {
 
 const warnCount = (items: readonly SmtCheckItem[]): number => items.filter((item) => item.tone === 'warn').length;
 
-/** 견적서의 분석 결과 — 견적 줄도 통합 블록도 없으면 null(카드를 그리지 않는다). */
-export function readSmtAnalysis(envelope: Readonly<Record<string, unknown>>): SmtAnalysisView | null {
+/**
+ * 견적서의 분석 결과 — 견적 줄도 통합 블록도 없으면 null(카드를 그리지 않는다).
+ * lineAmounts — 견적 확정에서 담당자가 넣은 줄 금액(코드 → 금액). 금액 없는 SMT 줄을 채웠으면 그 줄은 확인할 것에서 빠진다.
+ */
+export function readSmtAnalysis(
+  envelope: Readonly<Record<string, unknown>>,
+  lineAmounts: Readonly<Record<string, number>> = {},
+): SmtAnalysisView | null {
   const quote = asRecord(envelope.quote);
   const integrated = asRecord(quote.integrated);
   const blocks = asArray(integrated.blocks).filter(isRecord);
@@ -314,16 +320,21 @@ export function readSmtAnalysis(envelope: Readonly<Record<string, unknown>>): Sm
   }
 
   // 금액이 없는 SMT 줄 — smteyes SMT 조립 카드의 "확인 필요 N건"(오른쪽 SMT 확인에는 안 나온다).
+  // 견적 확정에서 담당자가 금액을 넣은 줄은 확인할 것이 아니다 — 알림으로 따로 보인다.
   const unknownSmt = lines.filter((line) => bucketOf(asText(line.code) ?? '') === 'smt' && asNumber(line.amount) === null);
-  if (unknownSmt.length > 0) {
+  const isFilled = (line: Readonly<Record<string, unknown>>): boolean => typeof lineAmounts[asText(line.code) ?? ''] === 'number';
+  const lineItems = (key: string, label: string, list: readonly Readonly<Record<string, unknown>>[], tone: SmtCheckTone): void => {
+    if (list.length === 0) return;
     smtItems.push({
-      key: 'smt_unknown_lines',
-      label: `금액 없는 SMT 줄 ${String(unknownSmt.length)}건`,
-      value: unknownSmt.map((line) => asText(line.item) ?? asText(line.code) ?? '').join(' · '),
-      title: unknownSmt.map((line) => `${asText(line.code) ?? ''} ${asText(line.formula) ?? ''}`).join('\n'),
-      tone: 'warn',
+      key,
+      label: `${label} ${String(list.length)}건`,
+      value: list.map((line) => asText(line.item) ?? asText(line.code) ?? '').join(' · '),
+      title: list.map((line) => `${asText(line.code) ?? ''} ${asText(line.formula) ?? ''}`).join('\n'),
+      tone,
     });
-  }
+  };
+  lineItems('smt_unknown_lines', '금액 없는 SMT 줄', unknownSmt.filter((line) => !isFilled(line)), 'warn');
+  lineItems('smt_filled_lines', '담당자가 금액 입력', unknownSmt.filter(isFilled), 'info');
   const smallChip = asRecord(quote.small_chip);
   if (smallChip.recommended === true) {
     smtItems.push({
