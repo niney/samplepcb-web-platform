@@ -52,6 +52,7 @@ import SmtPcbaDialog from '@/next/components/smt/SmtPcbaDialog.vue';
 import SmtQuoteSheet from '@/next/components/smt/SmtQuoteSheet.vue';
 import SmtReviewPanel from '@/next/components/smt/SmtReviewPanel.vue';
 import SmtStencilCard from '@/next/components/smt/SmtStencilCard.vue';
+import SmtClaimCard from '@/next/components/smt/SmtClaimCard.vue';
 import SmtEqCard from '@/next/components/smt/SmtEqCard.vue';
 import SmtFulfillmentCard from '@/next/components/smt/SmtFulfillmentCard.vue';
 import SmtReportDialog from '@/next/components/smt/SmtReportDialog.vue';
@@ -539,6 +540,8 @@ async function copyRaw(): Promise<void> {
           />
           <!-- 고객 확인 요청(§13.9) — 주문된 의뢰의 고객에게 조립에 대해 묻는다. 부품은 스마트 BOM 의 Case 에서 묻고 여기에도 보인다. -->
           <SmtEqCard v-if="showEq" :order-row-id="detail.order.id" />
+          <!-- 클레임 · A/S(§13.14) — 배송한 뒤에만 그려진다(카드가 스스로 가른다). -->
+          <SmtClaimCard v-if="showEq" :order-row-id="detail.order.id" />
           <div class="flex items-center justify-between gap-2">
             <h2 class="text-sm font-semibold">주문 내용</h2>
             <Button variant="ghost" size="xs" data-testid="smt-cards-toggle" @click="toggleAllCards()">

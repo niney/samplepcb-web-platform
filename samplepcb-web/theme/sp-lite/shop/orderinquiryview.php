@@ -505,6 +505,12 @@ if($od['od_pg'] == 'lg') {
         ?>
 
         <?php
+        // ── SMT A/S 접수(docs/SMARTSMT_INTEGRATION.md §13.14) ─────────────────────────
+        // 배송한 SMT 의뢰의 문제 접수와 처리 내역. 접수할 것도 내역도 없으면 아무것도 그리지 않는다.
+        include G5_THEME_SHOP_PATH . '/_smt_claim_section.php';
+        ?>
+
+        <?php
         // ── PCB A/S 접수(P5, docs/PCB_PARTNER_TRACK.md §9 A/S) ──────────────────
         // 배송·완료 후 제품 문제 접수. 판정·저장은 sp-node 가 하고 여기서는 화면만
         // 그린다 — 접수 가능 여부(eligibility)도 서버 판정을 그대로 표시한다.

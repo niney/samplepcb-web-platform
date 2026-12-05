@@ -67,6 +67,8 @@ vi.mock('../lib/smartsmt-pricing', async (original) => ({
 }));
 // SMT 조립(docs §13.7) — 전이 규칙은 lib/smartsmt-assembly.test.ts 가 본다. 여기서는 라우트의 연결만.
 vi.mock('../lib/smartsmt-assembly', () => ({ loadSmtAssembly: vi.fn(), moveSmtAssembly: vi.fn(), recordSmtSupplied: vi.fn() }));
+// 클레임 사진 정리(§13.14) — 의뢰를 지울 때 함께 부른다. 정리 자체는 smartsmt-claim 이 지킨다.
+vi.mock('../lib/smartsmt-claim', () => ({ deleteSmtClaimFilesOfOrders: vi.fn() }));
 // 조립 · 배송 큐 — 줄을 만드는 일은 lib 시험이 본다. 칸 세기(countSmtQueue)는 진짜를 쓴다.
 vi.mock('../lib/smartsmt-queue', async (original) => ({ ...(await original<typeof SmartsmtQueue>()), loadSmtQueueItems: vi.fn() }));
 

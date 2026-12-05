@@ -90,6 +90,8 @@ import { smtOrderRoutes } from './routes/smt-orders';
 import { adminSmtRoutes } from './routes/admin-smt';
 import { adminSmtEqRoutes } from './routes/admin-smt-eqs';
 import { smtEqRoutes } from './routes/smt-eqs';
+import { adminSmtClaimRoutes } from './routes/admin-smt-claims';
+import { smtClaimRoutes } from './routes/smt-claims';
 import { scheduleKoreaEximExchangeRateRefresh } from './lib/exchange-rate';
 import { registerErrorHandler } from './lib/error-handler';
 import { closeG5Pool } from './lib/g5-db';
@@ -239,9 +241,11 @@ await app.register(smartsmtInboundRoutes, { prefix: '/api' });
 await app.register(smartsmtOrderRoutes, { prefix: '/api' });
 await app.register(smtOrderRoutes, { prefix: '/api' });
 await app.register(smtEqRoutes, { prefix: '/api' });
+await app.register(smtClaimRoutes, { prefix: '/api' });
 // 관리자 전용(requireAdmin) — SmartSMT 견적서 가져오기(주문 번호로 SmartSMT 에서 당겨 온다)
 await app.register(adminSmtRoutes, { prefix: '/api/admin' });
 await app.register(adminSmtEqRoutes, { prefix: '/api/admin' });
+await app.register(adminSmtClaimRoutes, { prefix: '/api/admin' });
 
 // ES sp-parts 부트스트랩 + 색인 실패 큐 드레인 — ES 다운이어도 앱은 뜬다(검색만 축퇴).
 // 기동 시 1회에 그치면 장기 실행 서버의 일시 실패가 재시작 전까지 남으므로 1분마다 수렴시킨다.

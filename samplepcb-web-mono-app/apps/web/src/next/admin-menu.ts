@@ -75,7 +75,8 @@ export type NextMenuBadge =
   | 'bomConfirmsNeedsAction'
   | 'bomShipmentPending'
   | 'bomClaimsPending'
-  | 'smtOrdersAwaiting';
+  | 'smtOrdersAwaiting'
+  | 'smtClaimsPending';
 
 /** 메뉴 링크를 만들 때 필요한 셸 상태 — PCB 는 마지막 본 탭을 기억한다. */
 export interface NextMenuContext {
@@ -260,6 +261,14 @@ const smtModule: NextModule = {
       labelKey: 'admin.menu.smtAssembly',
       icon: PackageCheck,
       to: () => ({ name: NEXT_SMT_ROUTES.assembly }),
+    },
+    {
+      key: 'smt-claims',
+      routeName: NEXT_SMT_ROUTES.claims,
+      labelKey: 'admin.menu.smtClaims',
+      icon: LifeBuoy,
+      to: () => ({ name: NEXT_SMT_ROUTES.claims }),
+      badge: 'smtClaimsPending',
     },
     {
       key: 'smt-link',

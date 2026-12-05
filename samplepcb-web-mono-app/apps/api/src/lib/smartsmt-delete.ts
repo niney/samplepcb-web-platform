@@ -2,6 +2,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { isSmartsmtProtectedOrder } from '@sp/api-contract';
 import type { AdminSmtOrderDeleteResponseType } from '@sp/api-contract';
 import { deleteFromFileServer } from './file-server';
+import { deleteSmtClaimFilesOfOrders } from './smartsmt-claim';
 import { prisma } from './prisma';
 import { SMARTSMT_FILE_REF_TYPE } from './smartsmt';
 import { discardSmtParts, smtPartsHavePo } from './smartsmt-parts';
@@ -83,6 +84,9 @@ export async function deleteSmartsmtOrders(
 
     // 파트의 Case(PCB 프로젝트 · BOM 복제본)를 먼저 지운다 — 의뢰가 사라지면 그 Case 는 주인 없는 건이 된다.
     await discardSmtParts(order.id, log);
+
+    // 클레임 사진(sp_file) — 클레임은 의뢰와 함께 지워지지만 파일은 cascade 가 닿지 않는다(§13.14).
+    await deleteSmtClaimFilesOfOrders([order.id]);
 
     const quoteIds = order.quotes.map((quote) => quote.id);
     const files = await prisma.spFile.findMany({

@@ -384,6 +384,8 @@ const routes: RouteRecordRaw[] = [
       { path: 'smt/logistics', name: NEXT_SMT_ROUTES.logistics, component: () => import('./next/pages/smt/SmtTrackPage.vue'), props: { stage: 'logistics' } },
       // 조립 · 배송 큐(§13.9) — 결제된 의뢰가 자재 대기 · 조립 · 배송 가운데 어디에 있는가.
       { path: 'smt/assembly', name: NEXT_SMT_ROUTES.assembly, component: () => import('./next/pages/smt/SmtQueuePage.vue') },
+      // 클레임 · A/S 큐(§13.14) — 배송한 뒤 접수된 문제를 할 차례로 가른다.
+      { path: 'smt/claims', name: NEXT_SMT_ROUTES.claims, component: () => import('./next/pages/smt/SmtClaimsPage.vue') },
       { path: 'smt/link', name: NEXT_SMT_ROUTES.link, component: () => import('./next/pages/smt/SmtLinkPage.vue') },
       // BOM 업로드·작업대는 옛 화면처럼 본문 여백 없이 전체 높이를 쓴다(adminContentFlush).
       {

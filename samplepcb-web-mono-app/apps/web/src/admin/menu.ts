@@ -177,6 +177,7 @@ const smtMenu: AdminMenuItem[] = [
   { to: { name: 'admin-smt-pos' }, labelKey: 'admin.menu.smtPos' },
   { to: { name: 'admin-smt-logistics' }, labelKey: 'admin.menu.smtLogistics' },
   { to: { name: 'admin-smt-assembly' }, labelKey: 'admin.menu.smtAssembly' },
+  { to: { name: 'admin-smt-claims' }, labelKey: 'admin.menu.smtClaims' },
   { to: { name: 'admin-smt-link' }, labelKey: 'admin.menu.smtLink' },
 ];
 

@@ -18,6 +18,8 @@ export const NEXT_SMT_ROUTES = {
   logistics: 'admin-smt-logistics',
   /** 조립 · 배송 큐(§13.9) — 결제된 의뢰를 할 차례로 가른다. */
   assembly: 'admin-smt-assembly',
+  /** 클레임 · A/S 큐(§13.14) — 배송한 뒤 접수된 문제. */
+  claims: 'admin-smt-claims',
   link: 'admin-smt-link',
 } as const;
 
@@ -55,6 +57,7 @@ const SMT_RETURN_PATHS: readonly string[] = [
   `${NEXT_SMT_BASE_PATH}/pricing`,
   `${NEXT_SMT_BASE_PATH}/pos`,
   `${NEXT_SMT_BASE_PATH}/assembly`,
+  `${NEXT_SMT_BASE_PATH}/claims`,
 ];
 
 // 같은 건이 SMT 메뉴와 PCB · 스마트 BOM 메뉴 양쪽에 보인다(§13.8) — 표지 · 안내를 눌러 모듈을 건너갔다가 돌아온다.
@@ -81,6 +84,7 @@ export const smtReturnLabel = (target: string | null): string => {
   if (path === `${NEXT_SMT_BASE_PATH}/pricing`) return '견적으로';
   if (path === `${NEXT_SMT_BASE_PATH}/pos`) return '발주·EQ로';
   if (path === `${NEXT_SMT_BASE_PATH}/assembly`) return '조립·배송으로';
+  if (path === `${NEXT_SMT_BASE_PATH}/claims`) return '클레임·A/S로';
   return path === `${NEXT_SMT_BASE_PATH}/orders` ? '주문·결제로' : '받은 견적으로';
 };
 

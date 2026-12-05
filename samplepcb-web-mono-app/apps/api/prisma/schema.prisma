@@ -2598,6 +2598,7 @@ model SpSmtOrder {
   parts           SpSmtPart[]
   eqs             SpSmtEq[]
   supplied        SpSmtSupplied[]
+  claims          SpSmtClaim[]
 
   @@index([lastReceivedAt])
   @@index([ownerMbId])
@@ -2666,6 +2667,64 @@ model SpSmtSupplied {
 
   @@index([orderRefId, id])
   @@map("sp_smt_supplied")
+}
+
+// SMT 의뢰의 클레임 · A/S(docs/SMARTSMT_INTEGRATION.md §13.14) — 고객에게 배송한 뒤 조립 불량 · 부품 · PCB 문제를 접수 → 검토 →
+// 종결(재작업 · 환불 협의 · 안내) 또는 처리 불가. PCB 클레임(sp_pcb_claim)과 같은 틀이다 — 값이 같아도 표를 나눈다(트랙 간 어휘 격리).
+// 재작업은 samplepcb 가 직접 하므로 그 진행(회수 대기 → 회수 입고 → 재작업 중 → 재발송)을 이 표에 적는다.
+model SpSmtClaim {
+  id              BigInt            @id @default(autoincrement())
+  orderRefId      BigInt // sp_smt_order.id
+  mbId            String            @db.VarChar(60) // 주문자(의뢰의 주인) 박제
+  odId            String            @db.VarChar(64)
+  ctId            Int
+  activeKey       String?           @unique @db.VarChar(96) // 열린 클레임 1건 — 'smt:{orderRefId}', 종결하면 null
+  status          String            @default("open") @db.VarChar(16) // open|reviewing|resolved|rejected
+  kind            String            @db.VarChar(24) // assembly|part|pcb|damaged|shortage|other
+  description     String            @db.Text // 증상 설명(대리 접수면 관리자가 적는다)
+  orderedQty      Int // 주문한 견적의 수량 박제(모르면 0)
+  affectedQty     Int // 문제 수량
+  requestedRemedy String            @db.VarChar(24) // rework|refund|consult — 고객 희망(참고값)
+  version         Int               @default(1)
+  createdByRole   String            @db.VarChar(12) // customer|admin(대리 접수)
+  createdBy       String            @db.VarChar(191)
+  adminMbId       String?           @db.VarChar(191)
+  adminResponse   String?           @db.Text // 판정 회신 — 고객에게 보인다
+  faultType       String?           @db.VarChar(24) // assembly|material|customer|shipping_damage|unknown
+  resolutionKind  String?           @db.VarChar(24) // rework|refund_coordination|guidance
+  chargeAmount    Int? // 유상 청구 기록(원) — 실청구는 따로 한다
+  refundAmount    Int? // 환불 협의 기록(원) — 실집행은 주문의 환불
+  reworkStatus    String?           @db.VarChar(16) // waiting_return|returned|reworking|shipped — 재작업으로 종결한 건만
+  submittedAt     DateTime          @default(now())
+  reviewStartedAt DateTime?
+  closedAt        DateTime?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  order           SpSmtOrder        @relation(fields: [orderRefId], references: [id], onDelete: Cascade)
+  events          SpSmtClaimEvent[]
+
+  @@index([orderRefId, submittedAt])
+  @@index([mbId, submittedAt])
+  @@index([status, submittedAt])
+  @@map("sp_smt_claim")
+}
+
+// 클레임의 기록 — 덧붙이기만 한다. 상태 전이(submitted|review_started|resolved|rejected)는 클레임 상태를,
+// 재작업 진행(rework)은 재작업 단계를 fromStatus → toStatus 에 적는다.
+model SpSmtClaimEvent {
+  id         BigInt     @id @default(autoincrement())
+  claimId    BigInt
+  action     String     @db.VarChar(24)
+  actorRole  String     @db.VarChar(12) // customer|admin
+  actorMbId  String     @db.VarChar(191)
+  fromStatus String?    @db.VarChar(16)
+  toStatus   String     @db.VarChar(16)
+  note       String?    @db.Text
+  createdAt  DateTime   @default(now())
+  claim      SpSmtClaim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+
+  @@index([claimId, createdAt])
+  @@map("sp_smt_claim_event")
 }
 
 // SmartSMT 견적 1건. envelope 는 받은 견적서 JSON 전체 — 모르는 칸까지 그대로 둔다(요율 키는 칸 수가 고정이 아니다).

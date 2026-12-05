@@ -145,6 +145,7 @@ export const en = {
       smtPos: 'POs & EQ',
       smtLogistics: 'Shipping & receiving',
       smtAssembly: 'Assembly & delivery',
+      smtClaims: 'Claims & A/S',
       smtLink: 'Link status',
 
       developHome: "Overview",
