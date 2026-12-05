@@ -458,6 +458,139 @@ async function createSpecPart(order: PartsOrder, source: PartSource, kind: 'pcb'
 const jsonOrDbNull = (value: Prisma.JsonValue | null): Prisma.InputJsonValue | typeof Prisma.DbNull =>
   value ?? Prisma.DbNull;
 
+/** 비어 있으면 안 되는 Json 칸 — 읽은 값이 JSON null 이면 JSON null 로 쓴다. */
+const jsonOrJsonNull = (value: Prisma.JsonValue): Prisma.InputJsonValue | typeof Prisma.JsonNull =>
+  value ?? Prisma.JsonNull;
+
+/** 분석 행 한 묶음의 줄 수 — payload 가 커서 나눠 넣는다(lib/bom-analysis.ts 와 같은 생각). */
+const ANALYSIS_COPY_BATCH_SIZE = 50;
+
+type BomQuoteSheetRow = Prisma.SpBomQuoteSheetGetPayload<Record<string, never>>;
+type BomAnalysisComponentRow = Prisma.SpBomAnalysisComponentGetPayload<Record<string, never>>;
+
+/**
+ * 원본의 견적 시트와 활성 분석(분석 시트 · 분석 행)을 복제본으로 옮기고, 복제본의 활성 분석으로 삼는다.
+ * 공급사 최신 시세 조회(Case 의 「공급사 비교·선정」)는 견적 자신의 활성 분석을 엔진에 넘겨야 시작된다 —
+ * 이것이 없으면 autoEnrichQuote 가 바로 null 을 주어 세 공급사가 모두 '미실행'으로 남는다(§13.15).
+ * 원본 분석 행 번호 → 복제본 분석 행 번호를 준다(견적 줄의 추출 근거를 복제본 것으로 잇는다). 원본에 분석이 없으면 빈 Map.
+ */
+async function copyBomAnalysis(
+  tx: Prisma.TransactionClient,
+  original: { activeAnalysisRunId: bigint | null; sheets: readonly BomQuoteSheetRow[] },
+  cloneQuoteId: bigint,
+): Promise<Map<bigint, bigint>> {
+  // 시트의 고름도 그대로 옮긴다 — 옮긴 줄은 고른 시트 · 수동 줄뿐이라 줄 거르기(filterActiveQuoteItems)는 달라지지 않는다.
+  if (original.sheets.length > 0) {
+    await tx.spBomQuoteSheet.createMany({
+      data: original.sheets.map((sheet) => ({
+        quoteId: cloneQuoteId,
+        sheetIndex: sheet.sheetIndex,
+        sheetName: sheet.sheetName,
+        status: sheet.status,
+        componentCount: sheet.componentCount,
+        selected: sheet.selected,
+        failureReason: sheet.failureReason,
+        warnings: jsonOrDbNull(sheet.warnings),
+      })),
+    });
+  }
+  const componentIds = new Map<bigint, bigint>();
+  if (original.activeAnalysisRunId === null) return componentIds;
+  const run = await tx.spBomAnalysisRun.findUnique({
+    where: { id: original.activeAnalysisRunId },
+    include: { sheets: { orderBy: { sheetIndex: 'asc' } } },
+  });
+  if (run === null) return componentIds;
+  const made = await tx.spBomAnalysisRun.create({
+    data: {
+      quoteId: cloneQuoteId,
+      // 엔진 잡은 원본의 것이다 — 복제본은 영속 분석만 쓴다.
+      engineJobId: null,
+      engine: run.engine,
+      schemaVersion: run.schemaVersion,
+      parserVersion: run.parserVersion,
+      sourceFile: run.sourceFile,
+      engineModel: run.engineModel,
+      promptVersion: run.promptVersion,
+      status: run.status,
+      summary: jsonOrJsonNull(run.summary),
+      headers: jsonOrJsonNull(run.headers),
+      failures: jsonOrJsonNull(run.failures),
+      completedAt: run.completedAt,
+    },
+    select: { id: true },
+  });
+  if (run.sheets.length > 0) {
+    await tx.spBomAnalysisSheet.createMany({
+      data: run.sheets.map((sheet) => ({
+        analysisRunId: made.id,
+        sheetIndex: sheet.sheetIndex,
+        sheetName: sheet.sheetName,
+        status: sheet.status,
+        componentCount: sheet.componentCount,
+        columnCount: sheet.columnCount,
+        failureReason: sheet.failureReason,
+        payload: jsonOrJsonNull(sheet.payload),
+      })),
+    });
+  }
+  const madeSheets = await tx.spBomAnalysisSheet.findMany({
+    where: { analysisRunId: made.id },
+    select: { id: true, sheetIndex: true },
+  });
+  const madeSheetIdOf = new Map(madeSheets.map((sheet) => [sheet.sheetIndex, sheet.id] as const));
+  const sheetIndexOf = new Map(run.sheets.map((sheet) => [sheet.id, sheet.sheetIndex] as const));
+  // 원본 분석 행 번호 → 엔진 부품 id. 엔진 부품 id 는 한 분석 안에서 하나뿐이라 복제본 행을 이것으로 되찾는다.
+  const engineIdOf = new Map<bigint, string>();
+  let cursor: bigint | null = null;
+  for (;;) {
+    const batch: BomAnalysisComponentRow[] = await tx.spBomAnalysisComponent.findMany({
+      where: { analysisRunId: run.id },
+      orderBy: { id: 'asc' },
+      take: ANALYSIS_COPY_BATCH_SIZE,
+      ...(cursor === null ? {} : { cursor: { id: cursor }, skip: 1 }),
+    });
+    const last = batch.at(-1);
+    if (last === undefined) break;
+    cursor = last.id;
+    const data = batch.flatMap((component) => {
+      const sheetIndex = sheetIndexOf.get(component.analysisSheetId);
+      const analysisSheetId = sheetIndex === undefined ? undefined : madeSheetIdOf.get(sheetIndex);
+      if (analysisSheetId === undefined) return [];
+      engineIdOf.set(component.id, component.engineComponentId);
+      return [{
+        analysisRunId: made.id,
+        analysisSheetId,
+        engineComponentId: component.engineComponentId,
+        sourceRows: jsonOrJsonNull(component.sourceRows),
+        referenceDesignators: jsonOrJsonNull(component.referenceDesignators),
+        partNumber: component.partNumber,
+        manufacturer: component.manufacturer,
+        componentType: component.componentType,
+        description: component.description,
+        quantity: component.quantity,
+        packageCode: component.packageCode,
+        reviewStatus: component.reviewStatus,
+        confidence: component.confidence,
+        searchText: component.searchText,
+        payload: jsonOrJsonNull(component.payload),
+      }];
+    });
+    if (data.length > 0) await tx.spBomAnalysisComponent.createMany({ data });
+  }
+  const madeComponents = await tx.spBomAnalysisComponent.findMany({
+    where: { analysisRunId: made.id },
+    select: { id: true, engineComponentId: true },
+  });
+  const madeIdOf = new Map(madeComponents.map((component) => [component.engineComponentId, component.id] as const));
+  for (const [originalId, engineId] of engineIdOf) {
+    const madeId = madeIdOf.get(engineId);
+    if (madeId !== undefined) componentIds.set(originalId, madeId);
+  }
+  await tx.spBomQuote.update({ where: { id: cloneQuoteId }, data: { activeAnalysisRunId: made.id } });
+  return componentIds;
+}
+
 /** 후보 한 묶음의 줄 수 — payload 가 커서 한 INSERT 로 보내면 max_allowed_packet 을 넘는다(lib/bom-quote.ts 와 같은 값). */
 const CANDIDATE_COPY_BATCH_SIZE = 20;
 
@@ -518,15 +651,15 @@ async function copyBomCandidates(
   }
 }
 
-/** 부품 — 견적서가 가리키는 BOM 견적을 복제한다(견적 줄과 그 줄의 후보). 만든 견적 번호를 준다. */
+/** 부품 — 견적서가 가리키는 BOM 견적을 복제한다(견적 줄 · 그 줄의 후보 · 시트 · 활성 분석). 만든 견적 번호를 준다. */
 async function cloneBomPart(order: PartsOrder, source: PartSource): Promise<bigint | null> {
   if (source.bomQuoteId === null) return null;
   const original = await prisma.spBomQuote.findUnique({
     where: { id: source.bomQuoteId },
-    include: { items: { orderBy: { rowIdx: 'asc' } }, sheets: { select: { sheetIndex: true, selected: true } } },
+    include: { items: { orderBy: { rowIdx: 'asc' } }, sheets: { orderBy: { sheetIndex: 'asc' } } },
   });
   if (original === null) return null;
-  // 고른 시트의 줄만 옮긴다 — 복제본에는 시트를 두지 않는다(시트가 없으면 모든 줄이 살아 있는 줄이다).
+  // 고른 시트의 줄(과 수동 줄)만 옮긴다.
   const rows = filterActiveQuoteItems(original.items, original.sheets);
   const now = new Date();
   return prisma.$transaction(async (tx) => {
@@ -551,17 +684,20 @@ async function cloneBomPart(order: PartsOrder, source: PartSource): Promise<bigi
         exchangeRateSnapshot: jsonOrDbNull(original.exchangeRateSnapshot),
         partnerFxRates: jsonOrDbNull(original.partnerFxRates),
         uncostedCount: original.uncostedCount,
-        adminMemo: `${provenance(order, 'parts')} 원본 BOM 견적 #${String(original.id)}(SmartSMT 가 만든 초안)의 복제본 — 줄과 후보를 옮겼습니다.`,
+        adminMemo: `${provenance(order, 'parts')} 원본 BOM 견적 #${String(original.id)}(SmartSMT 가 만든 초안)의 복제본 — 줄 · 후보 · 분석을 옮겼습니다.`,
         requestedAt: now,
       },
       select: { id: true },
     });
+    const analysisComponentIds = await copyBomAnalysis(tx, original, quote.id);
     if (rows.length > 0) {
       await tx.spBomQuoteItem.createMany({
         data: rows.map((row) => ({
           quoteId: quote.id,
-          // 추출 근거(비교 화면)는 원본의 분석 행을 그대로 가리킨다 — 원본이 지워지면 비워진다(SetNull).
-          analysisComponentId: row.analysisComponentId,
+          // 추출 근거는 복제본의 분석 행을 가리킨다. 옮기지 못한 행(원본의 지난 분석)은 원본의 것을 그대로 둔다.
+          analysisComponentId: row.analysisComponentId === null
+            ? null
+            : (analysisComponentIds.get(row.analysisComponentId) ?? row.analysisComponentId),
           rowIdx: row.rowIdx,
           included: row.included,
           mpn: row.mpn,

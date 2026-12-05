@@ -9,9 +9,13 @@ const { db, tx, files, shopLink, materials, unconfirm } = vi.hoisted(() => {
     spQuote: { create: vi.fn() },
     spOrderSpec: { create: vi.fn() },
     spFile: { create: vi.fn() },
-    spBomQuote: { create: vi.fn() },
+    spBomQuote: { create: vi.fn(), update: vi.fn() },
     spBomQuoteItem: { createMany: vi.fn(), findMany: vi.fn() },
     spBomQuoteCandidate: { findMany: vi.fn(), createMany: vi.fn() },
+    spBomQuoteSheet: { createMany: vi.fn() },
+    spBomAnalysisRun: { findUnique: vi.fn(), create: vi.fn() },
+    spBomAnalysisSheet: { createMany: vi.fn(), findMany: vi.fn() },
+    spBomAnalysisComponent: { findMany: vi.fn(), createMany: vi.fn() },
   };
   return {
     tx: txMock,
@@ -146,6 +150,9 @@ beforeEach(() => {
   tx.spBomQuote.create.mockResolvedValue({ id: 1800n });
   tx.spBomQuoteItem.findMany.mockResolvedValue([]);
   tx.spBomQuoteCandidate.findMany.mockResolvedValue([]);
+  tx.spBomAnalysisRun.findUnique.mockResolvedValue(null);
+  tx.spBomAnalysisSheet.findMany.mockResolvedValue([]);
+  tx.spBomAnalysisComponent.findMany.mockResolvedValue([]);
   shopLink.mockResolvedValue(PAID);
   materials.spec.mockResolvedValue({ received: false, shortLabel: '생산 중' });
   materials.bom.mockResolvedValue({ received: false, shortLabel: '조달 중' });
@@ -318,6 +325,54 @@ describe('이행 파트 만들기', () => {
     expect(db.spSmtPart.create).toHaveBeenCalledWith({ data: { orderRefId: 7n, kind: 'parts', refId: 1800n, quoteRefId: 70n, createdBy: 'admin' } });
     // 파일은 건드리지 않는다.
     expect(files.upload).not.toHaveBeenCalled();
+  });
+
+  it('부품 — 시트와 활성 분석도 옮겨 복제본의 것으로 삼는다(공급사 최신 시세 조회가 시작되도록, §13.15)', async () => {
+    const item = (rowIdx: number, analysisComponentId: bigint | null) => ({
+      id: BigInt(rowIdx), quoteId: 1747n, analysisComponentId, rowIdx, included: true, mpn: `MPN-${String(rowIdx)}`, sourceSheetIndex: 0,
+      bomQty: 1, orderQty: 6, matchStatus: 'auto', matchEvidence: null, searchRequirements: null, selectedOffer: null, sourceRow: null,
+    });
+    const sheet = { id: 1n, quoteId: 1747n, sheetIndex: 0, sheetName: 'BOM', status: 'parsed', componentCount: 2, selected: true, failureReason: null, warnings: ['w'] };
+    db.spBomQuote.findUnique.mockImplementation(({ include }: { include?: unknown }) =>
+      Promise.resolve(
+        include === undefined
+          ? { id: 1747n, mbId: 'apibot' }
+          : {
+              id: 1747n, mbId: 'apibot', activeAnalysisRunId: 600n, sourceKind: 'upload', fileName: 'bom.xlsx', procurementMode: 'sample', setQty: 5, spareQty: 1,
+              itemsTotal: 1, shippingFee: 0, managementFee: 0, finalTotal: 1, usdKrwRateUsed: null, exchangeRateSnapshot: null, partnerFxRates: null, uncostedCount: 0,
+              items: [item(0, 900n), item(1, 901n), item(2, 555n), item(3, null)],
+              sheets: [sheet],
+            },
+      ),
+    );
+    tx.spBomAnalysisRun.findUnique.mockResolvedValue({
+      id: 600n, quoteId: 1747n, engineJobId: 'job-original', engine: 'sp-engine', schemaVersion: '1', parserVersion: 'p', sourceFile: 'bom.xlsx',
+      engineModel: null, promptVersion: null, status: 'completed', summary: { components: 2 }, headers: [], failures: [], completedAt: new Date('2026-12-05T00:00:00Z'),
+      sheets: [{ id: 10n, analysisRunId: 600n, sheetIndex: 0, sheetName: 'BOM', status: 'parsed', componentCount: 2, columnCount: 8, failureReason: null, payload: { sheet_index_0based: 0 } }],
+    });
+    tx.spBomAnalysisRun.create.mockResolvedValue({ id: 700n });
+    tx.spBomAnalysisSheet.findMany.mockResolvedValue([{ id: 20n, sheetIndex: 0 }]);
+    const component = (id: bigint, engineComponentId: string) => ({
+      id, analysisRunId: 600n, analysisSheetId: 10n, engineComponentId, sourceRows: [2], referenceDesignators: ['R1'], partNumber: 'P', manufacturer: null,
+      componentType: null, description: null, quantity: 1, packageCode: null, reviewStatus: 'ok', confidence: 0.9, searchText: 'P', payload: { component_id: engineComponentId },
+    });
+    tx.spBomAnalysisComponent.findMany
+      .mockResolvedValueOnce([component(900n, 'c-a'), component(901n, 'c-b')])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: 3000n, engineComponentId: 'c-a' }, { id: 3001n, engineComponentId: 'c-b' }]);
+    await createSmtPart(7n, 'parts', 'admin', log);
+    // 시트는 고름째 옮긴다.
+    expect(tx.spBomQuoteSheet.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ quoteId: 1800n, sheetIndex: 0, sheetName: 'BOM', selected: true, warnings: ['w'] })] });
+    // 분석 실행은 복제본 것으로 새로 만든다 — 엔진 잡 번호는 원본의 것이라 비운다.
+    const run = (tx.spBomAnalysisRun.create.mock.calls[0]?.[0] as { data: Record<string, unknown> }).data;
+    expect(run).toMatchObject({ quoteId: 1800n, engineJobId: null, engine: 'sp-engine', status: 'completed', summary: { components: 2 } });
+    expect(tx.spBomAnalysisSheet.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ analysisRunId: 700n, sheetIndex: 0, columnCount: 8 })] });
+    const components = (tx.spBomAnalysisComponent.createMany.mock.calls[0]?.[0] as { data: Record<string, unknown>[] }).data;
+    expect(components.map((row) => [row.analysisRunId, row.analysisSheetId, row.engineComponentId])).toEqual([[700n, 20n, 'c-a'], [700n, 20n, 'c-b']]);
+    expect(tx.spBomQuote.update).toHaveBeenCalledWith({ where: { id: 1800n }, data: { activeAnalysisRunId: 700n } });
+    // 견적 줄의 추출 근거는 복제본의 분석 행으로 바꾼다. 옮기지 못한 행(555)은 그대로, 없던 것은 없는 대로.
+    const rows = (tx.spBomQuoteItem.createMany.mock.calls[0]?.[0] as { data: Record<string, unknown>[] }).data;
+    expect(rows.map((row) => row.analysisComponentId)).toEqual([3000n, 3001n, 555n, null]);
   });
 
   it('부품 — 복제본의 줄이 원본과 짝이 맞지 않으면 후보를 옮기지 않는다(줄은 그대로)', async () => {
