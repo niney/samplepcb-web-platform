@@ -1782,3 +1782,12 @@ pnpm --dir samplepcb-web-mono-app/apps/api smartsmt:replay --recent          # �
 **운영 반영** — `prisma migrate deploy`(13.13 의 것과 함께 2본) → API · 웹 → sp-php(새 파일 3 · `orderinquiryview.php` · `default_shop.css` · `version.extend.php`).
 
 **시험** — 단위 `smartsmt-claim.test.ts` 18(접수 자격 · 접수 · 판정 전이 · 재작업 · 수 세기 · 고객 모양 · 사진 정리). API 단위 1,958. e2e `smt-claim` 5(① 주문 전 · 배송 전 거절, 카드 없음 → ② 고객이 주문내역에서 사진과 함께 접수 · 남의 의뢰 · 중복 접수 거절 → ③ 큐에서 찾아 검토 · 재작업으로 종결 · 사진 내려받기 → ④ 재작업 한 칸씩 · 판 불일치 · 고객 화면의 답변과 단계 · 내부 값 비노출 → ⑤ 대리 접수 · 수량 초과 · 처리 불가).
+
+### 13.15 부품 복제본의 분석 — 공급사 비교·선정이 시작되게 (2026-12-05)
+
+사용자 질문(12-05): 부품 Case(`/app/admin/smartbom/cases/2280`)의 「공급사 비교·선정」에 고를 공급사가 하나도 안 나온다.
+
+- **원인**: 대화상자를 열면 선정 부품 MPN 의 3사 최신 시세를 새로 조회한다(`POST /api/admin/bom-quotes/:id/supplier-offer-refresh` → `autoEnrichQuote`). 이 조회는 견적 자신의 **활성 분석**(`activeAnalysisRunId`)과 **고른 시트**를 엔진에 넘겨야 시작되는데, `cloneBomPart` 가 견적 줄과 후보만 옮기고 분석 · 시트는 옮기지 않았다. 그래서 `autoEnrichQuote` 가 바로 `null` → 502 `SUPPLIER_REFRESH_NOT_STARTED` → 세 공급사 모두 「미실행 · 해당 품번 결과 없음」. 로컬 한 건이 아니라 **SMT 의뢰로 만든 모든 부품 Case** 에 해당했다(부품 복제는 §13.8 부터 이 브랜치에만 있어 운영에는 아직 없다).
+- **고침**(`lib/smartsmt-parts.ts` `copyBomAnalysis`): 복제할 때 원본의 견적 시트(고름째)와 활성 분석 실행(분석 시트 · 분석 행)을 복제본 것으로 새로 만들고 `activeAnalysisRunId` 로 삼는다. 견적 줄의 `analysisComponentId` 는 엔진 부품 id 로 짝지어 복제본의 분석 행으로 바꾼다(옮기지 못한 행은 원본 것을 그대로 둔다). 엔진 잡 번호는 원본의 것이라 비운다. DB 구조 변경 없음.
+- **이미 만든 Case**: 고친 뒤에 만든 Case 만 분석을 가진다. 로컬에서 그 전에 만든 부품 Case 는 다시 만들어야 한다 — 「이행」 카드의 [다시 만들기]는 「새 견적과 다름」일 때만 보이므로 `createSmtPart(…, { recreate: true })` 를 직접 부른다(협력사 견적 · 발주가 없을 때만 된다).
+- **확인**: 로컬 의뢰 `662263c9c000` 의 부품 Case 를 다시 만들었다(#2280 → **#2289**, 분석 행 141 · 견적 줄 141 이 모두 복제본 분석에 이어짐, 후보 719). [검토 시작] 뒤 「공급사 비교·선정」을 열자 선정 부품 94행의 3사 시세 조회가 끝까지 돌았다(DigiKey 95회 · Mouser 110회(일부 실패) · UniKeyIC 95회, 「결과 없음」 0). 단위 시험 1건 추가(전체 1,959 통과), e2e `smt-linked` · `smt-order-flow` 14건 통과.
