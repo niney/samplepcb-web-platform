@@ -19,7 +19,7 @@ import { releaseSmtCart, smtShopLinkOf } from './smartsmt-shop-order';
 
 const BLOCK_OF: Readonly<Record<SmtPartKind, string | null>> = { pcb: 'PCB', stencil: null, parts: 'PARTS' };
 
-/** 그 의뢰의 지금 견적(주문한 견적, 없으면 마지막 견적)이 시킨 파트의 트랙 금액. 메탈마스크는 트랙이 값을 정하지 않아 싣지 않는다. */
+/** 그 의뢰의 지금 견적(주문한 견적, 없으면 마지막 견적)이 시킨 파트의 트랙 금액. 메탈마스크는 트랙에 맡기지 않아(§13.16) 싣지 않는다. */
 export async function loadSmtTrackPrices(orderRowId: bigint): Promise<AdminSmtTrackPriceType[]> {
   const order = await prisma.spSmtOrder.findUnique({
     where: { id: orderRowId },
@@ -77,7 +77,8 @@ export async function smtQuoteMatchesTracks(orderRowId: bigint, quoteRowId: bigi
   return smtReviewMatchesTracks(amounts, tracked);
 }
 
-const TRACK_KINDS: Readonly<Record<SmtPartTrack, readonly string[]>> = { pcb: ['pcb', 'stencil'], bom: ['parts'] };
+// 메탈마스크는 트랙의 Case 가 없다(§13.16) — 그 금액은 SMT 담당자가 견적 확정에서 정한다.
+const TRACK_KINDS: Readonly<Record<SmtPartTrack, readonly string[]>> = { pcb: ['pcb'], bom: ['parts'] };
 
 /**
  * 그 의뢰의 보낸 견적(지금 견적의 확정)을 임시 저장으로 되돌린다 — 트랙의 금액이 바뀌어 박아 둔 합계가 낡았을 때.

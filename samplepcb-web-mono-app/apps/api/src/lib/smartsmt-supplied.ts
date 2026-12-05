@@ -3,9 +3,11 @@ import { SMT_PART_KINDS } from '@sp/api-contract';
 import type { AdminSmtSuppliedType, SmtPartKind, SmtSuppliedReason } from '@sp/api-contract';
 import { prisma } from './prisma';
 
-// ── SMT 의뢰의 사급 자재 — 고객이 보내는 PCB · 메탈마스크 · 부품 (docs/SMARTSMT_INTEGRATION.md §13.13) ──────────────
-// 시킨 파트의 입고는 그 트랙의 입고 확인을 읽는다(lib/smartsmt-materials.ts). 사급은 읽을 데가 없어 담당자가 적는다(sp_smt_supplied).
+// ── SMT 의뢰의 직접 적는 자재 — 사급(§13.13) · 메탈마스크 직접 조달(§13.16) (docs/SMARTSMT_INTEGRATION.md) ──────────
+// 트랙에 맡긴 파트(PCB · 부품)의 입고는 그 트랙의 입고 확인을 읽는다(lib/smartsmt-materials.ts). 읽을 데가 없는 자재는 담당자가 적는다(sp_smt_supplied).
 //   · 무엇이 사급인가는 견적서가 말한다 — 조립(smt)은 시켰는데 공정 목록에 없는 파트, 그리고 부품을 시켰어도 사급으로 표시된 줄.
+//   · 메탈마스크를 시켰으면 samplepcb 가 국내 업체에 직접 주문한다 — 트랙의 Case 가 없어 같은 기록에 적는다(in_house).
+//     메탈마스크는 시켰거나(in_house) 안 시켰거나(not_ordered) 둘 중 하나라 종류(kind)마다 기록이 섞이지 않는다.
 //   · 기록은 덧붙이기만 한다. 종류마다 마지막 줄이 지금 상태다(received 입고 확인 · waived 받지 않음 · undone 되돌림).
 //   · 입고 확인 또는 받지 않음이면 그 자재는 조립 시작을 막지 않는다.
 
@@ -21,18 +23,22 @@ const isRecord = (value: unknown): value is JsonRecord => typeof value === 'obje
 const asRecord = (value: unknown): JsonRecord => (isRecord(value) ? value : {});
 
 /**
- * 순수 — 견적서의 공정 목록과 사급 부품 줄 수 → 고객이 보낼 자재.
- * 공정 목록이 없는 견적서는 전부 시킨 것으로 본다(견적서의 규칙). 조립을 시키지 않은 의뢰에는 받을 자재가 없다.
+ * 순수 — 견적서의 공정 목록과 사급 부품 줄 수 → 직접 적을 자재.
+ * 공정 목록이 없는 견적서는 전부 시킨 것으로 본다(견적서의 규칙). 조립을 시키지 않은 의뢰에는 사급이 없다 —
+ * 시킨 메탈마스크(직접 조달)는 조립과 상관없이 싣는다(만들어 들여야 하는 것은 같다).
  */
 export function expectedSmtSupplied(
   processes: Prisma.JsonValue | null | undefined,
   suppliedPartLines: number | null | undefined,
 ): SmtSuppliedExpect[] {
   const listed = Array.isArray(processes) ? processes.filter((item): item is string => typeof item === 'string') : null;
-  if (listed !== null && !listed.includes('smt')) return [];
+  const assembled = listed === null || listed.includes('smt');
   const out: SmtSuppliedExpect[] = [];
   for (const kind of SMT_PART_KINDS) {
-    if (listed !== null && !listed.includes(kind)) out.push({ kind, reason: 'not_ordered', lines: null });
+    const ordered = listed === null || listed.includes(kind);
+    if (kind === 'stencil' && ordered) out.push({ kind, reason: 'in_house', lines: null });
+    else if (!assembled) continue;
+    else if (!ordered) out.push({ kind, reason: 'not_ordered', lines: null });
     else if (kind === 'parts' && (suppliedPartLines ?? 0) > 0) out.push({ kind, reason: 'customer_lines', lines: suppliedPartLines ?? null });
   }
   return out;
@@ -98,7 +104,7 @@ export async function suppliedPartLinesFor(quote: SmtSuppliedQuote): Promise<num
   return lines;
 }
 
-/** 의뢰의 사급 자재와 그 입고 — 견적이 없으면 빈 목록. */
+/** 의뢰의 직접 적는 자재(사급 · 직접 조달)와 그 입고 — 견적이 없으면 빈 목록. */
 export async function loadSmtSupplied(orderRowId: bigint, quote: SmtSuppliedQuote | null): Promise<AdminSmtSuppliedType[]> {
   if (quote === null) return [];
   // 사급 줄 수는 부품을 시킨 견적에서만 뜻이 있다 — 그 밖에는 견적서를 읽지 않는다.

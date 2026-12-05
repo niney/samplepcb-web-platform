@@ -4216,7 +4216,7 @@ export async function listPcbCaseSpecs(params: {
   // SMT 의뢰의 파트(§13.8)는 자기 카트 줄이 없다(s.ctId NULL) — 상위 SMT 주문의 카트 줄로 구간(견적 · 결제 · 발주 대기)을 정한다.
   // 고객이 결제한 것은 상위 주문 한 줄이다. sp_smt_part(kind, refId) 색인으로 스펙마다 한 번 찾는다.
   const base = `FROM sp_order_spec s
-      LEFT JOIN sp_smt_part smp ON smp.refId = s.id AND smp.kind IN ('pcb', 'stencil') AND s.ctId IS NULL
+      LEFT JOIN sp_smt_part smp ON smp.refId = s.id AND smp.kind = 'pcb' AND s.ctId IS NULL
       LEFT JOIN sp_smt_order smo ON smo.id = smp.orderRefId
       LEFT JOIN g5_shop_cart c ON c.ct_id = COALESCE(s.ctId, smo.ctId)
       LEFT JOIN g5_shop_order o ON o.od_id = c.od_id

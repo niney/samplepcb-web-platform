@@ -2,8 +2,9 @@
 //
 // SMT 의뢰의 PCB · 부품은 그 트랙의 메뉴에서 **견적부터** 하던 대로 한다. 같은 건이 SMT 메뉴와 그 트랙의 메뉴 양쪽에 보인다.
 // 무엇을 지키는가:
-//   ① 견적서를 받으면(결제 전) PCB · 메탈마스크 · 부품의 Case 가 자동으로 생긴다 — PCB 는 고객 없는 견적 대기 프로젝트 + 제조 파일 사본,
-//      부품은 서비스 계정 BOM 견적의 복제본(요청 상태 · 고른 시트의 줄만). 고객의 PCB 견적관리에는 보이지 않는다
+//   ① 견적서를 받으면(결제 전) PCB · 부품의 Case 가 자동으로 생긴다 — PCB 는 고객 없는 견적 대기 프로젝트 + 제조 파일 사본,
+//      부품은 서비스 계정 BOM 견적의 복제본(요청 상태 · 고른 시트의 줄만). 고객의 PCB 견적관리에는 보이지 않는다.
+//      메탈마스크는 Case 를 만들지 않는다(§13.16 — 직접 주문, 「이행」 카드에서 입고를 적는다)
 //   ② PCB · BOM 목록이 그 건에 [SMT] 표지(의뢰 · 의뢰한 고객)를 싣고, 출처(origin)로 거른다. Case 상세가 상위 의뢰를 싣는다
 //   ③ SMT 견적의 PCB · 부품 금액은 그 트랙의 확정가다 — 확정 전에는 견적을 보낼 수 없고(TRACK_PRICE_PENDING),
 //      PCB 확정가(부가세 포함)의 공급가 · BOM 회신 확정의 확정 합계가 그대로 들어간다. 화면이 보낸 값은 버린다
@@ -205,15 +206,18 @@ describe.skipIf(!RUN)('SMT 의뢰와 PCB · 스마트 BOM 프로세스의 연계
     }
   });
 
-  test('① 견적서를 받으면 결제 전에 PCB · 메탈마스크 · 부품의 Case 가 자동으로 생긴다', async () => {
+  test('① 견적서를 받으면 결제 전에 PCB · 부품의 Case 가 자동으로 생긴다 — 메탈마스크는 만들지 않는다', async () => {
     const prisma = getPrisma();
     const { parts, trackPrices } = await detail();
     expect(parts.map((part) => [part.kind, part.requested, part.refId !== null, part.creatable, part.stale])).toEqual([
       ['pcb', true, true, false, false],
-      ['stencil', true, true, false, false],
+      ['stencil', true, false, false, false],
       ['parts', true, true, false, false],
     ]);
     const refs = await smtPartRefs(ORDER);
+    expect(refs.has('stencil')).toBe(false);
+    // 메탈마스크 파트는 Case 를 만들 수 없다(계약이 받지 않는다).
+    expect((await api(admin(), 'POST', `/api/admin/smt/orders/${String(orderRowId)}/parts`, { kind: 'stencil' })).status).toBe(400);
     specId = refs.get('pcb') ?? 0n;
     cloneId = refs.get('parts') ?? 0n;
 
@@ -222,7 +226,6 @@ describe.skipIf(!RUN)('SMT 의뢰와 PCB · 스마트 BOM 프로세스의 연계
     expect(spec).toMatchObject({ mbId: null, ctId: null, status: 'active', quoteStatus: 'rfq', finalPrice: null, projectName: `[SMT] ${TITLE}` });
     expect(await prisma.spFile.count({ where: { refType: 'sp_order_spec', refId: specId, fileType: 'gerber' } })).toBe(1);
     expect(((await prisma.spSmtPart.findFirst({ where: { orderRefId: orderRowId, kind: 'pcb' }, select: { createdBy: true } })) as { createdBy: string }).createdBy).toBe('auto');
-    expect(await prisma.spOrderSpec.findUnique({ where: { id: refs.get('stencil') ?? 0n }, select: { category: true, mbId: true } })).toEqual({ category: 'metalMask', mbId: null });
 
     // 부품 — 복제본은 고객의 견적 요청처럼 '요청' 상태로 BOM 견적관리에 들어간다. 고른 시트의 줄만.
     const clone = (await prisma.spBomQuote.findUnique({ where: { id: cloneId }, select: { mbId: true, status: true, ctId: true, title: true, _count: { select: { items: true } } } })) as Record<string, unknown>;
@@ -433,7 +436,7 @@ describe.skipIf(!RUN)('SMT 의뢰와 PCB · 스마트 BOM 프로세스의 연계
     let now = await detail();
     expect(now.parts.map((part) => [part.kind, part.refId, part.stale])).toEqual([
       ['pcb', Number(specId), false],
-      ['stencil', Number((await smtPartRefs(ORDER)).get('stencil')), false],
+      ['stencil', null, false],
       ['parts', Number(cloneId), false],
     ]);
     expect(now.review).toBeNull(); // 새 견적은 아직 보내지 않았다
@@ -464,7 +467,7 @@ describe.skipIf(!RUN)('SMT 의뢰와 PCB · 스마트 BOM 프로세스의 연계
     expect(removed.status, JSON.stringify(removed.json)).toBe(200);
     expect((removed.json as { data: Record<string, unknown> }).data).toMatchObject({ deletedCount: 1, skipped: [] });
     expect(await prisma.spSmtOrder.findUnique({ where: { id: orderRowId } })).toBeNull();
-    expect(await prisma.spOrderSpec.count({ where: { id: { in: [refs.get('pcb') ?? 0n, refs.get('stencil') ?? 0n] } } })).toBe(0);
+    expect(await prisma.spOrderSpec.count({ where: { id: refs.get('pcb') ?? 0n } })).toBe(0);
     expect(await prisma.spBomQuote.count({ where: { id: refs.get('parts') ?? 0n } })).toBe(0);
     // 원본 BOM 견적은 남는다.
     expect(await prisma.spBomQuote.count({ where: { id: bomFixtureId } })).toBe(1);

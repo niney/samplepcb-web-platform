@@ -9,6 +9,8 @@ import {
   SMT_PART_BLOCK_LABELS,
   SMT_PART_KIND_LABELS,
   SMT_SUPPLIED_KIND_LABELS,
+  isSmtCustomerSupplied,
+  isSmtTrackedPartKind,
   smartsmtLabel,
   type AdminSmtAssemblyBodyType,
   type AdminSmtAssemblyType,
@@ -35,10 +37,11 @@ import { smtDateTime } from './smt-format';
 import { useCreateSmtPart, useMoveSmtAssembly, useRecordSmtSupplied, useRefreshSmt } from './useAdminSmt';
 
 // 「이행」 카드 — 결제된 SMT 의뢰가 끝까지 가는 길(docs/SMARTSMT_INTEGRATION.md §13.6 · §13.7).
-//   ① 자재: PCB · 메탈마스크 · 부품을 기존 트랙에 맡긴다. 파트마다 그 트랙의 Case 하나(PCB · 메탈마스크 = PCB 협력 Case,
-//      부품 = 스마트 BOM Case)를 만들고, 거기서 하던 대로 협력사 견적 → 발주 → 입고를 한다. 여기는 만들기와 가는 길,
-//      진행 한 줄, 입고 여부만 보인다 — 일은 그 Case 에서 한다.
-//      고객이 보내는 자재(사급 — 시키지 않은 파트 · 사급으로 표시된 부품 줄)는 말해 줄 Case 가 없어 여기서 입고를 적는다(§13.13).
+//   ① 자재: PCB · 부품을 기존 트랙에 맡긴다. 파트마다 그 트랙의 Case 하나(PCB = PCB 협력 Case, 부품 = 스마트 BOM Case)를
+//      만들고, 거기서 하던 대로 협력사 견적 → 발주 → 입고를 한다. 여기는 만들기와 가는 길, 진행 한 줄, 입고 여부만 보인다 —
+//      일은 그 Case 에서 한다.
+//      메탈마스크는 트랙에 맡기지 않는다 — 업체에 직접 주문하고 여기서 입고를 적는다(§13.16).
+//      고객이 보내는 자재(사급 — 시키지 않은 파트 · 사급으로 표시된 부품 줄)도 말해 줄 Case 가 없어 여기서 입고를 적는다(§13.13).
 //   ② 조립: samplepcb 가 직접 한다. 자재가 모두 입고되면 조립 시작 → 검사 → 조립 완료로 한 칸씩 올린다(내릴 수도 있다).
 //      자재가 덜 들어왔는데 시작해야 하면(부분 입고) 사유를 적고 시작한다.
 //   ③ 배송: 조립 완료 뒤에 고객에게 보낸다(통합 주문의 배송 처리 — PCB 고객 배송과 같은 대화상자).
@@ -74,12 +77,15 @@ const caseTo = (part: AdminSmtPartType): RouteLocationRaw | null =>
         query: smtCrossQuery(route.fullPath),
       };
 
-// 사급 자재(§13.13) — 시키지 않은 파트는 그 파트 줄에서, 부품을 시켰지만 일부 줄이 사급이면 따로 선 줄에서 입고를 적는다.
+// 직접 적는 자재 — 시키지 않은 파트(사급, §13.13)와 직접 주문하는 메탈마스크(§13.16)는 그 파트 줄에서,
+// 부품을 시켰지만 일부 줄이 사급이면 따로 선 줄에서 입고를 적는다.
 const supplied = computed(() => props.assembly?.supplied ?? []);
 const suppliedOf = (kind: SmtPartKind): AdminSmtSuppliedType | null =>
-  supplied.value.find((item) => item.kind === kind && item.reason === 'not_ordered') ?? null;
+  supplied.value.find((item) => item.kind === kind && item.reason !== 'customer_lines') ?? null;
 const extraSupplied = computed(() => supplied.value.filter((item) => item.reason === 'customer_lines'));
-const suppliedDone = computed(() => supplied.value.filter((item) => item.status !== 'waiting').length);
+const sentItems = computed(() => supplied.value.filter((item) => isSmtCustomerSupplied(item.reason)));
+const sentDone = computed(() => sentItems.value.filter((item) => item.status !== 'waiting').length);
+const inHouseItems = computed(() => supplied.value.filter((item) => item.reason === 'in_house'));
 // 주문됐고 아직 배송 전이면 적을 수 있다(결제 전에도 — 자재가 입금보다 먼저 올 수 있다).
 const suppliedEditable = computed(() => {
   const reason = props.assembly?.blockReason ?? null;
@@ -89,7 +95,10 @@ const suppliedEditable = computed(() => {
 const rows = computed(() =>
   props.parts.map((part) => ({
     part,
-    supplied: part.requested ? null : suppliedOf(part.kind),
+    // 트랙에 맡긴 파트는 Case 가 말한다. 메탈마스크 · 시키지 않은 파트는 직접 적는 줄이 말한다.
+    supplied: part.requested && isSmtTrackedPartKind(part.kind) ? null : suppliedOf(part.kind),
+    // 시킨 메탈마스크 — 주문 전이라 아직 적을 줄이 없을 때의 안내.
+    inHouse: part.requested && !isSmtTrackedPartKind(part.kind),
     label: SMT_PART_KIND_LABELS[part.kind],
     to: caseTo(part),
     caseName: part.kind === 'parts' ? `BOM Case #${String(part.refId)}` : `PCB Case #${String(part.refId)}`,
@@ -97,14 +106,23 @@ const rows = computed(() =>
     reason: part.blockReason === null ? '' : smartsmtLabel(SMT_PART_BLOCK_LABELS, part.blockReason, ''),
   })),
 );
-const madeCount = computed(() => props.parts.filter((part) => part.refId !== null).length);
-const requestedCount = computed(() => props.parts.filter((part) => part.requested).length);
-const receivedCount = computed(() => props.parts.filter((part) => part.requested && part.received).length);
+// 트랙에 맡긴 파트(Case)만 센다 — 메탈마스크는 Case 가 없다.
+const trackedParts = computed(() => props.parts.filter((part) => isSmtTrackedPartKind(part.kind)));
+const madeCount = computed(() => trackedParts.value.filter((part) => part.refId !== null).length);
+const requestedCount = computed(() => trackedParts.value.filter((part) => part.requested).length);
+// 입고 — 트랙의 파트와 직접 주문하는 메탈마스크(받지 않음도 끝난 것으로 센다).
+const ownTotal = computed(() => requestedCount.value + inHouseItems.value.length);
+const ownReceived = computed(
+  () =>
+    trackedParts.value.filter((part) => part.requested && part.received).length +
+    inHouseItems.value.filter((item) => item.status !== 'waiting').length,
+);
 
 const failText = (e: unknown, fallback: string): string => (e instanceof ApiRequestError && e.message !== '' ? e.message : fallback);
 
 async function make(kind: SmtPartKind, recreate = false): Promise<void> {
-  if (create.isPending.value) return;
+  // 메탈마스크는 Case 를 만들지 않는다(§13.16) — 단추도 없다.
+  if (create.isPending.value || !isSmtTrackedPartKind(kind)) return;
   // 다시 만들기 — 옛 Case 가 협력사 견적 · 확정가째 지워진다. 한 번 더 묻는다.
   if (
     recreate &&
@@ -128,12 +146,13 @@ async function make(kind: SmtPartKind, recreate = false): Promise<void> {
   }
 }
 
-// ── 사급 자재 입고 ──────────────────────────────────────────────────────────────
+// ── 직접 적는 자재 입고(사급 · 메탈마스크 직접 주문) ──────────────────────────────────
 async function recordSupplied(item: AdminSmtSuppliedType | null, action: SmtSuppliedAction): Promise<void> {
   if (item === null || supply.isPending.value) return;
   error.value = '';
-  const name = `${SMT_SUPPLIED_KIND_LABELS[item.kind]}(사급)`;
-  const fallback = '사급 자재 입고를 적지 못했습니다. 잠시 후 다시 시도해 주세요.';
+  const inHouse = item.reason === 'in_house';
+  const name = inHouse ? SMT_SUPPLIED_KIND_LABELS[item.kind] : `${SMT_SUPPLIED_KIND_LABELS[item.kind]}(사급)`;
+  const fallback = '자재 입고를 적지 못했습니다. 잠시 후 다시 시도해 주세요.';
   const send = (note?: string): Promise<void> =>
     supply
       .mutateAsync({ orderRowId: props.orderRowId, body: { kind: item.kind, action, ...(note === undefined || note === '' ? {} : { note }) } })
@@ -155,8 +174,12 @@ async function recordSupplied(item: AdminSmtSuppliedType | null, action: SmtSupp
   await promptDialog({
     title: waive ? `${name} — 받지 않음` : `${name} — 입고 확인`,
     description: waive
-      ? '고객에게서 받을 자재가 없을 때만 적어 주세요(예: 보유 메탈마스크 재사용). 조립 시작을 막지 않게 됩니다.'
-      : '고객이 보낸 자재가 들어와 수량 · 상태를 확인했을 때 적어 주세요. 고객 주문내역의 진행 표시도 함께 바뀝니다.',
+      ? inHouse
+        ? '새로 만들지 않을 때만 적어 주세요(예: 지난 주문의 메탈마스크 재사용). 조립 시작을 막지 않게 됩니다.'
+        : '고객에게서 받을 자재가 없을 때만 적어 주세요(예: 보유 메탈마스크 재사용). 조립 시작을 막지 않게 됩니다.'
+      : inHouse
+        ? '주문한 메탈마스크가 들어왔을 때 적어 주세요. 업체 · 원가를 메모로 남겨 두면 나중에 찾기 쉽습니다. 고객 주문내역의 진행 표시도 함께 바뀝니다.'
+        : '고객이 보낸 자재가 들어와 수량 · 상태를 확인했을 때 적어 주세요. 고객 주문내역의 진행 표시도 함께 바뀝니다.',
     confirmLabel: waive ? '받지 않음으로 적기' : '입고 확인',
     fields: [
       {
@@ -165,7 +188,11 @@ async function recordSupplied(item: AdminSmtSuppliedType | null, action: SmtSupp
         type: 'textarea',
         required: waive,
         maxlength: 500,
-        placeholder: waive ? '예: 지난 주문의 메탈마스크를 다시 씁니다' : '예: PCB 22장 도착(12/5), 외관 이상 없음',
+        placeholder: waive
+          ? '예: 지난 주문의 메탈마스크를 다시 씁니다'
+          : inHouse
+            ? '예: ○○스텐실 · 양면 2 SET · 240,000원 · 12/5 도착'
+            : '예: PCB 22장 도착(12/5), 외관 이상 없음',
       },
     ],
     submit: (values) => send(values.note ?? ''),
@@ -183,7 +210,7 @@ const NEXT_LABELS: Readonly<Record<SmtAssemblyStage, string>> = {
 const stageVariant = (stage: SmtAssemblyStage): 'secondary' | 'info' | 'warning' | 'success' =>
   stage === 'done' ? 'success' : stage === 'inspecting' ? 'warning' : stage === 'assembling' ? 'info' : 'secondary';
 
-/** 아직 들어오지 않은 자재 — 시킨 파트와 고객이 보내는 자재(사급). */
+/** 아직 들어오지 않은 자재 — 시킨 파트(메탈마스크 직접 주문 포함)와 고객이 보내는 자재(사급). */
 const waitingNames = (a: AdminSmtAssemblyType): string[] => [
   ...a.waiting.map((kind) => SMT_PART_KIND_LABELS[kind]),
   ...a.waitingSupplied.map((kind) => `${SMT_SUPPLIED_KIND_LABELS[kind]}(사급)`),
@@ -234,7 +261,7 @@ async function advance(): Promise<void> {
   const fallback = '조립 단계를 바꾸지 못했습니다. 잠시 후 다시 시도해 주세요.';
   if (view.needsForce) {
     const waitingText = view.waitingMaterials
-      ? `아직 입고되지 않은 자재가 있습니다(${waitingNames(view.a).join(' · ')}). 고객이 보낸 자재가 들어왔으면 먼저 사급 줄에서 입고 확인을 적어 주세요. 먼저 들어온 자재로 시작하는 경우에만 사유를 적고 진행해 주세요.`
+      ? `아직 입고되지 않은 자재가 있습니다(${waitingNames(view.a).join(' · ')}). 메탈마스크 · 고객이 보낸 자재가 들어왔으면 먼저 그 줄에서 입고 확인을 적어 주세요. 먼저 들어온 자재로 시작하는 경우에만 사유를 적고 진행해 주세요.`
       : '';
     const eqText = view.openEq
       ? `끝나지 않은 고객 확인 요청이 ${String(view.a.openEqs)}건 있습니다. 회신을 기다리지 않고 진행하는 사유를 적어 주세요.`
@@ -297,8 +324,8 @@ async function finish(): Promise<void> {
     <template #title>이행</template>
     <template #meta>
       <span data-testid="smt-fulfillment-count">
-        파트 {{ madeCount }} / {{ requestedCount }}<template v-if="requestedCount > 0"> · 입고 {{ receivedCount }} / {{ requestedCount }}</template><template v-if="supplied.length > 0"> · 사급 {{ suppliedDone }} / {{ supplied.length }}</template>
-        — PCB · 부품은 각 Case 에서 견적부터 하던 대로, SMT 조립은 자재가 입고된 뒤 직접 합니다
+        파트 {{ madeCount }} / {{ requestedCount }}<template v-if="ownTotal > 0"> · 입고 {{ ownReceived }} / {{ ownTotal }}</template><template v-if="sentItems.length > 0"> · 사급 {{ sentDone }} / {{ sentItems.length }}</template>
+        — PCB · 부품은 각 Case 에서 견적부터 하던 대로, 메탈마스크는 직접 주문해 여기서 입고를 적고, SMT 조립은 자재가 입고된 뒤 직접 합니다
       </span>
     </template>
     <!-- 띠 자리는 늘 둔다 — SectionCard 는 슬롯이 있는지를 처음 한 번만 본다. -->
@@ -339,13 +366,16 @@ async function finish(): Promise<void> {
           </Button>
         </template>
         <template v-else-if="row.supplied !== null">
-          <!-- 시키지 않은 파트 — 고객이 보낸다(사급). 입고를 여기서 적는다(§13.13). -->
+          <!-- 시키지 않은 파트(사급, §13.13) · 직접 주문하는 메탈마스크(§13.16) — 입고를 여기서 적는다. -->
           <SmtSuppliedRow
             :item="row.supplied"
             :editable="suppliedEditable"
             :busy="supply.isPending.value"
             @record="(action) => void recordSupplied(row.supplied, action)"
           />
+        </template>
+        <template v-else-if="row.inHouse">
+          <span class="text-muted-foreground min-w-0 flex-1" data-testid="smt-part-in-house">업체에 직접 주문합니다 — 주문된 뒤 여기서 입고를 적습니다</span>
         </template>
         <template v-else-if="!row.part.requested">
           <span class="text-muted-foreground min-w-0 flex-1">이 의뢰에서 시키지 않음</span>

@@ -51,7 +51,7 @@ vi.mock('./smartsmt-materials', async (original) => ({
   bomMaterial: materials.bom,
 }));
 
-const { SMT_BOM_OWNER_MB_ID, createSmtPart, loadSmtParts, smtPcbSpecOf, smtStencilSpecOf, syncSmtParts } = await import('./smartsmt-parts');
+const { SMT_BOM_OWNER_MB_ID, createSmtPart, loadSmtParts, smtPcbSpecOf, syncSmtParts } = await import('./smartsmt-parts');
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as FastifyBaseLogger;
 
@@ -116,10 +116,6 @@ describe('견적서 → PCB 프로젝트 사양', () => {
     expect(smtPcbSpecOf(envelope({ spec: { traceSpace: 0.2 } }), 1).spec.minTraceSpacing).toBe('0.2mm');
   });
 
-  it('메탈마스크 — 견적서에는 조립 면과 SET 수뿐이다', () => {
-    expect(smtStencilSpecOf(envelope())).toEqual({ category: 'metalMask', orderCategory: 'sample', qty: 1, spec: { stencilSide: 'BOTH' } });
-    expect(smtStencilSpecOf(envelope({ header: { assembly_sides: null, metal_mask_sets: 2 } }))).toMatchObject({ qty: 2, spec: {} });
-  });
 });
 
 const order = (over: Record<string, unknown> = {}) => ({ id: 7n, orderId: 'O-1', title: 'MAIN', ctId: 501, orderedQuoteId: 70n, latestQuoteId: 70n, parts: [], ...over });
@@ -162,10 +158,10 @@ beforeEach(() => {
 });
 
 describe('이행 파트의 지금', () => {
-  it('결제된 의뢰 — 시킨 공정은 만들 수 있다', async () => {
+  it('결제된 의뢰 — 시킨 공정은 만들 수 있다(메탈마스크는 Case 를 만들지 않는다, §13.16)', async () => {
     expect(await loadSmtParts(7n)).toEqual([
       { kind: 'pcb', requested: true, refId: null, creatable: true, blockReason: null, summary: null, received: false, stale: false },
-      { kind: 'stencil', requested: true, refId: null, creatable: true, blockReason: null, summary: null, received: false, stale: false },
+      { kind: 'stencil', requested: true, refId: null, creatable: false, blockReason: null, summary: null, received: false, stale: false },
       { kind: 'parts', requested: true, refId: null, creatable: true, blockReason: null, summary: null, received: false, stale: false },
     ]);
     // 재료는 주문한 견적에서 읽고, 제조 파일은 그 의뢰의 견적들 가운데 가장 최근 것을 쓴다.
@@ -180,7 +176,7 @@ describe('이행 파트의 지금', () => {
     ['주문 취소', { ...PAID, state: 'canceled', ctStatus: '취소' }],
   ])('%s — 결제를 묻지 않는다: 견적부터 그 트랙의 프로세스를 탄다(§13.8)', async (_label, link) => {
     shopLink.mockResolvedValue(link);
-    expect((await loadSmtParts(7n)).map((part) => [part.creatable, part.blockReason])).toEqual([[true, null], [true, null], [true, null]]);
+    expect((await loadSmtParts(7n)).map((part) => [part.creatable, part.blockReason])).toEqual([[true, null], [false, null], [true, null]]);
   });
 
   it('시키지 않은 공정 · 제조 파일이 없는 의뢰 · BOM 견적을 못 잇는 의뢰', async () => {
@@ -188,7 +184,7 @@ describe('이행 파트의 지금', () => {
     db.spFile.findFirst.mockResolvedValue(null);
     expect((await loadSmtParts(7n)).map((part) => [part.kind, part.requested, part.blockReason])).toEqual([
       ['pcb', true, 'NO_GERBER'],
-      ['stencil', false, 'NOT_REQUESTED'],
+      ['stencil', false, null],
       ['parts', true, 'NO_BOM_QUOTE'],
     ]);
     // 서비스 계정의 견적이 아니면 잇지 않는다(다른 환경의 번호가 고객 견적과 겹칠 수 있다).
@@ -237,7 +233,7 @@ describe('이행 파트의 지금', () => {
       Promise.resolve(where.id === 1800n ? { status: 'canceled' } : { id: 1747n, mbId: 'apibot' }),
     );
     const parts = await loadSmtParts(7n);
-    expect(parts.map((part) => [part.kind, part.refId, part.creatable])).toEqual([['pcb', null, true], ['stencil', null, true], ['parts', null, true]]);
+    expect(parts.map((part) => [part.kind, part.refId, part.creatable])).toEqual([['pcb', null, true], ['stencil', null, false], ['parts', null, true]]);
   });
 
   it('없는 의뢰는 빈 목록', async () => {
@@ -268,10 +264,16 @@ describe('이행 파트 만들기', () => {
     expect(db.spSmtPart.create).toHaveBeenCalledWith({ data: { orderRefId: 7n, kind: 'pcb', refId: 21800n, quoteRefId: 70n, createdBy: 'admin' } });
   });
 
-  it('메탈마스크 — 같은 길로 metalMask 프로젝트를 만든다', async () => {
-    await createSmtPart(7n, 'stencil', 'admin', log);
-    expect((tx.spOrderSpec.create.mock.calls[0]?.[0] as { data: Record<string, unknown> }).data).toMatchObject({ category: 'metalMask', qty: 1, specJson: { stencilSide: 'BOTH' } });
-    expect(db.spSmtPart.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ kind: 'stencil' }) as unknown }));
+  it('메탈마스크 — PCB 트랙의 Case 를 만들지 않는다. 예전에 만든 파트 줄은 읽지 않는다(§13.16)', async () => {
+    db.spSmtQuote.findUnique.mockResolvedValue({ processes: ['stencil', 'smt'], quantity: 6, envelope: JSON.stringify(envelope()), files: null });
+    shopLink.mockResolvedValue(null);
+    await syncSmtParts(7n, log);
+    expect(tx.spOrderSpec.create).not.toHaveBeenCalled();
+    expect(db.spSmtPart.create).not.toHaveBeenCalled();
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ parts: [{ id: 3n, kind: 'stencil', refId: 21801n, quoteRefId: 70n }] }));
+    const stencil = (await loadSmtParts(7n)).find((part) => part.kind === 'stencil');
+    expect(stencil).toEqual({ kind: 'stencil', requested: true, refId: null, creatable: false, blockReason: null, summary: null, received: false, stale: false });
+    expect(materials.spec).not.toHaveBeenCalled();
   });
 
   it('부품 — BOM 견적의 고른 시트 줄만 복제한다. 내부 소유 · 요청 상태 · 협력사 선정은 비운다', async () => {
@@ -577,11 +579,14 @@ describe('견적서를 받을 때 파트를 맞춘다', () => {
 
   it('파트 하나가 실패해도 나머지는 맞춘다 — 없는 의뢰는 아무 일도 없다', async () => {
     shopLink.mockResolvedValue(null);
-    db.spSmtQuote.findUnique.mockResolvedValue({ processes: ['pcb', 'stencil', 'smt'], quantity: 6, envelope: JSON.stringify(envelope()), files: null });
+    db.spSmtQuote.findUnique.mockResolvedValue({ processes: ['pcb', 'parts', 'smt'], quantity: 6, envelope: JSON.stringify(envelope()), files: null });
     tx.spOrderSpec.create.mockRejectedValueOnce(new Error('db down'));
+    db.spBomQuote.findUnique.mockImplementation(({ include }: { include?: unknown }) =>
+      Promise.resolve(include === undefined ? { id: 1747n, mbId: 'apibot' } : { id: 1747n, mbId: 'apibot', items: [], sheets: [] }),
+    );
     await syncSmtParts(7n, log);
-    // PCB 는 쓰다 실패했고, 메탈마스크는 만들어진다.
-    expect(db.spSmtPart.create.mock.calls.map((call) => (call[0] as { data: { kind: string } }).data.kind)).toEqual(['stencil']);
+    // PCB 는 쓰다 실패했고, 부품은 만들어진다.
+    expect(db.spSmtPart.create.mock.calls.map((call) => (call[0] as { data: { kind: string } }).data.kind)).toEqual(['parts']);
     db.spSmtOrder.findUnique.mockResolvedValue(null);
     await expect(syncSmtParts(9n, log)).resolves.toBeUndefined();
   });

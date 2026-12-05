@@ -6,9 +6,9 @@ import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import { smtDateTime } from './smt-format';
 
-// 사급 자재 한 줄 — 고객이 보내는 PCB · 메탈마스크 · 부품의 입고(docs/SMARTSMT_INTEGRATION.md §13.13).
-// 시킨 파트는 그 트랙의 Case 가 입고를 말하지만 사급은 말해 줄 데가 없어 담당자가 여기서 적는다.
-// 「이행」 카드가 파트 줄 안(시키지 않은 파트)과 따로 선 줄(부품을 시켰지만 일부가 사급)에 함께 쓴다.
+// 직접 적는 자재 한 줄 — 고객이 보내는 PCB · 메탈마스크 · 부품(사급, docs/SMARTSMT_INTEGRATION.md §13.13)과
+// samplepcb 가 직접 주문하는 메탈마스크(§13.16)의 입고. 트랙에 맡긴 파트는 그 Case 가 입고를 말하지만 이것들은 말해 줄 데가 없어
+// 담당자가 여기서 적는다. 「이행」 카드가 파트 줄 안(시키지 않은 파트 · 메탈마스크)과 따로 선 줄(부품을 시켰지만 일부가 사급)에 함께 쓴다.
 const props = defineProps<{
   item: AdminSmtSuppliedType;
   /** 적을 수 있는가(주문됨 · 아직 배송 전). */
@@ -22,6 +22,7 @@ const text = computed(() => {
   const who = props.item.at === null ? '' : `${smtDateTime(props.item.at)} · ${props.item.by ?? ''}`;
   const note = props.item.note === null ? '' : ` — ${props.item.note}`;
   if (props.item.status !== 'waiting') return `${who}${note}`;
+  if (props.item.reason === 'in_house') return '업체에 직접 주문합니다 — 들어오면 입고 확인을 적어 주세요(업체 · 원가는 메모로)';
   return props.item.reason === 'customer_lines'
     ? `사급으로 표시된 부품 ${String(props.item.lines ?? 0)}종 — 고객이 보냅니다`
     : '이 의뢰에서 시키지 않음 — 고객이 보냅니다';
@@ -29,7 +30,7 @@ const text = computed(() => {
 </script>
 
 <template>
-  <Badge variant="outline">사급</Badge>
+  <Badge variant="outline" data-testid="smt-supplied-source">{{ item.reason === 'in_house' ? '직접 주문' : '사급' }}</Badge>
   <Badge :variant="variant" data-testid="smt-supplied-status">{{ SMT_SUPPLIED_STATUS_LABELS[item.status] }}</Badge>
   <span class="text-muted-foreground min-w-0 flex-1" data-testid="smt-supplied-text">{{ text }}</span>
   <template v-if="editable">

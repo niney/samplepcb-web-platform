@@ -24,7 +24,7 @@ describe('이행 파트의 주문 게이트', () => {
   it('PCB 스펙은 PCB · 메탈마스크 파트에서, BOM 견적은 부품 파트에서 찾는다', async () => {
     db.spSmtPart.findFirst.mockResolvedValue(part(501));
     expect(await smtParentCtId('pcb', 21800n)).toBe(501);
-    expect((db.spSmtPart.findFirst.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['pcb', 'stencil'] }, refId: 21800n });
+    expect((db.spSmtPart.findFirst.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['pcb'] }, refId: 21800n });
     expect(await smtParentCtId('bom', 1800n)).toBe(501);
     expect((db.spSmtPart.findFirst.mock.calls[1]?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['parts'] }, refId: 1800n });
   });
@@ -48,7 +48,7 @@ describe('파트의 고객 = 의뢰의 주인 (§13.9)', () => {
     expect(await smtPartOwnerMbId('pcb', 21n)).toBeNull();
     db.spSmtPart.findFirst.mockResolvedValue({ order: { ownerMbId: 'kim' } });
     expect(await smtPartOwnerMbId('pcb', 21n)).toBe('kim');
-    expect((db.spSmtPart.findFirst.mock.calls[1]?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['pcb', 'stencil'] }, refId: 21n });
+    expect((db.spSmtPart.findFirst.mock.calls[1]?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['pcb'] }, refId: 21n });
     db.spSmtPart.findFirst.mockResolvedValue({ order: { ownerMbId: '' } });
     expect(await smtPartOwnerMbId('pcb', 21n)).toBeNull();
     db.spSmtPart.findFirst.mockResolvedValue({ order: { ownerMbId: null } });
@@ -66,10 +66,10 @@ describe('파트의 고객 = 의뢰의 주인 (§13.9)', () => {
         ['22', null],
       ]),
     );
-    expect((db.spSmtPart.findMany.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['pcb', 'stencil'] }, order: { ownerMbId: 'kim' } });
+    expect((db.spSmtPart.findMany.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['pcb'] }, order: { ownerMbId: 'kim' } });
     await loadSmtPartRefsOfOwner('pcb', 'kim', [501]);
     expect((db.spSmtPart.findMany.mock.calls[1]?.[0] as { where: unknown }).where).toEqual({
-      kind: { in: ['pcb', 'stencil'] },
+      kind: { in: ['pcb'] },
       order: { ownerMbId: 'kim', ctId: { in: [501] } },
     });
     // 물을 것이 없으면 DB 에 가지 않는다.

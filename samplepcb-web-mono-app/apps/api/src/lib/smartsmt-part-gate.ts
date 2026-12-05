@@ -20,7 +20,8 @@ export type SmtPartTrack = 'pcb' | 'bom';
  */
 export const SMT_BOM_OWNER_MB_ID = 'smt-order';
 
-const KINDS: Readonly<Record<SmtPartTrack, readonly string[]>> = { pcb: ['pcb', 'stencil'], bom: ['parts'] };
+// 메탈마스크는 트랙의 Case 를 만들지 않는다(§13.16) — PCB 트랙의 파트는 PCB 뿐이다.
+const KINDS: Readonly<Record<SmtPartTrack, readonly string[]>> = { pcb: ['pcb'], bom: ['parts'] };
 
 /**
  * 그 스펙(pcb) · 견적(bom)이 SMT 의뢰의 이행 파트면 상위 주문의 카트 줄 번호를 준다.

@@ -104,14 +104,27 @@ beforeEach(() => {
 });
 
 describe('고객에게 보이는 진행', () => {
-  it('조립 전에는 자재가 말한다 — 덜 들어온 파트를 한 줄로', () => {
-    expect(resolveSmtProgress('none', [material('pcb', false, '생산 중'), material('stencil', false, '준비 중'), material('parts', true)])).toEqual({
+  it('조립 전에는 자재가 말한다 — 덜 들어온 파트를 한 줄로(직접 조달하는 메탈마스크도 파트 순서로, §13.16)', () => {
+    const stencil = sent('stencil', 'waiting', { reason: 'in_house' });
+    expect(resolveSmtProgress('none', [material('pcb', false, '생산 중'), material('parts', true)], [stencil])).toEqual({
       stage: 'smt_materials',
       label: '자재 준비 중 — PCB 생산 중 · 메탈마스크 준비 중 · 부품 입고 완료',
       shortLabel: '자재 준비',
       partial: true,
     });
     expect(resolveSmtProgress('none', [material('pcb', false)]).partial).toBe(false);
+  });
+
+  it('직접 조달하는 메탈마스크 — 사급이 아니라 우리 자재로 말한다. 받지 않기로 하면 싣지 않는다 (§13.16)', () => {
+    const stencil = (status: AdminSmtSuppliedType['status']) => sent('stencil', status, { reason: 'in_house' });
+    expect(resolveSmtProgress('none', [], [stencil('waiting')])).toMatchObject({ stage: 'smt_materials', label: '자재 준비 중 — 메탈마스크 준비 중', partial: false });
+    expect(resolveSmtProgress('none', [material('pcb', true)], [stencil('received')])).toMatchObject({ stage: 'smt_materials_ready', label: '자재 입고 완료 — 조립 대기' });
+    expect(resolveSmtProgress('none', [material('pcb', true)], [stencil('waived')])).toMatchObject({ stage: 'smt_materials_ready', shortLabel: '자재 입고 완료' });
+    // 사급과 섞인다 — 메탈마스크는 "보내 주실 자재"에 들지 않는다.
+    expect(resolveSmtProgress('none', [], [stencil('received'), sent('parts', 'waiting')])).toMatchObject({
+      label: '자재 준비 중 — 메탈마스크 입고 완료 · 보내 주실 자재(부품) 입고 대기',
+      partial: true,
+    });
   });
 
   it('모두 들어오면 조립 대기 — 시킨 파트가 없으면 입고를 말하지 않는다', () => {
@@ -287,6 +300,19 @@ describe('사급 자재 입고 (§13.13)', () => {
     expect(await moveSmtAssembly(7n, { to: 'assembling' }, 'admin', log)).toEqual({ ok: false, error: 'MATERIALS_NOT_READY' });
     suppliedOf.mockResolvedValue([sent('stencil', 'waived'), sent('parts', 'received')]);
     expect(await loadSmtAssembly(7n)).toMatchObject({ materialsReady: true, waitingSupplied: [] });
+  });
+
+  it('직접 조달하는 메탈마스크는 사급이 아니라 시킨 파트의 대기로 센다 (§13.16)', async () => {
+    materialsOf.mockResolvedValue([material('pcb', false), material('parts', true)]);
+    suppliedOf.mockResolvedValue([sent('stencil', 'waiting', { reason: 'in_house' })]);
+    expect(await loadSmtAssembly(7n)).toMatchObject({ materialsReady: false, waiting: ['pcb', 'stencil'], waitingSupplied: [] });
+    materialsOf.mockResolvedValue(ALL_IN);
+    suppliedOf.mockResolvedValue([sent('stencil', 'received', { reason: 'in_house' })]);
+    expect(await loadSmtAssembly(7n)).toMatchObject({ materialsReady: true, waiting: [], waitingSupplied: [] });
+    // 입고를 적는 길은 사급과 같다.
+    suppliedOf.mockResolvedValue([sent('stencil', 'waiting', { reason: 'in_house' })]);
+    expect(await recordSmtSupplied(7n, { kind: 'stencil', action: 'received', note: '○○스텐실 · 240,000원' }, 'admin', log)).toMatchObject({ ok: true });
+    expect(db.spSmtSupplied.create).toHaveBeenCalledWith({ data: { orderRefId: 7n, kind: 'stencil', action: 'received', note: '○○스텐실 · 240,000원', actor: 'admin' } });
   });
 
   it('입고 확인을 적는다 — 메모는 비면 null, 적은 사람을 남긴다', async () => {

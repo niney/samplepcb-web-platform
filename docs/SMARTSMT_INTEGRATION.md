@@ -1352,7 +1352,7 @@ SMT 조립은 **samplepcb 가 직접** 한다. 고객에게는 한 주문이다.
 |---|---|
 | 언제 만드나 | **결제(입금 확인) 뒤**, 시킨 공정(`header.processes` — 목록이 없으면 전부)에 한해, 파트마다 한 번. 관리자가 누른다(자동 생성 아님 — 결제 순간에 걸 훅이 없다) |
 | 연결 표 | `sp_smt_part`(orderRefId · kind `pcb`·`stencil`·`parts` · refId · quoteRefId, 의뢰 × 종류 유일) — 마이그레이션 `20261205010000_smartsmt_part`(새 표 1개). refId 는 FK 없는 느슨한 참조: 그 트랙에서 Case 를 지우면(스펙 삭제 · 견적 취소) 파트가 없는 것으로 보고 다시 만들 수 있다 |
-| PCB · 메탈마스크 | PCB 프로젝트(`sp_quote` + `sp_order_spec`)를 **견적 대기(`rfq`) · 고객 없이(`mbId` null) · 카트 줄 없이** 만든다. 이름 `[SMT] {의뢰 이름}`, 요청사항에 "SMT 의뢰 … 의 파트 — 판매가는 SMT 확정 견적서에" 를 적는다. 자동 견적가는 내지 않는다(`autoPrice` null, `priceVersion` `smt-part`). 메탈마스크는 category `metalMask`(스텐실 갈래) |
+| PCB · 메탈마스크 | PCB 프로젝트(`sp_quote` + `sp_order_spec`)를 **견적 대기(`rfq`) · 고객 없이(`mbId` null) · 카트 줄 없이** 만든다. 이름 `[SMT] {의뢰 이름}`, 요청사항에 "SMT 의뢰 … 의 파트 — 판매가는 SMT 확정 견적서에" 를 적는다. 자동 견적가는 내지 않는다(`autoPrice` null, `priceVersion` `smt-part`). 메탈마스크는 category `metalMask`(스텐실 갈래) ⚠ **13.16 에서 바뀜** — 메탈마스크는 Case 를 만들지 않는다(직접 주문 · 「이행」 카드에서 입고) |
 | PCB 사양 | 견적서의 사양(`header.user_edits.pcb_spec_inputs`, 없으면 PCB 블록 `price_inputs` + 거버에서 잰 크기)은 거버 앱의 상태 키다 — 프로젝트 키로 옮긴다(`smtPcbSpecOf`: `kindpcb`→`kindPcb` · `goldfingers`→`goldFingers` · `edgerail`→`edgeRail` …, `maxWidth/maxHeight`→`width/length`, `traceSpace` mm→"6/6mil", `minHole`→"0.3mm"). 값은 읽는 글자 그대로(이 사양으로 가격을 내지 않는다). 종류 = `currentKind`(Standard/Advance/Flexible), 수량 = PCB 블록이 센 장 수 → 사양 수량 → 가격 수량 → 세트 수. 메탈마스크는 조립 면과 SET 수뿐 |
 | 제조 파일 | 보관한 `gerber_archive` 의 **사본**을 파일서버에 새로 올려 붙인다 — 같은 파일을 가리키면 한쪽(의뢰 · Case)을 지울 때 다른 쪽의 파일까지 사라진다. 가져온(pull) 견적만 있는 의뢰는 파일이 없어 만들 수 없다(`NO_GERBER`) |
 | 부품 | 견적서 PARTS 블록의 `quote_ref`(서비스 계정의 BOM 견적, §12.17)를 **복제**한다 — 견적 한 줄 + **고른 시트의 줄만**. 소유자 `smt-order`(회원 아이디가 될 수 없는 모양 — 고객 · 서비스 계정 어디에도 안 보인다), 상태 `reviewing`(RFQ 를 바로 보낼 수 있게), 이름 `[SMT] {의뢰 이름}`. 원본은 손대지 않는다(smteyes 가 계속 고칠 수 있다) |
@@ -1385,7 +1385,7 @@ SMT 조립은 **samplepcb 가 직접** 한다. 고객에게는 한 주문이다.
 | 조립 단계 | 의뢰에 직접 적는다 — `sp_smt_order.assemblyStatus`(null 조립 전 · `assembling` 조립 중 · `inspecting` 검사 중 · `done` 조립 완료)와 `assemblyHistory`(`[{from,to,at,by,note,forced}]`, 최근 50건). 마이그레이션 `20261205020000_smartsmt_assembly`(null 허용 칸 2개). 협력 트랙이 없는 우리 손의 일이라 파생할 데가 없다 |
 | 전이 | **한 칸씩** 올리고 내린다(실수는 내려서 고친다). `POST /api/admin/smt/orders/:id/assembly { to, force?, note? }` — 계약의 단계 이름은 `none`·`assembling`·`inspecting`·`done`. 읽은 단계 그대로일 때만 쓴다(두 사람이 같이 눌러 두 칸 가는 일을 막는다 → `INVALID_TRANSITION`) |
 | 바꿀 수 있는 때 | **결제된 · 아직 배송하지 않은** 주문. 미입금 `NOT_PAID` · 주문 취소 `ORDER_CLOSED` · 배송/완료 뒤 `ORDER_SHIPPED`. 취소 뒤 다시 주문하면 조립 전에서 시작한다(기록은 남는다) |
-| 자재 입고 판정 | **따로 적지 않는다** — 파트의 Case 가 자기 트랙에서 한 입고 확인을 읽는다(`lib/smartsmt-materials.ts`). PCB · 메탈마스크 = 최상위 발주(최신 회차)의 관리자향 선적이 입고 확인됨(고객 진행 카드와 같은 판정 — `loadPcbSpecStage`). 부품 = 발주서가 있고 · 모든 발주서가 입고 확인됐고 · 풀리지 않은 공급 부족이 없다(스마트 BOM 고객 배송 게이트와 같은 판정). **시킨 파트만** 센다(견적서의 공정). Case 가 없거나 지워졌으면 '준비 중' |
+| 자재 입고 판정 | **따로 적지 않는다** — 파트의 Case 가 자기 트랙에서 한 입고 확인을 읽는다(`lib/smartsmt-materials.ts`). PCB · 메탈마스크 = 최상위 발주(최신 회차)의 관리자향 선적이 입고 확인됨(고객 진행 카드와 같은 판정 — `loadPcbSpecStage`). 부품 = 발주서가 있고 · 모든 발주서가 입고 확인됐고 · 풀리지 않은 공급 부족이 없다(스마트 BOM 고객 배송 게이트와 같은 판정). **시킨 파트만** 센다(견적서의 공정). Case 가 없거나 지워졌으면 '준비 중' ⚠ 13.16: 메탈마스크는 Case 가 없어 「이행」 카드에서 적는다(`in_house`) |
 | **입고 게이트** | 조립 **시작**(조립 전 → 조립 중)만 자재를 본다 — 시킨 파트가 모두 입고돼야 한다(`MATERIALS_NOT_READY`). 부분 입고처럼 먼저 시작해야 하면 `force: true` + 사유(`NOTE_REQUIRED`) — 기록에 `forced` 로 남는다. 시작한 뒤에는 자재를 다시 묻지 않는다. ~~시킨 파트가 없는 의뢰(조립만)는 게이트가 없다~~ → 고객이 보내는 자재(사급)의 입고도 함께 본다(13.13) |
 | 고객 진행 | `/api/order-progress`(목록은 `/batch`)에 **smt 트랙**이 합류한다 — 카트 줄 → 의뢰(주인 대조) → 단계. 계약 `SMT_PROGRESS_STAGES`: `smt_materials` 자재 준비 중 · `smt_materials_ready` 자재 입고 완료 — 조립 대기 · `smt_assembling` SMT 조립 중 · `smt_inspecting` SMT 조립 검사 중 · `smt_assembled` 조립 완료 — 배송 준비 중. 자재 준비 중에는 긴 문구가 파트마다의 단계를 말한다("자재 준비 중 — PCB 생산 중 · 부품 조달 중" — 협력 트랙의 짧은 문구를 그대로 쓴다, 협력사 이름 · 건수는 없다). 시킨 파트가 없으면 "조립 준비 중". 미입금이면 싣지 않고, 배송 · 완료 · 취소 뒤에는 접는다(기존 규칙) |
 | 주문내역(PHP) | `extend/sp_order_status.extend.php` — `sp_order_track` 이 `sp-smt-assy` 를 `smt` 로, 스텝퍼 여덟 칸(입금확인 · 입금완료 · 자재 준비 · 자재 입고 · 조립 · 검사 · 조립 완료 · 상품배송 · 배송완료), 단계 설명, 배지 색, 느린 줄 순서표. 상세의 진행 카드는 SMT 주문이면 줄이 하나여도 보인다(긴 문구가 거기에만 있다). CSS `sp_stage_smt_*` · `G5_CSS_VER` 26120501 |
@@ -1477,7 +1477,7 @@ BOM 도 그대로** — 견적부터다. SMT 메뉴는 그것을 묶어 보는 �
 - ~~BOM 발주 화면의 "발주 대기" 구간 · PCB 주문·결제 큐는 자기 주문이 있는 건만 센다~~ → 13.12: 발주 대기에는 부품 파트를 끼웠고, 주문·결제 큐에는 넣지 않기로 했다.
 - ~~부품 복제본에는 후보(다른 공급 조건)가 없다~~ → 13.12: 후보도 옮긴다.
 - BOM 회신 확정은 고객 메일을 보내려 하지만 소유자가 회원이 아니라 건너뛴다(`missing_recipient`). 견적서(PDF) 보내기 · 알림은 SMT 쪽의 일로 남는다.
-- 메탈마스크는 SMT 담당자가 금액을 확인한다 — PCB 트랙의 메탈마스크 Case 확정가는 SMT 합계에 들어가지 않는다(발주 · 입고용).
+- 메탈마스크는 SMT 담당자가 금액을 확인한다 — PCB 트랙의 메탈마스크 Case 확정가는 SMT 합계에 들어가지 않는다(발주 · 입고용). → 13.16: 메탈마스크 Case 자체를 만들지 않는다.
 - smteyes 는 여전히 주문 · 견적 상태를 모른다(13.5).
 
 ### 13.9 고객 확인 요청 · 조립 · 배송 큐 · 출처 단추 (2026-12-05 구현)
@@ -1791,3 +1791,43 @@ pnpm --dir samplepcb-web-mono-app/apps/api smartsmt:replay --recent          # �
 - **고침**(`lib/smartsmt-parts.ts` `copyBomAnalysis`): 복제할 때 원본의 견적 시트(고름째)와 활성 분석 실행(분석 시트 · 분석 행)을 복제본 것으로 새로 만들고 `activeAnalysisRunId` 로 삼는다. 견적 줄의 `analysisComponentId` 는 엔진 부품 id 로 짝지어 복제본의 분석 행으로 바꾼다(옮기지 못한 행은 원본 것을 그대로 둔다). 엔진 잡 번호는 원본의 것이라 비운다. DB 구조 변경 없음.
 - **이미 만든 Case**: 고친 뒤에 만든 Case 만 분석을 가진다. 로컬에서 그 전에 만든 부품 Case 는 다시 만들어야 한다 — 「이행」 카드의 [다시 만들기]는 「새 견적과 다름」일 때만 보이므로 `createSmtPart(…, { recreate: true })` 를 직접 부른다(협력사 견적 · 발주가 없을 때만 된다).
 - **확인**: 로컬 의뢰 `662263c9c000` 의 부품 Case 를 다시 만들었다(#2280 → **#2289**, 분석 행 141 · 견적 줄 141 이 모두 복제본 분석에 이어짐, 후보 719). [검토 시작] 뒤 「공급사 비교·선정」을 열자 선정 부품 94행의 3사 시세 조회가 끝까지 돌았다(DigiKey 95회 · Mouser 110회(일부 실패) · UniKeyIC 95회, 「결과 없음」 0). 단위 시험 1건 추가(전체 1,959 통과), e2e `smt-linked` · `smt-order-flow` 14건 통과.
+
+### 13.16 메탈마스크 — PCB 트랙에 잇지 않고 직접 주문 (2026-12-05)
+
+사용자 결정(12-05, B안): SMT 견적의 메탈마스크는 PCB 트랙과 잇지 않는다. samplepcb 가 국내 업체에 직접 주문하고 SMT 「이행」 카드에서 입고를 적는다.
+
+**왜**
+
+- 금액이 트랙에서 오지 않는다 — SMT 담당자가 견적 확정에서 정한다(`smartsmt-pricing.ts` `BLOCK_OF.stencil = null`, 13.8). 메탈마스크 Case 의 확정가는 처음부터 쓰이지 않았다.
+- 견적서를 받을 때 PCB 「견적요청」 큐에 메탈마스크 Case 가 생겨, PCB 담당이 확정가를 넣어야 하는 건처럼 보였다. [확정가 수정] · [보내기]도 살아 있었다.
+- 그 Case 의 머리 안내가 "PCB 파트입니다 — 여기서 확정한 가격이 SMT 견적의 PCB 금액이 됩니다"라고 틀리게 말했다(`SmtParentNotice` 가 PCB · 부품 두 갈래뿐). 바로 아래 문단("판매가는 SMT 확정 견적서")과 어긋났다.
+- 그 Case 의 확정가를 고치면 보낸 SMT 견적이 임시 저장으로 풀리고 카트 줄이 빠졌다(`TRACK_KINDS.pcb` 에 `stencil`). 금액에 쓰이지 않는 값 때문이었다.
+- PCB 트랙의 스텐실 갈래로 협력사 발주를 한 실적이 없다 — 로컬 DB(운영 sync 본)의 메탈마스크 스펙 1,290건 중 협력사 발주는 시험 협력사 1건뿐.
+
+**바꾼 것**
+
+| | 전 | 지금 |
+|---|---|---|
+| 견적서를 받을 때 | PCB · 메탈마스크 · 부품 Case 자동 생성 | PCB · 부품만(`syncSmtParts` 가 `SMT_TRACKED_PART_KINDS` 만 만든다) |
+| [Case 만들기] | 메탈마스크도 | 계약이 받지 않는다(`AdminSmtPartCreateBody.kind` = `pcb` · `parts`, 메탈마스크는 400) |
+| 파트 목록(`data.parts`) | 메탈마스크 줄에 Case 번호 | 메탈마스크 줄은 늘 Case 없음(`refId` null · `creatable` false · `blockReason` null) — 시켰는지만 싣는다 |
+| 입고 판정 | Case 의 관리자향 선적 입고 확인 | 「이행」 카드에서 담당자가 적는다 — 사급(13.13)과 같은 기록 `sp_smt_supplied`, 이유 `in_house` |
+| 조립 게이트 | Case 입고 | `in_house` 가 입고 확인 또는 받지 않음(사유)이어야 조립이 열린다 |
+| 대기 목록 | `waiting` 에 Case 의 파트 | `waiting` = 트랙의 파트 + 직접 주문 메탈마스크, `waitingSupplied` = 고객이 보내는 것만(큐의 "(사급)" 표시가 맞게) |
+| 고객 문구 | "메탈마스크 생산 중" 등 PCB 트랙의 짧은 문구 | "메탈마스크 준비 중" → "메탈마스크 입고 완료". "보내 주실 자재"에는 들지 않는다 |
+| PCB 트랙의 SMT 파트 | `pcb` · `stencil` | `pcb` 만 — 발주 게이트(`smartsmt-part-gate.ts`) · 보낸 견적 풀기(`smartsmt-pricing.ts`) · 진행현황 SQL(`g5-db.ts`) |
+
+- 메탈마스크는 시켰거나(`in_house`) 안 시켰거나(`not_ordered`, 사급) 둘 중 하나라 같은 종류(`stencil`)의 기록이 섞이지 않는다. 시킨 메탈마스크는 조립을 시키지 않은 의뢰에도 싣는다(만들어 들여야 하는 것은 같다).
+- 「이행」 카드의 메탈마스크 줄: 머리표 「직접 주문」 · 입고 대기 → [입고 확인…](메모 — 업체 · 원가) · [받지 않음…](사유 — 예: 지난 주문의 메탈마스크 재사용) · [되돌리기]. 주문 전에는 "업체에 직접 주문합니다 — 주문된 뒤 여기서 입고를 적습니다". 카드 머리 수 = `파트 {Case}/{트랙 파트} · 입고 {트랙 파트 입고 + 메탈마스크 끝남}/{트랙 파트 + 메탈마스크} · 사급 {끝남}/{고객이 보내는 것}`.
+- 지운 코드: `smtStencilSpecOf`(메탈마스크 프로젝트 사양), 메탈마스크의 내용 견주기(새 견적과 다름).
+- 예전에 만든 메탈마스크 파트 줄(`sp_smt_part` kind `stencil`)은 읽지 않는다. 의뢰를 지울 때만 함께 치운다(`discardSmtParts`). 로컬에 하나 남아 있던 것(의뢰 `662263c9c000` 의 PCB Case #21839, 협력사 견적 · 발주 없음, 확정가 20,000원)은 지웠다. new 서버에는 이 브랜치가 아직 올라가지 않아 없다.
+
+**하지 않은 것**
+
+- 업체 · 원가를 칸으로 두지 않았다 — 입고 확인 메모에 적는다. 원가 집계가 필요해지면 칸을 따로 둔다.
+- "주문함"(입고 전) 단계 — 메탈마스크는 하루 이틀 걸리는 국내 주문이라 입고만 적는다.
+- PCB 트랙의 메탈마스크 단독 주문(category `metalMask`, 스텐실 갈래)은 그대로다 — 이 결정은 SMT 의뢰의 메탈마스크에만 해당한다.
+
+**운영 반영** — DB 변경 없음(이유 `in_house` 는 글자 값). API · 웹만.
+
+**시험** — 단위: `smartsmt-supplied.test.ts`(시킨 메탈마스크 = `in_house`, 조립을 안 시켜도), `smartsmt-assembly.test.ts`(고객 문구 · 대기 목록 · 입고 기록), `smartsmt-parts.test.ts`(Case 를 만들지 않음 · 옛 파트 줄 무시), `smartsmt-materials` · `pricing` · `part-gate`. API 단위 1,961. e2e: `smt-linked` ①(메탈마스크 Case 없음 · [Case 만들기] 400) · ⑥ · ⑦, `smt-order-flow` ④(결제 뒤 「직접 주문」 줄에서 입고 확인).
