@@ -18,6 +18,7 @@ import {
   AdminSmtReviewResponse,
   apiRoutes,
   type AdminSmtAssemblyBodyType,
+  type AdminSmtSuppliedBodyType,
   type AdminSmtEqCreateBodyType,
   type AdminSmtEqTab,
   type AdminSmtQueueTab,
@@ -142,6 +143,18 @@ export function useMoveSmtAssembly() {
   return useMutation({
     mutationFn: (input: { orderRowId: number; body: AdminSmtAssemblyBodyType }) =>
       apiSend('POST', `${base}/orders/${String(input.orderRowId)}/assembly`, input.body, AdminSmtAssemblyResponse),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: SMT_KEY });
+    },
+  });
+}
+
+/** 사급 자재 입고(§13.13) — 고객이 보낸 자재의 입고 확인 · 받지 않음 · 되돌리기. 조립 카드가 새로 온다. */
+export function useRecordSmtSupplied() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { orderRowId: number; body: AdminSmtSuppliedBodyType }) =>
+      apiSend('POST', `${base}/orders/${String(input.orderRowId)}/supplied`, input.body, AdminSmtAssemblyResponse),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: SMT_KEY });
     },

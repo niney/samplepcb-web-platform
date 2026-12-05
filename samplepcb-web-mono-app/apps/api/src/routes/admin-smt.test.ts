@@ -9,7 +9,7 @@ import type { AdminSmtAssemblyType, AdminSmtShopOrderType } from '@sp/api-contra
 import { getMembersByIds } from '../lib/g5-db';
 import type * as G5Db from '../lib/g5-db';
 import { buildSampleEnvelope } from '../lib/smartsmt-sample';
-import { loadSmtAssembly, moveSmtAssembly } from '../lib/smartsmt-assembly';
+import { loadSmtAssembly, moveSmtAssembly, recordSmtSupplied } from '../lib/smartsmt-assembly';
 import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
 import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
 import { createSmtPart, discardSmtParts, loadSmtParts, smtPartsHavePo } from '../lib/smartsmt-parts';
@@ -66,7 +66,7 @@ vi.mock('../lib/smartsmt-pricing', async (original) => ({
   loadSmtTrackPrices: vi.fn(),
 }));
 // SMT 조립(docs §13.7) — 전이 규칙은 lib/smartsmt-assembly.test.ts 가 본다. 여기서는 라우트의 연결만.
-vi.mock('../lib/smartsmt-assembly', () => ({ loadSmtAssembly: vi.fn(), moveSmtAssembly: vi.fn() }));
+vi.mock('../lib/smartsmt-assembly', () => ({ loadSmtAssembly: vi.fn(), moveSmtAssembly: vi.fn(), recordSmtSupplied: vi.fn() }));
 // 조립 · 배송 큐 — 줄을 만드는 일은 lib 시험이 본다. 칸 세기(countSmtQueue)는 진짜를 쓴다.
 vi.mock('../lib/smartsmt-queue', async (original) => ({ ...(await original<typeof SmartsmtQueue>()), loadSmtQueueItems: vi.fn() }));
 
@@ -77,6 +77,7 @@ const discardParts = vi.mocked(discardSmtParts);
 const trackPrices = vi.mocked(loadSmtTrackPrices);
 const assemblyOf = vi.mocked(loadSmtAssembly);
 const moveAssembly = vi.mocked(moveSmtAssembly);
+const recordSupplied = vi.mocked(recordSmtSupplied);
 const shopOrders = vi.mocked(loadSmtShopOrders);
 const shopLink = vi.mocked(smtShopLinkOf);
 const releaseCart = vi.mocked(releaseSmtCart);
@@ -409,6 +410,7 @@ describe('SmartSMT 관리자 API — 조립 · 배송 큐 (docs §13.9)', () => 
     stage: bucket === 'to_ship' || bucket === 'shipped' ? ('done' as const) : bucket === 'working' ? ('assembling' as const) : ('none' as const),
     materialsReady: bucket !== 'materials',
     waiting: bucket === 'materials' ? (['pcb'] as ('pcb' | 'stencil' | 'parts')[]) : [],
+    waitingSupplied: [],
     openEqs: 0,
     bucket,
   });
@@ -430,6 +432,8 @@ describe('SmartSMT 관리자 API — SMT 조립 (docs §13.7)', () => {
     stage: 'none',
     materialsReady: true,
     waiting: [],
+    supplied: [],
+    waitingSupplied: [],
     openEqs: 0,
     next: 'assembling',
     prev: null,
@@ -442,6 +446,33 @@ describe('SmartSMT 관리자 API — SMT 조립 (docs §13.7)', () => {
     ...over,
   });
   const move = (body: unknown, id = '7') => call('POST', `/smt/orders/${id}/assembly`, { body });
+  const supply = (body: unknown, id = '7') => call('POST', `/smt/orders/${id}/supplied`, { body });
+
+  it('사급 자재 입고를 적고 새 조립 카드를 돌려준다 (§13.13)', async () => {
+    const next = assembly({
+      supplied: [{ kind: 'pcb', reason: 'not_ordered', lines: null, status: 'received', at: '2026-12-05T01:00:00.000Z', by: 'admin', note: '22장' }],
+    });
+    recordSupplied.mockResolvedValue({ ok: true, assembly: next });
+    const res = await supply({ kind: 'pcb', action: 'received', note: ' 22장 ' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json<Body>().data.assembly).toMatchObject({ supplied: [{ kind: 'pcb', status: 'received', note: '22장' }] });
+    expect(recordSupplied).toHaveBeenCalledWith(7n, { kind: 'pcb', action: 'received', note: '22장' }, 'admin', expect.anything());
+  });
+
+  it('사급 자재 — 없는 의뢰는 404, 적을 수 없는 이유는 409, 모르는 종류 · 일은 400', async () => {
+    recordSupplied.mockResolvedValue({ ok: false, error: 'NOT_FOUND' });
+    expect((await supply({ kind: 'pcb', action: 'received' })).statusCode).toBe(404);
+    for (const error of ['NOT_ORDERED', 'ORDER_CLOSED', 'ORDER_SHIPPED', 'NOT_EXPECTED', 'INVALID_TRANSITION', 'NOTE_REQUIRED'] as const) {
+      recordSupplied.mockResolvedValue({ ok: false, error });
+      const res = await supply({ kind: 'parts', action: 'waived' });
+      expect(res.statusCode).toBe(409);
+      expect(res.json<{ error: string; message: string }>()).toMatchObject({ error });
+    }
+    recordSupplied.mockClear();
+    expect((await supply({ kind: 'smt', action: 'received' })).statusCode).toBe(400);
+    expect((await supply({ kind: 'pcb', action: 'lost' })).statusCode).toBe(400);
+    expect(recordSupplied).not.toHaveBeenCalled();
+  });
 
   it('단계를 바꾸고 새 조립 카드를 돌려준다 — 의뢰 행 번호 · 요청 · 누가 눌렀는지를 넘긴다', async () => {
     const next = assembly({ stage: 'assembling', next: 'inspecting', prev: 'none' });

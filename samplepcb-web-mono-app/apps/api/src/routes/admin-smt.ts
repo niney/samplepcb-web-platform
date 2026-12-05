@@ -5,6 +5,7 @@ import type { Prisma, SpSmtOrder, SpSmtReview } from '@prisma/client';
 import {
   AdminSmtAssemblyBody,
   AdminSmtAssemblyResponse,
+  AdminSmtSuppliedBody,
   AdminSmtLinkStatusResponse,
   AdminSmtOrderDeleteBody,
   AdminSmtOrderDeleteResponse,
@@ -25,6 +26,7 @@ import {
   AdminSmtReviewResponse,
   ApiError,
   SMT_ASSEMBLY_ERROR_LABELS,
+  SMT_SUPPLIED_ERROR_LABELS,
   SMT_ORDER_LOCKED,
   SMT_ORDER_LOCKED_MESSAGE,
   SMT_PART_BLOCK_LABELS,
@@ -49,7 +51,7 @@ import { downloadFromFileServer } from '../lib/file-server';
 import { getMembersByIds } from '../lib/g5-db';
 import { prisma } from '../lib/prisma';
 import { SMARTSMT_FILE_REF_TYPE, SMARTSMT_FILE_SERVICE_TYPE } from '../lib/smartsmt';
-import { loadSmtAssembly, moveSmtAssembly } from '../lib/smartsmt-assembly';
+import { loadSmtAssembly, moveSmtAssembly, recordSmtSupplied } from '../lib/smartsmt-assembly';
 import { deleteSmartsmtOrders } from '../lib/smartsmt-delete';
 import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
 import { createSmtPart, loadSmtParts } from '../lib/smartsmt-parts';
@@ -339,6 +341,25 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       if (result.ok) return { result: true as const, data: { assembly: result.assembly } };
       if (result.error === 'NOT_FOUND') return reply.notFound(SMT_ASSEMBLY_ERROR_LABELS.NOT_FOUND);
       return reply.status(409).send({ error: result.error, message: SMT_ASSEMBLY_ERROR_LABELS[result.error] });
+    },
+  );
+
+  // 사급 자재 입고(§13.13) — 고객이 보낸 PCB · 메탈마스크 · 부품이 들어왔는지 적는다(입고 확인 · 받지 않음 · 되돌리기).
+  // 조립 시작 게이트가 이 기록을 함께 본다. 응답은 조립 카드다.
+  fastify.post(
+    '/smt/orders/:id/supplied',
+    {
+      schema: {
+        params: IdParams,
+        body: AdminSmtSuppliedBody,
+        response: { 200: AdminSmtAssemblyResponse, 404: ApiError, 409: ApiError },
+      },
+    },
+    async (request, reply) => {
+      const result = await recordSmtSupplied(request.params.id, request.body, request.user.mbId, request.log);
+      if (result.ok) return { result: true as const, data: { assembly: result.assembly } };
+      if (result.error === 'NOT_FOUND') return reply.notFound(SMT_SUPPLIED_ERROR_LABELS.NOT_FOUND);
+      return reply.status(409).send({ error: result.error, message: SMT_SUPPLIED_ERROR_LABELS[result.error] });
     },
   );
 

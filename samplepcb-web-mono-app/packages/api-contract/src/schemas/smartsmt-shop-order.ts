@@ -249,8 +249,9 @@ export type AdminSmtTrackPriceType = z.infer<typeof AdminSmtTrackPrice>;
 // ── 관리자 — SMT 조립 (docs §13.7) ───────────────────────────────────────────────────────
 // SMT 조립은 samplepcb 가 직접 한다 — 협력 트랙이 없어 단계를 의뢰(sp_smt_order.assemblyStatus)에 직접 적는다.
 //   조립 전(none) → 조립 중 → 검사 중 → 조립 완료. 한 칸씩 올리고 내린다.
-//   조립 시작은 시킨 파트(PCB · 메탈마스크 · 부품)가 모두 입고 확인된 뒤에 열린다. 사급 · 부분 입고처럼 먼저 시작해야 하면
-//   사유를 적고 강제로 시작한다(force). 조립 완료 뒤에 고객 배송(통합 주문의 force-status '배송')이 열린다.
+//   조립 시작은 자재가 모두 들어온 뒤에 열린다 — 시킨 파트(PCB · 메탈마스크 · 부품)는 그 트랙의 입고 확인, 고객이 보내는 자재는
+//   담당자가 적은 사급 입고(§13.13). 부분 입고처럼 먼저 시작해야 하면 사유를 적고 강제로 시작한다(force).
+//   조립 완료 뒤에 고객 배송(통합 주문의 force-status '배송')이 열린다.
 
 export const SMT_ASSEMBLY_STAGES = ['none', 'assembling', 'inspecting', 'done'] as const;
 export type SmtAssemblyStage = (typeof SMT_ASSEMBLY_STAGES)[number];
@@ -269,7 +270,7 @@ export const SMT_ASSEMBLY_STAGE_LABELS: Readonly<Record<SmtAssemblyStage, string
  *  ORDER_CLOSED         주문이 취소됐다
  *  ORDER_SHIPPED        이미 고객에게 배송했다(배송 · 완료) — 단계를 더 바꾸지 않는다
  *  INVALID_TRANSITION   한 칸씩만 올리고 내린다 · 그사이 다른 사람이 바꿨다
- *  MATERIALS_NOT_READY  시킨 파트의 자재가 다 들어오지 않았다(force 로 넘길 수 있다)
+ *  MATERIALS_NOT_READY  자재(시킨 파트 · 사급)가 다 들어오지 않았다(force 로 넘길 수 있다)
  *  EQ_OPEN              끝나지 않은 고객 확인 요청이 있다(force 로 넘길 수 있다, §13.9)
  *  NOTE_REQUIRED        강제로 넘길 때는 사유를 적는다
  */
@@ -313,12 +314,98 @@ export const AdminSmtAssemblyEvent = z.object({
 });
 export type AdminSmtAssemblyEventType = z.infer<typeof AdminSmtAssemblyEvent>;
 
+// ── 사급 자재 입고(§13.13) — 고객이 보내는 PCB · 메탈마스크 · 부품 ─────────────────────────
+// 시킨 파트의 입고는 그 트랙의 입고 확인을 읽지만 사급은 읽을 데가 없어 담당자가 직접 적는다. 조립 시작 게이트가 함께 본다.
+//   not_ordered     조립은 시켰는데 그 공정(PCB · 메탈마스크 · 부품)을 시키지 않았다 — 고객이 보낸다
+//   customer_lines  부품을 시켰지만 일부 줄은 사급이다(PARTS 블록의 customer_line_count)
+
+export const SMT_SUPPLIED_REASONS = ['not_ordered', 'customer_lines'] as const;
+export type SmtSuppliedReason = (typeof SMT_SUPPLIED_REASONS)[number];
+
+/** waiting 입고 대기 · received 입고 확인 · waived 받지 않음(보유 메탈마스크 재사용처럼 받을 것이 없다). */
+export const SMT_SUPPLIED_STATUSES = ['waiting', 'received', 'waived'] as const;
+export type SmtSuppliedStatus = (typeof SMT_SUPPLIED_STATUSES)[number];
+
+export const SMT_SUPPLIED_STATUS_LABELS: Readonly<Record<SmtSuppliedStatus, string>> = {
+  waiting: '입고 대기',
+  received: '입고 확인',
+  waived: '받지 않음',
+};
+
+/** 사급 자재의 이름 — 파트(일)의 이름(PCB 제작 · 부품 구매)이 아니라 물건의 이름이다. */
+export const SMT_SUPPLIED_KIND_LABELS: Readonly<Record<(typeof SMT_PART_KINDS)[number], string>> = {
+  pcb: 'PCB',
+  stencil: '메탈마스크',
+  parts: '부품',
+};
+
+/** 적는 일 — undone 은 적은 것을 되돌린다(다시 입고 대기). */
+export const SMT_SUPPLIED_ACTIONS = ['received', 'waived', 'undone'] as const;
+export type SmtSuppliedAction = (typeof SMT_SUPPLIED_ACTIONS)[number];
+
+/**
+ * 사급 입고를 적을 수 없는 이유.
+ *  NOT_FOUND           없는 의뢰
+ *  NOT_ORDERED         아직 주문되지 않은 의뢰(담지 않음 · 장바구니)
+ *  ORDER_CLOSED        주문이 취소됐다
+ *  ORDER_SHIPPED       이미 고객에게 배송했다
+ *  NOT_EXPECTED        이 의뢰에서 고객이 보낼 자재가 아니다
+ *  INVALID_TRANSITION  이미 적혀 있다 · 되돌릴 것이 없다(그사이 다른 사람이 바꿨다)
+ *  NOTE_REQUIRED       받지 않을 때는 사유를 적는다
+ */
+export const SMT_SUPPLIED_ERRORS = [
+  'NOT_FOUND',
+  'NOT_ORDERED',
+  'ORDER_CLOSED',
+  'ORDER_SHIPPED',
+  'NOT_EXPECTED',
+  'INVALID_TRANSITION',
+  'NOTE_REQUIRED',
+] as const;
+export type SmtSuppliedError = (typeof SMT_SUPPLIED_ERRORS)[number];
+
+export const SMT_SUPPLIED_ERROR_LABELS: Readonly<Record<SmtSuppliedError, string>> = {
+  NOT_FOUND: '의뢰를 찾을 수 없습니다',
+  NOT_ORDERED: '주문된 뒤에 사급 자재 입고를 적을 수 있습니다',
+  ORDER_CLOSED: '주문이 취소됐습니다',
+  ORDER_SHIPPED: '이미 고객에게 배송한 주문입니다 — 사급 자재 입고를 바꿀 수 없습니다',
+  NOT_EXPECTED: '이 의뢰에서 고객이 보내는 자재가 아닙니다',
+  INVALID_TRANSITION: '이미 적혀 있거나 되돌릴 것이 없습니다 — 화면을 새로 고쳐 확인해 주세요',
+  NOTE_REQUIRED: '받지 않는 사유를 적어 주세요',
+};
+
+export const AdminSmtSupplied = z.object({
+  kind: z.enum(SMT_PART_KINDS),
+  reason: z.enum(SMT_SUPPLIED_REASONS),
+  /** 사급 줄 수 — reason 이 customer_lines 일 때만. */
+  lines: z.number().nullable(),
+  status: z.enum(SMT_SUPPLIED_STATUSES),
+  /** 적은 시각(ISO) · 사람 · 메모 — 입고 대기면 null. */
+  at: z.string().nullable(),
+  by: z.string().nullable(),
+  note: z.string().nullable(),
+});
+export type AdminSmtSuppliedType = z.infer<typeof AdminSmtSupplied>;
+
+/** POST /api/admin/smt/orders/:id/supplied — 사급 자재의 입고를 적는다. 응답은 조립 카드(AdminSmtAssemblyResponse). */
+export const AdminSmtSuppliedBody = z.object({
+  kind: z.enum(SMT_PART_KINDS),
+  action: z.enum(SMT_SUPPLIED_ACTIONS),
+  /** 들어온 수량 · 상태. 받지 않을 때(waived)는 꼭 적는다. */
+  note: z.string().trim().max(500).optional(),
+});
+export type AdminSmtSuppliedBodyType = z.infer<typeof AdminSmtSuppliedBody>;
+
 export const AdminSmtAssembly = z.object({
   stage: z.enum(SMT_ASSEMBLY_STAGES),
-  /** 시킨 파트의 자재가 모두 입고 확인됐는가(시킨 파트가 없으면 true — 자재는 고객이 보낸다). */
+  /** 자재가 모두 들어왔는가 — 시킨 파트는 입고 확인, 사급 자재는 입고 확인 또는 받지 않음(§13.13). */
   materialsReady: z.boolean(),
-  /** 아직 입고되지 않은 파트. */
+  /** 아직 입고되지 않은 파트(시킨 것). */
   waiting: z.array(z.enum(SMT_PART_KINDS)),
+  /** 고객이 보내는 자재와 그 입고(§13.13) — 없으면 빈 목록. */
+  supplied: z.array(AdminSmtSupplied).default([]),
+  /** 아직 들어오지 않은 사급 자재. */
+  waitingSupplied: z.array(z.enum(SMT_PART_KINDS)).default([]),
   /** 끝나지 않은 고객 확인 요청(회신 대기 + 회신 옴, §13.9) — 있으면 단계를 올릴 때 사유가 필요하다. */
   openEqs: z.number().default(0),
   /** 올릴 다음 단계 · 내릴 이전 단계 — 끝이면 null. */
@@ -341,7 +428,7 @@ export type AdminSmtAssemblyType = z.infer<typeof AdminSmtAssembly>;
 /** POST /api/admin/smt/orders/:id/assembly — 조립 단계를 한 칸 올리거나 내린다. :id 는 의뢰 행 번호(sp_smt_order.id). */
 export const AdminSmtAssemblyBody = z.object({
   to: z.enum(SMT_ASSEMBLY_STAGES),
-  /** 자재가 다 들어오지 않았는데 시작한다(사급 · 부분 입고) · 고객 확인이 끝나기 전에 올린다 — note 가 필요하다. */
+  /** 자재가 다 들어오지 않았는데 시작한다(부분 입고) · 고객 확인이 끝나기 전에 올린다 — note 가 필요하다. */
   force: z.boolean().optional(),
   note: z.string().trim().max(500).optional(),
 });
@@ -382,8 +469,10 @@ export const AdminSmtQueueItem = z.object({
   customerName: z.string(),
   stage: z.enum(SMT_ASSEMBLY_STAGES),
   materialsReady: z.boolean(),
-  /** 아직 입고되지 않은 파트. */
+  /** 아직 입고되지 않은 파트(시킨 것). */
   waiting: z.array(z.enum(SMT_PART_KINDS)),
+  /** 아직 들어오지 않은 사급 자재(§13.13). */
+  waitingSupplied: z.array(z.enum(SMT_PART_KINDS)).default([]),
   /** 끝나지 않은 고객 확인 요청(회신 대기 + 회신 옴). */
   openEqs: z.number(),
   /** 이 줄이 놓인 칸. */

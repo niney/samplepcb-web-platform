@@ -36,7 +36,14 @@ const item = (odId: string, lines: AdminSmtPaymentLineType[], over: Partial<Admi
   lines,
   ...over,
 });
-const state = (over: Partial<SmtQueueState> = {}): SmtQueueState => ({ stage: 'none', materialsReady: true, waiting: [], openEqs: 0, ...over });
+const state = (over: Partial<SmtQueueState> = {}): SmtQueueState => ({
+  stage: 'none',
+  materialsReady: true,
+  waiting: [],
+  waitingSupplied: [],
+  openEqs: 0,
+  ...over,
+});
 
 beforeEach(() => {
   vi.clearAllMocks();

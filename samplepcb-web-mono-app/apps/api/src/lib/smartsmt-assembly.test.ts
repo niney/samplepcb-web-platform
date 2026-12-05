@@ -1,17 +1,19 @@
 import type { FastifyBaseLogger } from 'fastify';
-import type { AdminSmtShopOrderType } from '@sp/api-contract';
+import type { AdminSmtShopOrderType, AdminSmtSuppliedType } from '@sp/api-contract';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as G5Db from './g5-db';
 import type { SmtMaterialRow } from './smartsmt-materials';
 
 // SMT 조립 단계 · 고객 진행 · 배송 게이트(docs §13.7). DB · 자재 판정 · 주문 상태는 흉내다.
-const { db, materialsOf, shopOrders, cartRows } = vi.hoisted(() => ({
+const { db, materialsOf, suppliedOf, shopOrders, cartRows } = vi.hoisted(() => ({
   db: {
     spSmtOrder: { findUnique: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
     spSmtQuote: { findUnique: vi.fn() },
     spSmtEq: { count: vi.fn() },
+    spSmtSupplied: { create: vi.fn() },
   },
   materialsOf: vi.fn(),
+  suppliedOf: vi.fn(),
   shopOrders: vi.fn(),
   cartRows: vi.fn(),
 }));
@@ -25,6 +27,8 @@ vi.mock('./smartsmt-materials', () => ({
     Array.isArray(processes) ? (processes as string[]).filter((kind) => kind !== 'smt') : ['pcb', 'stencil', 'parts'],
 }));
 vi.mock('./smartsmt-shop-order', () => ({ loadSmtShopOrders: shopOrders, smtOrderBlockReason: vi.fn() }));
+// 사급 자재의 판정은 lib/smartsmt-supplied.test.ts 가 본다.
+vi.mock('./smartsmt-supplied', () => ({ loadSmtSupplied: suppliedOf }));
 
 const {
   listSmtProgressForLines,
@@ -33,6 +37,7 @@ const {
   loadSmtProgressByOrderIds,
   moveSmtAssembly,
   readSmtAssemblyHistory,
+  recordSmtSupplied,
   resolveSmtProgress,
   smtAssemblyStageOf,
 } = await import('./smartsmt-assembly');
@@ -72,15 +77,28 @@ const setShop = (value: AdminSmtShopOrderType | null): void => {
   shopOrders.mockResolvedValue(value === null ? new Map() : new Map([[7n, value]]));
 };
 const ALL_IN = [material('pcb', true), material('parts', true)];
+const sent = (kind: AdminSmtSuppliedType['kind'], status: AdminSmtSuppliedType['status'], over: Partial<AdminSmtSuppliedType> = {}): AdminSmtSuppliedType => ({
+  kind,
+  reason: 'not_ordered',
+  lines: null,
+  status,
+  at: status === 'waiting' ? null : '2026-12-05T01:00:00.000Z',
+  by: status === 'waiting' ? null : 'admin',
+  note: null,
+  ...over,
+});
+const QUOTE = { id: 70n, processes: ['pcb', 'parts', 'smt'], suppliedPartLines: 0 };
 
 beforeEach(() => {
   vi.clearAllMocks();
   db.spSmtOrder.findUnique.mockResolvedValue(order());
   db.spSmtOrder.findMany.mockResolvedValue([]);
   db.spSmtOrder.updateMany.mockResolvedValue({ count: 1 });
-  db.spSmtQuote.findUnique.mockResolvedValue({ processes: ['pcb', 'parts', 'smt'] });
+  db.spSmtQuote.findUnique.mockResolvedValue(QUOTE);
   db.spSmtEq.count.mockResolvedValue(0);
+  db.spSmtSupplied.create.mockResolvedValue({});
   materialsOf.mockResolvedValue(ALL_IN);
+  suppliedOf.mockResolvedValue([]);
   setShop(shop());
   cartRows.mockResolvedValue([]);
 });
@@ -99,6 +117,30 @@ describe('고객에게 보이는 진행', () => {
   it('모두 들어오면 조립 대기 — 시킨 파트가 없으면 입고를 말하지 않는다', () => {
     expect(resolveSmtProgress('none', ALL_IN)).toMatchObject({ stage: 'smt_materials_ready', label: '자재 입고 완료 — 조립 대기', shortLabel: '자재 입고 완료' });
     expect(resolveSmtProgress('none', [])).toMatchObject({ stage: 'smt_materials_ready', label: '조립 준비 중', shortLabel: '조립 준비' });
+  });
+
+  it('사급 자재 — 보내 주실 자재를 기다린다고 말하고, 받지 않기로 한 것은 싣지 않는다 (§13.13)', () => {
+    // 조립만 시킨 의뢰: 고객이 PCB · 부품을 보낸다.
+    expect(resolveSmtProgress('none', [], [sent('pcb', 'waiting'), sent('parts', 'received')])).toEqual({
+      stage: 'smt_materials',
+      label: '자재 준비 중 — 보내 주신 자재(부품) 입고 완료 · 보내 주실 자재(PCB) 입고 대기',
+      shortLabel: '자재 준비',
+      partial: true,
+    });
+    // 시킨 파트와 섞인다 — 둘 다 들어와야 입고 완료.
+    expect(resolveSmtProgress('none', [material('pcb', true)], [sent('parts', 'waiting')])).toMatchObject({
+      stage: 'smt_materials',
+      label: '자재 준비 중 — PCB 입고 완료 · 보내 주실 자재(부품) 입고 대기',
+      partial: true,
+    });
+    expect(resolveSmtProgress('none', [material('pcb', true)], [sent('parts', 'received')])).toMatchObject({ stage: 'smt_materials_ready', shortLabel: '자재 입고 완료' });
+    expect(resolveSmtProgress('none', [], [sent('pcb', 'received')])).toMatchObject({ stage: 'smt_materials_ready', label: '자재 입고 완료 — 조립 대기' });
+    expect(resolveSmtProgress('none', [], [sent('pcb', 'waiting'), sent('stencil', 'waiting'), sent('parts', 'waiting')]).label).toBe(
+      '자재 준비 중 — 보내 주실 자재(PCB · 메탈마스크 · 부품) 입고 대기',
+    );
+    // 받지 않음 — 그 자재는 없는 것으로 본다.
+    expect(resolveSmtProgress('none', [material('pcb', true)], [sent('stencil', 'waived')])).toMatchObject({ stage: 'smt_materials_ready', shortLabel: '자재 입고 완료' });
+    expect(resolveSmtProgress('none', [], [sent('stencil', 'waived')])).toMatchObject({ stage: 'smt_materials_ready', label: '조립 준비 중' });
   });
 
   it('조립을 시작했으면 조립 단계가 말한다 — 자재가 덜 들어왔어도(강제 시작)', () => {
@@ -131,8 +173,10 @@ describe('고객에게 보이는 진행', () => {
       },
     ]);
     // 시킨 파트는 주문한 견적의 공정으로 본다.
-    expect(db.spSmtQuote.findUnique).toHaveBeenCalledWith({ where: { id: 70n }, select: { processes: true } });
+    expect(db.spSmtQuote.findUnique).toHaveBeenCalledWith({ where: { id: 70n }, select: { id: true, processes: true, suppliedPartLines: true } });
     expect(materialsOf).toHaveBeenCalledWith(['pcb', 'parts'], order().parts);
+    // 사급 자재도 같은 견적으로 본다.
+    expect(suppliedOf).toHaveBeenCalledWith(7n, QUOTE);
   });
 
   it('관리자는 주인 대조 없이 읽는다 — 줄이 없으면 DB 를 부르지 않는다', async () => {
@@ -169,6 +213,8 @@ describe('조립 카드', () => {
       stage: 'none',
       materialsReady: true,
       waiting: [],
+      supplied: [],
+      waitingSupplied: [],
       openEqs: 0,
       next: 'assembling',
       prev: null,
@@ -223,6 +269,74 @@ describe('조립 카드', () => {
     ]);
     expect(readSmtAssemblyHistory(null)).toEqual([]);
     expect(readSmtAssemblyHistory({ a: 1 })).toEqual([]);
+  });
+});
+
+describe('사급 자재 입고 (§13.13)', () => {
+  const record = (body: Parameters<typeof recordSmtSupplied>[1]) => recordSmtSupplied(7n, body, 'admin', log);
+
+  it('카드에 사급 자재가 실리고, 들어오지 않은 사급이 있으면 자재가 모인 것이 아니다', async () => {
+    suppliedOf.mockResolvedValue([sent('stencil', 'waiting'), sent('parts', 'received', { reason: 'customer_lines', lines: 3 })]);
+    expect(await loadSmtAssembly(7n)).toMatchObject({
+      materialsReady: false,
+      waiting: [],
+      waitingSupplied: ['stencil'],
+      supplied: [{ kind: 'stencil', status: 'waiting' }, { kind: 'parts', status: 'received', lines: 3 }],
+    });
+    // 조립 시작 게이트가 함께 본다.
+    expect(await moveSmtAssembly(7n, { to: 'assembling' }, 'admin', log)).toEqual({ ok: false, error: 'MATERIALS_NOT_READY' });
+    suppliedOf.mockResolvedValue([sent('stencil', 'waived'), sent('parts', 'received')]);
+    expect(await loadSmtAssembly(7n)).toMatchObject({ materialsReady: true, waitingSupplied: [] });
+  });
+
+  it('입고 확인을 적는다 — 메모는 비면 null, 적은 사람을 남긴다', async () => {
+    suppliedOf.mockResolvedValue([sent('pcb', 'waiting')]);
+    const res = await record({ kind: 'pcb', action: 'received', note: '22장 도착' });
+    expect(res.ok).toBe(true);
+    expect(db.spSmtSupplied.create).toHaveBeenCalledWith({ data: { orderRefId: 7n, kind: 'pcb', action: 'received', note: '22장 도착', actor: 'admin' } });
+    await record({ kind: 'pcb', action: 'received', note: '' });
+    expect((db.spSmtSupplied.create.mock.calls[1]?.[0] as { data: { note: unknown } }).data.note).toBeNull();
+  });
+
+  it('받지 않음은 사유가 있어야 한다', async () => {
+    suppliedOf.mockResolvedValue([sent('stencil', 'waiting')]);
+    expect(await record({ kind: 'stencil', action: 'waived' })).toEqual({ ok: false, error: 'NOTE_REQUIRED' });
+    expect((await record({ kind: 'stencil', action: 'waived', note: '보유 메탈마스크 재사용' })).ok).toBe(true);
+    expect(db.spSmtSupplied.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('적힌 것은 되돌린 뒤에 다시 적는다 — 대기 중인 것은 되돌릴 것이 없다', async () => {
+    suppliedOf.mockResolvedValue([sent('pcb', 'received'), sent('parts', 'waiting')]);
+    expect(await record({ kind: 'pcb', action: 'received' })).toEqual({ ok: false, error: 'INVALID_TRANSITION' });
+    expect(await record({ kind: 'pcb', action: 'waived', note: '사유' })).toEqual({ ok: false, error: 'INVALID_TRANSITION' });
+    expect(await record({ kind: 'parts', action: 'undone' })).toEqual({ ok: false, error: 'INVALID_TRANSITION' });
+    expect(db.spSmtSupplied.create).not.toHaveBeenCalled();
+    expect((await record({ kind: 'pcb', action: 'undone' })).ok).toBe(true);
+    expect(db.spSmtSupplied.create).toHaveBeenCalledWith({ data: { orderRefId: 7n, kind: 'pcb', action: 'undone', note: null, actor: 'admin' } });
+  });
+
+  it('고객이 보낼 자재가 아니면 적지 않는다', async () => {
+    suppliedOf.mockResolvedValue([sent('pcb', 'waiting')]);
+    expect(await record({ kind: 'parts', action: 'received' })).toEqual({ ok: false, error: 'NOT_EXPECTED' });
+    suppliedOf.mockResolvedValue([]);
+    expect(await record({ kind: 'pcb', action: 'received' })).toEqual({ ok: false, error: 'NOT_EXPECTED' });
+  });
+
+  it('결제 전에도 적는다 — 없는 의뢰 · 주문 전 · 취소 · 배송 뒤에는 적지 않는다', async () => {
+    suppliedOf.mockResolvedValue([sent('pcb', 'waiting')]);
+    setShop(shop({ isPaid: false, odStatus: '주문' }));
+    expect((await record({ kind: 'pcb', action: 'received' })).ok).toBe(true);
+    db.spSmtSupplied.create.mockClear();
+
+    db.spSmtOrder.findUnique.mockResolvedValueOnce(null);
+    expect(await record({ kind: 'pcb', action: 'received' })).toEqual({ ok: false, error: 'NOT_FOUND' });
+    setShop(shop({ state: 'cart', odId: null, odStatus: null, isPaid: false }));
+    expect(await record({ kind: 'pcb', action: 'received' })).toEqual({ ok: false, error: 'NOT_ORDERED' });
+    setShop(shop({ state: 'canceled' }));
+    expect(await record({ kind: 'pcb', action: 'received' })).toEqual({ ok: false, error: 'ORDER_CLOSED' });
+    setShop(shop({ odStatus: '배송' }));
+    expect(await record({ kind: 'pcb', action: 'received' })).toEqual({ ok: false, error: 'ORDER_SHIPPED' });
+    expect(db.spSmtSupplied.create).not.toHaveBeenCalled();
   });
 });
 

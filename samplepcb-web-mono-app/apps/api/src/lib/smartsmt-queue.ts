@@ -62,6 +62,7 @@ export async function loadSmtQueueItems(): Promise<AdminSmtQueueItemType[]> {
       stage: state.stage,
       materialsReady: state.materialsReady,
       waiting: state.waiting,
+      waitingSupplied: state.waitingSupplied,
       openEqs: state.openEqs,
       bucket: smtQueueBucketOf(item.odStatus, state.stage, state.materialsReady),
     });

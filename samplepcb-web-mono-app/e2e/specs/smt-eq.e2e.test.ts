@@ -280,6 +280,11 @@ describe.skipIf(!RUN)('SMT 고객 확인 요청 — 회신 · 조립 게이트 �
     await prisma.spPcbShipment.create({
       data: { poId, specId, mode: 'domestic', status: 'delivered', receiverKind: 'admin', shippedAt: new Date(), receivedAt: new Date(), pos: { create: { poId } } },
     });
+    // 시키지 않은 메탈마스크 · 부품은 고객이 보낸다(사급, docs §13.13) — 들어온 것으로 적는다.
+    for (const body of [{ kind: 'stencil', action: 'waived', note: '보유 메탈마스크 재사용' }, { kind: 'parts', action: 'received' }]) {
+      const recorded = await api(admin(), 'POST', `/api/admin/smt/orders/${String(orderRowId)}/supplied`, body);
+      expect(recorded.status, JSON.stringify(recorded.json)).toBe(200);
+    }
     expect(await assemblyOf()).toMatchObject({ stage: 'none', materialsReady: true, openEqs: 1 });
 
     const refused = await move({ to: 'assembling' });

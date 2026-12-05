@@ -6,6 +6,7 @@ import {
   ADMIN_SMT_QUEUE_TABS,
   SMT_ASSEMBLY_STAGE_LABELS,
   SMT_PART_KIND_LABELS,
+  SMT_SUPPLIED_KIND_LABELS,
   type AdminSmtQueueItemType,
   type AdminSmtQueueTab,
   type SmtAssemblyStage,
@@ -82,7 +83,11 @@ const nextText = (item: AdminSmtQueueItemType): string => {
   if (item.openEqs > 0 && (item.bucket === 'ready' || item.bucket === 'working')) return '고객 확인을 마친 뒤에 진행';
   switch (item.bucket) {
     case 'materials':
-      return `입고 대기: ${item.waiting.map((kind) => SMT_PART_KIND_LABELS[kind]).join(' · ')}`;
+      // 시킨 파트와 고객이 보내는 자재(사급, §13.13)를 함께 말한다.
+      return `입고 대기: ${[
+        ...item.waiting.map((kind) => SMT_PART_KIND_LABELS[kind]),
+        ...item.waitingSupplied.map((kind) => `${SMT_SUPPLIED_KIND_LABELS[kind]}(사급)`),
+      ].join(' · ')}`;
     case 'ready':
       return '조립을 시작할 수 있습니다';
     case 'working':

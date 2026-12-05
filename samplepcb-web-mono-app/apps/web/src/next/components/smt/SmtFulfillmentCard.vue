@@ -8,12 +8,15 @@ import {
   SMT_ASSEMBLY_STAGE_LABELS,
   SMT_PART_BLOCK_LABELS,
   SMT_PART_KIND_LABELS,
+  SMT_SUPPLIED_KIND_LABELS,
   smartsmtLabel,
   type AdminSmtAssemblyBodyType,
   type AdminSmtAssemblyType,
   type AdminSmtPartType,
+  type AdminSmtSuppliedType,
   type SmtAssemblyStage,
   type SmtPartKind,
+  type SmtSuppliedAction,
 } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
 import { usePcbCompleteCustomerOrder } from '@/admin/useAdminPcbOrders';
@@ -27,15 +30,17 @@ import { Spinner } from '@/next/components/ui/spinner';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
 import CustomerShipDialog from '@/next/components/pcb/CustomerShipDialog.vue';
+import SmtSuppliedRow from './SmtSuppliedRow.vue';
 import { smtDateTime } from './smt-format';
-import { useCreateSmtPart, useMoveSmtAssembly, useRefreshSmt } from './useAdminSmt';
+import { useCreateSmtPart, useMoveSmtAssembly, useRecordSmtSupplied, useRefreshSmt } from './useAdminSmt';
 
 // 「이행」 카드 — 결제된 SMT 의뢰가 끝까지 가는 길(docs/SMARTSMT_INTEGRATION.md §13.6 · §13.7).
 //   ① 자재: PCB · 메탈마스크 · 부품을 기존 트랙에 맡긴다. 파트마다 그 트랙의 Case 하나(PCB · 메탈마스크 = PCB 협력 Case,
 //      부품 = 스마트 BOM Case)를 만들고, 거기서 하던 대로 협력사 견적 → 발주 → 입고를 한다. 여기는 만들기와 가는 길,
 //      진행 한 줄, 입고 여부만 보인다 — 일은 그 Case 에서 한다.
+//      고객이 보내는 자재(사급 — 시키지 않은 파트 · 사급으로 표시된 부품 줄)는 말해 줄 Case 가 없어 여기서 입고를 적는다(§13.13).
 //   ② 조립: samplepcb 가 직접 한다. 자재가 모두 입고되면 조립 시작 → 검사 → 조립 완료로 한 칸씩 올린다(내릴 수도 있다).
-//      자재가 덜 들어왔는데 시작해야 하면(사급 · 부분 입고) 사유를 적고 시작한다.
+//      자재가 덜 들어왔는데 시작해야 하면(부분 입고) 사유를 적고 시작한다.
 //   ③ 배송: 조립 완료 뒤에 고객에게 보낸다(통합 주문의 배송 처리 — PCB 고객 배송과 같은 대화상자).
 // 판매가는 이 견적의 확정 금액 하나다. 파트의 Case 는 원가만 다룬다.
 const props = defineProps<{
@@ -51,6 +56,7 @@ const props = defineProps<{
 
 const create = useCreateSmtPart();
 const move = useMoveSmtAssembly();
+const supply = useRecordSmtSupplied();
 const complete = usePcbCompleteCustomerOrder();
 const refresh = useRefreshSmt();
 const error = ref('');
@@ -68,9 +74,22 @@ const caseTo = (part: AdminSmtPartType): RouteLocationRaw | null =>
         query: smtCrossQuery(route.fullPath),
       };
 
+// 사급 자재(§13.13) — 시키지 않은 파트는 그 파트 줄에서, 부품을 시켰지만 일부 줄이 사급이면 따로 선 줄에서 입고를 적는다.
+const supplied = computed(() => props.assembly?.supplied ?? []);
+const suppliedOf = (kind: SmtPartKind): AdminSmtSuppliedType | null =>
+  supplied.value.find((item) => item.kind === kind && item.reason === 'not_ordered') ?? null;
+const extraSupplied = computed(() => supplied.value.filter((item) => item.reason === 'customer_lines'));
+const suppliedDone = computed(() => supplied.value.filter((item) => item.status !== 'waiting').length);
+// 주문됐고 아직 배송 전이면 적을 수 있다(결제 전에도 — 자재가 입금보다 먼저 올 수 있다).
+const suppliedEditable = computed(() => {
+  const reason = props.assembly?.blockReason ?? null;
+  return props.assembly !== null && reason !== 'ORDER_CLOSED' && reason !== 'ORDER_SHIPPED';
+});
+
 const rows = computed(() =>
   props.parts.map((part) => ({
     part,
+    supplied: part.requested ? null : suppliedOf(part.kind),
     label: SMT_PART_KIND_LABELS[part.kind],
     to: caseTo(part),
     caseName: part.kind === 'parts' ? `BOM Case #${String(part.refId)}` : `PCB Case #${String(part.refId)}`,
@@ -109,6 +128,51 @@ async function make(kind: SmtPartKind, recreate = false): Promise<void> {
   }
 }
 
+// ── 사급 자재 입고 ──────────────────────────────────────────────────────────────
+async function recordSupplied(item: AdminSmtSuppliedType | null, action: SmtSuppliedAction): Promise<void> {
+  if (item === null || supply.isPending.value) return;
+  error.value = '';
+  const name = `${SMT_SUPPLIED_KIND_LABELS[item.kind]}(사급)`;
+  const fallback = '사급 자재 입고를 적지 못했습니다. 잠시 후 다시 시도해 주세요.';
+  const send = (note?: string): Promise<void> =>
+    supply
+      .mutateAsync({ orderRowId: props.orderRowId, body: { kind: item.kind, action, ...(note === undefined || note === '' ? {} : { note }) } })
+      .then(() => undefined)
+      .catch((e: unknown) => {
+        throw new Error(failText(e, fallback));
+      });
+  if (action === 'undone') {
+    if (!(await confirmDialog(`${name}의 「${item.status === 'waived' ? '받지 않음' : '입고 확인'}」을 되돌릴까요? 다시 입고 대기가 됩니다.`))) return;
+    try {
+      await send();
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : fallback;
+    }
+    return;
+  }
+  // 메모를 받는 대화상자가 열린 채로 저장한다 — 실패하면 적은 글이 남는다.
+  const waive = action === 'waived';
+  await promptDialog({
+    title: waive ? `${name} — 받지 않음` : `${name} — 입고 확인`,
+    description: waive
+      ? '고객에게서 받을 자재가 없을 때만 적어 주세요(예: 보유 메탈마스크 재사용). 조립 시작을 막지 않게 됩니다.'
+      : '고객이 보낸 자재가 들어와 수량 · 상태를 확인했을 때 적어 주세요. 고객 주문내역의 진행 표시도 함께 바뀝니다.',
+    confirmLabel: waive ? '받지 않음으로 적기' : '입고 확인',
+    fields: [
+      {
+        name: 'note',
+        label: waive ? '사유' : '메모',
+        type: 'textarea',
+        required: waive,
+        maxlength: 500,
+        placeholder: waive ? '예: 지난 주문의 메탈마스크를 다시 씁니다' : '예: PCB 22장 도착(12/5), 외관 이상 없음',
+      },
+    ],
+    submit: (values) => send(values.note ?? ''),
+    errorFallback: fallback,
+  });
+}
+
 // ── 조립 ─────────────────────────────────────────────────────────────────────────────
 const NEXT_LABELS: Readonly<Record<SmtAssemblyStage, string>> = {
   none: '조립 전으로',
@@ -118,6 +182,12 @@ const NEXT_LABELS: Readonly<Record<SmtAssemblyStage, string>> = {
 };
 const stageVariant = (stage: SmtAssemblyStage): 'secondary' | 'info' | 'warning' | 'success' =>
   stage === 'done' ? 'success' : stage === 'inspecting' ? 'warning' : stage === 'assembling' ? 'info' : 'secondary';
+
+/** 아직 들어오지 않은 자재 — 시킨 파트와 고객이 보내는 자재(사급). */
+const waitingNames = (a: AdminSmtAssemblyType): string[] => [
+  ...a.waiting.map((kind) => SMT_PART_KIND_LABELS[kind]),
+  ...a.waitingSupplied.map((kind) => `${SMT_SUPPLIED_KIND_LABELS[kind]}(사급)`),
+];
 
 const assemblyView = computed(() => {
   const a = props.assembly;
@@ -142,10 +212,10 @@ const assemblyView = computed(() => {
         : a.stage !== 'none'
           ? ''
           : a.materialsReady
-            ? requestedCount.value === 0
-              ? '시킨 자재 파트가 없습니다 — 자재가 준비되면 시작해 주세요'
+            ? requestedCount.value === 0 && a.supplied.every((item) => item.status === 'waived')
+              ? '받을 자재가 없습니다 — 준비되면 시작해 주세요'
               : '자재가 모두 입고됐습니다 — 조립을 시작할 수 있습니다'
-            : `입고 대기: ${a.waiting.map((kind) => SMT_PART_KIND_LABELS[kind]).join(' · ')}`,
+            : `입고 대기: ${waitingNames(a).join(' · ')}`,
     history: [...a.history].reverse().slice(0, 5),
   };
 });
@@ -164,7 +234,7 @@ async function advance(): Promise<void> {
   const fallback = '조립 단계를 바꾸지 못했습니다. 잠시 후 다시 시도해 주세요.';
   if (view.needsForce) {
     const waitingText = view.waitingMaterials
-      ? `아직 입고되지 않은 파트가 있습니다(${view.a.waiting.map((kind) => SMT_PART_KIND_LABELS[kind]).join(' · ')}). 고객이 자재를 보냈거나 먼저 들어온 자재로 시작하는 경우에만 사유를 적고 진행해 주세요.`
+      ? `아직 입고되지 않은 자재가 있습니다(${waitingNames(view.a).join(' · ')}). 고객이 보낸 자재가 들어왔으면 먼저 사급 줄에서 입고 확인을 적어 주세요. 먼저 들어온 자재로 시작하는 경우에만 사유를 적고 진행해 주세요.`
       : '';
     const eqText = view.openEq
       ? `끝나지 않은 고객 확인 요청이 ${String(view.a.openEqs)}건 있습니다. 회신을 기다리지 않고 진행하는 사유를 적어 주세요.`
@@ -174,7 +244,7 @@ async function advance(): Promise<void> {
       title: view.waitingMaterials ? '자재 입고 전에 조립 시작' : '고객 확인이 끝나기 전에 진행',
       description: [waitingText, eqText].filter((text) => text !== '').join(' '),
       confirmLabel: view.waitingMaterials ? '조립 시작' : NEXT_LABELS[to],
-      fields: [{ name: 'note', label: '사유', type: 'textarea', required: true, maxlength: 500, placeholder: '예: PCB 는 고객이 직접 보냄(12/5 도착)' }],
+      fields: [{ name: 'note', label: '사유', type: 'textarea', required: true, maxlength: 500, placeholder: '예: 부품 일부는 다음 주 입고 — TOP 면부터 조립' }],
       submit: (values) => sendMove({ to, force: true, note: values.note ?? '' }, fallback),
       errorFallback: fallback,
     });
@@ -227,7 +297,7 @@ async function finish(): Promise<void> {
     <template #title>이행</template>
     <template #meta>
       <span data-testid="smt-fulfillment-count">
-        파트 {{ madeCount }} / {{ requestedCount }}<template v-if="requestedCount > 0"> · 입고 {{ receivedCount }} / {{ requestedCount }}</template>
+        파트 {{ madeCount }} / {{ requestedCount }}<template v-if="requestedCount > 0"> · 입고 {{ receivedCount }} / {{ requestedCount }}</template><template v-if="supplied.length > 0"> · 사급 {{ suppliedDone }} / {{ supplied.length }}</template>
         — PCB · 부품은 각 Case 에서 견적부터 하던 대로, SMT 조립은 자재가 입고된 뒤 직접 합니다
       </span>
     </template>
@@ -268,6 +338,15 @@ async function finish(): Promise<void> {
             </RouterLink>
           </Button>
         </template>
+        <template v-else-if="row.supplied !== null">
+          <!-- 시키지 않은 파트 — 고객이 보낸다(사급). 입고를 여기서 적는다(§13.13). -->
+          <SmtSuppliedRow
+            :item="row.supplied"
+            :editable="suppliedEditable"
+            :busy="supply.isPending.value"
+            @record="(action) => void recordSupplied(row.supplied, action)"
+          />
+        </template>
         <template v-else-if="!row.part.requested">
           <span class="text-muted-foreground min-w-0 flex-1">이 의뢰에서 시키지 않음</span>
         </template>
@@ -285,6 +364,17 @@ async function finish(): Promise<void> {
             Case 만들기
           </Button>
         </template>
+      </li>
+
+      <!-- 부품을 시켰지만 일부 줄은 사급 — 시킨 부품(위의 Case)과 따로 들어온다. -->
+      <li
+        v-for="item in extraSupplied"
+        :key="`supplied-${item.kind}`"
+        class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2"
+        :data-testid="`smt-supplied-${item.kind}`"
+      >
+        <span class="w-24 shrink-0 font-medium">{{ SMT_SUPPLIED_KIND_LABELS[item.kind] }}</span>
+        <SmtSuppliedRow :item="item" :editable="suppliedEditable" :busy="supply.isPending.value" @record="(action) => void recordSupplied(item, action)" />
       </li>
 
       <!-- SMT 조립(§13.7) — 자재가 모이면 직접 조립하고, 끝나면 고객에게 보낸다. -->
