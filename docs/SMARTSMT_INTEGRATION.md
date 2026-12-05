@@ -1850,3 +1850,52 @@ pnpm --dir samplepcb-web-mono-app/apps/api smartsmt:replay --recent          # �
 **운영 반영** — DB 변경 없음(이유 `in_house` 는 글자 값). API · 웹만.
 
 **시험** — 단위: `smartsmt-supplied.test.ts`(시킨 메탈마스크 = `in_house`, 조립을 안 시켜도), `smartsmt-assembly.test.ts`(고객 문구 · 대기 목록 · 입고 기록), `smartsmt-parts.test.ts`(Case 를 만들지 않음 · 옛 파트 줄 무시), `smartsmt-materials` · `pricing` · `part-gate`. API 단위 1,961. e2e: `smt-linked` ①(메탈마스크 Case 없음 · [Case 만들기] 400) · ⑥ · ⑦, `smt-order-flow` ④(결제 뒤 「직접 주문」 줄에서 입고 확인).
+
+### 13.17 [가져오기]에 동봉 파일 채우기 — 로컬 개발기에서만 (2026-12-05)
+
+**왜** — 로컬에서 [가져오기]로 받은 견적에는 파일이 없다. SmartSMT 의 가져오기 주소(`GET /api/pricing/envelope`)는 견적서 JSON 하나만 주고(파일은 이름 · 크기 · 해시 목록뿐), SmartSMT 에는 원본을 내주는 주소가 없다 — 원본은 [견적 요청] 때의 전송에만 실려 개발 서버로 간다. 폴러(13.11)가 되받은 의뢰를 로컬에서 지우면 폴러는 다시 가져오지 않으므로(수신 기록으로 "다룬 견적"을 기억한다), 그 뒤 [가져오기]는 파일 없는 견적만 만들었다(실측: 주문 `62ff87972330`).
+
+**무엇을** — 되받을 환경(`SMARTSMT_REPLAY_SOURCE_URL`)이 설정된 곳에서는 [가져오기] · [다시 가져오기]가 끝난 뒤 **그 환경에서 없는 동봉 파일을 받아 붙인다**(`fillSmartsmtPulledQuote`, `smartsmt-replay.ts`). 설정이 없는 운영 · 개발 서버는 예전 그대로다(아무것도 부르지 않는다).
+
+| 항목 | 규칙 |
+|---|---|
+| 받는 파일 | 그 견적의 목록에서 `missing` 인 파트만. 읽는 주소는 13.11 과 같다(의뢰한 회원의 `owner`) |
+| 대조 | 견적서가 적어 둔 **해시와 같은 파일만** 붙는다(`attachSmartsmtFiles`). 그 환경이 해시를 알려 주는데 다르면 받지도 않는다 |
+| 작업 상태 | 견적 내용이 그 환경의 견적과 같을 때만 채운다(`isSameSmartsmtContent`) — 다르면 그 상태는 다른 계산의 것이다 |
+| 파트 | 파일이 붙으면 `syncSmtParts` — PCB Case 가 생긴다 |
+| 수신 기록 | 그 환경의 견적번호로 `duplicate` 한 줄("가져오기 — 견적 … 에 채움") — 폴러가 같은 의뢰를 새 견적으로 또 받지 않는다 |
+| 실패 | 가져오기는 성공으로 답하고, 사유를 응답 `data.replay.error` 와 서버 로그에 남긴다 |
+
+- 응답 `AdminSmtPullResponse.data.replay`(선택): `{host, files, missing, error}`. 화면은 가져오기 알림 끝에 한 줄을 덧붙인다(`smtPullReplayNote`) — "동봉 파일 3개를 new.samplepcb.co.kr 에서 받아 붙였습니다".
+- 새 견적으로 받으면 화면이 바로 견적 상세로 넘어가므로 알림 대신 「동봉 파일」 카드의 "일치"로 보인다.
+- 한계: 그 환경이 전송을 받은 적 없는 의뢰(SmartSMT 에서 [견적 요청]을 누르지 않은 주문)는 채울 파일이 없다. 부품 Case 는 「이행」 카드의 [BOM 견적 만들기]로 잇는다(13.18).
+
+**시험** — 단위: `smartsmt-replay.test.ts`(없는 파트만 · 내용이 다르면 상태 제외 · 해시 다름 · 설정 없음 · 실패), `admin-smt.test.ts`(응답의 `replay` · 채우기 실패에도 200). 실측: 로컬 서버의 `POST /api/admin/smt/pull` 로 `62ff87972330` — 파일 3개 `match` · 작업 상태 · PCB Case 생성.
+
+### 13.18 부품 견적(BOM) 만들기 — 로컬 개발기에서만 (2026-12-05)
+
+**왜** — 되받기 · 가져오기(13.11 · 13.17)로 받은 의뢰의 「이행」 카드에 "부품 구매: 견적서의 부품 견적(BOM)을 찾을 수 없습니다"가 남는다. SmartSMT 는 부품 견적을 **자기가 붙은 환경**(개발 서버)의 BOM API(`/api/svc`)로 만들고 그 번호만 견적서에 싣는다(PARTS 블록 `quote_ref`). 로컬에는 그 번호의 견적이 없다(실측: 주문 `62ff87972330` 의 `quote_ref` 1752 — 로컬에 없음, 개발 서버에는 141줄 · 6세트).
+
+**검토한 길**
+
+| 방식 | 판단 |
+|---|---|
+| 개발 서버의 BOM 견적을 읽어 로컬에 복사 | 하지 않는다 — 읽기 주소가 주는 것은 화면용 모양이라 분석(시트 · 추출 근거)이 빠지고, 부품 번호(`partId`)가 로컬 카탈로그와 어긋난다 |
+| **붙어 있는 BOM 파일로 로컬 견적을 만든다** | **채택** — SmartSMT 가 개발 서버에 한 호출을 로컬에 되풀이한다. 금액은 로컬에서 다시 조회한 값이라 견적서와 다를 수 있다 |
+
+**무엇을** — 「이행」 카드의 부품 줄에 [BOM 견적 만들기]가 생긴다(`SmtBomBuild.vue`). 서버가 뒤에서 만들고(`smartsmt-bom-build.ts`) 화면은 3초마다 지켜본다. 끝나면 그 줄이 「BOM Case #…」로 바뀐다.
+
+| 단계 | 하는 일 |
+|---|---|
+| 견적 구하기 | 같은 파일(sha256 = `contentHash`)로 만든 이 환경의 서비스 계정 초안이 있으면 그것을 쓴다. 없으면 붙어 있는 BOM 파일을 `POST /api/svc/bom/quotes` 로 올린다 |
+| 다 될 때까지 | 분석(`/bom/jobs/:id`) → `prepare` → `build`(인식된 시트 전부) → 공급사 확인이 끝날 때까지 |
+| 수량 | 견적서와 같게 `PATCH` — `setQty` = PARTS 블록 `source_qty`(없으면 `quantities.total_set_qty` → `quote.quantity`), `spareQty` 0, 조달 모드 = `quantities.order_type`. SmartSMT 가 넣는 값과 같다(실측: make 5 + spare 1 → setQty 6 · spareQty 0) |
+| 잇기 | `createSmtPart(…, { bomQuoteId })` — 그 견적의 복제본이 부품 Case 가 된다(13.6 과 같은 길) |
+
+- **단추가 나오는 조건**: 되받을 환경(`SMARTSMT_REPLAY_SOURCE_URL`)이 설정돼 있고, 부품을 시켰고, 이 환경에 견적서의 BOM 견적이 없고(`NO_BOM_QUOTE`), BOM 파일이 붙어 있을 때. 운영 · 개발 서버는 늘 `unavailable` 이라 아무것도 나오지 않는다. 파일이 없으면 단추 대신 "[다시 가져오기]로 먼저 받으라"는 한 줄.
+- **자동이 아니라 단추인 까닭**: 새로 만들면 부품 엔진(8400)이 떠 있어야 하고, 부품 줄 수만큼 공급사 API 조회가 나가며 몇 분 걸린다. 같은 파일의 견적이 있으면 조회 없이 몇 초다.
+- **엔진이 꺼져 있으면**: 올리지 못하거나, 수량이 다른 기존 견적을 고치지 못한다(수량을 바꾸면 줄마다 단가를 다시 고르는데, 엔진이 꺼져 있으면 줄이 낡은 값으로 주저앉는다 — 그래서 고치기 전에 엔진을 확인한다). 사유가 줄 아래에 뜨고 [다시 만들기]가 된다.
+- **서버가 다시 뜨면**: 작업은 프로세스 안에서 돌아 잊는다. 다시 누르면 만들던 견적(15분 안)을 이어받는다. 분석에서 멈춘 견적은 `buildStatus` 를 `failed` 로 적어 다음에 쓰지 않는다.
+- API: `GET · POST /api/admin/smt/orders/:id/bom-build` → `{state, step, message, bomQuoteId}`, `state` = `unavailable · idle · running · failed · linked`.
+
+**시험** — 단위: `smartsmt-bom-build.test.ts` 16건(수량 읽기 · 상태 · 새로 만들기의 호출 순서 · 재사용 · 엔진 꺼짐 · 분석 실패 · 이어받기 기한 · 겹쳐 누르기), `admin-smt.test.ts`(라우트). e2e: `smt-bom-build` 4건 — **고른 사람만 돈다**(`SMT_BOM_BUILD_E2E=1`, 엔진 · 공급사 조회 2줄). 실측: `62ff87972330` 을 로컬 견적 #2276(같은 파일)으로 이어 BOM Case 생성.
