@@ -1,38 +1,34 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import {
-  ChevronDownIcon,
-  ChevronUpIcon,
-  DownloadIcon,
-  FileTextIcon,
-  PanelRightIcon,
-  ReceiptTextIcon,
-  TriangleAlertIcon,
-  WalletIcon,
-} from '@lucide/vue';
 import { fmtKstDate } from '@sp/utils';
+import icDownload from '@/assets/admin/case/ic-download.svg';
+import icEdit from '@/assets/admin/case/ic-edit.svg';
+import icOrder from '@/assets/admin/case/ic-order.svg';
+import icQuote from '@/assets/admin/case/ic-quote.svg';
+import icSpec from '@/assets/admin/case/ic-spec.svg';
 import { downloadAdminFile } from '@/admin/useAdminQuotes';
 import { fmtPcbAmount, pcbKrwSuffix, pcbMoneyWithSub } from '@/lib/pcb-money';
-import { Alert, AlertDescription } from '@/next/components/ui/alert';
-import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
+import AdmSection from '@/next/components/common/AdmSection.vue';
+import StatusChip from '@/next/components/common/StatusChip.vue';
+import type { BadgeVariant } from '@/next/components/common/badge-types';
 import { pcbCategoryBadge } from '@/next/components/pcb/pcb-badges';
 import { rateNote } from './case-core';
 import { usePcbCaseContext } from './usePcbCase';
 
-// 줄 구분은 왼쪽 이름 열(아이콘+이름)이 한다 — 색 막대는 두지 않는다(막대 셋 중 뜻이 있던 건 미수 하나였고,
-// 그건 같은 줄의 미수금 배지가, 견적·주문 상태는 머리 배지가 이미 말한다. 2026-10-06 사용자 결정).
-// 사양·견적·주문을 옆으로 세우지 않고 위아래로 쌓는다 — 셋은 순차적으로 하는 다른 일이고, 나란히 두면
-// 짧은 쪽이 긴 쪽 높이에 끌려간다(실측 724px). 세 줄 모두 같은 문법: 좌측 이름 · 가운데 값 · 우측 동작.
-// 금액은 칸으로 나눠 tabular-nums 로 자릿수를 맞춘다. 견적(팔기 전)과 주문·수금(팔린 후)은 다른 사건이라
-// 줄을 가르고, 주문이 없으면 그 줄은 아예 없다.
+// '주문현황' 섹션 — 피그마 「02-1-1 PCB_진행현황 상세」(2026-12-06). 세 덩어리를 위아래로 쌓는다:
+//   제작사양 — 한 줄 요약(제품군 알약 + 크기·층수·두께·재질·수량) + 거버 내려받기 · [사양 수정], 그 아래 전 항목 3열 표와
+//             고객 요청 전문. 예전의 우측 곁판(고정·전문 보기)은 없앴다 — 항목이 늘 펼쳐져 있다(사용자 결정).
+//   고객 견적 — ① 확정가 → ② 발송 단계 글 + 공급가액 · 부가세 · 확정 총액(강조 칸). 선정 원가는 마진을 보려고 총액 옆에 작게.
+//   주문 현황 — 주문번호 · 주문일자(+상태 알약) · 결제 금액(강조 칸). 미수·입금확인·주문 취소·전하실 말씀·세부는 그럴 때만.
+// 확정가(판매가)는 주문 후 불변 — 주문된 건에선 [확정가 수정]이 사라진다(D10).
 const {
   detail,
   specId,
   specHeadline,
   specEntries,
   gerberFiles,
-  specPanelOpen,
+  specEditOpen,
   selectedRow,
   estimateSent,
   estimateSendState,
@@ -50,265 +46,275 @@ const {
   orderDetailOpen,
 } = usePcbCaseContext();
 
-const sendToneClass = computed(() =>
-  estimateSendState.value.tone === 'success'
-    ? 'text-success'
-    : estimateSendState.value.tone === 'danger'
-      ? 'text-destructive'
-      : 'text-warning',
-);
-const message = computed(() => detail.value?.message ?? null);
+const message = computed(() => {
+  const m = detail.value?.message ?? null;
+  return m === null || m.trim() === '' ? null : m;
+});
+const headlineText = computed(() => specHeadline.value.map((k) => `${k.value}${k.unit ?? ''}`).join(' · '));
+/** 사양 항목을 세 열로 — 열마다 위에서 아래로 읽는다(시안의 세 열 상자). */
+const specColumns = computed(() => {
+  const all = specEntries.value;
+  const per = Math.ceil(all.length / 3);
+  return [all.slice(0, per), all.slice(per, per * 2), all.slice(per * 2)].filter((c) => c.length > 0);
+});
+// 단계 글의 '지금 할 일'은 파랑, 끝났으면 초록, 문제는 빨강 — 확정가가 없으면 ①이 지금 할 일이다.
+const SEND_TONE: Record<string, string> = {
+  success: 'text-adm-chip-success',
+  danger: 'text-adm-danger',
+  warning: 'text-adm-amount',
+};
+const sendToneClass = computed(() => SEND_TONE[estimateSendState.value.tone] ?? 'text-adm-amount');
+const orderChip = computed<{ label: string; variant: BadgeVariant } | null>(() => {
+  const o = detail.value?.order ?? null;
+  if (o === null) return null;
+  if (isCanceledItem(o.ctStatus) || o.odStatus === '취소') return { label: orderDisplayStatus.value, variant: 'secondary' };
+  if (!o.isPaid) return { label: orderDisplayStatus.value === '주문' ? '입금 대기' : orderDisplayStatus.value, variant: 'warning' };
+  return { label: orderDisplayStatus.value, variant: 'success' };
+});
 const openEstimate = (): void => {
   estimateProjectId.value = specId.value;
-};
-const toggleSpecPanel = (): void => {
-  specPanelOpen.value = !specPanelOpen.value;
 };
 </script>
 
 <template>
-  <section v-if="detail !== null" class="bg-card divide-y overflow-hidden rounded-xl border shadow-xs">
-    <!-- 제작 사양 — 협력사와 통화하며 그대로 읽는 값만 한 줄로. 전체 항목은 우측 곁판으로(확인하는 것이라).
-         첨부는 여기 남긴다 — 내려받기는 곁판을 열 이유가 아니다. -->
-    <div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
-      <span class="text-muted-foreground inline-flex w-24 shrink-0 items-center gap-1.5 text-xs font-medium">
-        <FileTextIcon class="size-3.5 shrink-0" />
-        제작 사양
-      </span>
-      <div class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
-        <!-- 제품군은 배지로 — 뒤의 값들과 회색 텍스트로 흘리면 분류로 읽히지 않는다. -->
-        <Badge :variant="pcbCategoryBadge(detail.category).variant">{{ pcbCategoryBadge(detail.category).label }}</Badge>
-        <template v-for="(k, i) in specHeadline" :key="k.label">
-          <span v-if="i > 0" class="bg-border size-1 shrink-0 self-center rounded-full" />
-          <span class="text-sm font-semibold whitespace-nowrap tabular-nums" :title="k.label">
-            {{ k.value }}<span v-if="k.unit" class="text-muted-foreground ml-0.5 text-xs font-medium">{{ k.unit }}</span>
+  <AdmSection v-if="detail !== null" title="주문현황">
+    <template #actions>
+      <!-- 누르면 견적서가 열리고, 수신자를 확인한 뒤 그 안에서 보낸다(클릭 즉시 발송 아님). -->
+      <Button
+        variant="adm-soft"
+        size="adm-xs"
+        :disabled="!estimateEnabled"
+        :title="estimateEnabled ? '견적서를 열어 수신자를 확인하고 발송합니다' : estimateBlockedReason"
+        @click="openEstimate"
+      >
+        {{ estimateSent ? '다시 보내기' : '보내기' }}
+      </Button>
+      <Button
+        v-if="detail.order === null"
+        variant="adm-outline"
+        size="adm-xs"
+        :disabled="detail.cartState !== 'none' || detail.status !== 'active'"
+        @click="openPriceModal"
+      >
+        {{ detail.finalPrice === null ? '확정가 등록' : '확정가 수정' }}
+      </Button>
+    </template>
+
+    <div class="flex flex-col gap-4 pt-2.5">
+      <!-- ── 제작사양 ─────────────────────────────────────────────────────────── -->
+      <div class="flex flex-col gap-2.5">
+        <div class="flex min-h-6 flex-wrap items-center gap-x-3.5 gap-y-2">
+          <span class="font-noto text-adm-ink inline-flex items-center gap-1 text-sm leading-4 font-medium">
+            <img :src="icSpec" alt="">
+            제작사양
           </span>
-        </template>
-      </div>
-      <div class="flex shrink-0 flex-wrap items-center gap-2">
-        <Button
-          v-for="f in gerberFiles"
-          :key="f.fileId"
-          variant="outline"
-          size="sm"
-          class="max-w-52"
-          :title="f.originFileName"
-          @click="void downloadAdminFile(f.fileId, f.originFileName)"
-        >
-          <DownloadIcon />
-          <span class="truncate">{{ f.originFileName }}</span>
-        </Button>
-        <Button variant="secondary" size="sm" :aria-expanded="specPanelOpen" @click="toggleSpecPanel">
-          <PanelRightIcon />
-          제작 사양
-          <span class="text-muted-foreground tabular-nums">{{ specEntries.length }}</span>
-        </Button>
-      </div>
-      <p v-if="message !== null && message !== ''" class="flex w-full items-baseline gap-2">
-        <span class="text-muted-foreground shrink-0 text-xs font-medium">고객 요청</span>
-        <span class="text-muted-foreground min-w-0 flex-1 truncate text-sm">{{ message.replace(/\s*\n+\s*/g, ' ') }}</span>
-        <Button variant="link" size="xs" @click="specPanelOpen = true">전문 보기</Button>
-      </p>
-    </div>
-
-    <!-- 고객 견적 -->
-    <div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
-      <span class="text-muted-foreground inline-flex w-24 shrink-0 items-center gap-1.5 text-xs font-medium">
-        <ReceiptTextIcon class="size-3.5 shrink-0" />
-        고객 견적
-      </span>
-      <dl class="flex min-w-0 flex-1 flex-wrap items-stretch gap-y-1 divide-x">
-        <div class="pr-4">
-          <dt class="text-muted-foreground text-xs whitespace-nowrap">확정 총액 <span class="font-normal">(VAT 포함)</span></dt>
-          <dd
-            class="text-base font-semibold whitespace-nowrap tabular-nums"
-            :class="detail.finalPrice === null ? 'text-muted-foreground' : 'text-success'"
-          >
-            {{ fmtPcbAmount('KRW', detail.finalPrice) }}
-          </dd>
-        </div>
-        <div v-if="detail.priceAmounts !== null" class="px-4">
-          <dt class="text-muted-foreground text-xs whitespace-nowrap">공급가액</dt>
-          <dd class="text-base font-semibold whitespace-nowrap tabular-nums">{{ fmtPcbAmount('KRW', detail.priceAmounts.supply) }}</dd>
-        </div>
-        <div v-if="detail.priceAmounts !== null" class="px-4">
-          <dt class="text-muted-foreground text-xs whitespace-nowrap">부가세</dt>
-          <dd class="text-base font-semibold whitespace-nowrap tabular-nums">{{ fmtPcbAmount('KRW', detail.priceAmounts.vat) }}</dd>
-        </div>
-        <div v-if="detail.quote?.autoPrice != null" class="px-4">
-          <dt class="text-muted-foreground text-xs whitespace-nowrap">자동견적</dt>
-          <dd class="text-muted-foreground text-base whitespace-nowrap tabular-nums">{{ fmtPcbAmount('KRW', detail.quote.autoPrice) }}</dd>
-        </div>
-        <!-- 확정가 옆에 원가를 세우는 자리 — 이 둘만은 나란히 봐야 마진이 보인다. -->
-        <div v-if="selectedRow !== null" class="px-4">
-          <dt class="text-muted-foreground text-xs whitespace-nowrap">선정 원가</dt>
-          <dd class="text-sm font-medium whitespace-nowrap tabular-nums">
-            {{ pcbMoneyWithSub(selectedRow.currency, selectedRow.priceOriginal, selectedRow.subCurrency, selectedRow.subPriceOriginal)
-            }}{{ pcbKrwSuffix(selectedRow.currency, selectedRow.krwAmount)
-            }}<span class="text-muted-foreground text-xs font-normal">{{
-              rateNote(selectedRow.currency, selectedRow.krwAmount, selectedRow.exchangeRate, '선정 시점')
-            }}</span>
-          </dd>
-        </div>
-      </dl>
-      <!-- ① 확정 ─▸ ② 발송 — 확정가만 등록하고 끝내면 고객은 아무것도 모른다(자동 발송 없음). 상태와 행동이
-           같은 자리에 있어야 두 번 보내지도, 보낸 걸 또 찾지도 않는다. -->
-      <div class="flex shrink-0 flex-wrap items-center gap-2">
-        <span class="text-muted-foreground flex items-center gap-1.5 text-xs font-medium whitespace-nowrap">
-          <span
-            class="inline-flex size-4 items-center justify-center rounded-full text-xs font-semibold"
-            :class="detail.finalPrice === null ? 'bg-muted text-muted-foreground' : 'bg-success text-background'"
-          >1</span>확정가
-          <span>—</span>
-          <span
-            class="inline-flex size-4 items-center justify-center rounded-full text-xs font-semibold"
-            :class="estimateSent
-              ? 'bg-success text-background'
-              : estimateEnabled
-                ? 'bg-primary text-primary-foreground'
-                : 'bg-muted text-muted-foreground'"
-          >2</span>
-          <span :class="sendToneClass" :title="estimateSendState.title">{{ estimateSendState.label }}</span>
-        </span>
-        <!-- 확정가(판매가)는 주문 후 불변 — 주문된 건에선 버튼이 사라진다(D10). -->
-        <Button
-          v-if="detail.order === null"
-          size="sm"
-          :disabled="detail.cartState !== 'none' || detail.status !== 'active'"
-          @click="openPriceModal"
-        >
-          {{ detail.finalPrice === null ? '확정가 등록' : '확정가 수정' }}
-        </Button>
-        <!-- 누르면 견적서가 열리고, 수신자를 확인한 뒤 그 안에서 보낸다(클릭 즉시 발송 아님). -->
-        <Button
-          variant="outline"
-          size="sm"
-          :disabled="!estimateEnabled"
-          :title="estimateEnabled ? '견적서를 열어 수신자를 확인하고 발송합니다' : estimateBlockedReason"
-          @click="openEstimate"
-        >
-          {{ estimateSent ? '다시 보내기' : '보내기' }}
-        </Button>
-      </div>
-      <p v-if="detail.order === null && detail.finalPrice === null" class="text-muted-foreground w-full text-xs">
-        확정가를 등록해야 고객이 주문할 수 있습니다(견적 확정). 협력사 [선정] 대화상자에서 마진을 더해 함께 등록할 수
-        있고, 여기서는 등록된 확정가를 수정합니다.
-      </p>
-    </div>
-
-    <!-- 주문 · 수금 — od read-only 파생. 레거시 이관 주문 이력 열람의 정위치. -->
-    <div
-      v-if="detail.order !== null"
-      class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3"
-    >
-      <span class="text-muted-foreground inline-flex w-24 shrink-0 items-center gap-1.5 text-xs font-medium">
-        <WalletIcon class="size-3.5 shrink-0" />
-        주문 · 수금
-      </span>
-      <dl class="flex min-w-0 flex-1 flex-wrap items-stretch gap-y-1 divide-x">
-        <div class="pr-4">
-          <dt class="text-muted-foreground text-xs whitespace-nowrap">주문번호</dt>
-          <dd class="font-mono text-xs font-medium whitespace-nowrap">
-            {{ detail.order.odId }}
-            <span class="text-primary font-sans text-xs font-medium">PCB {{ detail.order.orderPcbCount }}건</span>
-          </dd>
-        </div>
-        <div class="px-4">
-          <dt class="text-muted-foreground text-xs whitespace-nowrap">상태</dt>
-          <dd
-            class="text-base font-semibold whitespace-nowrap"
-            :class="isCanceledItem(detail.order.ctStatus) || detail.order.odStatus === '취소'
-              ? 'text-muted-foreground'
-              : detail.order.isPaid ? 'text-success' : 'text-warning'"
-          >
-            {{ orderDisplayStatus }}<span v-if="orderDisplayStatus === '주문'" class="text-xs font-medium"> (입금 대기)</span>
-          </dd>
-        </div>
-        <div class="px-4">
-          <dt class="text-muted-foreground text-xs whitespace-nowrap">이 PCB 금액</dt>
-          <dd class="text-base font-semibold whitespace-nowrap tabular-nums">{{ fmtPcbAmount('KRW', detail.order.lineAmount) }}</dd>
-        </div>
-        <div class="px-4">
-          <dt class="text-muted-foreground text-xs whitespace-nowrap">주문 전체 결제대상</dt>
-          <dd class="text-muted-foreground text-base whitespace-nowrap tabular-nums">{{ fmtPcbAmount('KRW', detail.order.orderPrice) }}</dd>
-        </div>
-        <div class="px-4">
-          <dt class="text-muted-foreground text-xs whitespace-nowrap">현금수납</dt>
-          <dd
-            class="text-base font-semibold whitespace-nowrap tabular-nums"
-            :class="detail.order.receiptPrice > 0 ? 'text-success' : 'text-muted-foreground'"
-          >
-            {{ fmtPcbAmount('KRW', detail.order.receiptPrice) }}
-          </dd>
-        </div>
-        <div class="pl-4">
-          <dt class="text-muted-foreground text-xs whitespace-nowrap">결제수단 · 주문일</dt>
-          <dd class="text-xs font-medium whitespace-nowrap">
-            {{ detail.order.settleCase || '—' }} · {{ fmtKstDate(detail.order.orderedAt) }}
-          </dd>
-        </div>
-      </dl>
-      <div class="flex shrink-0 flex-wrap items-center gap-2">
-        <!-- 미수·과입금은 금액 칸에 섞지 않는다 — 다른 숫자와 같은 무게로 읽혀 놓친다. -->
-        <Badge v-if="detail.order.misu !== 0" :variant="detail.order.misu > 0 ? 'danger' : 'warning'">
-          <TriangleAlertIcon />
-          {{ detail.order.misu > 0 ? '미수금' : '과입금' }} {{ fmtPcbAmount('KRW', Math.abs(detail.order.misu)) }}
-        </Badge>
-        <!-- 미입금이면 여기서 바로 처리 — 아래 발주 패널이 결제 게이트(NOT_PAID)로 막히기 때문. -->
-        <Button v-if="canConfirmReceipt" size="sm" :disabled="receipt.isPending.value" @click="void confirmReceipt()">
-          입금확인
-        </Button>
-        <Button v-if="canReviewOrderCancel" variant="outline" size="sm" @click="cancelOrderOpen = true">주문 취소</Button>
-        <!-- 세액·포인트·환불은 줄에 다 못 담는다. 실측상 대부분 0이라 접고, 값이 있으면 여기서 편다. -->
-        <Button variant="ghost" size="sm" :aria-expanded="orderDetailOpen" @click="orderDetailOpen = !orderDetailOpen">
-          세부
-          <ChevronUpIcon v-if="orderDetailOpen" />
-          <ChevronDownIcon v-else />
-        </Button>
-      </div>
-      <!-- 견적 접수 때의 고객 요청과 다른, 주문서의 전하실 말씀(od_memo) — 세부 접기 밖에 항상 보인다. -->
-      <Alert v-if="detail.order.memo.trim() !== ''" variant="warning" size="sm">
-        <AlertDescription>
-          <div class="flex items-start gap-2">
-            <Badge variant="warning">전하실 말씀</Badge>
-            <span class="text-foreground min-w-0 flex-1 break-words whitespace-pre-wrap">{{ detail.order.memo }}</span>
+          <div class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">
+            <div class="flex min-w-0 items-center gap-2">
+              <StatusChip variant="secondary">{{ pcbCategoryBadge(detail.category).label }}</StatusChip>
+              <p class="text-adm-heading text-adm-md min-w-0 truncate font-sans" :title="headlineText">{{ headlineText }}</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <Button
+                v-for="f in gerberFiles"
+                :key="f.fileId"
+                variant="adm-outline"
+                size="adm-xs"
+                class="max-w-80"
+                :title="f.originFileName"
+                @click="void downloadAdminFile(f.fileId, f.originFileName)"
+              >
+                <img :src="icDownload" alt="">
+                <span class="truncate">{{ f.originFileName }}</span>
+              </Button>
+              <!-- 사양 수정 — 저장하면 서버가 재견적까지 한다. 발주된 건은 서버가 409. -->
+              <Button variant="adm-outline" size="adm-xs" @click="specEditOpen = true">
+                <img :src="icEdit" alt="">
+                사양 수정
+              </Button>
+            </div>
           </div>
-        </AlertDescription>
-      </Alert>
-      <p v-if="!detail.order.isPaid && !canConfirmReceipt" class="text-warning w-full text-xs">
-        미입금 주문입니다 — 무통장 외 결제수단은 통합 관리 주문내역에서 처리하세요.
-      </p>
-    </div>
+        </div>
 
-    <dl
-      v-if="detail.order !== null && orderDetailOpen"
-      class="bg-muted/40 grid grid-cols-2 gap-x-6 gap-y-1 px-4 py-3 text-xs sm:grid-cols-4"
-    >
-      <div class="flex justify-between gap-2">
-        <dt class="text-muted-foreground">공급가액</dt>
-        <dd class="tabular-nums">{{ fmtPcbAmount('KRW', detail.order.taxAmounts.supply) }}</dd>
+        <div>
+          <!-- 값은 거버 화면의 선택지 표시명, 저장 원문은 title 로 남긴다(협력사에 넘어가는 값). -->
+          <div class="bg-adm-panel border-adm-line-strong border-t">
+            <div v-if="specColumns.length > 0" class="grid grid-cols-1 lg:grid-cols-3">
+              <dl
+                v-for="(col, ci) in specColumns"
+                :key="ci"
+                class="border-adm-line-strong flex flex-col border-b"
+                :class="ci === 2 ? 'pr-6 pl-7.5' : 'pr-7.5 pl-6'"
+              >
+                <div
+                  v-for="(entry, i) in col"
+                  :key="entry.key"
+                  class="text-adm-md flex h-11 items-center justify-between gap-4 font-sans"
+                  :class="i < col.length - 1 ? 'border-adm-line border-b' : ''"
+                >
+                  <dt class="text-adm-strong shrink-0 font-medium">{{ entry.label }}</dt>
+                  <dd class="text-adm-ink-2 min-w-0 truncate tabular-nums" :title="`${entry.display} (저장값 ${entry.value})`">{{ entry.display }}</dd>
+                </div>
+              </dl>
+            </div>
+            <p v-else class="border-adm-line-strong text-adm-ink-4 font-noto border-b px-6 py-4 text-sm">
+              사양 항목이 없는 견적입니다 — 수동으로 접수된 건입니다. 고객 요청과 첨부 파일로 검토하세요.
+            </p>
+          </div>
+          <div
+            v-if="message !== null"
+            class="border-adm-line-strong font-noto flex min-h-16.5 flex-col justify-center gap-0.5 border-b px-3 py-2.5"
+          >
+            <p class="text-adm-ink-4 text-adm-sm leading-4">고객 요청</p>
+            <p class="text-adm-ink text-sm break-words whitespace-pre-wrap">{{ message }}</p>
+          </div>
+        </div>
       </div>
-      <div class="flex justify-between gap-2">
-        <dt class="text-muted-foreground">부가세</dt>
-        <dd class="tabular-nums">{{ fmtPcbAmount('KRW', detail.order.taxAmounts.vat) }}</dd>
+
+      <!-- ── 고객 견적 — ① 확정 → ② 발송. 확정가만 등록하고 끝내면 고객은 아무것도 모른다(자동 발송 없음). ── -->
+      <div class="flex flex-col gap-2.5">
+        <div class="flex flex-wrap items-center gap-x-3.5">
+          <span class="font-noto text-adm-ink inline-flex items-start gap-1 text-sm leading-4 font-medium">
+            <img :src="icQuote" alt="">
+            고객 견적
+          </span>
+          <p class="font-noto text-adm-tab-ink text-sm leading-6 font-medium" :title="estimateSendState.title">
+            <template v-if="detail.finalPrice === null">
+              <b class="text-adm-amount font-bold">1. 확정가</b> → <span class="text-adm-ink-5">2. 발송</span>
+            </template>
+            <template v-else>
+              1. 확정가 → <b class="font-bold" :class="sendToneClass">2. {{ estimateSendState.label }}</b>
+            </template>
+          </p>
+        </div>
+        <div class="border-adm-line-mid font-noto flex flex-wrap items-stretch border-y">
+          <div class="flex h-20 w-43.5 flex-col justify-center gap-3 px-3 text-right">
+            <p class="text-adm-ink-4 text-adm-sm leading-4">공급가액</p>
+            <p class="text-adm-ink text-base leading-5 font-bold tabular-nums">{{ fmtPcbAmount('KRW', detail.priceAmounts?.supply ?? null) }}</p>
+          </div>
+          <div class="flex h-20 w-43.5 flex-col justify-center gap-3 px-3 text-right">
+            <p class="text-adm-ink-4 text-adm-sm leading-4">부가세</p>
+            <p class="text-adm-ink text-base leading-5 font-bold tabular-nums">{{ fmtPcbAmount('KRW', detail.priceAmounts?.vat ?? null) }}</p>
+          </div>
+          <div class="bg-adm-highlight flex h-20 w-43.5 flex-col items-end justify-center gap-2.5 px-3 text-right">
+            <p class="text-adm-ink-4 text-adm-sm leading-4">확정 총액 (VAT 포함)</p>
+            <p
+              class="text-xl leading-5 font-black tabular-nums"
+              :class="detail.finalPrice === null ? 'text-adm-ink-5' : 'text-adm-amount'"
+            >
+              {{ fmtPcbAmount('KRW', detail.finalPrice) }}
+            </p>
+          </div>
+          <!-- 확정가 옆에 원가를 세우는 자리 — 이 둘만은 나란히 봐야 마진이 보인다. -->
+          <div v-if="selectedRow !== null" class="flex h-20 flex-col justify-center gap-3 px-3">
+            <p class="text-adm-ink-4 text-adm-sm leading-4">선정 원가</p>
+            <p class="text-adm-ink text-sm leading-5 font-medium whitespace-nowrap tabular-nums">
+              {{ pcbMoneyWithSub(selectedRow.currency, selectedRow.priceOriginal, selectedRow.subCurrency, selectedRow.subPriceOriginal)
+              }}{{ pcbKrwSuffix(selectedRow.currency, selectedRow.krwAmount)
+              }}<span class="text-adm-ink-4 text-xs font-normal">{{
+                rateNote(selectedRow.currency, selectedRow.krwAmount, selectedRow.exchangeRate, '선정 시점')
+              }}</span>
+            </p>
+          </div>
+        </div>
+        <p v-if="detail.order === null && detail.finalPrice === null" class="text-adm-ink-4 font-noto text-xs">
+          확정가를 등록해야 고객이 주문할 수 있습니다(견적 확정). 협력사 [선정] 대화상자에서 마진을 더해 함께 등록할 수
+          있고, 여기서는 등록된 확정가를 수정합니다.
+        </p>
       </div>
-      <div v-if="detail.order.taxAmounts.taxFree > 0" class="flex justify-between gap-2">
-        <dt class="text-muted-foreground">비과세액</dt>
-        <dd class="tabular-nums">{{ fmtPcbAmount('KRW', detail.order.taxAmounts.taxFree) }}</dd>
+
+      <!-- ── 주문 현황 — od read-only 파생. 레거시 이관 주문 이력 열람의 정위치. ────────────── -->
+      <div v-if="detail.order !== null" class="flex flex-col gap-2.5">
+        <div class="flex min-h-6 flex-wrap items-center gap-x-5 gap-y-2">
+          <span class="font-noto text-adm-ink inline-flex items-center gap-1 text-sm leading-4 font-medium">
+            <span class="flex size-3.5 shrink-0 items-center justify-center"><img :src="icOrder" alt=""></span>
+            주문 현황
+          </span>
+          <div class="flex flex-wrap items-center gap-2">
+            <!-- 미수·과입금은 금액 칸에 섞지 않는다 — 다른 숫자와 같은 무게로 읽혀 놓친다. -->
+            <StatusChip v-if="detail.order.misu !== 0" :variant="detail.order.misu > 0 ? 'danger' : 'warning'">
+              {{ detail.order.misu > 0 ? '미수금' : '과입금' }} {{ fmtPcbAmount('KRW', Math.abs(detail.order.misu)) }}
+            </StatusChip>
+            <!-- 미입금이면 여기서 바로 처리 — 아래 발주 패널이 결제 게이트(NOT_PAID)로 막히기 때문. -->
+            <Button
+              v-if="canConfirmReceipt"
+              variant="adm-primary"
+              size="adm-xs"
+              :disabled="receipt.isPending.value"
+              @click="void confirmReceipt()"
+            >
+              입금확인
+            </Button>
+            <Button v-if="canReviewOrderCancel" variant="adm-outline" size="adm-xs" @click="cancelOrderOpen = true">주문 취소</Button>
+            <!-- 세액·포인트·환불은 줄에 다 못 담는다. 실측상 대부분 0이라 접고, 값이 있으면 여기서 편다. -->
+            <Button variant="adm-outline" size="adm-xs" :aria-expanded="orderDetailOpen" @click="orderDetailOpen = !orderDetailOpen">
+              세부 {{ orderDetailOpen ? '접기' : '보기' }}
+            </Button>
+          </div>
+        </div>
+        <div class="border-adm-line-mid font-noto flex flex-wrap items-stretch border-y">
+          <div class="flex h-20 min-w-43.5 flex-col justify-center gap-3 px-3">
+            <p class="text-adm-ink-4 text-adm-sm leading-4">주문 번호</p>
+            <p class="text-adm-ink text-sm leading-5 font-bold whitespace-nowrap tabular-nums">{{ detail.order.odId }}</p>
+          </div>
+          <div class="flex h-20 min-w-43.5 flex-col justify-center gap-3 px-3">
+            <p class="text-adm-ink-4 text-adm-sm leading-4">주문 일자</p>
+            <div class="flex items-center gap-2">
+              <p class="text-adm-ink text-sm leading-5 whitespace-nowrap tabular-nums">{{ fmtKstDate(detail.order.orderedAt) }}</p>
+              <StatusChip v-if="orderChip !== null" :variant="orderChip.variant">{{ orderChip.label }}</StatusChip>
+            </div>
+          </div>
+          <div class="bg-adm-highlight flex h-20 w-43.5 flex-col items-end justify-center gap-2.5 px-3 text-right">
+            <p class="text-adm-ink-4 text-adm-sm leading-4">결제 금액 (VAT 포함)</p>
+            <p class="text-adm-amount text-xl leading-5 font-black tabular-nums">{{ fmtPcbAmount('KRW', detail.order.lineAmount) }}</p>
+          </div>
+          <!-- 한 주문에 PCB 가 여럿이면 이 PCB 금액과 주문 전체가 다르다 — 그때만 전체를 옆에 둔다. -->
+          <div v-if="detail.order.orderPcbCount > 1" class="flex h-20 flex-col justify-center gap-3 px-3">
+            <p class="text-adm-ink-4 text-adm-sm leading-4">주문 전체 결제대상 (PCB {{ detail.order.orderPcbCount }}건)</p>
+            <p class="text-adm-ink-2 text-base leading-5 font-bold whitespace-nowrap tabular-nums">{{ fmtPcbAmount('KRW', detail.order.orderPrice) }}</p>
+          </div>
+        </div>
+        <!-- 견적 접수 때의 고객 요청과 다른, 주문서의 전하실 말씀(od_memo) — 세부 접기 밖에 항상 보인다. -->
+        <div
+          v-if="detail.order.memo.trim() !== ''"
+          class="border-adm-line-strong font-noto flex flex-col justify-center gap-0.5 border-b px-3 py-2.5"
+        >
+          <p class="text-adm-chip-warning text-adm-sm leading-4 font-medium">전하실 말씀</p>
+          <p class="text-adm-ink text-sm break-words whitespace-pre-wrap">{{ detail.order.memo }}</p>
+        </div>
+        <p v-if="!detail.order.isPaid && !canConfirmReceipt" class="text-adm-chip-warning font-noto text-xs">
+          미입금 주문입니다 — 무통장 외 결제수단은 통합 관리 주문내역에서 처리하세요.
+        </p>
+        <dl
+          v-if="orderDetailOpen"
+          class="bg-adm-highlight font-noto text-adm-ink grid grid-cols-2 gap-x-6 gap-y-1 px-3 py-3 text-xs sm:grid-cols-4"
+        >
+          <div class="flex justify-between gap-2">
+            <dt class="text-adm-ink-4">공급가액</dt>
+            <dd class="tabular-nums">{{ fmtPcbAmount('KRW', detail.order.taxAmounts.supply) }}</dd>
+          </div>
+          <div class="flex justify-between gap-2">
+            <dt class="text-adm-ink-4">부가세</dt>
+            <dd class="tabular-nums">{{ fmtPcbAmount('KRW', detail.order.taxAmounts.vat) }}</dd>
+          </div>
+          <div v-if="detail.order.taxAmounts.taxFree > 0" class="flex justify-between gap-2">
+            <dt class="text-adm-ink-4">비과세액</dt>
+            <dd class="tabular-nums">{{ fmtPcbAmount('KRW', detail.order.taxAmounts.taxFree) }}</dd>
+          </div>
+          <div v-if="detail.order.receiptPoint !== 0" class="flex justify-between gap-2">
+            <dt class="text-adm-ink-4">사용 포인트</dt>
+            <dd class="tabular-nums">{{ fmtPcbAmount('KRW', detail.order.receiptPoint) }}</dd>
+          </div>
+          <div v-if="detail.order.refundPrice !== 0" class="flex justify-between gap-2">
+            <dt class="text-adm-ink-4">환불 누계</dt>
+            <dd class="text-adm-danger tabular-nums">-{{ fmtPcbAmount('KRW', detail.order.refundPrice) }}</dd>
+          </div>
+          <div v-if="detail.order.receiptPoint !== 0 || detail.order.refundPrice !== 0" class="flex justify-between gap-2">
+            <dt class="font-medium">순결제액</dt>
+            <dd class="text-adm-chip-success font-medium tabular-nums">{{ fmtPcbAmount('KRW', detail.order.netReceipt) }}</dd>
+          </div>
+          <p class="text-adm-ink-4 col-span-full pt-0.5">세액은 주문 전체에 저장된 영카트 실제 값 기준입니다.</p>
+        </dl>
       </div>
-      <div v-if="detail.order.receiptPoint !== 0" class="flex justify-between gap-2">
-        <dt class="text-muted-foreground">사용 포인트</dt>
-        <dd class="tabular-nums">{{ fmtPcbAmount('KRW', detail.order.receiptPoint) }}</dd>
-      </div>
-      <div v-if="detail.order.refundPrice !== 0" class="flex justify-between gap-2">
-        <dt class="text-muted-foreground">환불 누계</dt>
-        <dd class="text-destructive tabular-nums">-{{ fmtPcbAmount('KRW', detail.order.refundPrice) }}</dd>
-      </div>
-      <div v-if="detail.order.receiptPoint !== 0 || detail.order.refundPrice !== 0" class="flex justify-between gap-2">
-        <dt class="font-medium">순결제액</dt>
-        <dd class="text-success font-medium tabular-nums">{{ fmtPcbAmount('KRW', detail.order.netReceipt) }}</dd>
-      </div>
-      <p class="text-muted-foreground col-span-full pt-0.5 text-xs">세액은 주문 전체에 저장된 영카트 실제 값 기준입니다.</p>
-    </dl>
-  </section>
+    </div>
+  </AdmSection>
 </template>

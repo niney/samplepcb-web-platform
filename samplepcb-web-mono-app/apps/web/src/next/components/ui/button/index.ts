@@ -30,6 +30,17 @@ export const buttonVariants = cva(
         "adm-action": "rounded-lg bg-adm-action font-noto font-bold text-adm-action-foreground hover:bg-adm-action/90",
         "adm-outline": "rounded-sm border border-adm-line-strong bg-background font-sans font-medium text-adm-ink hover:bg-adm-head",
         "adm-danger": "rounded-sm border border-adm-danger-line bg-background font-sans font-medium text-adm-danger hover:bg-adm-danger/5",
+        // 상세 화면(02-1-1, 2026-12-06):
+        // adm-soft    = 회색 바탕 버튼(보내기 · 선정 해제 · 대리 접수) — 테두리 없음.
+        // adm-primary = 파란 실행 버튼(협력사 견적요청 변경 · 송금 · A/S 접수 · 선적 진행) — 옅은 파란 테두리.
+        // adm-segment = 두 갈래 고르기(항공 AWB · 해상 B/L) — 고른 쪽(aria-pressed)만 초록 바탕 · 굵은 초록 글자.
+        "adm-soft": "rounded-sm bg-adm-soft font-sans font-medium text-adm-ink hover:bg-adm-soft/70",
+        "adm-primary": "rounded-sm border border-adm-primary-line bg-adm-primary font-sans font-medium text-adm-primary-foreground hover:bg-adm-primary/90",
+        "adm-segment": "rounded-sm border border-adm-line-strong bg-background font-sans font-medium text-adm-ink-5 hover:text-adm-ink aria-pressed:border-adm-chip-success/20 aria-pressed:bg-adm-chip-success-soft aria-pressed:font-bold aria-pressed:text-adm-chip-success",
+        // adm-toggle  = 하위 줄의 접고 펴기(EQ 줄 '파일 보기 ⌃') — 옅은 회청 바탕 · Noto 12px. 크기는 adm-toggle 과 짝.
+        // adm-text    = 글자만 있는 링크 단추(선적 묶음의 다른 Case 열기) — 크기는 adm-inline 과 짝.
+        "adm-toggle": "rounded-sm border border-adm-toggle-line bg-adm-toggle font-noto font-medium text-adm-toggle-ink hover:bg-adm-toggle/70",
+        "adm-text": "font-noto font-normal text-adm-ink-3 hover:text-adm-ink",
       },
       size: {
         "default": "h-8 px-3 py-1.5 has-[>svg]:px-2.5",
@@ -41,6 +52,12 @@ export const buttonVariants = cva(
         // 피그마 Samplepcb_Admin 목록 — adm-md: 검색 줄 36px(좌우 16 · 14px/24) · adm-xs: 표 안 24px(좌우 8 · 13px, 아이콘 간격 4).
         "adm-md": "h-9 px-4 text-sm leading-6",
         "adm-xs": "h-6 gap-1 px-2 py-1 text-adm-sm leading-none",
+        // 상세 화면 단계 카드 안 버튼 — 26px(adm-xs 보다 한 단 높다).
+        "adm-sm": "h-6.5 gap-1 px-2 py-1 text-adm-sm leading-none",
+        // 접고 펴기 단추 — 26px · 왼쪽 8 · 글자와 꺾쇠 사이 10(꺾쇠 그림이 오른쪽 여백을 품고 있어 오른쪽은 2).
+        "adm-toggle": "h-6.5 gap-2.5 pr-0.5 pl-2 text-xs leading-6",
+        // 글 속 링크 단추 — 여백 없이 글자 높이 그대로.
+        "adm-inline": "h-auto gap-1 rounded-none p-0 text-xs",
         "icon": "size-8",
         "icon-md": "size-9",
         "icon-xs": "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3",

@@ -30,7 +30,6 @@ import {
   useUpdatePcbAsCase,
   useUploadPcbAsCaseFile,
 } from '@/admin/useAdminPcbAsCases';
-import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import {
   Dialog,
@@ -52,33 +51,24 @@ import {
   TableRow,
 } from '@/next/components/ui/table';
 import { Textarea } from '@/next/components/ui/textarea';
-import NoticeBand from '@/next/components/common/NoticeBand.vue';
-import SectionCard from '@/next/components/common/SectionCard.vue';
+import AdmEmpty from '@/next/components/common/AdmEmpty.vue';
+import AdmSection from '@/next/components/common/AdmSection.vue';
+import StatusChip from '@/next/components/common/StatusChip.vue';
 import { confirmDialog, promptDialog } from '@/next/lib/dialog';
+import ClaimStrip from './ClaimStrip.vue';
 import type { BadgeVariant } from './pcb-badges';
 
 // PCB A/S 재발주 패널(P4) — Case 상세 임베드. 옛 PcbAsCasePanel 과 같은 API.
 // 접수(draft)→전송(submitted)→협력사 회신(accepted/rejected)→[재발주 진행](proceeded, 회차 발주서)의 허브.
 // 첨부·수정은 draft 에서만 — 전송 후엔 협력사가 보는 내용이라 고정(회수로 되돌림).
+// 모양은 피그마 「02-1-1 PCB_진행현황 상세」(2026-12-06): 늘 펼친 평평한 섹션(접수가 없으면 빈 상태 상자), 머리에
+// [대리 접수][A/S 접수]. 고객 클레임(따로 서던 섹션)은 여기 합쳤다 — 신호 줄은 설명 아래, 대리 접수는 머리 단추.
 const props = defineProps<{ specId: number }>();
 const specIdRef = computed(() => props.specId);
+const claimRef = ref<InstanceType<typeof ClaimStrip> | null>(null);
 
 const listQuery = useAdminPcbAsCases(specIdRef);
 const cases = computed(() => listQuery.data.value?.data.cases ?? []);
-// 진행 중(회신 대기·진행 대기) 수 — 접힘 바 강조용. proceeded 는 케이스 축에선 종결이라 안 센다.
-const activeCount = computed(
-  () => cases.value.filter((c) => c.status === 'submitted' || c.status === 'accepted').length,
-);
-// 진행 중이 있으면 펼쳐서 신호를 준다 — 없으면 접힘 시작.
-const collapsed = ref(true);
-let autoOpened = false;
-watch(cases, (v) => {
-  if (!autoOpened && v.some((c) => c.status === 'submitted' || c.status === 'accepted')) {
-    collapsed.value = false;
-    autoOpened = true;
-  }
-});
-
 const error = ref('');
 const failMessage = (e: unknown): string =>
   e instanceof ApiRequestError ? (e.payload?.message ?? '처리에 실패했습니다') : '처리에 실패했습니다';
@@ -284,119 +274,134 @@ const trackLabel = (parentPartnerId: number, parentPartnerName: string | null): 
 </script>
 
 <template>
-  <!-- 접힘 시작(진행 중이 있으면 자동으로 펼침) — 접힌 때만 펼치기 줄을 보인다(옛 화면 동일). -->
-  <SectionCard title="A/S 재발주" flush :collapsible="collapsed" :open="!collapsed" @update:open="collapsed = !$event">
-    <template #collapsed>
-      A/S 재발주 ({{ cases.length }}건<template v-if="activeCount > 0"> · <b class="text-warning">진행 중 {{ activeCount }}건</b></template>)
-    </template>
-    <template #meta>{{ cases.length }}건</template>
+  <AdmSection title="A/S 재발주">
     <template #actions>
-      <Button size="sm" @click="openCreate">
-        <PlusIcon />
-        A/S 접수
+      <!-- 고객 클레임 대리 접수(전화·메일 건) — 따로 서던 클레임 섹션을 여기 합쳤다(피그마 「02-1-1」). -->
+      <Button
+        variant="adm-soft"
+        size="adm-xs"
+        title="전화·메일로 받은 A/S 를 고객 대신 접수합니다 — 고객에게 접수 확인 메일이 나갑니다"
+        @click="claimRef?.openCreate()"
+      >
+        대리 접수
       </Button>
+      <Button variant="adm-primary" size="adm-xs" @click="openCreate">A/S 접수</Button>
+    </template>
+    <template #description>
+      완료·출고된 발주의 재생산. 접수 작성 → [접수 요청](협력사 통지) → 협력사 회신(가능/불가) →
+      <b class="text-adm-ink font-semibold">[재발주 진행]</b> = 회차 발주서 생성(발주접수부터 재진행)
     </template>
     <template #notice>
-      <NoticeBand class="text-xs">
-        완료·출고된 발주의 재생산 흐름: 접수 작성 → [접수 요청](협력사 통지) →
-        협력사 회신(가능/불가) → <b class="text-foreground">[재발주 진행]</b> = 회차 발주서 생성(발주접수부터 재진행).
-      </NoticeBand>
-      <NoticeBand v-if="error !== ''" tone="destructive" class="font-medium">{{ error }}</NoticeBand>
-      <NoticeBand v-if="proceededPoId !== null" tone="info" class="font-medium">
-        회차 발주서 #{{ proceededPoId }}가 생성되었습니다 — 위 <b>발주서 · EQ</b> 섹션에서 진행하세요.
-      </NoticeBand>
+      <ClaimStrip ref="claimRef" :spec-id="specId" />
+      <p v-if="error !== ''" role="alert" class="text-adm-danger text-adm-md font-sans font-medium">{{ error }}</p>
+      <p v-if="proceededPoId !== null" class="text-adm-link text-adm-md font-sans font-medium">
+        회차 발주서 #{{ proceededPoId }}가 생성되었습니다 — 위 <b>발주서·EQ</b> 섹션에서 진행하세요.
+      </p>
     </template>
 
-    <p v-if="cases.length === 0" class="text-muted-foreground px-4 py-6 text-center text-sm">
-      A/S 접수가 없습니다.
-    </p>
-    <template v-else>
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>유형 · 비용</TableHead>
-            <TableHead>대상 / 트랙</TableHead>
-            <TableHead>상태 / 회차</TableHead>
-            <TableHead>내용 · 회신</TableHead>
-            <TableHead>첨부</TableHead>
-            <TableHead class="text-right">액션</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <TableRow v-for="c in cases" :key="c.id" class="align-top">
-            <TableCell>
+    <AdmEmpty v-if="cases.length === 0">
+      A/S 접수가 없습니다.<br>
+      완료·출고된 발주에 재생산이 필요하면 [A/S 접수]로 시작하세요.
+    </AdmEmpty>
+    <Table v-else variant="adm">
+      <TableHeader>
+        <TableRow>
+          <TableHead>유형 · 비용</TableHead>
+          <TableHead>대상 / 트랙</TableHead>
+          <TableHead>상태 / 회차</TableHead>
+          <TableHead>내용 · 회신</TableHead>
+          <TableHead>첨부</TableHead>
+          <TableHead><span class="sr-only">동작</span></TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        <TableRow v-for="c in cases" :key="c.id" class="h-12.5 align-top">
+          <TableCell>
+            <div class="py-3">
               <span class="flex flex-wrap gap-1">
-                <Badge :variant="c.caseType === 'product_defect' ? 'danger' : 'warning'">
+                <StatusChip :variant="c.caseType === 'product_defect' ? 'danger' : 'warning'">
                   {{ PCB_AS_CASE_TYPE_LABELS[c.caseType] }}
-                </Badge>
-                <Badge :variant="c.chargeType === 'free' ? 'success' : 'info'">
+                </StatusChip>
+                <StatusChip :variant="c.chargeType === 'free' ? 'success' : 'info'">
                   {{ PCB_AS_CHARGE_LABELS[c.chargeType] }}
-                </Badge>
+                </StatusChip>
               </span>
-              <span class="text-muted-foreground mt-1 block text-xs">{{ fmtKstDate(c.createdAt) }}</span>
-            </TableCell>
-            <TableCell>
-              <span class="block font-medium">{{ c.targetPartnerName }}</span>
-              <span class="text-muted-foreground block text-xs">{{ trackLabel(c.parentPartnerId, c.parentPartnerName) }}</span>
-            </TableCell>
-            <TableCell>
+              <span class="text-adm-ink-4 mt-1 block text-xs">{{ fmtKstDate(c.createdAt) }}</span>
+            </div>
+          </TableCell>
+          <TableCell>
+            <div class="py-3">
+              <span class="block text-sm">{{ c.targetPartnerName }}</span>
+              <span class="text-adm-ink-4 block text-xs">{{ trackLabel(c.parentPartnerId, c.parentPartnerName) }}</span>
+            </div>
+          </TableCell>
+          <TableCell>
+            <div class="py-3">
               <span class="flex flex-wrap gap-1">
-                <Badge :variant="STATUS_VARIANT[c.status]">{{ PCB_AS_CASE_STATUS_LABELS[c.status] }}</Badge>
-                <Badge v-if="c.reorderRound !== null" variant="outline">{{ c.reorderRound }}차</Badge>
+                <StatusChip :variant="STATUS_VARIANT[c.status]">{{ PCB_AS_CASE_STATUS_LABELS[c.status] }}</StatusChip>
+                <StatusChip v-if="c.reorderRound !== null" variant="secondary">{{ c.reorderRound }}차</StatusChip>
               </span>
-              <span v-if="c.roundPoId !== null" class="text-info mt-1 block text-xs">발주 #{{ c.roundPoId }}</span>
-            </TableCell>
-            <TableCell class="max-w-64 whitespace-normal">
-              <span v-if="c.description !== null" class="text-muted-foreground block text-xs whitespace-pre-wrap">{{ c.description }}</span>
+              <span v-if="c.roundPoId !== null" class="text-adm-link mt-1 block text-xs">발주 #{{ c.roundPoId }}</span>
+            </div>
+          </TableCell>
+          <TableCell class="max-w-64 whitespace-normal">
+            <div class="py-3">
+              <span v-if="c.description !== null" class="text-adm-ink-2 block text-xs whitespace-pre-wrap">{{ c.description }}</span>
               <span
                 v-if="c.replyReason !== null"
                 class="mt-1 block text-xs whitespace-pre-wrap"
-                :class="c.status === 'rejected' ? 'text-destructive' : 'text-success'"
+                :class="c.status === 'rejected' ? 'text-adm-danger' : 'text-adm-chip-success'"
               >
                 ↳ 회신: {{ c.replyReason }}
               </span>
-            </TableCell>
-            <TableCell>
-              <span v-for="f in c.files" :key="f.fileId" class="flex items-center gap-1 text-xs">
-                <Button variant="link" size="xs" @click="void downloadAdminPcbAsCaseFile(c.id, f.fileId, f.name)">
+            </div>
+          </TableCell>
+          <TableCell>
+            <div class="py-3">
+              <span v-for="f in c.files" :key="f.fileId" class="flex items-center gap-1.5 text-xs">
+                <Button variant="adm-outline" size="adm-xs" @click="void downloadAdminPcbAsCaseFile(c.id, f.fileId, f.name)">
                   {{ f.name }}
                 </Button>
-                <span class="text-muted-foreground">{{ f.uploadedBy === 'PARTNER' ? '협력사' : '관리자' }}</span>
+                <span class="text-adm-ink-4">{{ f.uploadedBy === 'PARTNER' ? '협력사' : '관리자' }}</span>
                 <Button
                   v-if="c.status === 'draft'"
-                  variant="ghost"
-                  size="icon-xs"
+                  variant="adm-danger"
+                  size="adm-xs"
                   aria-label="첨부 제거"
                   @click="void removeFile(c.id, f.fileId)"
                 >
-                  <XIcon />
+                  <XIcon class="size-3.5" />
                 </Button>
               </span>
               <span v-if="c.status === 'draft'" class="mt-1 block">
-                <Button variant="outline" size="xs" @click="pickFile(c.id)">
-                  <PlusIcon />
+                <Button variant="adm-outline" size="adm-xs" @click="pickFile(c.id)">
+                  <PlusIcon class="size-3.5" />
                   첨부
                 </Button>
               </span>
-            </TableCell>
-            <TableCell class="text-right">
-              <span v-if="c.status === 'draft'" class="inline-flex gap-1">
-                <Button variant="outline" size="sm" @click="openEdit(c)">수정</Button>
-                <Button size="sm" @click="void doSubmit(c)">접수 요청</Button>
-                <Button variant="destructive" size="sm" @click="void doDelete(c)">삭제</Button>
+            </div>
+          </TableCell>
+          <TableCell>
+            <div class="py-3">
+              <span class="flex flex-wrap justify-end gap-2">
+                <template v-if="c.status === 'draft'">
+                  <Button variant="adm-outline" size="adm-xs" @click="openEdit(c)">수정</Button>
+                  <Button variant="adm-primary" size="adm-xs" @click="void doSubmit(c)">접수 요청</Button>
+                  <Button variant="adm-danger" size="adm-xs" @click="void doDelete(c)">삭제</Button>
+                </template>
+                <template v-else-if="c.status === 'submitted'">
+                  <Button variant="adm-outline" size="adm-xs" @click="void doRecall(c)">회수</Button>
+                  <Button variant="adm-outline" size="adm-xs" @click="void doReply(c, true)">대행 수락</Button>
+                  <Button variant="adm-outline" size="adm-xs" @click="void doReply(c, false)">대행 거절</Button>
+                </template>
+                <Button v-else-if="c.status === 'accepted'" variant="adm-primary" size="adm-xs" @click="void doProceed(c)">재발주 진행</Button>
+                <span v-else class="text-adm-ink-4">—</span>
               </span>
-              <span v-else-if="c.status === 'submitted'" class="inline-flex gap-1">
-                <Button variant="outline" size="sm" @click="void doRecall(c)">회수</Button>
-                <Button variant="outline" size="sm" @click="void doReply(c, true)">대행 수락</Button>
-                <Button variant="outline" size="sm" @click="void doReply(c, false)">대행 거절</Button>
-              </span>
-              <Button v-else-if="c.status === 'accepted'" size="sm" @click="void doProceed(c)">재발주 진행</Button>
-              <span v-else class="text-muted-foreground">—</span>
-            </TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>
-    </template>
+            </div>
+          </TableCell>
+        </TableRow>
+      </TableBody>
+    </Table>
     <input ref="fileInput" type="file" class="hidden" @change="onFile">
 
     <!-- 접수 대화상자(생성/수정) -->
@@ -479,5 +484,5 @@ const trackLabel = (parentPartnerId: number, parentPartnerName: string | null): 
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  </SectionCard>
+  </AdmSection>
 </template>

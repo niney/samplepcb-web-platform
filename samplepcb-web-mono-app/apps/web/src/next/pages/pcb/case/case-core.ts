@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router';
 import { ApiRequestError } from '@sp/shared';
 import {
@@ -219,48 +219,6 @@ export function useCaseCore() {
   /** 주문 줄의 세액·포인트·환불 — 실측상 대부분 0이라 접어 두고 필요할 때 편다. */
   const orderDetailOpen = ref(false);
 
-  // ── 제작 사양 곁판 — 늘 보는 것이 아니라 확인하는 것이라 우측으로 뺀다. 고정하면 본문이
-  //    자리를 내주고, 그 상태는 브라우저에 기억된다. ─────────────────────────────────────
-  const SPEC_PIN_KEY = 'sp-admin-pcb-spec-pin';
-  const specPanelOpen = ref(false);
-  const specPanelPinned = ref(false);
-  const writePin = (pinned: boolean): void => {
-    try {
-      localStorage.setItem(SPEC_PIN_KEY, pinned ? '1' : '0');
-    } catch {
-      // 저장 불가 환경 — 고정은 이 화면에서만 유지된다.
-    }
-  };
-  onMounted(() => {
-    try {
-      specPanelPinned.value = localStorage.getItem(SPEC_PIN_KEY) === '1';
-    } catch {
-      specPanelPinned.value = false;
-    }
-    if (specPanelPinned.value) specPanelOpen.value = true;
-  });
-  const toggleSpecPin = (): void => {
-    specPanelPinned.value = !specPanelPinned.value;
-    writePin(specPanelPinned.value);
-    if (specPanelPinned.value) specPanelOpen.value = true;
-  };
-  /** ✕ 는 고정도 함께 푼다 — 닫아 놓고 다음에 열렸다 놀라지 않게. */
-  const closeSpecPanel = (): void => {
-    specPanelPinned.value = false;
-    writePin(false);
-    specPanelOpen.value = false;
-  };
-  /** Esc 로 닫는다 — 고정은 사용자가 건 잠금이라 풀지 않는다. */
-  const onSpecPanelKey = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape' && !specPanelPinned.value) specPanelOpen.value = false;
-  };
-  onMounted(() => {
-    window.addEventListener('keydown', onSpecPanelKey);
-  });
-  onBeforeUnmount(() => {
-    window.removeEventListener('keydown', onSpecPanelKey);
-  });
-
   /** 공정 트랙 — 메탈마스크는 EQ 왕복 대신 고객문의사항+좌표파일. 판정 사전은 계약 하나뿐. */
   const isStencilCase = computed(() => resolvePcbPoTrack(detail.value?.category) === 'stencil');
 
@@ -449,10 +407,6 @@ export function useCaseCore() {
     specEntries,
     gerberFiles,
     orderDetailOpen,
-    specPanelOpen,
-    specPanelPinned,
-    toggleSpecPin,
-    closeSpecPanel,
     isStencilCase,
     specHeadline,
     isCanceledItem,

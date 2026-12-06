@@ -1,20 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import {
-  CheckIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  ClipboardListIcon,
-  CornerDownLeftIcon,
-  DownloadIcon,
-  HistoryIcon,
-  MessageCircleQuestionIcon,
-  MessageSquareTextIcon,
-  Undo2Icon,
-  UploadIcon,
-  UserCogIcon,
-  XIcon,
-} from '@lucide/vue';
+import { CornerDownLeftIcon, MessageCircleQuestionIcon, UserCogIcon } from '@lucide/vue';
 import {
   PCB_EQ_REOPEN,
   PCB_PO_STATUS_LABELS,
@@ -29,8 +15,12 @@ import {
   type PcbEqFileTypeType,
   type PcbEqRoundSummary,
 } from '@sp/api-contract';
+import icChevron from '@/assets/admin/case/ic-chevron-toggle.svg';
+import icDot from '@/assets/admin/case/ic-dot.svg';
+import icDownload12 from '@/assets/admin/case/ic-download-12.svg';
+import icRow from '@/assets/admin/case/ic-sub-row.svg';
 import { downloadAdminPcbEqFile } from '@/admin/useAdminPcbPos';
-import Panel from '@/next/components/common/Panel.vue';
+import StatusChip from '@/next/components/common/StatusChip.vue';
 import { useAdminPcbEqRounds } from '@/next/components/pcb/eq/useAdminPcbEqRounds';
 import type { PcbBadge } from '@/next/components/pcb/pcb-badges';
 import {
@@ -41,7 +31,6 @@ import {
   pcbEqUnfixedLabel,
   pcbEqUnfixedTitle,
 } from '@/next/components/pcb/pos/pos-badges';
-import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import { ButtonGroup } from '@/next/components/ui/button-group';
 import { TableCell, TableRow } from '@/next/components/ui/table';
@@ -49,12 +38,12 @@ import { substituteActionOf, substituteLabelOf } from './case-po';
 import { usePcbCaseContext } from './usePcbCase';
 
 // 발주 행 아래의 **EQ 줄**(스텐실: 확인 줄) — 2026-10-11 사용자 지적으로 좁은 'EQ 첨부' 칸(335px)을 대신한다.
-// 칸 안에서는 파일이 종류(eq·working)로만 보이고 지난 회차는 '이전 N' 하나로 뭉쳐, 어느 파일이 몇 차 요청에
-// 올라왔고 그 요청이 어떻게 끝났는지 알 수 없었다. 여기서는 왼쪽에서 오른쪽으로 절차 순서대로 읽는다:
-//   EQ 요청 회차(①②③) → 협력사 제출(파일) → 고객 확인(칩·[EQ 열기]) → 판정(승인·반려·회신 첨부)
 // 회차 번호는 **요청 회차**다(포털 타임라인의 'N차 요청' — 계약 summarizePcbEqRounds). 고객 확인 회차는 다른
 // 수라(묻지 않고 반려·승인한 요청이 있으면 어긋난다) 칩이 '고객 확인 N차'로 따로 말한다.
 // 지난 회차는 읽기 전용이다 — 조작은 최신 회차에서만. 생산이 시작되면 한 줄로 접는다(EQ 는 끝난 일).
+// 모양은 피그마 「02-1-1 PCB_진행현황 상세」(2026-12-06): 옅은 바탕 하위 줄, ↳ 아이콘 뒤 두 줄 —
+//   윗줄 = [EQ 요청 · 회차 · 파일 보기 · 협력사 제출 시각] | 고객 확인 | 판정(오른쪽 끝, 알약·버튼)
+//   아랫줄 = • Working 파일 : 이름 [다운로드]  • EQ 파일 : 이름 [다운로드] … (+ 회신·대행·사유)
 type EqFile = AdminPcbPoViewType['eqFiles'][number];
 
 const props = defineProps<{ po: AdminPcbPoViewType }>();
@@ -244,266 +233,288 @@ const canProxyReopen = computed(() => isLatest.value && proxy.value && canSubsti
 <template>
   <!-- EQ 승인요청 = 관리자 차례 — 본행과 같이 강조한다. -->
   <TableRow :data-state="po.status === 'eq_requested' ? 'selected' : undefined" data-eq-band :data-eq-band-po="po.poId">
-    <TableCell :colspan="6" class="bg-muted/40 whitespace-normal">
-      <!-- 접힘 — 한 줄만 남긴다. [EQ 열기]는 지난 고객 답을 다시 볼 문이라 접혀도 남는다. -->
-      <div v-if="collapsed" class="text-muted-foreground flex flex-wrap items-center gap-2 pl-6 text-xs" data-eq-band-collapsed>
-        <span class="text-foreground font-medium">{{ stencil ? '확인' : 'EQ' }} 완료</span>
-        <span>요청 {{ rounds.length }}회<template v-if="po.eqRoundCount > 0"> · 고객 확인 {{ po.eqRoundCount }}회</template></span>
-        <span v-if="eqOpenHere" data-eq-row-chip>
-          <Button variant="outline" size="xs" :title="eqReviewTitleOf(po)" @click="openEqWorkspace(po)">
-            <ClipboardListIcon />
-            {{ eqOpenLabelOf(po) }}
-          </Button>
-        </span>
-        <Button variant="ghost" size="xs" data-eq-band-toggle @click="toggleEqBand(po.poId)">
-          <ChevronRightIcon />
-          이력 보기
-        </Button>
-      </div>
+    <TableCell
+      :colspan="6"
+      class="whitespace-normal"
+      :class="po.status === 'eq_requested' ? 'bg-adm-chip-info-soft/40' : 'bg-adm-sub'"
+    >
+      <div class="flex items-start gap-1 py-3.25">
+        <span class="flex h-5.5 shrink-0 items-center"><img :src="icRow" alt=""></span>
 
-      <div v-else class="pl-6">
-        <div class="flex flex-wrap items-start gap-x-5 gap-y-3">
-          <!-- 머리 — 회차 칩. 한 회차뿐이면 고를 것이 없다. -->
-          <div class="flex shrink-0 flex-col gap-1.5">
-            <p class="text-xs font-semibold">{{ caption }}</p>
-            <ButtonGroup v-if="rounds.length > 1" :aria-label="`${caption} 회차`">
+        <!-- 접힘 — 한 줄만 남긴다. [EQ 열기]는 지난 고객 답을 다시 볼 문이라 접혀도 남는다. -->
+        <div
+          v-if="collapsed"
+          class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-6 gap-y-2"
+          data-eq-band-collapsed
+        >
+          <div class="flex min-w-0 shrink basis-166.25 flex-wrap items-center gap-x-5 gap-y-1">
+            <span class="flex items-center gap-2.5">
+              <span class="text-adm-ink font-sans text-sm font-medium">{{ stencil ? '확인' : 'EQ' }} 완료</span>
               <Button
-                v-for="r in rounds"
-                :key="r.index"
-                :variant="r.index === current.index ? 'default' : 'outline'"
-                size="xs"
-                :aria-pressed="r.index === current.index"
-                :title="`${String(r.index)}차 — ${outcomeLabel(r)}`"
-                :data-eq-round="r.index"
-                :data-eq-round-outcome="outcomeOf(r)"
-                @click="picked = r.index"
+                variant="adm-toggle"
+                size="adm-toggle"
+                :aria-expanded="false"
+                data-eq-band-toggle
+                @click="toggleEqBand(po.poId)"
               >
-                {{ r.index }}차
-                <span class="size-1.5 rounded-full" :class="r.index === current.index ? 'bg-primary-foreground/80' : OUTCOME_DOT[outcomeOf(r)]" />
+                파일 보기
+                <img :src="icChevron" alt="">
               </Button>
-            </ButtonGroup>
-            <p v-if="!isLatest" class="text-muted-foreground text-xs" data-eq-band-readonly>지난 회차 — 보기 전용</p>
-            <Button v-if="afterEq" variant="ghost" size="xs" data-eq-band-toggle @click="toggleEqBand(po.poId)">
-              <ChevronDownIcon />
-              접기
-            </Button>
+            </span>
+            <span class="font-noto text-adm-ink-3 text-xs leading-6">
+              요청 {{ rounds.length }}회<template v-if="po.eqRoundCount > 0"> · 고객 확인 {{ po.eqRoundCount }}회</template>
+            </span>
           </div>
+          <span class="flex w-62.5 shrink-0 items-center">
+            <span v-if="eqOpenHere" data-eq-row-chip>
+              <Button variant="adm-outline" size="adm-xs" :title="eqReviewTitleOf(po)" @click="openEqWorkspace(po)">
+                {{ eqOpenLabelOf(po) }}
+              </Button>
+            </span>
+          </span>
+          <span class="flex w-62.5 shrink-0 justify-end">
+            <StatusChip v-if="outcomeOf(latest) === 'approved'" variant="success">
+              {{ outcomeLabel(latest) }}{{ latest.approvedAt === null ? '' : ` ${when(latest.approvedAt)}` }}
+            </StatusChip>
+          </span>
+        </div>
 
-          <div class="grid min-w-0 flex-1 basis-[36rem] gap-x-5 gap-y-3 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1.25fr)]">
-            <!-- ① 협력사 제출 -->
-            <div class="min-w-0" data-eq-band-submit>
-              <p class="text-muted-foreground mb-1 text-xs font-medium">
-                협력사 제출
-                <template v-if="current.requestedAt !== null">
+        <div v-else class="flex min-w-0 flex-1 flex-col gap-2.5">
+          <!-- 윗줄 — 요청 회차 · 협력사 제출 | 고객 확인 | 판정 -->
+          <div class="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+            <div class="flex min-h-5.5 min-w-0 shrink basis-166.25 flex-wrap items-center gap-x-5 gap-y-1">
+              <span class="flex items-center gap-2.5">
+                <span class="text-adm-ink font-sans text-sm font-medium">{{ caption }}</span>
+                <!-- 회차 칩 — 한 회차뿐이면 고를 것이 없다. -->
+                <ButtonGroup v-if="rounds.length > 1" :aria-label="`${caption} 회차`">
+                  <Button
+                    v-for="r in rounds"
+                    :key="r.index"
+                    :variant="r.index === current.index ? 'adm-primary' : 'adm-outline'"
+                    size="adm-xs"
+                    :aria-pressed="r.index === current.index"
+                    :title="`${String(r.index)}차 — ${outcomeLabel(r)}`"
+                    :data-eq-round="r.index"
+                    :data-eq-round-outcome="outcomeOf(r)"
+                    @click="picked = r.index"
+                  >
+                    {{ r.index }}차
+                    <span class="size-1.5 rounded-full" :class="r.index === current.index ? 'bg-adm-primary-foreground/80' : OUTCOME_DOT[outcomeOf(r)]" />
+                  </Button>
+                </ButtonGroup>
+                <Button
+                  v-if="afterEq"
+                  variant="adm-toggle"
+                  size="adm-toggle"
+                  :aria-expanded="true"
+                  data-eq-band-toggle
+                  @click="toggleEqBand(po.poId)"
+                >
+                  파일 보기
+                  <img :src="icChevron" alt="" class="rotate-180">
+                </Button>
+              </span>
+              <span class="font-noto text-adm-ink-3 text-xs leading-6" data-eq-band-submit-meta>
+                협력사 제출<template v-if="current.requestedAt !== null">
                   · {{ PCB_PO_STATUS_LABELS[po.track].eq_requested }} {{ when(current.requestedAt) }}
                   <template v-if="current.requestedBy !== null && current.requestedBy !== 'PARTNER'">({{ roleLabel(current.requestedBy) }})</template>
-                </template>
-              </p>
-              <!-- 스텐실 — 협력사가 보낸 고객문의사항. 확인/보완을 결정하는 근거 본문이라 첨부보다 먼저 선다. -->
-              <Panel v-if="inquiry !== null" size="xs" tone="info" class="mb-1.5 text-xs" data-eq-band-inquiry>
-                <span class="inline-flex items-center gap-1 font-medium">
-                  <MessageSquareTextIcon class="size-3.5" />
-                  고객문의사항
-                </span>
-                <span class="mt-0.5 block whitespace-pre-wrap">{{ inquiry }}</span>
-              </Panel>
-              <ul v-if="files.length > 0" class="grid gap-1">
-                <li v-for="f in files" :key="f.fileId" class="flex min-w-0 items-center gap-1" :data-eq-band-file="f.fileId">
-                  <Badge variant="outline">{{ fileLabel(f) }}</Badge>
-                  <ButtonGroup class="min-w-0">
-                    <Button :variant="superseded(f) ? 'ghost' : 'outline'" size="xs" class="min-w-0" :title="fileTitle(f)" @click="download(f)">
-                      <HistoryIcon v-if="superseded(f)" />
-                      <DownloadIcon v-else />
-                      <span class="truncate">{{ f.name }}</span>
+                </template><template v-else> 대기</template>
+              </span>
+              <span v-if="!isLatest" class="font-noto text-adm-hint text-xs leading-6" data-eq-band-readonly>지난 회차 — 보기 전용</span>
+            </div>
+
+            <!-- 고객 확인 — 칩이 상태를 말하고 조작은 [EQ 열기] 안에서 한다 -->
+            <div class="flex min-h-5.5 w-62.5 shrink-0 flex-wrap items-center gap-1.5" data-eq-row-chip>
+              <StatusChip v-for="(c, i) in chips" :key="i" :variant="c.variant" :title="c.title">{{ c.label }}</StatusChip>
+              <span v-if="chips.length === 0" class="font-noto text-adm-ink-3 text-xs leading-6">
+                {{ isLatest && po.status === 'eq_requested' ? '아직 묻지 않음' : '고객 확인 없음' }}
+              </span>
+              <Button v-if="eqOpenHere" variant="adm-outline" size="adm-xs" :title="eqReviewTitleOf(po)" @click="openEqWorkspace(po)">
+                {{ eqOpenLabelOf(po) }}
+              </Button>
+            </div>
+
+            <!-- 판정 — 무엇을 보고 누르는지가 왼쪽에 있다 -->
+            <div class="flex min-h-5.5 w-62.5 shrink-0 flex-wrap items-center justify-end gap-1.5" data-eq-band-judge>
+              <template v-if="canJudge">
+                <!-- 반려(보완 요청)했거나 협력사가 추가 EQ 를 요청했는데 그 뒤로 올라온 파일이 없다 = 같은 파일로 온 재요청 -->
+                <StatusChip v-if="eqUnfixedAfterReject(po)" variant="danger" :title="pcbEqUnfixedTitle(po.track, reworkKind)" data-eq-unfixed>
+                  {{ pcbEqUnfixedLabel(po.track, reworkKind) }}
+                </StatusChip>
+                <Button
+                  variant="adm-primary"
+                  size="adm-xs"
+                  :title="stencil ? '확인하면 좌표파일이 고객 주문내역에서 내려받기 가능해집니다(통보는 없습니다).' : undefined"
+                  @click="void approvePo(po)"
+                >
+                  {{ pcbEqForwardLabel('eq_requested', po.track) }}
+                </Button>
+                <!-- 반려는 스텐실에도 남긴다 — 좌표파일이 틀렸을 때 돌려보낼 유일한 문이다. -->
+                <Button variant="adm-danger" size="adm-xs" @click="rejectPoId = po.poId">
+                  {{ pcbEqRejectActionLabel(po.track) }}
+                </Button>
+              </template>
+              <template v-else-if="outcomeOf(current) === 'approved'">
+                <Button v-if="canRevert" variant="adm-outline" size="adm-xs" @click="void revertPo(po)">
+                  {{ pcbEqRevertLabel('eq_done', po.track) }}
+                </Button>
+                <StatusChip variant="success">{{ outcomeLabel(current) }}{{ current.approvedAt === null ? '' : ` ${when(current.approvedAt)}` }}</StatusChip>
+              </template>
+              <StatusChip v-else-if="outcomeOf(current) === 'rejected'" variant="danger">{{ outcomeLabel(current) }} {{ when(current.closedAt) }}</StatusChip>
+              <template v-else-if="outcomeOf(current) === 'reopened'">
+                <StatusChip v-if="current.approvedAt !== null" variant="success">
+                  {{ pcbEqEventLabel({ fromStatus: 'eq_requested', toStatus: 'eq_done' }, po.track) }} {{ when(current.approvedAt) }}
+                </StatusChip>
+                <StatusChip variant="warning">{{ outcomeLabel(current) }} {{ when(current.closedAt) }} · {{ roleLabel(current.closedBy) }}</StatusChip>
+              </template>
+              <span v-else-if="outcomeOf(current) === 'requested'" class="font-noto text-adm-ink-3 text-xs leading-6">
+                {{ hands ? '승인 대기' : '하위 발주서에서 진행' }}
+              </span>
+              <span v-else class="font-noto text-adm-ink-3 text-xs leading-6">협력사 제출 대기</span>
+            </div>
+          </div>
+
+          <!-- 아랫줄 — 협력사 제출 파일(지금 쓰는 것이 먼저) · 대행 첨부 · 고객 선택 · 사유 · 회신 · 대행 -->
+          <div class="flex flex-col gap-2 px-2.5">
+            <!-- 스텐실 — 협력사가 보낸 고객문의사항. 확인/보완을 결정하는 근거 본문이라 첨부보다 먼저 선다. -->
+            <p v-if="inquiry !== null" class="font-noto text-adm-ink text-sm whitespace-pre-wrap" data-eq-band-inquiry>
+              <span class="text-adm-strong font-sans font-medium">고객문의사항 : </span>{{ inquiry }}
+            </p>
+            <div class="flex flex-wrap items-center gap-x-5 gap-y-2" data-eq-band-submit>
+              <template v-if="files.length > 0">
+                <div v-for="f in files" :key="f.fileId" class="flex min-w-0 items-center gap-3.5" :data-eq-band-file="f.fileId">
+                  <span class="text-adm-strong inline-flex shrink-0 items-center gap-1.5 font-sans text-sm font-medium">
+                    <img :src="icDot" alt="">
+                    {{ fileLabel(f) }} 파일 :
+                  </span>
+                  <span class="flex min-w-0 items-center gap-2.5">
+                    <span
+                      class="font-noto min-w-0 truncate text-sm"
+                      :class="superseded(f) ? 'text-adm-ink-5 line-through' : 'text-adm-file-ink'"
+                      :title="fileTitle(f)"
+                    >{{ f.name }}</span>
+                    <Button variant="adm-outline" size="adm-xs" :title="fileTitle(f)" @click="download(f)">
+                      <img :src="icDownload12" alt="">
+                      다운로드
                     </Button>
                     <!-- 승인됐거나 고객 확인에 쓰인 파일(locked)은 기록이라 대행으로도 지우지 않는다 -->
                     <Button
                       v-if="canUpload && !f.locked"
-                      :variant="superseded(f) ? 'ghost' : 'outline'"
-                      size="icon-xs"
+                      variant="adm-danger"
+                      size="adm-xs"
                       title="첨부 삭제(대행)"
                       aria-label="첨부 삭제(대행)"
                       @click="void removeEqFileAdmin(po, f.fileId)"
                     >
-                      <XIcon />
+                      삭제
                     </Button>
-                  </ButtonGroup>
-                  <Badge v-if="superseded(f)" variant="secondary">이전</Badge>
-                  <Badge v-else-if="isLatest && f.afterReject" variant="success" :title="afterReworkNote">보완</Badge>
-                </li>
-              </ul>
-              <p v-else class="text-muted-foreground text-xs">
+                    <StatusChip v-if="superseded(f)" variant="secondary">이전</StatusChip>
+                    <StatusChip v-else-if="isLatest && f.afterReject" variant="success" :title="afterReworkNote">보완</StatusChip>
+                  </span>
+                </div>
+              </template>
+              <p v-else class="font-noto text-adm-ink-3 text-xs leading-6">
                 {{ isLatest && po.status === 'issued' ? '아직 올라온 파일이 없습니다 — 협력사 제출 대기.' : '이 회차에 올라온 파일이 없습니다.' }}
               </p>
               <!-- D11 대행 업로드 — 발주접수(잠금 전)에서만, 협력사 대신 첨부 -->
-              <p v-if="canUpload" class="mt-1.5 flex flex-wrap items-center gap-1" data-eq-band-proxy-upload>
-                <span class="text-muted-foreground inline-flex items-center gap-1 text-xs">
+              <span v-if="canUpload" class="flex flex-wrap items-center gap-1.5" data-eq-band-proxy-upload>
+                <span class="font-noto text-adm-ink-3 inline-flex items-center gap-1 text-xs leading-6">
                   <UserCogIcon class="size-3.5" />
                   대행 첨부
                 </span>
                 <Button
                   v-for="k in uploadKinds"
                   :key="k.type"
-                  variant="ghost"
-                  size="xs"
+                  variant="adm-outline"
+                  size="adm-xs"
                   :title="k.title"
                   :data-eq-band-upload="k.type"
                   @click="pickEqFileAdmin(po, k.type)"
                 >
-                  <UploadIcon />
-                  {{ k.label }}
+                  {{ k.label }} 올리기
                 </Button>
-              </p>
+              </span>
             </div>
 
-            <!-- ② 고객 확인 — 칩이 상태를 말하고 조작은 [EQ 열기] 안에서 한다 -->
-            <div class="min-w-0">
-              <p class="text-muted-foreground mb-1 text-xs font-medium">고객 확인</p>
-              <div class="flex flex-wrap items-center gap-1" data-eq-row-chip>
-                <Badge v-for="(c, i) in chips" :key="i" :variant="c.variant" :title="c.title">{{ c.label }}</Badge>
-                <span v-if="chips.length === 0" class="text-muted-foreground text-xs">
-                  {{ isLatest && po.status === 'eq_requested' ? '아직 묻지 않음' : '고객 확인 없음' }}
-                </span>
-                <Button v-if="eqOpenHere" variant="outline" size="xs" :title="eqReviewTitleOf(po)" @click="openEqWorkspace(po)">
-                  <ClipboardListIcon />
-                  {{ eqOpenLabelOf(po) }}
+            <p v-if="answers.length > 0" class="flex flex-wrap items-center gap-1.5" data-eq-band-answers>
+              <span class="font-noto text-adm-ink-3 text-xs leading-6">고객 선택</span>
+              <StatusChip v-for="a in answers" :key="a.no" variant="secondary">{{ a.no }}: {{ a.key }}</StatusChip>
+            </p>
+
+            <!-- 사유 — 반려는 우리가 쓴 말, 추가 EQ 요청은 협력사가 쓴 말. 잘리지 않게 다 보인다. -->
+            <p
+              v-if="current.closedNote !== null && current.closedNote !== ''"
+              class="font-noto text-xs whitespace-pre-wrap"
+              :class="outcomeOf(current) === 'reopened' ? 'text-adm-chip-warning' : 'text-adm-danger'"
+              data-eq-band-note
+            >
+              “{{ current.closedNote }}”
+            </p>
+            <!-- 돌아온 뒤의 최신 회차 — 왜 돌아왔는지는 직전 회차의 결말이다. 다시 승인요청이 와 있는 동안에도 남긴다
+                 (무엇을 고치라고 했는지·무엇을 확인하려 다시 열었는지가 승인 판단의 근거). 누구 말인지 머리말로 가른다. -->
+            <p
+              v-else-if="isLatest && (outcomeOf(current) === 'open' || outcomeOf(current) === 'requested') && previous !== null && previous.closedNote !== null && previous.closedNote !== ''"
+              class="font-noto text-xs whitespace-pre-wrap"
+              :class="previous.outcome === 'reopened' ? 'text-adm-chip-warning' : 'text-adm-danger'"
+              data-eq-band-prev-note
+              data-eq-rework-note
+            >
+              {{ previous.index }}차 {{ outcomeLabel(previous) }}{{ previous.outcome === 'reopened' ? ` · ${roleLabel(previous.closedBy)}` : '' }}: “{{ previous.closedNote }}”
+            </p>
+
+            <!-- 관리자 회신 — 우리가 협력사에게 **보내는** 첨부(수정지시 도면·마크업). 승인요청을 받은 상태에서도
+                 붙일 수 있다(그때가 회신할 순간이다 — 계약 canEditPcbEqFile). -->
+            <div v-if="current.replyFiles.length > 0 || canReply" class="flex flex-wrap items-center gap-1.5" data-eq-band-reply>
+              <span class="text-adm-link font-noto inline-flex items-center gap-1 text-xs leading-6 font-medium">
+                <CornerDownLeftIcon class="size-3.5" />
+                회신
+              </span>
+              <span v-for="f in current.replyFiles" :key="f.fileId" class="flex min-w-0 items-center gap-1.5">
+                <Button variant="adm-outline" size="adm-xs" class="min-w-0" :title="`관리자 회신 · ${f.name} — 협력사가 포털에서 받습니다`" @click="download(f)">
+                  <img :src="icDownload12" alt="">
+                  <span class="truncate">{{ f.name }}</span>
                 </Button>
-              </div>
-              <p v-if="answers.length > 0" class="mt-1.5 flex flex-wrap items-center gap-1" data-eq-band-answers>
-                <span class="text-muted-foreground text-xs">고객 선택</span>
-                <Badge v-for="a in answers" :key="a.no" variant="outline">{{ a.no }}: {{ a.key }}</Badge>
-              </p>
-            </div>
-
-            <!-- ③ 판정 — 무엇을 보고 누르는지가 왼쪽에 있다 -->
-            <div class="min-w-0" data-eq-band-judge>
-              <p class="text-muted-foreground mb-1 text-xs font-medium">판정</p>
-              <div class="flex flex-wrap items-center gap-1">
-                <template v-if="canJudge">
-                  <!-- 반려(보완 요청)했거나 협력사가 추가 EQ 를 요청했는데 그 뒤로 올라온 파일이 없다 = 같은 파일로 온 재요청 -->
-                  <Badge v-if="eqUnfixedAfterReject(po)" variant="danger" :title="pcbEqUnfixedTitle(po.track, reworkKind)" data-eq-unfixed>
-                    {{ pcbEqUnfixedLabel(po.track, reworkKind) }}
-                  </Badge>
-                  <Button
-                    size="sm"
-                    :title="stencil ? '확인하면 좌표파일이 고객 주문내역에서 내려받기 가능해집니다(통보는 없습니다).' : undefined"
-                    @click="void approvePo(po)"
-                  >
-                    <CheckIcon />
-                    {{ pcbEqForwardLabel('eq_requested', po.track) }}
-                  </Button>
-                  <!-- 반려는 스텐실에도 남긴다 — 좌표파일이 틀렸을 때 돌려보낼 유일한 문이다. -->
-                  <Button variant="outline" size="sm" @click="rejectPoId = po.poId">
-                    <XIcon class="text-destructive" />
-                    {{ pcbEqRejectActionLabel(po.track) }}
-                  </Button>
-                </template>
-                <template v-else-if="outcomeOf(current) === 'approved'">
-                  <Badge variant="success">{{ outcomeLabel(current) }}{{ current.approvedAt === null ? '' : ` ${when(current.approvedAt)}` }}</Badge>
-                  <Button v-if="canRevert" variant="ghost" size="sm" @click="void revertPo(po)">
-                    <Undo2Icon />
-                    {{ pcbEqRevertLabel('eq_done', po.track) }}
-                  </Button>
-                </template>
-                <template v-else-if="outcomeOf(current) === 'rejected'">
-                  <Badge variant="danger">{{ outcomeLabel(current) }} {{ when(current.closedAt) }}</Badge>
-                </template>
-                <template v-else-if="outcomeOf(current) === 'reopened'">
-                  <Badge v-if="current.approvedAt !== null" variant="success">
-                    {{ pcbEqEventLabel({ fromStatus: 'eq_requested', toStatus: 'eq_done' }, po.track) }} {{ when(current.approvedAt) }}
-                  </Badge>
-                  <Badge variant="warning">{{ outcomeLabel(current) }} {{ when(current.closedAt) }} · {{ roleLabel(current.closedBy) }}</Badge>
-                </template>
-                <span v-else-if="outcomeOf(current) === 'requested'" class="text-muted-foreground text-xs">
-                  {{ hands ? '승인 대기' : '하위 발주서에서 진행' }}
-                </span>
-                <span v-else class="text-muted-foreground text-xs">협력사 제출 대기</span>
-              </div>
-              <!-- 사유 — 반려는 우리가 쓴 말, 추가 EQ 요청은 협력사가 쓴 말. 잘리지 않게 다 보인다. -->
-              <p
-                v-if="current.closedNote !== null && current.closedNote !== ''"
-                class="mt-1 text-xs whitespace-pre-wrap"
-                :class="outcomeOf(current) === 'reopened' ? 'text-warning' : 'text-destructive'"
-                data-eq-band-note
-              >
-                “{{ current.closedNote }}”
-              </p>
-              <!-- 돌아온 뒤의 최신 회차 — 왜 돌아왔는지는 직전 회차의 결말이다. 다시 승인요청이 와 있는 동안에도 남긴다
-                   (무엇을 고치라고 했는지·무엇을 확인하려 다시 열었는지가 승인 판단의 근거). 누구 말인지 머리말로 가른다. -->
-              <p
-                v-else-if="isLatest && (outcomeOf(current) === 'open' || outcomeOf(current) === 'requested') && previous !== null && previous.closedNote !== null && previous.closedNote !== ''"
-                class="mt-1 text-xs whitespace-pre-wrap"
-                :class="previous.outcome === 'reopened' ? 'text-warning' : 'text-destructive'"
-                data-eq-band-prev-note
-                data-eq-rework-note
-              >
-                {{ previous.index }}차 {{ outcomeLabel(previous) }}{{ previous.outcome === 'reopened' ? ` · ${roleLabel(previous.closedBy)}` : '' }}: “{{ previous.closedNote }}”
-              </p>
-
-              <!-- 관리자 회신 — 우리가 협력사에게 **보내는** 첨부(수정지시 도면·마크업). 승인요청을 받은 상태에서도
-                   붙일 수 있다(그때가 회신할 순간이다 — 계약 canEditPcbEqFile). -->
-              <div
-                v-if="current.replyFiles.length > 0 || canReply"
-                class="mt-1.5 flex flex-wrap items-center gap-1 border-t border-dashed pt-1.5"
-                data-eq-band-reply
-              >
-                <span class="text-info inline-flex items-center gap-1 text-xs font-medium">
-                  <CornerDownLeftIcon class="size-3.5" />
-                  회신
-                </span>
-                <ButtonGroup v-for="f in current.replyFiles" :key="f.fileId" class="min-w-0">
-                  <Button variant="outline" size="xs" class="min-w-0" :title="`관리자 회신 · ${f.name} — 협력사가 포털에서 받습니다`" @click="download(f)">
-                    <DownloadIcon />
-                    <span class="truncate">{{ f.name }}</span>
-                  </Button>
-                  <Button
-                    v-if="canReply"
-                    variant="outline"
-                    size="icon-xs"
-                    title="회신 첨부 삭제"
-                    aria-label="회신 첨부 삭제"
-                    @click="void removeEqFileAdmin(po, f.fileId)"
-                  >
-                    <XIcon />
-                  </Button>
-                </ButtonGroup>
                 <Button
                   v-if="canReply"
-                  variant="ghost"
-                  size="xs"
-                  title="협력사에게 돌려보낼 수정지시 파일을 첨부합니다 — 반려 메일이 첨부 사실을 알립니다."
-                  @click="pickEqFileAdmin(po, 'reply')"
+                  variant="adm-danger"
+                  size="adm-xs"
+                  title="회신 첨부 삭제"
+                  aria-label="회신 첨부 삭제"
+                  @click="void removeEqFileAdmin(po, f.fileId)"
                 >
-                  <UploadIcon />
-                  회신 첨부
+                  삭제
                 </Button>
-              </div>
-
-              <!-- 협력사 몫 대행(D11) — EQ 에 관한 것만 여기(승인요청·추가 EQ 요청). 생산·발송 대행은 행 액션. -->
-              <div
-                v-if="canProxyRequest || canProxyReopen"
-                class="mt-1.5 flex flex-wrap items-center gap-1 border-t border-dashed pt-1.5"
-                data-eq-band-proxy
+              </span>
+              <Button
+                v-if="canReply"
+                variant="adm-outline"
+                size="adm-xs"
+                title="협력사에게 돌려보낼 수정지시 파일을 첨부합니다 — 반려 메일이 첨부 사실을 알립니다."
+                @click="pickEqFileAdmin(po, 'reply')"
               >
-                <span class="text-muted-foreground inline-flex items-center gap-1 text-xs">
-                  <UserCogIcon class="size-3.5" />
-                  협력사 대행
-                </span>
-                <Button v-if="canProxyRequest" variant="outline" size="sm" @click="void runSubstitute(po)">
-                  <UserCogIcon />
-                  {{ substituteLabelOf(po, 'eq-request') }}
-                </Button>
-                <Button
-                  v-if="canProxyReopen"
-                  variant="outline"
-                  size="sm"
-                  title="협력사 포털의 [추가 EQ 요청]과 같습니다 — 사유를 적으면 발주가 '발주접수'로 돌아가 EQ 를 다시 올릴 수 있습니다."
-                  @click="void substituteReopen(po)"
-                >
-                  <MessageCircleQuestionIcon />
-                  {{ PCB_EQ_REOPEN.label }}(대행)
-                </Button>
-              </div>
+                회신 첨부
+              </Button>
+            </div>
+
+            <!-- 협력사 몫 대행(D11) — EQ 에 관한 것만 여기(승인요청·추가 EQ 요청). 생산·발송 대행은 행 액션. -->
+            <div v-if="canProxyRequest || canProxyReopen" class="flex flex-wrap items-center gap-1.5" data-eq-band-proxy>
+              <span class="font-noto text-adm-ink-3 inline-flex items-center gap-1 text-xs leading-6">
+                <UserCogIcon class="size-3.5" />
+                협력사 대행
+              </span>
+              <Button v-if="canProxyRequest" variant="adm-outline" size="adm-xs" @click="void runSubstitute(po)">
+                {{ substituteLabelOf(po, 'eq-request') }}
+              </Button>
+              <Button
+                v-if="canProxyReopen"
+                variant="adm-outline"
+                size="adm-xs"
+                title="협력사 포털의 [추가 EQ 요청]과 같습니다 — 사유를 적으면 발주가 '발주접수'로 돌아가 EQ 를 다시 올릴 수 있습니다."
+                @click="void substituteReopen(po)"
+              >
+                <MessageCircleQuestionIcon class="size-3.5" />
+                {{ PCB_EQ_REOPEN.label }}(대행)
+              </Button>
             </div>
           </div>
         </div>

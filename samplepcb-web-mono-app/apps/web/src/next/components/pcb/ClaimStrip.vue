@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { ArrowRightIcon, WrenchIcon } from '@lucide/vue';
+import { ArrowRightIcon } from '@lucide/vue';
 import { ApiRequestError } from '@sp/shared';
 import {
   PCB_CLAIM_KINDS,
@@ -13,7 +13,6 @@ import {
   type PcbClaimStatusType,
 } from '@sp/api-contract';
 import { useAdminPcbSpecClaims, useCreateAdminPcbClaim } from '@/admin/useAdminPcbClaims';
-import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import {
   Dialog,
@@ -27,13 +26,14 @@ import { Field, FieldLabel } from '@/next/components/ui/field';
 import { Input } from '@/next/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/next/components/ui/native-select';
 import { Textarea } from '@/next/components/ui/textarea';
-import SectionCard from '@/next/components/common/SectionCard.vue';
+import StatusChip from '@/next/components/common/StatusChip.vue';
 import { NEXT_PCB_ROUTES } from '@/next/pcb-navigation';
 import type { BadgeVariant } from './pcb-badges';
 
-// PCB 클레임(A/S 접수) Case 요약 스트립(P5) — 옛 PcbClaimStrip 과 같은 API. 판정 콕핏은
+// PCB 클레임(A/S 접수) Case 요약(P5) — 옛 PcbClaimStrip 과 같은 API. 판정 콕핏은
 // 워크큐(A/S·클레임) 한 곳뿐이고(단일 창구), Case 상세는 존재 신호 + 대리 접수(전화·메일 건 —
-// spec 컨텍스트가 여기 있다)만 맡는다.
+// spec 컨텍스트가 여기 있다)만 맡는다. 피그마 「02-1-1」(2026-12-06)에서 따로 서던 섹션을 A/S 재발주 섹션에 합쳤다:
+// [대리 접수]는 그 섹션 머리에 서고(부모가 ref 로 openCreate 를 부른다), 여기는 신호 줄과 대화상자만 그린다.
 const props = defineProps<{ specId: number }>();
 
 const specIdRef = computed<bigint | null>(() => BigInt(props.specId));
@@ -108,50 +108,33 @@ async function submitCreate(): Promise<void> {
     error.value = e instanceof ApiRequestError ? e.message : '대리 접수에 실패했습니다.';
   }
 }
+defineExpose({ openCreate });
 </script>
 
 <template>
-  <SectionCard>
-    <template #title>
-      <span class="inline-flex items-center gap-1.5">
-        <WrenchIcon class="text-muted-foreground size-4" />
-        고객 클레임(A/S 접수)
-      </span>
-    </template>
-    <template #meta>
-      <Badge v-if="pending > 0" variant="warning">처리 필요 {{ pending }}건</Badge>
-      <template v-else-if="claims.length > 0">총 {{ claims.length }}건 · 전부 종결</template>
-      <template v-else>접수 없음</template>
-    </template>
-    <template #actions>
-      <Button v-if="claims.length > 0" as-child variant="outline" size="sm">
+  <!-- 최근 접수 요약 — 자세한 검토·판정은 워크큐가 단일 창구다. 0건이면 아무것도 그리지 않는다(머리의 [대리 접수]만). -->
+  <div v-if="claims.length > 0" class="font-noto flex flex-col gap-1.5" data-pcb-claim-strip>
+    <p class="flex flex-wrap items-center gap-2">
+      <span class="text-adm-ink font-sans text-sm font-medium">고객 클레임</span>
+      <StatusChip v-if="pending > 0" variant="warning">처리 필요 {{ pending }}건</StatusChip>
+      <span v-else class="text-adm-ink-3 text-xs">총 {{ claims.length }}건 · 전부 종결</span>
+      <Button as-child variant="adm-outline" size="adm-xs">
         <RouterLink :to="{ name: NEXT_PCB_ROUTES.claims }">
           워크큐에서 처리
-          <ArrowRightIcon />
+          <ArrowRightIcon class="size-3.5" />
         </RouterLink>
       </Button>
-      <Button
-        variant="outline"
-        size="sm"
-        title="전화·메일로 받은 A/S 를 고객 대신 접수합니다 — 고객에게 접수 확인 메일이 나갑니다"
-        @click="openCreate"
-      >
-        대리 접수
-      </Button>
-    </template>
-    <!-- 최근 접수 한 줄 요약 — 자세한 검토·판정은 워크큐가 단일 창구다. 0건이면 본문 없이 머리 줄만. -->
-    <template v-if="claims.length > 0" #default>
-      <ul class="space-y-1">
-        <li v-for="c in claims.slice(0, 3)" :key="c.id" class="flex flex-wrap items-center gap-2 text-xs">
-          <Badge :variant="statusVariant(c.status)">{{ PCB_CLAIM_STATUS_LABELS[c.status] }}</Badge>
-          <span class="font-medium">{{ PCB_CLAIM_KIND_LABELS[c.kind] }}</span>
-          <span class="text-muted-foreground tabular-nums">{{ c.affectedQty }}/{{ c.orderedQty }}</span>
-          <span class="text-muted-foreground min-w-0 flex-1 truncate" :title="c.description">{{ c.description }}</span>
-          <Badge v-if="c.asCaseId !== null" variant="outline">A/S #{{ c.asCaseId }}</Badge>
-        </li>
-      </ul>
-    </template>
-  </SectionCard>
+    </p>
+    <ul class="flex flex-col gap-1 px-2.5">
+      <li v-for="c in claims.slice(0, 3)" :key="c.id" class="text-adm-ink-3 flex flex-wrap items-center gap-2 text-xs">
+        <StatusChip :variant="statusVariant(c.status)">{{ PCB_CLAIM_STATUS_LABELS[c.status] }}</StatusChip>
+        <span class="text-adm-ink font-medium">{{ PCB_CLAIM_KIND_LABELS[c.kind] }}</span>
+        <span class="tabular-nums">{{ c.affectedQty }}/{{ c.orderedQty }}</span>
+        <span class="min-w-0 flex-1 truncate" :title="c.description">{{ c.description }}</span>
+        <StatusChip v-if="c.asCaseId !== null" variant="secondary">A/S #{{ c.asCaseId }}</StatusChip>
+      </li>
+    </ul>
+  </div>
 
   <Dialog v-model:open="createOpen">
     <DialogContent class="sm:max-w-md">

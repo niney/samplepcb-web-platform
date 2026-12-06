@@ -241,7 +241,8 @@ describe.skipIf(!RUN)('EQ 문항형 회차(D20) — 관리자 작업공간 화�
     }
     // 협력사가 올린 파일이 **이름으로** 보인다(전에는 종류만 보이고 이름은 툴팁이었다).
     expect(await band.locator('[data-eq-band-submit]').innerText(), '파일명').toContain('EQ-factory-r1.xls');
-    expect(await band.locator('[data-eq-band-submit]').innerText(), '승인요청 시각').toContain('EQ 승인요청');
+    // 제출 시각은 EQ 줄 윗줄(회차·파일 보기 옆)에 있다 — 피그마 「02-1-1」(2026-12-06), 파일 목록은 아랫줄.
+    expect(await band.locator('[data-eq-band-submit-meta]').innerText(), '승인요청 시각').toContain('EQ 승인요청');
     // 회차가 하나뿐이면 회차 칩이 없다(고를 것이 없다).
     expect(await band.locator('[data-eq-round]').count(), '회차 칩').toBe(0);
     // 협력사 대행 동작 — 포털 계정이 있는 조직이라 기본은 숨김. 스위치를 켜면 보이고 끄면 다시 숨는다.

@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { CheckIcon, ClipboardListIcon, DownloadIcon, TruckIcon, Undo2Icon, XIcon } from '@lucide/vue';
 import {
   PCB_PO_STATUS_LABELS,
   pcbEqForwardLabel,
@@ -8,12 +7,14 @@ import {
   type AdminPcbPoViewType,
 } from '@sp/api-contract';
 import { fmtKstDate } from '@sp/utils';
+import icDownload12 from '@/assets/admin/case/ic-download-12.svg';
+import icRow from '@/assets/admin/case/ic-sub-row.svg';
 import { downloadAdminPcbEqFile } from '@/admin/useAdminPcbPos';
 import { isPcbDirectShipIntl, pcbShipmentStatusLabel } from '@/lib/pcb-shipment-label';
 import { pcbMoneyWithSub } from '@/lib/pcb-money';
-import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import { TableCell, TableRow } from '@/next/components/ui/table';
+import StatusChip from '@/next/components/common/StatusChip.vue';
 import { pcbPoStatusVariant as poStatusVariant, pcbShipmentStatusVariant as shipStatusVariant } from '@/next/components/pcb/pcb-badges';
 import { pcbEqReworkBadge } from '@/next/components/pcb/pos/pos-badges';
 import { usePcbCaseContext } from './usePcbCase';
@@ -46,60 +47,62 @@ const download = (poId: number, fileId: number, name: string): void => {
 
 <template>
   <TableRow>
-    <TableCell :colspan="6" class="bg-muted/40">
-      <div class="pl-6">
-        <p class="text-info text-xs font-medium">하위 발주(MD {{ po.partnerName }} 경유 — 승인/반려는 여기서)</p>
-        <div class="mt-1 grid gap-1">
-          <div v-for="child in childPosOf(po)" :key="child.poId" class="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
-            <Badge :variant="poStatusVariant(child.status)">{{ PCB_PO_STATUS_LABELS[child.track][child.status] }}</Badge>
-            <!-- 발주접수로 돌아온 이유(반려·추가 EQ 요청) — 본행과 같은 배지, 사유는 툴팁으로. -->
-            <Badge
+    <TableCell :colspan="6" class="bg-adm-sub whitespace-normal">
+      <div class="flex items-start gap-1 py-3.25">
+        <span class="flex h-5.5 shrink-0 items-center"><img :src="icRow" alt=""></span>
+        <div class="flex min-w-0 flex-1 flex-col gap-1.5">
+          <p class="text-adm-ink font-sans text-sm leading-5.5 font-medium">
+            하위 발주 <span class="font-noto text-adm-ink-3 text-xs font-normal">MD {{ po.partnerName }} 경유 — 승인/반려는 여기서</span>
+          </p>
+          <div
+            v-for="child in childPosOf(po)"
+            :key="child.poId"
+            class="font-noto text-adm-ink-3 flex flex-wrap items-center gap-2 px-2.5 text-xs"
+          >
+            <StatusChip :variant="poStatusVariant(child.status)">{{ PCB_PO_STATUS_LABELS[child.track][child.status] }}</StatusChip>
+            <!-- 발주접수로 돌아온 이유(반려·추가 EQ 요청) — 본행과 같은 알약, 사유는 툴팁으로. -->
+            <StatusChip
               v-if="child.status === 'issued' && poRework(child) !== null"
               :variant="pcbEqReworkBadge(child.track, poRework(child)?.kind ?? 'reject').variant"
               :title="poRework(child)?.note"
               data-eq-child-rework-badge
             >
               {{ pcbEqReworkBadge(child.track, poRework(child)?.kind ?? 'reject').label }} {{ fmtKstDate(poRework(child)?.at ?? null) }}
-            </Badge>
-            <span class="text-foreground font-medium">{{ child.partnerName }}</span>
+            </StatusChip>
+            <span class="text-adm-ink text-sm">{{ child.partnerName }}</span>
             <span class="tabular-nums">{{ pcbMoneyWithSub(child.currency, child.priceOriginal, child.subCurrency, child.subPriceOriginal) }}</span>
             <template v-for="cs in shipRowsOf(child.poId)" :key="`cship-${String(cs.shipmentId)}`">
-              <Badge :variant="shipStatusVariant(cs.status)">
-                <TruckIcon />
+              <StatusChip :variant="shipStatusVariant(cs.status)">
                 {{ pcbShipmentStatusLabel(cs.mode, cs.status, { directShip: isPcbDirectShipIntl(cs.destinationCountry) }) }}
-              </Badge>
-              <span v-if="cs.receivedAt !== null" class="text-success font-medium">MD 입고완료</span>
+              </StatusChip>
+              <span v-if="cs.receivedAt !== null" class="text-adm-chip-success font-medium">MD 입고완료</span>
             </template>
             <Button
               v-for="f in child.eqFiles.filter((x) => x.isLatest)"
               :key="f.fileId"
-              variant="outline"
-              size="xs"
+              variant="adm-outline"
+              size="adm-xs"
               :title="`${f.fileType.toUpperCase()} · ${f.name} (최신)`"
               @click="download(child.poId, f.fileId, f.name)"
             >
-              <DownloadIcon />
+              <img :src="icDownload12" alt="">
               {{ f.fileType }}
             </Button>
-            <Badge v-if="eqChipOf(child) !== null" :variant="eqChipOf(child)?.variant ?? 'outline'" :title="eqReviewTitleOf(child)">
+            <StatusChip v-if="eqChipOf(child) !== null" :variant="eqChipOf(child)?.variant ?? 'outline'" :title="eqReviewTitleOf(child)">
               {{ eqChipOf(child)?.label }}
-            </Badge>
-            <Button v-if="showEqOpen(child)" variant="outline" size="xs" :title="eqReviewTitleOf(child)" @click="openEqWorkspace(child)">
-              <ClipboardListIcon />
+            </StatusChip>
+            <Button v-if="showEqOpen(child)" variant="adm-outline" size="adm-xs" :title="eqReviewTitleOf(child)" @click="openEqWorkspace(child)">
               {{ eqOpenLabelOf(child) }}
             </Button>
             <template v-if="child.status === 'eq_requested'">
-              <Button size="xs" @click="void approvePo(child)">
-                <CheckIcon />
+              <Button variant="adm-primary" size="adm-xs" @click="void approvePo(child)">
                 {{ pcbEqForwardLabel('eq_requested', child.track) }}
               </Button>
-              <Button variant="outline" size="xs" @click="rejectPoId = child.poId">
-                <XIcon class="text-destructive" />
+              <Button variant="adm-danger" size="adm-xs" @click="rejectPoId = child.poId">
                 {{ pcbEqRejectActionLabel(child.track) }}
               </Button>
             </template>
-            <Button v-else-if="child.status === 'eq_done'" variant="ghost" size="xs" @click="void revertPo(child)">
-              <Undo2Icon />
+            <Button v-else-if="child.status === 'eq_done'" variant="adm-outline" size="adm-xs" @click="void revertPo(child)">
               {{ pcbEqRevertLabel('eq_done', child.track) }}
             </Button>
           </div>

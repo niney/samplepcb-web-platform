@@ -99,6 +99,27 @@
   --adm-chip-neutral-soft: #eff3f8;
   --adm-chip-danger: #e0244a;
   --adm-chip-danger-soft: #ffe8ec;
+  /* 상세 화면(02-1-1 PCB_진행현황 상세, 2026-12-06) — 섹션 제목 · 금액 강조 · 파란 실행 버튼 · 회색 버튼 ·
+     강조 칸 · 사양 표 바탕 · 금액 줄 테두리 · 하위 줄(EQ·선적) 바탕 · 접기 단추 · 단계 카드 · 흐린 안내 글자. */
+  --adm-heading: #0a151e;
+  --adm-amount: #2975ea;
+  --adm-primary: #1e64fd;
+  --adm-primary-line: rgb(58 113 233 / 30%);
+  --adm-primary-foreground: #fafcff;
+  --adm-soft: #eeeeee;
+  --adm-highlight: #f7f7f7;
+  --adm-panel: #fcfcfc;
+  --adm-line-mid: #cccccc;
+  --adm-sub: #f9fafc;
+  --adm-toggle: #e8ebf2;
+  --adm-toggle-line: #e0e5ec;
+  --adm-toggle-ink: #4f4f4f;
+  --adm-card-line: #dee5ee;
+  --adm-hint: #8998a7;
+  --adm-ink-5: #999999;
+  --adm-file-ink: #2a2b2e;
+  --adm-link: #205cd2;
+  --adm-empty: #fdfdfd;
 }
 
 [data-theme="dark"] {
@@ -172,6 +193,25 @@
   --adm-chip-neutral-soft: var(--secondary);
   --adm-chip-danger: var(--destructive);
   --adm-chip-danger-soft: var(--destructive-soft);
+  --adm-heading: var(--foreground);
+  --adm-amount: #82b4ff;
+  --adm-primary: #5c9bff;
+  --adm-primary-line: #5c9bff;
+  --adm-primary-foreground: oklch(0.129 0.042 264.695);
+  --adm-soft: var(--secondary);
+  --adm-highlight: var(--muted);
+  --adm-panel: var(--card);
+  --adm-line-mid: var(--input);
+  --adm-sub: var(--card);
+  --adm-toggle: var(--secondary);
+  --adm-toggle-line: var(--border);
+  --adm-toggle-ink: var(--secondary-foreground);
+  --adm-card-line: var(--border);
+  --adm-hint: var(--muted-foreground);
+  --adm-ink-5: var(--muted-foreground);
+  --adm-file-ink: var(--foreground);
+  --adm-link: #82b4ff;
+  --adm-empty: var(--card);
 }
 
 @theme inline {
@@ -242,6 +282,25 @@
   --color-adm-chip-neutral-soft: var(--adm-chip-neutral-soft);
   --color-adm-chip-danger: var(--adm-chip-danger);
   --color-adm-chip-danger-soft: var(--adm-chip-danger-soft);
+  --color-adm-heading: var(--adm-heading);
+  --color-adm-amount: var(--adm-amount);
+  --color-adm-primary: var(--adm-primary);
+  --color-adm-primary-line: var(--adm-primary-line);
+  --color-adm-primary-foreground: var(--adm-primary-foreground);
+  --color-adm-soft: var(--adm-soft);
+  --color-adm-highlight: var(--adm-highlight);
+  --color-adm-panel: var(--adm-panel);
+  --color-adm-line-mid: var(--adm-line-mid);
+  --color-adm-sub: var(--adm-sub);
+  --color-adm-toggle: var(--adm-toggle);
+  --color-adm-toggle-line: var(--adm-toggle-line);
+  --color-adm-toggle-ink: var(--adm-toggle-ink);
+  --color-adm-card-line: var(--adm-card-line);
+  --color-adm-hint: var(--adm-hint);
+  --color-adm-ink-5: var(--adm-ink-5);
+  --color-adm-file-ink: var(--adm-file-ink);
+  --color-adm-link: var(--adm-link);
+  --color-adm-empty: var(--adm-empty);
   /* 글꼴: 시안은 정보 글자에 Noto Sans KR(style.css 의 font-noto), 메뉴·알약·숫자에 Pretendard(기본 font-sans). */
   /* 글자 크기: 시안의 11px(사이드바 모듈 이름)·13px(메뉴·설명·알약·작은 버튼)은 Tailwind 눈금(12·14)에 없다.
      줄 높이 기본은 시안의 130% — 다른 줄 높이가 필요한 자리(알약 normal·버튼 none)는 leading-* 로 덮는다.
@@ -250,6 +309,16 @@
   --text-adm-xs--line-height: 1.3;
   --text-adm-sm: 0.8125rem;
   --text-adm-sm--line-height: 1.3;
+  /* 상세 화면(02-1-1)의 설명 줄 14px · 섹션 제목 16px 도 시안 줄 높이가 130% 다(Tailwind text-sm·base 는 20·24px). */
+  --text-adm-md: 0.875rem;
+  --text-adm-md--line-height: 1.3;
+  --text-adm-base: 1rem;
+  --text-adm-base--line-height: 1.3;
+  /* 상세 화면 선적 단계 카드의 모서리 10px — Tailwind 눈금(8·12)에 없다. */
+  --radius-adm-card: 0.625rem;
+  /* 상세 제목 옆 견적번호(Q21409) — 15px/16px. */
+  --text-adm-caption: 0.9375rem;
+  --text-adm-caption--line-height: 1rem;
 }
 
 /* 새 셸이 떠 있는 동안만 적용되는 기본 스타일. 옛 화면에 있을 때는 html 에 sp-next 가 없다. */

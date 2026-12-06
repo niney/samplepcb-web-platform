@@ -6,10 +6,11 @@ import type { BadgeVariant, PcbBadge } from '@/next/components/pcb/pcb-badges';
 // warning=기다림·주의, info=진행, success=끝남·확정, danger=문제, secondary=중립·이력, outline=부가 표지.
 
 const RFQ_STATUS: Record<string, BadgeVariant> = {
-  requested: 'info',
+  // 회신 대기 = 협력사를 기다린다.
+  requested: 'warning',
   quoted: 'success',
-  // 선정은 이 견적의 결론이라 강조(채움)로 — 회신 완료(success)와 갈려야 한다.
-  selected: 'default',
+  // 선정은 이 견적의 결론 — 피그마 「02-1-1」의 파란 '선정' 알약(StatusChip info). 회신 완료(초록)와 갈린다.
+  selected: 'info',
   unselected: 'secondary',
 };
 
