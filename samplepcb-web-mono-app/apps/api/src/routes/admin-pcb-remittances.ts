@@ -341,15 +341,18 @@ export const adminPcbRemittanceRoutes: FastifyPluginCallbackZod = (fastify, _opt
       const po = await prisma.spPcbPo.findUnique({
         where: { id: request.params.poId },
         include: {
-          spec: { select: { projectName: true, category: true } },
+          spec: { select: { projectName: true, category: true, mbId: true, ctId: true } },
           partner: { select: { name: true } },
         },
       });
       if (po === null) return reply.notFound('발주서를 찾을 수 없습니다');
-      const rows = await prisma.spPcbRemittance.findMany({
-        where: { poId: po.id },
-        select: { amount: true, remittedOn: true },
-      });
+      const [rows, customerNames] = await Promise.all([
+        prisma.spPcbRemittance.findMany({
+          where: { poId: po.id },
+          select: { amount: true, remittedOn: true },
+        }),
+        loadPcbCustomerNames([{ specId: po.specId, mbId: po.spec.mbId, ctId: po.spec.ctId }]),
+      ]);
       // 목록과 **같은 판정**을 상세도 한다 — 여기서 빠뜨린 탓에 무상 A/S 회차의 상세가
       // 잔액 전액을 주고 패널이 그 금액을 입력칸에 프리필했다(재점검 08-11 확정 #1).
       const freeKeys = await loadFreeAsRoundKeys([po]);
@@ -364,6 +367,11 @@ export const adminPcbRemittanceRoutes: FastifyPluginCallbackZod = (fastify, _opt
           partnerName: po.partner.name,
           poStatus: asPcbPoStatus(po.status),
           poTrack: resolvePcbPoTrack(po.spec.category),
+          reorderRound: po.reorderRound,
+          mbId: po.spec.mbId,
+          customerName: customerNames.get(po.specId.toString()) ?? '',
+          paymentTerms: po.paymentTerms,
+          remittanceDueOn: po.remittanceDueOn === null ? null : po.remittanceDueOn.toISOString(),
           isFreeAs,
           poKrwAmount: po.krwAmount,
           summary: isFreeAs ? { ...summary, balance: 0 } : summary,

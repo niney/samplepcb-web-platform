@@ -215,6 +215,13 @@ export const AdminPcbRemittanceDetailResponse = z.object({
     /** 발주 상태·공정 트랙 — 송금 팝업 머리 줄의 발주 상태 알약(피그마 「02-5-1」). 라벨은 트랙별 사전. */
     poStatus: PcbPoStatus,
     poTrack: PcbPoTrack,
+    /** 0=원발주, 1..=A/S 회차 — 같은 프로젝트의 원발주와 유상 회차는 이것 없이는 팝업에서 구분되지 않는다. */
+    reorderRound: z.number().int(),
+    /** 어느 건을 언제까지 — 목록 행이 보이던 맥락을 팝업 머리 아래 한 줄로(목록과 같은 값). */
+    mbId: z.string().nullable(),
+    customerName: z.string(),
+    paymentTerms: z.string().nullable(),
+    remittanceDueOn: z.string().nullable(),
     /** 무상(free) A/S 회차 — **지급 대상이 아니다**. 목록과 같은 판정을 상세도 해야 한다:
      *  이 값이 없어 상세만 잔액을 그대로 주던 탓에 패널이 무상 회차에 금액을 프리필했다
      *  (재점검 08-11 확정 #1 — 돈 사고 직전까지 간 결함). true 면 summary.balance=0. */

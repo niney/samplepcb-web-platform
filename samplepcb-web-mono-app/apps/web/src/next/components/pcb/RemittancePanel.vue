@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { DownloadIcon, TriangleAlertIcon, XIcon } from '@lucide/vue';
 import { fmtKstDate, kstDateInput, kstToday } from '@sp/utils';
 import icEdit from '@/assets/admin/case/ic-edit.svg';
+import icOpenlink from '@/assets/admin/case/ic-openlink-14.svg';
 import icAdd from '@/assets/admin/remit/ic-add.svg';
 import icLedger from '@/assets/admin/remit/ic-ledger.svg';
 import icTrash from '@/assets/admin/remit/ic-trash.svg';
@@ -30,7 +31,12 @@ import AdmDateInput from '@/next/components/common/AdmDateInput.vue';
 import AdmDialog from '@/next/components/common/AdmDialog.vue';
 import StatusChip from '@/next/components/common/StatusChip.vue';
 import { pcbPoStatusBadge } from './pos/pos-badges';
-import { pcbRemittanceStatusBadge } from './remittance/remittance-badges';
+import {
+  PCB_FREE_AS_BADGE,
+  pcbRemittanceDueTiming,
+  pcbRemittanceStatusBadge,
+  pcbReorderRoundBadge,
+} from './remittance/remittance-badges';
 
 // 발주서 1건의 송금 원장 — 워크큐(목록)와 Case 상세가 같은 패널을 쓴다(옛 PcbRemittancePanel 포트,
 // props·emits 동일). 창구는 여럿, 원장·잔액 계산은 하나다(서버 summarizePcbRemittances 가 정본).
@@ -40,8 +46,9 @@ import { pcbRemittanceStatusBadge } from './remittance/remittance-badges';
 //   요약 3칸(발주가 · 송금 합계 · 미지급 잔액) → 원장 실지급(외화) → 송금 기록(메모·증빙은 있을 때만 둘째 줄)
 //   → 송금 기록 추가(아래 줄의 [추가] 하나 — 시안의 제목 줄 [추가]는 중복이라 뺐다). 시안의 '기본 통화' 칸은
 //   자리표시 '선금 50% 등'이 말하듯 메모 칸이다 — 협력사에게 보인다는 경고를 남긴다.
-const props = defineProps<{ poId: number }>();
-const emit = defineEmits<{ close: [] }>();
+// caseLink = 송금 목록에서 열었다 — 머리 줄에 [Case 열기]를 두고 누르면 openCase(specId)를 올린다(길은 호출부가 안다).
+const props = defineProps<{ poId: number; caseLink?: boolean }>();
+const emit = defineEmits<{ close: []; openCase: [specId: number] }>();
 
 const poIdRef = computed<number | null>(() => props.poId);
 const detail = useAdminPcbRemittanceDetail(poIdRef);
@@ -375,7 +382,34 @@ const fxDiff = computed(() => {
 const text = (value: string | number): string => String(value);
 
 const poChip = computed(() => (data.value === null ? null : pcbPoStatusBadge(data.value.poTrack, data.value.poStatus)));
-const remitChip = computed(() => (summary.value === null ? null : pcbRemittanceStatusBadge(summary.value.status)));
+const roundChip = computed(() =>
+  data.value === null || data.value.reorderRound <= 0 ? null : pcbReorderRoundBadge(data.value.reorderRound),
+);
+// 무상 A/S 는 '송금 전'이 아니다 — 목록과 같은 '무상 A/S' 표지를 세운다.
+const remitChip = computed(() => {
+  if (summary.value === null) return null;
+  return isFreeAs.value ? PCB_FREE_AS_BADGE : pcbRemittanceStatusBadge(summary.value.status);
+});
+const customerLabel = computed(() => {
+  const d = data.value;
+  if (d === null) return '';
+  return d.customerName !== '' ? d.customerName : (d.mbId ?? '');
+});
+const dueTiming = computed(() =>
+  data.value === null || summary.value === null
+    ? null
+    : pcbRemittanceDueTiming(data.value.remittanceDueOn, summary.value.balance),
+);
+const DUE_TONE_CLASS = { danger: 'text-adm-danger', warning: 'text-adm-chip-warning', info: 'text-adm-chip-info' } as const;
+const BALANCE_TONE = {
+  due: { box: 'bg-adm-danger/5 border-adm-danger-line', text: 'text-adm-danger' },
+  settled: { box: 'bg-adm-chip-success-soft/40 border-adm-chip-success/30', text: 'text-adm-chip-success' },
+  none: { box: 'bg-adm-head border-adm-line-strong', text: 'text-adm-ink' },
+} as const;
+const balanceTone = computed<keyof typeof BALANCE_TONE>(() => {
+  if (isFreeAs.value) return 'none';
+  return (summary.value?.balance ?? 0) > 0 ? 'due' : 'settled';
+});
 </script>
 
 <template>
@@ -383,10 +417,79 @@ const remitChip = computed(() => (summary.value === null ? null : pcbRemittanceS
     :open="true"
     title="송금 원장"
     :description="`${data?.projectName ?? ''} · ${data?.partnerName ?? ''} 발주서의 송금 기록과 잔액`"
+    initial-focus="remit-new-amount"
     @update:open="onOpenChange"
   >
+    <!-- 송금 목록에서 열었을 때만 — Case 화면에서 연 팝업은 이미 그 화면 위다. -->
+    <template v-if="props.caseLink === true && data !== null" #actions>
+      <Button variant="adm-soft" size="adm-xs" data-remit-open-case @click="emit('openCase', data.specId)">
+        <img :src="icOpenlink" alt="">
+        Case 열기
+      </Button>
+    </template>
+
     <div class="flex flex-col gap-3">
-      <!-- 무상 A/S 회차 — 발주가는 원가 회계 참고일 뿐 지급 대상이 아니다 -->
+      <!-- ── 무엇의 원장인가(회차·상태) + 어느 건을 언제까지 + 지급 요약 3칸(잔액이 이 화면의 결론) ── -->
+      <div class="flex flex-col gap-1">
+        <div class="flex min-h-8.25 flex-wrap items-center gap-x-4 gap-y-1">
+          <p class="font-noto text-adm-ink min-w-0 truncate text-adm-base font-bold" :title="data?.projectName">
+            {{ data?.projectName ?? '…' }}
+          </p>
+          <div class="flex flex-wrap items-center gap-2">
+            <!-- A/S 회차 — 같은 프로젝트의 원발주·유상 회차가 같은 머리 줄로 서지 않게(목록과 같은 표지) -->
+            <StatusChip v-if="roundChip !== null" :variant="roundChip.variant" data-remit-round>{{ roundChip.label }}</StatusChip>
+            <span class="font-noto text-adm-ink text-sm leading-5">{{ data?.partnerName ?? '' }}</span>
+            <StatusChip v-if="poChip !== null" :variant="poChip.variant" data-remit-po-status>{{ poChip.label }}</StatusChip>
+            <StatusChip v-if="remitChip !== null" :variant="remitChip.variant" data-remit-status>{{ remitChip.label }}</StatusChip>
+          </div>
+        </div>
+        <!-- 어느 건을 언제까지 — 목록 행이 보이던 Q번호·고객·결제조건·송금 예정일. 있는 값만. -->
+        <p
+          v-if="data !== null"
+          class="text-adm-ink-2 text-adm-sm -mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pb-1 font-sans leading-tight"
+          data-remit-context
+        >
+          <span class="tabular-nums">Q{{ data.specId }}</span>
+          <template v-if="customerLabel !== ''">
+            <span aria-hidden="true">·</span>
+            <span :title="data.mbId ?? undefined">{{ customerLabel }}</span>
+          </template>
+          <template v-if="data.paymentTerms !== null && data.paymentTerms !== ''">
+            <span aria-hidden="true">·</span>
+            <span class="max-w-80 truncate" :title="data.paymentTerms">결제조건 {{ data.paymentTerms }}</span>
+          </template>
+          <template v-if="data.remittanceDueOn !== null">
+            <span aria-hidden="true">·</span>
+            <span class="tabular-nums">
+              송금 예정 {{ fmtKstDate(data.remittanceDueOn) }}
+              <b v-if="dueTiming !== null" class="font-semibold" :class="DUE_TONE_CLASS[dueTiming.tone]">({{ dueTiming.label }})</b>
+            </span>
+          </template>
+        </p>
+        <div v-if="summary !== null" class="font-noto flex h-17.5 gap-3.5">
+          <div class="bg-adm-head border-adm-line-strong rounded-adm-box flex w-66.5 shrink-0 flex-col items-center justify-center gap-1.5 border text-center leading-4">
+            <p class="text-adm-ink-2 text-xs">발주가</p>
+            <p class="text-adm-ink text-lg leading-4 font-bold tabular-nums">{{ fmtPcbAmount(summary.currency, summary.poAmount) }}</p>
+          </div>
+          <div class="bg-adm-head border-adm-line-strong rounded-adm-box flex min-w-0 flex-1 flex-col items-center justify-center gap-1.5 border text-center leading-4">
+            <p class="text-adm-ink-2 text-xs">송금 합계</p>
+            <p class="text-adm-ink text-lg leading-4 font-bold tabular-nums">{{ fmtPcbAmount(summary.currency, summary.paidAmount) }}</p>
+          </div>
+          <!-- 잔액 칸만 상태색(결론 칸) — 남았으면 빨강, 다 냈으면 초록. 무상 A/S 는 줄 돈이 없을 뿐 '냈다'가 아니라 회색. -->
+          <div
+            class="rounded-adm-box flex w-64.25 shrink-0 flex-col items-center justify-center gap-1.5 border px-2 py-1 text-center leading-4"
+            :class="BALANCE_TONE[balanceTone].box"
+            data-remit-balance
+          >
+            <p class="text-adm-ink-2 text-xs">미지급 잔액</p>
+            <p class="text-lg leading-4 font-bold tabular-nums" :class="BALANCE_TONE[balanceTone].text">
+              {{ fmtPcbAmount(summary.currency, summary.balance) }}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 무상 A/S 회차 — 발주가는 원가 회계 참고일 뿐 지급 대상이 아니다(무엇의 원장인지 먼저 보이고 그 아래에서 말한다) -->
       <Alert v-if="isFreeAs" variant="success" size="sm">
         <AlertTitle>무상 A/S 재생산 — 지급 대상이 아님</AlertTitle>
         <AlertDescription>
@@ -401,47 +504,6 @@ const remitChip = computed(() => (summary.value === null ? null : pcbRemittanceS
           </div>
         </AlertDescription>
       </Alert>
-
-      <!-- ── 무엇의 원장인가 + 지급 요약 3칸(잔액이 이 화면의 결론) ── -->
-      <div class="flex flex-col gap-1">
-        <div class="flex min-h-8.25 flex-wrap items-center gap-x-4 gap-y-1">
-          <p class="font-noto text-adm-ink min-w-0 truncate text-adm-base font-bold" :title="data?.projectName">
-            {{ data?.projectName ?? '…' }}
-          </p>
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="font-noto text-adm-ink text-sm leading-5">{{ data?.partnerName ?? '' }}</span>
-            <StatusChip v-if="poChip !== null" :variant="poChip.variant" data-remit-po-status>{{ poChip.label }}</StatusChip>
-            <StatusChip v-if="remitChip !== null" :variant="remitChip.variant" data-remit-status>{{ remitChip.label }}</StatusChip>
-          </div>
-        </div>
-        <div v-if="summary !== null" class="font-noto flex h-17.5 gap-3.5">
-          <div class="bg-adm-head border-adm-line-strong rounded-adm-box flex w-66.5 shrink-0 flex-col items-center justify-center gap-1.5 border text-center leading-4">
-            <p class="text-adm-ink-2 text-xs">발주가</p>
-            <p class="text-adm-ink text-lg leading-4 font-bold tabular-nums">{{ fmtPcbAmount(summary.currency, summary.poAmount) }}</p>
-          </div>
-          <div class="bg-adm-head border-adm-line-strong rounded-adm-box flex min-w-0 flex-1 flex-col items-center justify-center gap-1.5 border text-center leading-4">
-            <p class="text-adm-ink-2 text-xs">송금 합계</p>
-            <p class="text-adm-ink text-lg leading-4 font-bold tabular-nums">{{ fmtPcbAmount(summary.currency, summary.paidAmount) }}</p>
-          </div>
-          <!-- 잔액 칸만 상태색(결론 칸) — 남았으면 빨강, 다 냈으면 초록 -->
-          <div
-            class="rounded-adm-box flex w-64.25 shrink-0 flex-col items-center justify-center gap-1.5 border px-2 py-1 text-center leading-4"
-            :class="
-              summary.balance > 0
-                ? 'bg-adm-danger/5 border-adm-danger-line'
-                : 'bg-adm-chip-success-soft/40 border-adm-chip-success/30'
-            "
-          >
-            <p class="text-adm-ink-2 text-xs">미지급 잔액</p>
-            <p
-              class="text-lg leading-4 font-bold tabular-nums"
-              :class="summary.balance > 0 ? 'text-adm-danger' : 'text-adm-chip-success'"
-            >
-              {{ fmtPcbAmount(summary.currency, summary.balance) }}
-            </p>
-          </div>
-        </div>
-      </div>
 
       <!-- ── 원장 실지급 KRW — 요약 3칸이 전부 외화라 통장에서 나간 원화를 따로 보인다 ── -->
       <div
