@@ -65,6 +65,7 @@ const {
   adminInvoiceOf,
   awbOf,
   otherShipFilesOf,
+  poColCount,
 } = usePcbCaseContext();
 
 const download = (fileId: number, name: string): void => {
@@ -78,7 +79,7 @@ const hasCaseRef = (s: AdminPcbShipmentViewType): boolean => s.caseRef !== null 
 
 <template>
   <TableRow data-ship-row>
-    <TableCell :colspan="6" class="bg-adm-sub whitespace-normal">
+    <TableCell :colspan="poColCount" class="bg-adm-sub whitespace-normal">
       <div class="flex items-start gap-1 py-3.25">
         <span class="flex h-5.5 shrink-0 items-center"><img :src="icRow" alt=""></span>
         <div class="flex min-w-0 flex-1 flex-col gap-2.5">

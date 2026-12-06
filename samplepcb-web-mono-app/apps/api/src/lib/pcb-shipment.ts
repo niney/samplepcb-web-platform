@@ -32,7 +32,7 @@ import {
   type ShipmentTransportType,
 } from '@sp/api-contract';
 import { prisma } from './prisma';
-import { getBusinessInfo, getOrderInfoByCtId, isCanceledCartStatus } from './g5-db';
+import { getBusinessInfo, getCartOrderLinks, getOrderInfoByCtId, isCanceledCartStatus } from './g5-db';
 import { loadPcbCustomerNames } from './pcb-customer';
 import { loadHousePartnerName } from './pcb-rfq';
 import { deleteFromFileServer, uploadToFileServer, type UploadTarget } from './file-server';
@@ -939,25 +939,45 @@ export const loadAdminPcbShipmentsForPoIds = async (
   poIds: bigint[],
 ): Promise<AdminPcbShipmentViewType[]> => {
   const views = await loadPcbShipmentsForPoIds(poIds);
+  // 보내는 협력사 담당자 — 대표 발주의 조직(조직 정보의 담당자 칸). 선적을 챙길 때 연락할 사람이라 관리자 화면에만 싣는다.
+  const senders = await prisma.spPartner.findMany({
+    where: { id: { in: [...new Set(views.map((v) => v.senderPartnerId))].map((id) => BigInt(id)) } },
+    select: { id: true, contactName: true, contactPhone: true },
+  });
+  const senderById = new Map(senders.map((p) => [Number(p.id), p]));
+  const withSender = (v: PcbShipmentViewType): Omit<AdminPcbShipmentViewType, 'groupPos'> => ({
+    ...v,
+    senderContactName: senderById.get(v.senderPartnerId)?.contactName ?? null,
+    senderContactPhone: senderById.get(v.senderPartnerId)?.contactPhone ?? null,
+  });
   const memberIds = [...new Set(views.flatMap((v) => v.poIds))];
-  if (memberIds.length === 0) return views.map((v) => ({ ...v, groupPos: [] }));
+  if (memberIds.length === 0) return views.map((v) => ({ ...withSender(v), groupPos: [] }));
   const pos = await prisma.spPcbPo.findMany({
     where: { id: { in: memberIds.map((id) => BigInt(id)) } },
     include: { spec: true },
   });
-  const names = await loadPcbCustomerNames(
-    pos.map((p) => ({ specId: p.specId, mbId: p.spec.mbId, ctId: p.spec.ctId })),
-  );
+  const ctIds = pos.map((p) => p.spec.ctId).filter((id): id is number => id !== null);
+  const [names, orderLinks] = await Promise.all([
+    loadPcbCustomerNames(pos.map((p) => ({ specId: p.specId, mbId: p.spec.mbId, ctId: p.spec.ctId }))),
+    getCartOrderLinks([...new Set(ctIds)]),
+  ]);
   const byPoId = new Map(pos.map((p) => [Number(p.id), p]));
   return views.map((v) => ({
-    ...v,
+    ...withSender(v),
     groupPos: v.groupPos.map((g) => {
       const po = byPoId.get(g.poId);
+      const ctId = po?.spec.ctId ?? null;
+      const link = ctId === null ? undefined : orderLinks.get(ctId);
       return {
         ...g,
         specId: Number(po?.specId ?? 0),
         mbId: po?.spec.mbId ?? null,
         customerName: po === undefined ? '' : (names.get(po.specId.toString()) ?? ''),
+        // 장바구니에만 담긴 행('쇼핑')은 주문이 아니다 — 주문번호로 내보내지 않는다.
+        odId: link?.ordered === true ? link.odId : null,
+        krwAmount: po?.krwAmount ?? null,
+        exchangeRate: po?.exchangeRate === undefined || po.exchangeRate === null ? null : Number(po.exchangeRate),
+        deliveryDate: iso(po?.deliveryDate ?? null),
       };
     }),
   }));
@@ -1313,6 +1333,7 @@ export const loadAdminPcbShipmentWorkItems = async (): Promise<
           mbId: p.spec.mbId,
           customerName: customerNames.get(p.specId.toString()) ?? '',
           smt: smtTags.get(p.specId.toString()) ?? null,
+          deliveryDate: iso(p.deliveryDate),
           // 자사향 행에만 — 협력사 구간 행 자신에 붙이면 자기 상태의 복창이다.
           mdLeg:
             shipment.receiverKind === 'md'

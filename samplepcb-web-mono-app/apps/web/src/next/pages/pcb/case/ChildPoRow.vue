@@ -37,6 +37,7 @@ const {
   eqOpenLabelOf,
   showEqOpen,
   openEqWorkspace,
+  poColCount,
 } = usePcbCaseContext();
 
 const download = (poId: number, fileId: number, name: string): void => {
@@ -47,7 +48,7 @@ const download = (poId: number, fileId: number, name: string): void => {
 
 <template>
   <TableRow>
-    <TableCell :colspan="6" class="bg-adm-sub whitespace-normal">
+    <TableCell :colspan="poColCount" class="bg-adm-sub whitespace-normal">
       <div class="flex items-start gap-1 py-3.25">
         <span class="flex h-5.5 shrink-0 items-center"><img :src="icRow" alt=""></span>
         <div class="flex min-w-0 flex-1 flex-col gap-1.5">

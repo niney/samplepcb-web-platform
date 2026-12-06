@@ -880,11 +880,21 @@ export const AdminPcbShipmentGroupPo = PcbShipmentGroupPo.extend({
   mbId: z.string().nullable(),
   /** od_name > mb_name 사전(lib/pcb-customer) — 없으면 ''(표시 문구는 화면 몫). */
   customerName: z.string(),
+  // Case 상세 「선적 상품 정보」(피그마 「02-4-1 PCB_PCB선적배송 상세」, 2026-12-06) — 묶음에 실린 발주마다 한 줄.
+  /** 고객 주문번호(스펙 카트행 → od_id). 주문 전·SMT 파트면 null. */
+  odId: z.string().nullable(),
+  /** 발주 시점 원화 환산(발주서 행과 같은 값) — 원화 발주·MD 하위 발주는 null. */
+  krwAmount: z.number().nullable(),
+  exchangeRate: z.number().nullable(),
+  deliveryDate: z.string().nullable(),
 });
 export type AdminPcbShipmentGroupPoType = z.infer<typeof AdminPcbShipmentGroupPo>;
 
 export const AdminPcbShipmentView = PcbShipmentView.extend({
   groupPos: z.array(AdminPcbShipmentGroupPo),
+  /** 보내는 협력사의 담당자(조직 정보) — 선적을 챙길 때 연락할 사람. 관리자 응답에만 싣는다. */
+  senderContactName: z.string().nullable(),
+  senderContactPhone: z.string().nullable(),
 });
 export type AdminPcbShipmentViewType = z.infer<typeof AdminPcbShipmentView>;
 
@@ -1629,6 +1639,9 @@ export const AdminPcbShipmentWorkItem = z.object({
       customerName: z.string(),
       /** SMT 의뢰의 파트면 그 의뢰(§13.8) — 화면이 [SMT] 표지와 의뢰로 가는 길을 보인다. 아니면 null. */
       smt: AdminSmtTag.nullable().default(null),
+      /** 그 발주서의 확정 납기(ISO, 미정이면 null) — 선적·배송 목록 '납기' 칸(피그마 02-6, 2026-12-06).
+       *  묶음이면 구성원마다 납기가 다를 수 있어 박스가 아니라 구성원에 싣는다. */
+      deliveryDate: z.string().nullable().default(null),
       /** 이 건의 **앞 구간(하위→MD)** 요약 — MD 경유 건은 한 건이 선적 두 장(하위→MD,
        *  MD→자사)으로 갈라지는데, 자사향 행만 보면 앞 구간 병목(하위가 아직 안 보냈나,
        *  MD 에 묶여 있나)이 안 보인다(2026-08-14 검토). 자사향(받는곳=자사) 행의

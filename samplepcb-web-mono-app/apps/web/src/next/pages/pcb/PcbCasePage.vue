@@ -10,6 +10,7 @@ import CaseSummary from './case/CaseSummary.vue';
 import MailSection from './case/MailSection.vue';
 import PoSection from './case/PoSection.vue';
 import RfqSection from './case/RfqSection.vue';
+import ShipGoodsSection from './case/ShipGoodsSection.vue';
 import AssignDialog from './case/dialogs/AssignDialog.vue';
 import PoEditDialog from './case/dialogs/PoEditDialog.vue';
 import PoIssueDialog from './case/dialogs/PoIssueDialog.vue';
@@ -24,7 +25,7 @@ import { providePcbCase } from './case/usePcbCase';
 // 프로세스: 회신 비교 → [선정] → [확정가 등록] → 고객 주문 → 발주 → EQ → 생산 → 선적 → 입고 → 고객 배송.
 // 상태·조작은 case/usePcbCase(core·rfq·po·shipment)가 한 곳에 들고, 섹션 컴포넌트는 그리기만 한다.
 // 모양은 피그마 Samplepcb_Admin 「02-1-1 PCB_진행현황 상세」(276:122089, 2026-12-06) — 카드 대신 평평한 섹션을 24px 간격으로 쌓는다.
-const { detail, specId, actionError, collapsed, expandSection } = providePcbCase();
+const { detail, specId, actionError, collapsed, expandSection, shipEntry } = providePcbCase();
 </script>
 
 <template>
@@ -42,8 +43,12 @@ const { detail, specId, actionError, collapsed, expandSection } = providePcbCase
     </div>
     <CaseCustomerCard v-if="detail !== null" :customer="detail.customer" variant="adm" />
     <CaseSummary />
-    <RfqSection />
+    <!-- 선적·배송 진입(피그마 「02-4-1 PCB_PCB선적배송 상세」) — 선적 상품 정보 → 선적·배송 현황이 이어지고,
+         접힌 견적요청은 그 아래로 내린다(접힌 머리 줄이 두 표 사이를 끊지 않게). -->
+    <ShipGoodsSection v-if="shipEntry" />
+    <RfqSection v-if="!shipEntry" />
     <PoSection />
+    <RfqSection v-if="shipEntry" />
 
     <!-- A/S 재발주 — 완료·출고 건 재생산 접수 → 협력사 회신 → 회차 발주서. 고객 클레임 신호·대리 접수도 여기(판정은 워크큐). -->
     <AsCasePanel

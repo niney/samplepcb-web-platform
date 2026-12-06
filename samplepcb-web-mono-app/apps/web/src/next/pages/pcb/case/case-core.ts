@@ -94,11 +94,17 @@ export function useCaseCore() {
     // 발주·EQ 상세(피그마 「02-4-1 PCB_PCB발주EQ 상세」 276:124748, 2026-12-06) — 시안은 견적요청을 펼치고 A/S 를 숨겼으며,
     // 주문현황을 제작사양 한 줄 + 고객 요청으로 줄였다. 사양 표는 [PCB Spec]으로, 견적·주문 칸은 한 줄로 접는다(사용자 결정).
     pos: ['as', 'spec', 'money'],
-    shipments: ['rfq'],
+    // 선적·배송 상세(피그마 「02-4-1 PCB_PCB선적배송 상세」 276:125753, 2026-12-06) — 주문현황은 발주·EQ 와 같이 줄이고,
+    // 견적요청·A/S 는 시안에 없다(머리 한 줄로 접는다). 발주 표는 「선적·배송 현황」으로, 위에 「선적 상품 정보」가 선다.
+    shipments: ['rfq', 'as', 'spec', 'money'],
   };
   const entry = String(route.query.from ?? '');
   // 주문결제 목록에서 들어왔다 — 주문현황 맨 위에 주문 진행현황(od 스텝퍼·PG·[상태 변경])을 둔다(02-4-1 에만 있는 블록).
   const orderEntry = computed(() => String(route.query.from ?? '') === 'orders');
+  // 선적·배송 목록에서 들어왔다 — 발주 표가 「선적·배송 현황」(납기 대신 운송사·선적일·입고일, 끝난 EQ 줄 숨김)이 된다.
+  const shipEntry = computed(() => String(route.query.from ?? '') === 'shipments');
+  /** 발주 표의 칸 수 — 하위 줄(EQ·선적·MD 하위)이 colspan 으로 전체 폭을 덮는다. */
+  const poColCount = computed(() => (shipEntry.value ? 8 : 6));
   /** 사양 표를 [PCB Spec]으로 접고 펴는 진입 — 처음에 접어 둔 진입에만 그 단추를 둔다(나머지는 늘 펼친 02-1-1 모양). */
   const specFoldable = (INITIAL_COLLAPSED[entry] ?? []).includes('spec');
   const collapsed = ref<Set<CaseSection>>(new Set(INITIAL_COLLAPSED[entry] ?? []));
@@ -388,6 +394,8 @@ export function useCaseCore() {
     toggleSection,
     specFoldable,
     orderEntry,
+    shipEntry,
+    poColCount,
     rfqSectionEl,
     poSelectionGuide,
     detailQuery,

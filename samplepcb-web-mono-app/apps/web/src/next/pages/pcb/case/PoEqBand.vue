@@ -69,6 +69,7 @@ const {
   runSubstitute,
   canSubstituteReopen,
   substituteReopen,
+  poColCount,
 } = usePcbCaseContext();
 
 const stencil = computed(() => props.po.track === 'stencil');
@@ -234,7 +235,7 @@ const canProxyReopen = computed(() => isLatest.value && proxy.value && canSubsti
   <!-- EQ 승인요청 = 관리자 차례 — 본행과 같이 강조한다. -->
   <TableRow :data-state="po.status === 'eq_requested' ? 'selected' : undefined" data-eq-band :data-eq-band-po="po.poId">
     <TableCell
-      :colspan="6"
+      :colspan="poColCount"
       class="whitespace-normal"
       :class="po.status === 'eq_requested' ? 'bg-adm-chip-info-soft/40' : 'bg-adm-sub'"
     >

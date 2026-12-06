@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { PCB_PO_STATUS_LABELS, type AdminPcbPoViewType } from '@sp/api-contract';
+import { PCB_PO_STATUS_LABELS, SHIPMENT_TRANSPORT_LABELS, type AdminPcbPoViewType } from '@sp/api-contract';
 import { fmtKstDate } from '@sp/utils';
 import { fmtPcbAmount, pcbKrwSuffix, pcbMoneyWithSub } from '@/lib/pcb-money';
 import StatusChip from '@/next/components/common/StatusChip.vue';
@@ -17,11 +17,32 @@ import { usePcbCaseContext } from './usePcbCase';
 // 발주서 한 건 — 본행 + EQ 줄(파일·고객 확인·판정을 요청 회차로) + 선적 줄(대표 발주 아래 1줄, 묶음 포함) + MD 하위 발주 요약 줄.
 const props = defineProps<{ po: AdminPcbPoViewType }>();
 
-const { poRework, poReopenAuthor, isPoOverdue, shipRowsOf, childPosOf, showEqBand } = usePcbCaseContext();
+const { poRework, poReopenAuthor, isPoOverdue, shipRowsOf, childPosOf, showEqBand, shipEntry, shipmentByPo } = usePcbCaseContext();
 
 // 발주접수로 돌아온 이유 — 관리자 반려(우리가 돌려보냄) 또는 협력사 추가 EQ 요청(승인 뒤 협력사가 다시 연 것, D20 후속).
 const rework = computed(() => poRework(props.po));
 const reworkBadge = computed(() => (rework.value === null ? null : pcbEqReworkBadge(props.po.track, rework.value.kind)));
+
+// ── 선적·배송 진입(피그마 「02-4-1 PCB_PCB선적배송 상세」) — 납기 대신 이 발주가 실린 선적의 운송사 · 선적일 · 입고일 ──
+const shipment = computed(() => shipmentByPo.value.get(props.po.poId) ?? null);
+/** 시안 「항공·DHL」 — 운송수단(국제만 박제) · 운송회사. 둘 다 없으면 —. */
+const carrierLabel = computed(() => {
+  const s = shipment.value;
+  if (s === null) return '—';
+  const parts = [s.transport === null ? '' : SHIPMENT_TRANSPORT_LABELS[s.transport], s.carrier ?? ''].filter((p) => p !== '');
+  return parts.length === 0 ? '—' : parts.join('·');
+});
+/** 선적일 — 실제로 선적한 날. 아직이면 협력사가 정한 출고예정일을 흐리게 '예정'으로. */
+const shipDay = computed<{ text: string; planned: boolean }>(() => {
+  const s = shipment.value;
+  if (s === null) return { text: '—', planned: false };
+  if (s.shippedAt !== null) return { text: dateOnly(s.shippedAt), planned: false };
+  if (s.shipDate !== null) return { text: `${fmtKstDate(s.shipDate)} 예정`, planned: true };
+  return { text: '—', planned: false };
+});
+// EQ 가 끝난 발주(eq_done 이후)는 선적 단계에서 볼 일이 없다 — 시안대로 EQ 줄을 뺀다. 아직 열린 EQ 는 그대로 둔다.
+const EQ_FINISHED: readonly string[] = ['eq_done', 'producing', 'produced'];
+const eqBandVisible = computed(() => showEqBand(props.po) && !(shipEntry.value && EQ_FINISHED.includes(props.po.status)));
 </script>
 
 <template>
@@ -98,8 +119,15 @@ const reworkBadge = computed(() => (rework.value === null ? null : pcbEqReworkBa
       </p>
       <p v-else>송금 전</p>
     </TableCell>
+    <template v-if="shipEntry">
+      <TableCell class="text-adm-ink-2 text-sm leading-4 whitespace-nowrap" data-ship-carrier>{{ carrierLabel }}</TableCell>
+      <TableCell class="text-sm leading-4 whitespace-nowrap" :class="shipDay.planned ? 'text-adm-ink-4' : 'text-adm-ink-2'" data-ship-day>
+        {{ shipDay.text }}
+      </TableCell>
+      <TableCell class="text-adm-ink-2 text-sm leading-4 whitespace-nowrap" data-ship-received>{{ dateOnly(shipment?.receivedAt ?? null) }}</TableCell>
+    </template>
     <!-- 납기 경과는 큐와 같은 규칙(계약 isPcbDeliveryOverdue)으로 말한다 -->
-    <TableCell class="text-sm leading-4 whitespace-nowrap" :class="isPoOverdue(po) ? 'text-adm-danger font-medium' : 'text-adm-ink-2'">
+    <TableCell v-else class="text-sm leading-4 whitespace-nowrap" :class="isPoOverdue(po) ? 'text-adm-danger font-medium' : 'text-adm-ink-2'">
       {{ dateOnly(po.deliveryDate) }}
       <StatusChip v-if="isPoOverdue(po)" variant="danger" title="납기일이 지났는데 아직 생산완료가 아닙니다.">납기 초과</StatusChip>
     </TableCell>
@@ -107,7 +135,7 @@ const reworkBadge = computed(() => (rework.value === null ? null : pcbEqReworkBa
       <PoActionsCell :po="po" />
     </TableCell>
   </TableRow>
-  <PoEqBand v-if="showEqBand(po)" :po="po" />
+  <PoEqBand v-if="eqBandVisible" :po="po" />
   <ShipmentRow v-for="s in shipRowsOf(po.poId)" :key="`ship-${String(s.shipmentId)}`" :po="po" :shipment="s" />
   <ChildPoRow v-if="childPosOf(po).length > 0" :po="po" />
 </template>
