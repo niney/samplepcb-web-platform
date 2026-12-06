@@ -723,7 +723,8 @@ describe.skipIf(!RUN || !JOURNEY)('여정 8호 — 송금 원장 완주(돈 축�
     expect(queueText, '워크큐에 결제조건 열(#13)').toContain(PAYMENT_TERMS);
     expect(queueText, '워크큐에 통화별 소계(#14)').toContain('통화별 소계');
 
-    // ★ 화면 확증 #1 — 무상 A/S 행의 패널: 프리필 없음 · 배너 · [기록] 기본 잠금.
+    // ★ 화면 확증 #1 — 무상 A/S 행의 패널: 프리필 없음 · 배너 · [추가] 기본 잠금.
+    //   (피그마 「02-5-1」 송금 팝업 이식(2026-12-06)으로 [기록]→[추가], 아래 [닫기] 줄 → 머리 줄 ✕(aria-label 닫기).)
     const freeAsRow = page.locator('tbody tr').filter({ hasText: '무상 A/S' }).first();
     await freeAsRow.getByRole('button', { name: '송금 기록' }).first().click();
     await page.getByText('송금 원장').first().waitFor({ timeout: 15_000 });
@@ -736,8 +737,8 @@ describe.skipIf(!RUN || !JOURNEY)('여정 8호 — 송금 원장 완주(돈 축�
       '무상 회차엔 금액 프리필 금지(이 값이 곧 오지급 버튼이었다)',
     ).toBe('');
     expect(
-      await page.getByRole('button', { name: '기록', exact: true }).first().isDisabled(),
-      '[기록] 기본 비활성(명시 해제 시에만 활성)',
+      await page.getByRole('dialog').getByRole('button', { name: '추가', exact: true }).first().isDisabled(),
+      '[추가] 기본 비활성(명시 해제 시에만 활성)',
     ).toBe(true);
     await page.getByRole('button', { name: '닫기' }).first().click();
     await settled(adminView);
@@ -788,12 +789,16 @@ describe.skipIf(!RUN || !JOURNEY)('여정 8호 — 송금 원장 완주(돈 축�
     await shot(adminView, 'M08-admin-case-remit-panel');
     const panelText: string = await page.evaluate(() => document.body.innerText);
     expect(panelText, '패널 3칸 요약').toContain('미지급 잔액');
-    expect(panelText, '원발주의 원장 — 송금 2회').toMatch(/2회/);
+    // 송금 횟수는 요약 칸의 'n회' 대신 송금 기록 제목의 건수로 말한다(02-5-1).
+    expect(panelText, '원발주의 원장 — 송금 2회').toContain('송금 기록 (2)');
     expect(panelText, '증빙 파일명').toContain(RECEIPT_NAME);
     expect(panelText, '두 송금일이 다 보인다').toContain(R1.on);
     expect(panelText, '두 송금일이 다 보인다').toContain(R2.on);
     // 외화 패널의 KRW 한 줄(재점검 #8①) — 3칸이 전부 USD 라 통장에서 나간 원화가 없었다.
-    expect(panelText, '원장 실지급 KRW').toContain(`원장 실지급 ₩${LEDGER_KRW.toLocaleString()}`);
+    // 02-5-1 — '원장 실지급 (환차 …)' 왼쪽, 금액은 같은 줄 오른쪽 끝.
+    const ledgerText = (await page.locator('[data-remit-ledger-krw]').innerText()).replace(/\s+/g, ' ');
+    expect(ledgerText, '원장 실지급 KRW').toContain('원장 실지급');
+    expect(ledgerText, '원장 실지급 KRW').toContain(`₩${LEDGER_KRW.toLocaleString()}`);
     expect(panelText, '환차 표기(발주 회계 대비)').toContain(
       `환차 -₩${Math.abs(FX_DIFF).toLocaleString()}`,
     );

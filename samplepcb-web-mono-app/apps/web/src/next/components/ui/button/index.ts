@@ -41,6 +41,11 @@ export const buttonVariants = cva(
         // adm-text    = 글자만 있는 링크 단추(선적 묶음의 다른 Case 열기) — 크기는 adm-inline 과 짝.
         "adm-toggle": "rounded-sm border border-adm-toggle-line bg-adm-toggle font-noto font-medium text-adm-toggle-ink hover:bg-adm-toggle/70",
         "adm-text": "font-noto font-normal text-adm-ink-3 hover:text-adm-ink",
+        // 팝업(02-5-1 송금 원장, 2026-12-06):
+        // adm-submit = 팝업 안의 파란 실행 버튼([추가]) — adm-primary 보다 밝은 파랑(#2975ea), 테두리 없음.
+        // adm-link   = 글자만 있는 파란 단추(입력칸 이름 옆 '자동 환율') — 크기는 adm-inline 과 짝.
+        "adm-submit": "rounded-sm bg-adm-action font-sans font-medium text-adm-primary-foreground hover:bg-adm-action/90",
+        "adm-link": "font-sans font-medium text-adm-chip-info hover:underline",
       },
       size: {
         "default": "h-8 px-3 py-1.5 has-[>svg]:px-2.5",
@@ -60,6 +65,10 @@ export const buttonVariants = cva(
         "adm-select": "h-6 gap-1.5 px-2 py-1 text-adm-sm leading-none",
         // 글 속 링크 단추 — 여백 없이 글자 높이 그대로.
         "adm-inline": "h-auto gap-1 rounded-none p-0 text-xs",
+        // 입력칸 이름 줄의 링크 단추(팝업 '자동 환율') — 이름과 같은 14px/120%.
+        "adm-label": "h-auto gap-1 rounded-none p-0 text-adm-md leading-[1.2]",
+        // 팝업 머리 줄의 닫기(18px 그림 그대로, 상자 없음).
+        "adm-icon": "size-4.5 rounded-sm p-0",
         "icon": "size-8",
         "icon-md": "size-9",
         "icon-xs": "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3",

@@ -126,6 +126,10 @@
   --adm-step-current: #2945e8;
   --adm-step-todo: #c7d5e5;
   --adm-chip-primary-soft: #ebf2ff;
+  /* 관리자 팝업(송금 원장 02-5-1) — 옅은 가림막(검정 10%) · 입력칸 이름(회청) · 안내 줄 상자의 옅은 회청 테두리. */
+  --adm-scrim: rgb(0 0 0 / 10%);
+  --adm-label: #505962;
+  --adm-sub-line: #e5e8ee;
 }
 
 [data-theme="dark"] {
@@ -222,6 +226,9 @@
   --adm-step-current: #5c9bff;
   --adm-step-todo: var(--input);
   --adm-chip-primary-soft: var(--info-soft);
+  --adm-scrim: rgb(0 0 0 / 50%);
+  --adm-label: var(--muted-foreground);
+  --adm-sub-line: var(--border);
 }
 
 @theme inline {
@@ -315,6 +322,12 @@
   --color-adm-step-current: var(--adm-step-current);
   --color-adm-step-todo: var(--adm-step-todo);
   --color-adm-chip-primary-soft: var(--adm-chip-primary-soft);
+  --color-adm-scrim: var(--adm-scrim);
+  --color-adm-label: var(--adm-label);
+  --color-adm-sub-line: var(--adm-sub-line);
+  /* 관리자 팝업 — 모서리 14px · 그림자(아래 12px 로 18px 번짐, 검정 15%). */
+  --radius-adm-dialog: 0.875rem;
+  --shadow-adm-dialog: 0 12px 18px rgb(0 0 0 / 15%);
   /* 글꼴: 시안은 정보 글자에 Noto Sans KR(style.css 의 font-noto), 메뉴·알약·숫자에 Pretendard(기본 font-sans). */
   /* 글자 크기: 시안의 11px(사이드바 모듈 이름)·13px(메뉴·설명·알약·작은 버튼)은 Tailwind 눈금(12·14)에 없다.
      줄 높이 기본은 시안의 130% — 다른 줄 높이가 필요한 자리(알약 normal·버튼 none)는 leading-* 로 덮는다.

@@ -4,6 +4,8 @@ import { cn } from '@/next/lib/utils'
 
 const props = defineProps<{
   class?: HTMLAttributes["class"]
+  // 관리자 리뉴얼: adm-sm = 팝업 입력칸(Input adm-sm 짝, 02-5-1) — 32px · 테두리 #d9d9d9 · 그림자 없음. 안의 입력칸에도 variant="adm-sm".
+  variant?: "default" | "adm-sm"
 }>()
 </script>
 
@@ -26,6 +28,8 @@ const props = defineProps<{
 
       // Error state.
       'has-[[data-slot][aria-invalid=true]]:ring-destructive/20 has-[[data-slot][aria-invalid=true]]:border-destructive dark:has-[[data-slot][aria-invalid=true]]:ring-destructive/40',
+
+      props.variant === 'adm-sm' && 'border-adm-line-strong bg-background dark:bg-background shadow-none',
 
       props.class,
     )"

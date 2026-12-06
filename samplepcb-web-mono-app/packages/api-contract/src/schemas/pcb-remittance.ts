@@ -212,6 +212,9 @@ export const AdminPcbRemittanceDetailResponse = z.object({
     specId: z.number(),
     projectName: z.string(),
     partnerName: z.string(),
+    /** 발주 상태·공정 트랙 — 송금 팝업 머리 줄의 발주 상태 알약(피그마 「02-5-1」). 라벨은 트랙별 사전. */
+    poStatus: PcbPoStatus,
+    poTrack: PcbPoTrack,
     /** 무상(free) A/S 회차 — **지급 대상이 아니다**. 목록과 같은 판정을 상세도 해야 한다:
      *  이 값이 없어 상세만 잔액을 그대로 주던 탓에 패널이 무상 회차에 금액을 프리필했다
      *  (재점검 08-11 확정 #1 — 돈 사고 직전까지 간 결함). true 면 summary.balance=0. */

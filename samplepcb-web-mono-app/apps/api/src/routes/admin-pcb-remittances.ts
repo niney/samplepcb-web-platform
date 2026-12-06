@@ -341,7 +341,7 @@ export const adminPcbRemittanceRoutes: FastifyPluginCallbackZod = (fastify, _opt
       const po = await prisma.spPcbPo.findUnique({
         where: { id: request.params.poId },
         include: {
-          spec: { select: { projectName: true } },
+          spec: { select: { projectName: true, category: true } },
           partner: { select: { name: true } },
         },
       });
@@ -362,6 +362,8 @@ export const adminPcbRemittanceRoutes: FastifyPluginCallbackZod = (fastify, _opt
           specId: Number(po.specId),
           projectName: po.spec.projectName,
           partnerName: po.partner.name,
+          poStatus: asPcbPoStatus(po.status),
+          poTrack: resolvePcbPoTrack(po.spec.category),
           isFreeAs,
           poKrwAmount: po.krwAmount,
           summary: isFreeAs ? { ...summary, balance: 0 } : summary,
