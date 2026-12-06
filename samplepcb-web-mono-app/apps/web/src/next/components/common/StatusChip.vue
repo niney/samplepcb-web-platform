@@ -1,0 +1,32 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import type { BadgeVariant } from './badge-types';
+
+// 상태 알약 — 피그마 Samplepcb_Admin 목록(2026-12-06, PCB 진행현황부터)의 모양: 높이 24 · 좌우 8 · 13px 굵게(Pretendard) ·
+// 둥근 알약, 옅은 바탕 + 진한 글자. 색의 뜻은 Badge 와 같은 BadgeVariant 로 받는다(모듈 배지 사전을 그대로 쓴다 —
+// pcb-badges.ts 의 { label, variant }). 새 디자인으로 옮긴 화면은 Badge 대신 이것을 쓴다.
+//   success → 초록(#d6fce3/#00772f) · warning → 노랑(#fef9c2/#c26011) · info → 파랑(#d6e7fe/#1741e3)
+//   danger·destructive → 빨강 · secondary·outline·default → 회색(#eff3f8/#0e172b, 시안의 '발주')
+const props = defineProps<{ variant: BadgeVariant }>();
+
+const TONE: Readonly<Record<BadgeVariant, string>> = {
+  success: 'bg-adm-chip-success-soft text-adm-chip-success',
+  warning: 'bg-adm-chip-warning-soft text-adm-chip-warning',
+  info: 'bg-adm-chip-info-soft text-adm-chip-info',
+  danger: 'bg-adm-chip-danger-soft text-adm-chip-danger',
+  destructive: 'bg-adm-chip-danger-soft text-adm-chip-danger',
+  secondary: 'bg-adm-chip-neutral-soft text-adm-chip-neutral',
+  outline: 'bg-adm-chip-neutral-soft text-adm-chip-neutral',
+  default: 'bg-adm-chip-neutral-soft text-adm-chip-neutral',
+};
+const tone = computed(() => TONE[props.variant]);
+</script>
+
+<template>
+  <span
+    class="inline-flex h-6 shrink-0 items-center justify-center rounded-full px-2 text-center font-sans text-adm-sm leading-normal font-bold whitespace-nowrap"
+    :class="tone"
+  >
+    <slot />
+  </span>
+</template>

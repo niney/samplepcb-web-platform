@@ -7,7 +7,7 @@ import { computed, provide } from "vue"
 import { cn } from '@/next/lib/utils'
 import { TABS_VARIANT_KEY, type TabsVariant } from "./context"
 
-// 관리자 리뉴얼: variant — line(기본, 밑줄 탭·넘치면 줄바꿈)·segment(업스트림 회색 바탕 알약). context.ts 참고.
+// 관리자 리뉴얼: variant — line(기본, 밑줄 탭·넘치면 줄바꿈)·segment(업스트림 회색 바탕 알약)·pill(피그마 테두리 알약). context.ts 참고.
 const props = defineProps<TabsListProps & { class?: HTMLAttributes["class"]; variant?: TabsVariant }>()
 
 const delegatedProps = reactiveOmit(props, "class", "variant")
@@ -24,7 +24,9 @@ provide(TABS_VARIANT_KEY, variant)
     :class="cn(
       variant === 'segment'
         ? 'bg-muted text-muted-foreground inline-flex h-8 w-fit items-center justify-center rounded-lg p-0.75'
-        : 'text-muted-foreground flex w-fit flex-wrap items-end gap-1',
+        : variant === 'pill'
+          ? 'flex w-fit flex-wrap items-center gap-2.5'
+          : 'text-muted-foreground flex w-fit flex-wrap items-end gap-1',
       props.class,
     )"
   >

@@ -1,7 +1,6 @@
 import type { Component } from 'vue';
 import type { LocationQueryRaw, RouteLocationRaw, RouteParamsRawGeneric } from 'vue-router';
 import {
-  Banknote,
   ClipboardCheck,
   ClipboardList,
   Cpu,
@@ -32,6 +31,14 @@ import {
   Warehouse,
 } from '@lucide/vue';
 import { adminModules, isSmtAdminRoute, type AdminModuleKey } from '@/admin/menu';
+import pcbCasesIcon from '@/assets/admin/menu/cases.svg';
+import pcbClaimsIcon from '@/assets/admin/menu/claims.svg';
+import pcbOrdersIcon from '@/assets/admin/menu/orders.svg';
+import pcbPosIcon from '@/assets/admin/menu/pos.svg';
+import pcbRemittancesIcon from '@/assets/admin/menu/remittances.svg';
+import pcbRfqsIcon from '@/assets/admin/menu/rfqs.svg';
+import pcbShipmentsIcon from '@/assets/admin/menu/shipments.svg';
+import { maskIcon } from '@/next/components/app/mask-icon';
 import { isNextCoreRoute, LEGACY_CORE_QUOTES_ROUTE, legacyCoreRouteName, NEXT_CORE_ROUTES } from '@/next/core-navigation';
 import {
   isNextDevelopQueueRoute,
@@ -181,14 +188,15 @@ const pcbModule: NextModule = {
   key: 'pcb',
   labelKey: 'admin.modules.pcb',
   // 흐름 순서: 진행현황 → 견적요청 → 주문·결제 → 발주·EQ → 송금 → 선적·배송 → A/S.
+  // 아이콘은 피그마 Samplepcb_Admin 「02-1 PCB_진행현황」 사이드바의 것(assets/admin/menu). 시안의 '대시보드'는 화면이 생기면 더한다.
   items: [
-    pcbItem('cases', 'admin.menu.pcbCases', ClipboardList, { activeRouteNames: [NEXT_PCB_ROUTES.case] }),
-    pcbItem('rfqs', 'admin.menu.pcbRfqs', MessageSquareQuote, { badge: 'pcbRfqPending' }),
-    pcbItem('orders', 'admin.menu.pcbOrders', CreditCard, { badge: 'pcbOrdersAwaiting' }),
-    pcbItem('pos', 'admin.menu.pcbPos', FileText, { badge: 'pcbPosPending' }),
-    pcbItem('remittances', 'admin.menu.pcbRemittances', Banknote, { badge: 'pcbRemittancePending' }),
-    pcbItem('shipments', 'admin.menu.pcbShipments', Truck, { badge: 'pcbShipmentPending' }),
-    pcbItem('claims', 'admin.menu.pcbClaims', LifeBuoy, { badge: 'pcbClaimsPending' }),
+    pcbItem('cases', 'admin.menu.pcbCases', maskIcon(pcbCasesIcon), { activeRouteNames: [NEXT_PCB_ROUTES.case] }),
+    pcbItem('rfqs', 'admin.menu.pcbRfqs', maskIcon(pcbRfqsIcon), { badge: 'pcbRfqPending' }),
+    pcbItem('orders', 'admin.menu.pcbOrders', maskIcon(pcbOrdersIcon), { badge: 'pcbOrdersAwaiting' }),
+    pcbItem('pos', 'admin.menu.pcbPos', maskIcon(pcbPosIcon), { badge: 'pcbPosPending' }),
+    pcbItem('remittances', 'admin.menu.pcbRemittances', maskIcon(pcbRemittancesIcon), { badge: 'pcbRemittancePending' }),
+    pcbItem('shipments', 'admin.menu.pcbShipments', maskIcon(pcbShipmentsIcon), { badge: 'pcbShipmentPending' }),
+    pcbItem('claims', 'admin.menu.pcbClaims', maskIcon(pcbClaimsIcon), { badge: 'pcbClaimsPending' }),
   ],
 };
 

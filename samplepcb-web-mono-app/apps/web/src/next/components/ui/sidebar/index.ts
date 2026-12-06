@@ -43,6 +43,10 @@ export const sidebarMenuButtonVariants = cva(
         default: "hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
         outline:
           "bg-background shadow-[0_0_0_1px_var(--sidebar-border)] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground hover:shadow-[0_0_0_1px_var(--sidebar-accent)]",
+        // 피그마 Samplepcb_Admin 셸(2026-12-06): 글자 13px 중간 #3a3a3b, 활성은 흰 바탕(--sidebar-accent) + 파란 굵은 글자 +
+        // 옅은 아래 그림자. 마우스를 올리면 흰 바탕만 옅게(글자색은 그대로 — 파랑은 활성에만).
+        adm:
+          "font-medium text-adm-nav-ink hover:bg-sidebar-accent/60 hover:text-adm-nav-ink data-[active=true]:font-semibold data-[active=true]:drop-shadow-[0_4px_3px_rgb(78_108_165/0.1)]",
       },
       size: {
         // 관리자 리뉴얼: 레거시 사이드바 간격(한 줄 36px + 줄 사이 4px = 40px, 좌우 12px)·셸 헤더 36px 와 맞춘다
@@ -50,6 +54,8 @@ export const sidebarMenuButtonVariants = cva(
         default: "h-9 px-3 text-sm",
         sm: "h-7 text-xs",
         lg: "h-12 text-sm group-data-[collapsible=icon]:p-0!",
+        // 피그마 Samplepcb_Admin 셸: 한 줄 40px · 좌우 14px · 아이콘과 글자 사이 10px · 13px.
+        adm: "h-10 gap-2.5 px-3.5 text-adm-sm",
       },
     },
     defaultVariants: {

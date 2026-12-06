@@ -51,6 +51,21 @@ export const pcbAsRoundBadge = (round: number, open: boolean): PcbBadge => ({
   variant: open ? 'danger' : 'secondary',
 });
 
+// 진행현황 '관리' 칸 — 건의 이상 여부(2026-12-06 사용자 결정, 피그마 Samplepcb_Admin 의 '정상' 칸). 진행 단계는 '단계' 칸이
+// 말하므로 여기는 손이 가야 하는지만: A/S 회차 진행 중 > 주문 취소(취소·반품·품절) > 정상. A/S 를 먼저 보는 까닭은
+// 진행 중 회차가 있으면 od 가 완료·취소여도 구간이 '발주·생산'으로 서기 때문(정책 확정 08-10).
+const OD_CANCELLED = new Set(['취소', '반품', '품절']);
+
+export const pcbHealthBadge = (row: {
+  asRound: number;
+  asOpen: boolean;
+  odStatus: string | null;
+}): PcbBadge => {
+  if (row.asRound > 0 && row.asOpen) return { label: `A/S ${String(row.asRound)}차`, variant: 'danger' };
+  if (row.odStatus !== null && OD_CANCELLED.has(row.odStatus)) return { label: row.odStatus, variant: 'secondary' };
+  return { label: '정상', variant: 'success' };
+};
+
 // 고객 주문 상태(od_status 원문, 정본은 g5) — 라벨은 그대로 두고 색만 구간으로 묶는다(common/order-status.ts,
 // SmartBOM 과 공용). 진행현황·주문 화면·Case 상세가 같은 함수를 쓴다(같은 상태가 화면마다 다른 색이 되지 않게).
 export const pcbOrderStatusBadge = (odStatus: string): PcbBadge => ({

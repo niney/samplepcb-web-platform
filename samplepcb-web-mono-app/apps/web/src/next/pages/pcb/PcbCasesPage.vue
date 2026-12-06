@@ -1,14 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowRightIcon } from '@lucide/vue';
 import type { AdminPcbCaseItemType, AdminPcbCaseTabType } from '@sp/api-contract';
-import { fmtKstDate as fmtDate } from '@sp/utils';
+import rowChevron from '@/assets/admin/chevron-row.svg';
 import { useAdminPcbCases, type AdminPcbCaseFilters } from '@/admin/useAdminPcbCases';
 import { useRowSelection } from '@/admin/useRowSelection';
-import { fmtPcbAmount } from '@/lib/pcb-money';
+import { formatDateTime, formatKrw } from '@/lib/format';
 import { pcbCaseTo, queryPage, queryString, queryTab, replacePcbListQuery } from '@/next/pcb-navigation';
-import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/next/components/ui/tooltip';
@@ -18,25 +16,23 @@ import OriginFilter from '@/next/components/common/OriginFilter.vue';
 import QueueTabs from '@/next/components/common/QueueTabs.vue';
 import RowCheckbox from '@/next/components/common/RowCheckbox.vue';
 import SearchInput from '@/next/components/common/SearchInput.vue';
-import TableCard from '@/next/components/common/TableCard.vue';
+import StatusChip from '@/next/components/common/StatusChip.vue';
 import TableEmptyRow from '@/next/components/common/TableEmptyRow.vue';
 import type { QueueTab } from '@/next/components/common/queue-tabs';
 import CustomerCell from '@/next/components/common/CustomerCell.vue';
 import DeleteQuoteDialog from '@/next/components/pcb/DeleteQuoteDialog.vue';
 import SelectionBar from '@/next/components/common/SelectionBar.vue';
-import {
-  pcbAsRoundBadge,
-  pcbOrderStatusBadge,
-  pcbQuoteBadge,
-  pcbRfqReplyBadge,
-  pcbStepBadge,
-  type PcbBadge,
-} from '@/next/components/pcb/pcb-badges';
+import { pcbHealthBadge, pcbRfqReplyBadge, pcbStepBadge } from '@/next/components/pcb/pcb-badges';
 
 // PCB 진행현황 — 모듈 홈, 총괄의 화면. 견적요청부터 선적·배송까지를 순서대로 조감한다: 행마다
 // 12단계 파생 단계(PCB_STEPS)를 칩으로 보이고, 탭은 큰 구간으로 나눈다. 단계는 저장 상태가 아니라
 // 원장(RFQ·발주·선적·od)에서 서버가 계산한 표시값. 조작은 언제나 Case 상세 — 여기서는 조감과 진입만
 // (역할별 대기 큐는 각 워크큐 첫 탭).
+//
+// 모양은 피그마 Samplepcb_Admin 「02-1 PCB_진행현황」(276:126473, 2026-12-06): 제목+설명 한 줄 → 구간 알약 탭 →
+// 검색 상자·Search(왼쪽) / 삭제(오른쪽) → 1632px 기준 열 폭의 표(행 66px) → 가운데 쪽 번호.
+// 칸 내용은 사용자 결정(12-06): 견적 칸 = 견적번호, 고객명 아래 = 아이디(지금 데이터 유지), '관리' = 이상 여부
+// (정상 · 취소 · A/S 진행 — 옛 '주문' 칸 대신, 진행 정도는 '단계' 칸이 말한다).
 
 // 탭 = 흐름 구간. 기본은 '발주·생산'(지금 굴러가는 건) — 완료 2만 건이 모수를 덮지 않게.
 type CaseTab = Extract<AdminPcbCaseTabType, 'quoting' | 'unpaid' | 'production' | 'closed' | 'all'>;
@@ -58,9 +54,9 @@ const total = computed(() => list.data.value?.data.total ?? 0);
 const counts = computed(() => list.data.value?.data.counts ?? null);
 const tabs = computed<QueueTab<CaseTab>[]>(() => [
   { key: 'quoting', label: '견적', count: counts.value?.quoting ?? null },
-  { key: 'unpaid', label: '주문·결제', count: counts.value?.unpaid ?? null },
-  { key: 'production', label: '발주·생산', count: counts.value?.production ?? null },
-  { key: 'closed', label: '완료·취소', count: counts.value?.closed ?? null },
+  { key: 'unpaid', label: '주문/결제', count: counts.value?.unpaid ?? null },
+  { key: 'production', label: '발주/생산', count: counts.value?.production ?? null },
+  { key: 'closed', label: '완료/취소', count: counts.value?.closed ?? null },
   { key: 'all', label: '전체', count: counts.value?.all ?? null },
 ]);
 
@@ -98,13 +94,15 @@ watch(
   { deep: true, immediate: true },
 );
 
-// 주문 열 — 장바구니 전이면 고객 견적 상태, 담겼으면 장바구니, 주문됐으면 od 상태(주문 화면과 같은 색).
-const orderBadge = (row: AdminPcbCaseItemType): PcbBadge =>
-  row.cartState === 'none'
-    ? pcbQuoteBadge(row.quoteStatus)
-    : row.cartState === 'cart'
-      ? { label: '장바구니', variant: 'warning' }
-      : pcbOrderStatusBadge(row.odStatus ?? '');
+// 협력사 칸 — RFQ 진척(선정 끝이면 '선정 완료') + 발주 표지. 둘 다 없으면 '-'.
+const hasPartnerWork = (row: AdminPcbCaseItemType): boolean => row.rfqTotal > 0 || row.poCount > 0;
+const poLabel = (count: number): string => (count > 1 ? `발주 ${String(count)}` : '발주');
+// 신청일 — 시안은 날짜와 시각 사이를 두 칸 띄운다(2026-09-15  16:36).
+const createdLabel = (iso: string): string => formatDateTime(iso).replace(' ', '  ');
+
+// 표 — Table variant 'adm'(칸 사이 6px 를 각 칸 오른쪽에, 양끝 14px · 머리 36px 회색). 열 폭은 피그마 1632px 기준
+// colgroup(칸 폭 + 6px), 프로젝트 칸이 남는 폭을 갖고, 그보다 좁은 화면에서는 표 안에서 가로로 스크롤한다
+// (min-w = 나머지 칸 + 프로젝트 200px).
 
 function openCase(specId: number): void {
   void router.push(pcbCaseTo(specId, 'cases', route.fullPath));
@@ -112,138 +110,166 @@ function openCase(specId: number): void {
 </script>
 
 <template>
-  <div class="flex flex-col gap-6">
-    <PageHeader title="PCB 진행현황">
+  <div class="flex flex-col">
+    <PageHeader title="진행현황" inline>
       <template #description>
-        전 견적건을 견적요청 → 주문·결제 → 발주·생산 → 선적·배송 순서로 조감합니다. 각 역할이
-        <span class="text-foreground font-medium">시작해야 할 일</span>은 견적요청·발주·EQ·선적·배송 메뉴의 첫 탭에
-        있습니다.
+        전 견적건을 견적요청 → 주문·결제 → 발주·생산 → 선적·배송 순서로 조감합니다. 각 역할이 시작해야 할 일은
+        견적요청·발주·EQ·선적·배송 메뉴의 첫 탭에 있습니다.
       </template>
     </PageHeader>
 
-    <QueueTabs v-model="tab" :tabs="tabs">
-      <template #end>
+    <QueueTabs v-model="tab" :tabs="tabs" variant="pill" class="mt-[22px]" />
+
+    <div class="mt-4 flex flex-wrap items-end justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <SearchInput
+          v-model="searchText"
+          variant="boxed"
+          placeholder="프로젝트, 고객명, 아이디, 주문번호"
+          @search="applySearch"
+        />
         <OriginFilter @change="setPage(1)" />
-        <SearchInput v-model="searchText" placeholder="프로젝트·고객명·아이디·주문번호" @search="applySearch" />
-      </template>
-    </QueueTabs>
+      </div>
+      <SelectionBar compact :count="selection.selectedIds.value.length" @delete="deleteIds = [...selection.selectedIds.value]" />
+    </div>
 
-    <SelectionBar :count="selection.selectedIds.value.length" @delete="deleteIds = [...selection.selectedIds.value]" />
-
-    <TableCard>
-      <TooltipProvider>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead class="w-10">
+    <TooltipProvider>
+      <Table variant="adm" class="mt-5 min-w-[1476px] table-fixed">
+        <colgroup>
+          <col class="w-[218px]">
+          <col>
+          <col class="w-[206px]">
+          <col class="w-[86px]">
+          <col class="w-[106px]">
+          <col class="w-[156px]">
+          <col class="w-[106px]">
+          <col class="w-[156px]">
+          <col class="w-[156px]">
+          <col class="w-[86px]">
+        </colgroup>
+        <TableHeader>
+          <TableRow>
+            <TableHead>
+              <span class="flex items-center gap-5">
                 <RowCheckbox
                   :checked="headerChecked"
                   label="현재 페이지 전체 선택"
                   :disabled="rows.length === 0"
+                  variant="adm"
                   @change="selection.toggleAll"
                 />
-              </TableHead>
-              <TableHead>견적</TableHead>
-              <TableHead>프로젝트</TableHead>
-              <TableHead>고객명</TableHead>
-              <TableHead class="text-right">수량</TableHead>
-              <TableHead>단계</TableHead>
-              <TableHead>협력사</TableHead>
-              <TableHead>주문</TableHead>
-              <TableHead class="text-right">확정가</TableHead>
-              <TableHead>신청일</TableHead>
-              <TableHead />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            <TableRow
-              v-for="row in rows"
-              :key="row.specId"
-              class="cursor-pointer"
-              :data-state="selection.isSelected(row.specId) ? 'selected' : undefined"
-              @click="openCase(row.specId)"
-            >
-              <TableCell>
+                견적
+              </span>
+            </TableHead>
+            <TableHead>프로젝트</TableHead>
+            <TableHead>고객명</TableHead>
+            <TableHead>수량</TableHead>
+            <TableHead class="text-center">단계</TableHead>
+            <TableHead class="text-center">협력사</TableHead>
+            <TableHead class="text-center">관리</TableHead>
+            <TableHead>금액</TableHead>
+            <TableHead>신청일</TableHead>
+            <TableHead><span class="sr-only">열기</span></TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <TableRow
+            v-for="row in rows"
+            :key="row.specId"
+            class="h-[66px] cursor-pointer"
+            :data-state="selection.isSelected(row.specId) ? 'selected' : undefined"
+            @click="openCase(row.specId)"
+          >
+            <TableCell>
+              <span class="flex items-center gap-5">
                 <RowCheckbox
                   :checked="selection.isSelected(row.specId)"
                   :label="`Q${String(row.specId)} 선택`"
+                  variant="adm"
                   @change="selection.toggleOne(row.specId)"
                 />
-              </TableCell>
-              <TableCell>
-                <span class="inline-flex items-center gap-1.5">
-                  <span class="text-muted-foreground font-mono text-xs">Q{{ row.specId }}</span>
-                  <Badge v-if="row.isLegacy" variant="outline" title="레거시 이관 건">이관</Badge>
+                <span class="flex min-w-0 items-center gap-1.5">
+                  <span class="leading-4">Q{{ row.specId }}</span>
+                  <StatusChip v-if="row.isLegacy" variant="secondary" title="레거시 이관 건">이관</StatusChip>
                 </span>
-              </TableCell>
-              <TableCell>
-                <span class="block max-w-xs truncate font-medium" :title="row.projectName">{{ row.projectName }}</span>
-              </TableCell>
-              <TableCell>
-                <CustomerCell :name="row.customerName" :mb-id="row.mbId" :smt="row.smt" />
-              </TableCell>
-              <TableCell class="text-right">
-                <span class="tabular-nums">{{ row.qty }}</span>
-              </TableCell>
-              <TableCell>
-                <span class="inline-flex items-center gap-1.5">
-                  <Badge :variant="pcbStepBadge(row.step).variant">{{ pcbStepBadge(row.step).label }}</Badge>
-                  <!-- A/S 회차(정책 확정 08-10) — 진행 중이면 od 완료여도 '발주·생산' 구간에 선다
-                       (판정 축 = 최상위 발주의 최신 회차). 종결 회차는 이력 신호만. -->
-                  <Tooltip v-if="row.asRound > 0">
-                    <TooltipTrigger as-child>
-                      <Badge :variant="pcbAsRoundBadge(row.asRound, row.asOpen).variant">
-                        {{ pcbAsRoundBadge(row.asRound, row.asOpen).label }}
-                      </Badge>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      {{
-                        row.asOpen
-                          ? 'A/S 재생산 회차가 진행 중입니다 — 주문이 완료여도 진행 구간에 섭니다'
-                          : 'A/S 회차가 종결된 건입니다'
-                      }}
-                    </TooltipContent>
-                  </Tooltip>
-                </span>
-              </TableCell>
-              <TableCell>
-                <span class="inline-flex items-center gap-1.5">
-                  <span v-if="row.rfqTotal === 0" class="text-muted-foreground">—</span>
-                  <Badge v-else-if="row.rfqSelected" variant="success">선정 완료</Badge>
-                  <Badge v-else :variant="pcbRfqReplyBadge(row.rfqQuoted, row.rfqTotal).variant">
+              </span>
+            </TableCell>
+            <TableCell>
+              <span class="block truncate leading-5" :title="row.projectName">{{ row.projectName }}</span>
+            </TableCell>
+            <TableCell>
+              <CustomerCell :name="row.customerName" :mb-id="row.mbId" :smt="row.smt" stacked />
+            </TableCell>
+            <TableCell>
+              <span class="leading-4 tabular-nums">{{ row.qty.toLocaleString('ko-KR') }}</span>
+            </TableCell>
+            <TableCell class="text-center">
+              <StatusChip :variant="pcbStepBadge(row.step).variant">{{ pcbStepBadge(row.step).label }}</StatusChip>
+            </TableCell>
+            <TableCell class="text-center">
+              <span v-if="hasPartnerWork(row)" class="inline-flex items-center justify-center gap-2">
+                <template v-if="row.rfqTotal > 0">
+                  <StatusChip v-if="row.rfqSelected" variant="success">선정 완료</StatusChip>
+                  <StatusChip v-else :variant="pcbRfqReplyBadge(row.rfqQuoted, row.rfqTotal).variant">
                     {{ pcbRfqReplyBadge(row.rfqQuoted, row.rfqTotal).label }}
-                  </Badge>
-                  <Badge v-if="row.poCount > 0" variant="secondary">발주 {{ row.poCount }}</Badge>
+                  </StatusChip>
+                </template>
+                <StatusChip v-if="row.poCount > 0" variant="secondary">{{ poLabel(row.poCount) }}</StatusChip>
+              </span>
+              <span v-else class="leading-4">-</span>
+            </TableCell>
+            <TableCell class="text-center">
+              <!-- A/S 회차(정책 확정 08-10) — 진행 중이면 od 완료여도 '발주·생산' 구간에 선다
+                   (판정 축 = 최상위 발주의 최신 회차). 종결 회차는 '정상'에 이력만 남긴다. -->
+              <Tooltip v-if="row.asRound > 0 && row.asOpen">
+                <TooltipTrigger as-child>
+                  <StatusChip :variant="pcbHealthBadge(row).variant">{{ pcbHealthBadge(row).label }}</StatusChip>
+                </TooltipTrigger>
+                <TooltipContent>A/S 재생산 회차가 진행 중입니다 — 주문이 완료여도 진행 구간에 섭니다</TooltipContent>
+              </Tooltip>
+              <StatusChip
+                v-else
+                :variant="pcbHealthBadge(row).variant"
+                :title="row.asRound > 0 ? `A/S ${String(row.asRound)}차 종결 이력이 있습니다` : undefined"
+              >
+                {{ pcbHealthBadge(row).label }}
+              </StatusChip>
+            </TableCell>
+            <TableCell>
+              <span class="leading-4 font-bold tabular-nums">{{
+                row.finalPrice === null ? '-' : formatKrw(row.finalPrice)
+              }}</span>
+            </TableCell>
+            <TableCell>
+              <span class="text-adm-ink-2 leading-4 whitespace-pre tabular-nums">{{ createdLabel(row.createdAt) }}</span>
+            </TableCell>
+            <TableCell class="text-right">
+              <Button variant="adm-outline" size="adm-xs" @click.stop="openCase(row.specId)">
+                주문상세
+                <span class="relative ml-0.5 h-1.5 w-[3px] shrink-0">
+                  <img :src="rowChevron" alt="" class="absolute inset-[-8.33%_-23.57%_-8.33%_-16.67%] block max-w-none">
                 </span>
-              </TableCell>
-              <TableCell>
-                <Badge :variant="orderBadge(row).variant">{{ orderBadge(row).label }}</Badge>
-              </TableCell>
-              <TableCell class="text-right">
-                <span class="tabular-nums">{{ fmtPcbAmount('KRW', row.finalPrice) }}</span>
-              </TableCell>
-              <TableCell>
-                <span class="text-muted-foreground">{{ fmtDate(row.createdAt) }}</span>
-              </TableCell>
-              <TableCell class="text-right">
-                <Button variant="outline" size="sm" @click.stop="openCase(row.specId)">
-                  Case 열기
-                  <ArrowRightIcon />
-                </Button>
-              </TableCell>
-            </TableRow>
-            <TableEmptyRow
-              v-if="rows.length === 0"
-              :colspan="11"
-              :loading="list.isFetching.value"
-              text="해당 구간의 견적건이 없습니다."
-            />
-          </TableBody>
-        </Table>
-      </TooltipProvider>
-    </TableCard>
+              </Button>
+            </TableCell>
+          </TableRow>
+          <TableEmptyRow
+            v-if="rows.length === 0"
+            :colspan="10"
+            :loading="list.isFetching.value"
+            text="해당 구간의 견적건이 없습니다."
+          />
+        </TableBody>
+      </Table>
+    </TooltipProvider>
 
-    <ListPagination :page="filters.page" :page-size="filters.pageSize" :total="total" @update:page="setPage" />
+    <ListPagination
+      variant="numbers"
+      class="mt-[26px]"
+      :page="filters.page"
+      :page-size="filters.pageSize"
+      :total="total"
+      @update:page="setPage"
+    />
 
     <!-- 배치 영구 삭제 — 견적 관리와 같은 대화상자(차단·경고·사유 판정은 서버가 정본) -->
     <DeleteQuoteDialog v-if="deleteIds !== null" :ids="deleteIds" @close="deleteIds = null" @deleted="onDeleted" />

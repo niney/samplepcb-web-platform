@@ -7,7 +7,12 @@ import type { QueueTab } from './queue-tabs';
 // 탭이 많으면 다음 줄로 넘긴다(주문 상태 16칸도 이것 하나). 탭마다 건수 알약을 붙이고 null 이면(아직 모름) 비운다.
 // attention 탭은 "지금 내가 움직여야 하는 칸"이라 건수가 있을 때 경고 알약으로 띄운다.
 // 오른쪽 end 슬롯에는 검색 등 목록 도구를 둔다 — 탭과 같은 줄, 밑줄 위(좁은 화면에서는 아래로 내려간다).
-const props = defineProps<{ tabs: readonly QueueTab<T>[] }>();
+//
+// variant="pill" — 피그마 Samplepcb_Admin 목록 탭(2026-12-06, PCB 진행현황부터): 밑줄 없이 테두리 알약이 늘어서고
+// 건수는 알약 대신 라벨 뒤에 '·건수'로 붙는다(예: 견적·67). 새 디자인으로 옮긴 화면만 켠다.
+const props = withDefaults(defineProps<{ tabs: readonly QueueTab<T>[]; variant?: 'line' | 'pill' }>(), {
+  variant: 'line',
+});
 const model = defineModel<T>({ required: true });
 
 const select = (value: string | number): void => {
@@ -17,9 +22,12 @@ const select = (value: string | number): void => {
 </script>
 
 <template>
-  <div class="flex flex-wrap items-end justify-between gap-x-3 gap-y-2 border-b">
+  <div
+    class="flex flex-wrap justify-between gap-x-3 gap-y-2"
+    :class="variant === 'pill' ? 'items-center' : 'items-end border-b'"
+  >
     <Tabs :model-value="model" class="min-w-0" @update:model-value="select">
-      <TabsList>
+      <TabsList :variant="variant === 'pill' ? 'pill' : 'line'">
         <!-- data-tab · data-count · data-attention — 배지 숫자와 탭 숫자를 대조하는 e2e 가 읽는다(docs/SMARTSMT_INTEGRATION.md §13.20). -->
         <TabsTrigger
           v-for="tab in tabs"
@@ -29,18 +37,23 @@ const select = (value: string | number): void => {
           :data-count="tab.count ?? undefined"
           :data-attention="tab.attention === true ? 'true' : undefined"
         >
-          {{ tab.label }}
-          <Badge
-            v-if="tab.count !== null && tab.count !== undefined"
-            :variant="tab.attention === true && tab.count > 0 ? 'warning' : 'secondary'"
-            class="tabular-nums"
-          >
-            {{ tab.count }}
-          </Badge>
+          <template v-if="variant === 'pill'">
+            {{ tab.label }}<template v-if="tab.count !== null && tab.count !== undefined"><span class="font-normal" aria-hidden="true">·</span><span class="tabular-nums">{{ tab.count }}</span></template>
+          </template>
+          <template v-else>
+            {{ tab.label }}
+            <Badge
+              v-if="tab.count !== null && tab.count !== undefined"
+              :variant="tab.attention === true && tab.count > 0 ? 'warning' : 'secondary'"
+              class="tabular-nums"
+            >
+              {{ tab.count }}
+            </Badge>
+          </template>
         </TabsTrigger>
       </TabsList>
     </Tabs>
-    <div v-if="$slots.end !== undefined" class="flex flex-wrap items-center gap-2 pb-1.5">
+    <div v-if="$slots.end !== undefined" class="flex flex-wrap items-center gap-2" :class="variant === 'pill' ? '' : 'pb-1.5'">
       <slot name="end" />
     </div>
   </div>

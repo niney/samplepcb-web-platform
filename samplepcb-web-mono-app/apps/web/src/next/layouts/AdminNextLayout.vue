@@ -40,7 +40,8 @@ onBeforeUnmount(() => {
       <div v-if="contentFlush" class="flex min-h-0 min-w-0 flex-1 flex-col">
         <RouterView />
       </div>
-      <div v-else class="flex min-w-0 flex-1 flex-col p-4 md:p-6">
+      <!-- 본문 여백 — 피그마 Samplepcb_Admin: 좌우 24px, 머리 밑줄에서 제목까지 36px. -->
+      <div v-else class="flex min-w-0 flex-1 flex-col px-4 pt-6 pb-10 md:px-6 md:pt-9">
         <RouterView />
       </div>
     </SidebarInset>

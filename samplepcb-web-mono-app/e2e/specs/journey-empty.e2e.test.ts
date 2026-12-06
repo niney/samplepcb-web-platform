@@ -48,7 +48,7 @@ const EMPTY_WORDS = ['없습니다', '없음', '아직', '비어', '0건', '결�
  *   shipments 는 검색창 자체가 없어 목록에서 뺀다.
  */
 const ADMIN_QUEUES: readonly [string, string, string, string | null][] = [
-  ['/app/admin/pcb/cases', '프로젝트·회원ID·주문번호', 'pcb-cases', null],
+  ['/app/admin/pcb/cases', '프로젝트, 고객명, 아이디, 주문번호', 'pcb-cases', null],
   ['/app/admin/pcb/rfqs', '프로젝트명·회원ID 검색', 'pcb-rfqs', '전체'],
   ['/app/admin/pcb/orders', '프로젝트·회원ID·주문번호 검색', 'pcb-orders', null],
   ['/app/admin/pcb/pos', '프로젝트·협력사 검색', 'pcb-pos', '전체'],
