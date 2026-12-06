@@ -24,7 +24,7 @@ import { providePcbCase } from './case/usePcbCase';
 // 프로세스: 회신 비교 → [선정] → [확정가 등록] → 고객 주문 → 발주 → EQ → 생산 → 선적 → 입고 → 고객 배송.
 // 상태·조작은 case/usePcbCase(core·rfq·po·shipment)가 한 곳에 들고, 섹션 컴포넌트는 그리기만 한다.
 // 모양은 피그마 Samplepcb_Admin 「02-1-1 PCB_진행현황 상세」(276:122089, 2026-12-06) — 카드 대신 평평한 섹션을 24px 간격으로 쌓는다.
-const { detail, specId, actionError } = providePcbCase();
+const { detail, specId, actionError, collapsed, expandSection } = providePcbCase();
 </script>
 
 <template>
@@ -46,7 +46,12 @@ const { detail, specId, actionError } = providePcbCase();
     <PoSection />
 
     <!-- A/S 재발주 — 완료·출고 건 재생산 접수 → 협력사 회신 → 회차 발주서. 고객 클레임 신호·대리 접수도 여기(판정은 워크큐). -->
-    <AsCasePanel v-if="detail !== null && specId !== null" :spec-id="specId" />
+    <AsCasePanel
+      v-if="detail !== null && specId !== null"
+      :spec-id="specId"
+      :collapsed="collapsed.has('as')"
+      @expand="expandSection('as')"
+    />
 
     <MailSection />
 

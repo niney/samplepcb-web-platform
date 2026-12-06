@@ -23,8 +23,8 @@ import { NEXT_SMT_ROUTES, safeSmtCrossReturnTo } from '@/next/smt-navigation';
 // 접힘·견적서 발송 상태·주문 수금·두 축 불일치)을 그대로 옮겼다. 조작별 상태는 case-rfq·case-po·
 // case-shipment 가 이 값을 받아 더한다. 판정식·문구는 옛 화면과 같게 둔다(의미 변경 금지).
 
-/** 무관 섹션 접힘 대상 — 표가 가장 큰 RFQ 패널과 발주·EQ 패널 둘. */
-export type CaseSection = 'rfq' | 'po';
+/** 무관 섹션 접힘 대상 — RFQ 패널 · 발주·EQ 패널 · A/S 재발주(주문결제 진입에서 함께 접는다). */
+export type CaseSection = 'rfq' | 'po' | 'as';
 
 /** 견적서 발송 상태의 뜻 — 색은 화면이 토큰으로 고른다. */
 export type EstimateSendTone = 'warning' | 'success' | 'danger';
@@ -88,10 +88,13 @@ export function useCaseCore() {
   // 제작 사양은 발주·선적 때 확인이 잦아 접지 않는다. from 없음(진행현황·북마크)=전체 표시.
   const INITIAL_COLLAPSED: Record<string, CaseSection[]> = {
     rfqs: ['po'],
-    orders: ['rfq'],
+    // 주문결제 상세(피그마 02-4-1, 2026-12-06) — 시안은 견적요청·발주·A/S 를 숨겼다. 숨기지 않고 머리 한 줄로 접는다(사용자 결정).
+    orders: ['rfq', 'po', 'as'],
     pos: ['rfq'],
     shipments: ['rfq'],
   };
+  // 주문결제 목록에서 들어왔다 — 주문현황 맨 위에 주문 진행현황(od 스텝퍼·PG·[상태 변경])을 둔다(02-4-1 에만 있는 블록).
+  const orderEntry = computed(() => String(route.query.from ?? '') === 'orders');
   const collapsed = ref<Set<CaseSection>>(new Set(INITIAL_COLLAPSED[String(route.query.from ?? '')] ?? []));
   const expandSection = (section: CaseSection): void => {
     const next = new Set(collapsed.value);
@@ -371,6 +374,7 @@ export function useCaseCore() {
     backTarget,
     collapsed,
     expandSection,
+    orderEntry,
     rfqSectionEl,
     poSelectionGuide,
     detailQuery,

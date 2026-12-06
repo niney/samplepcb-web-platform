@@ -7,7 +7,7 @@ import { Alert, AlertDescription } from '@/next/components/ui/alert';
 import { Badge } from '@/next/components/ui/badge';
 import { orderStatusBadgeVariant } from '../order-badges';
 import OrderStatusStepper from './OrderStatusStepper.vue';
-import { useOrderStatusLabel } from './order-detail';
+import { orderTrackProgress, useOrderStatusLabel } from './order-detail';
 
 // 주문 개요 — 상태·테스트 표지·결제수단, 진행 스텝퍼, 협력 트랙 진행, PG 거래 정보(옛 서랍 맨 위 블록).
 const props = defineProps<{
@@ -17,20 +17,8 @@ const props = defineProps<{
 const { t } = useI18n();
 const statusLabel = useOrderStatusLabel();
 
-// 협력 트랙 진행 — 줄마다 다르면 가장 느린 줄(서버 사전 순서 = stage 배열 순서)을 주문의 현재로.
-const TRACK_STAGE_ORDER = ['eq_pending', 'eq', 'eq_done', 'producing', 'produced', 'shipping', 'received'];
-// 고객 화면과 같은 규칙 — 배송·완료·취소 뒤에는 코어 배송정보가 정본이라 협력 트랙 줄을 접는다.
-const TRACK_CLOSED_OD = new Set(['배송', '완료', '취소']);
-const trackProgress = computed(() => {
-  if (TRACK_CLOSED_OD.has(props.order.status)) return null;
-  let out: { stage: string; label: string; shortLabel: string } | null = null;
-  for (const it of props.items) {
-    const p = it.pcbProgress;
-    if (p === null) continue;
-    if (out === null || TRACK_STAGE_ORDER.indexOf(p.stage) < TRACK_STAGE_ORDER.indexOf(out.stage)) out = p;
-  }
-  return out;
-});
+// 협력 트랙 진행 — 여러 줄이면 가장 느린 줄이 이 주문의 현재(order-detail.ts 한 곳의 규칙).
+const trackProgress = computed(() => orderTrackProgress(props.order.status, props.items));
 
 const payment = computed(() => props.order.payment);
 const hasPayment = computed(() => payment.value.pg !== '' || payment.value.tno !== '' || payment.value.appNo !== '');

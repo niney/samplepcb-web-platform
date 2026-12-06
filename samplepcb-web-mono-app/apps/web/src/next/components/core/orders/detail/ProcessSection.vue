@@ -2,11 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ChevronDownIcon, ChevronUpIcon } from '@lucide/vue';
-import type {
-  AdminOrderDetailOrderType,
-  AdminOrderForceStatusRequestType,
-  AdminOrderStatusRequestType,
-} from '@sp/api-contract';
+import type { AdminOrderDetailOrderType, AdminOrderForceStatusRequestType } from '@sp/api-contract';
 import {
   FORCE_STATUS_TARGETS,
   SELECTABLE_DELIVERY_METHODS,
@@ -33,7 +29,7 @@ import { Field, FieldDescription, FieldLabel } from '@/next/components/ui/field'
 import { Input } from '@/next/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/next/components/ui/native-select';
 import OrderActionResult from '../OrderActionResult.vue';
-import { useOrderStatusLabel } from './order-detail';
+import { nextOrderAction, useOrderStatusLabel } from './order-detail';
 
 // 처리 — 다음 단계 상태 전이(목록 액션바와 같은 PATCH /status, 단건) + 상태 직접 변경(고급, 접힘).
 // 옛 서랍의 [처리] 섹션 그대로: 현재 상태 → 다음 전이(선형 체인), 메일/SMS 는 입금·배송 전이만
@@ -41,43 +37,16 @@ import { useOrderStatusLabel } from './order-detail';
 // 상태 직접 변경의 실제 실행은 확인 대화상자(ForceStatusDialog)가 한다 — 여기서는 대상과 운송장을 모아 올린다.
 type ForceDelivery = NonNullable<AdminOrderForceStatusRequestType['delivery']>;
 
-const props = defineProps<{ order: AdminOrderDetailOrderType }>();
+// bare = 카드 틀 없이 본문만(다른 화면이 대화상자 안에 넣을 때 — PCB 주문결제 상세의 [상태 변경]).
+const props = defineProps<{ order: AdminOrderDetailOrderType; bare?: boolean }>();
 const emit = defineEmits<{ force: [payload: { target: OrderForceTarget; delivery: ForceDelivery | null }] }>();
 /** 상태 직접 변경 펼침 — 서랍이 쥔다(강제 변경이 끝나면 서랍이 접는다). */
 const forceOpen = defineModel<boolean>('forceOpen', { required: true });
 const { t } = useI18n();
 const statusLabel = useOrderStatusLabel();
 
-const isBankTransfer = computed(() => props.order.settleCase === '무통장');
-
-interface NextAction {
-  target: AdminOrderStatusRequestType['target'];
-  labelKey: string;
-  notify: boolean;
-  needsDelivery: boolean;
-  bankOnly: boolean;
-}
-const NEXT_ACTION: Record<string, NextAction> = {
-  주문: { target: '입금', labelKey: 'toDeposit', notify: true, needsDelivery: false, bankOnly: true },
-  입금: { target: '준비', labelKey: 'toReady', notify: false, needsDelivery: false, bankOnly: false },
-  준비: { target: '가격확인', labelKey: 'toPriceCheck', notify: false, needsDelivery: false, bankOnly: false },
-  가격확인: { target: '파일검사', labelKey: 'toFileCheck', notify: false, needsDelivery: false, bankOnly: false },
-  파일검사: { target: 'EQ', labelKey: 'toEq', notify: false, needsDelivery: false, bankOnly: false },
-  EQ: { target: '생산시작', labelKey: 'toProdStart', notify: false, needsDelivery: false, bankOnly: false },
-  생산시작: { target: '생산중', labelKey: 'toProducing', notify: false, needsDelivery: false, bankOnly: false },
-  생산중: { target: '품질시험', labelKey: 'toQualityTest', notify: false, needsDelivery: false, bankOnly: false },
-  품질시험: { target: '생산완료', labelKey: 'toProdDone', notify: false, needsDelivery: false, bankOnly: false },
-  생산완료: { target: '배송', labelKey: 'toShipping', notify: true, needsDelivery: true, bankOnly: false },
-  배송: { target: '완료', labelKey: 'toDone', notify: false, needsDelivery: false, bankOnly: false },
-  // A/S 는 파이프라인 밖(생산완료↔배송 사이의 가지) — 재생산·재배송이 끝나면 배송 단계로 복귀한다.
-  'A/S': { target: '배송', labelKey: 'toReship', notify: true, needsDelivery: true, bankOnly: false },
-};
-const nextAction = computed<NextAction | null>(() => {
-  const a = NEXT_ACTION[props.order.status];
-  if (a === undefined) return null;
-  if (a.bankOnly && !isBankTransfer.value) return null;
-  return a;
-});
+// 다음 단계 표(입금 처리는 무통장 한정 등)는 order-detail.ts 한 곳 — PCB 주문결제 상세의 [상태 변경]도 같은 표를 본다.
+const nextAction = computed(() => nextOrderAction(props.order.status, props.order.settleCase));
 
 // 메일/SMS 발송 설정 게이트(목록 액션바와 같은 정책) — 코어 orderform.php 처럼 설정이 켜진 채널만 노출.
 // mail=cf_email_use, sms=전이별(입금/배송) available(실발송 정합).
@@ -194,7 +163,7 @@ const openForceConfirm = (): void => {
 </script>
 
 <template>
-  <SectionCard :title="t('admin.orders.process.title')">
+  <component :is="props.bare === true ? 'div' : SectionCard" v-bind="props.bare === true ? {} : { title: t('admin.orders.process.title') }">
     <div class="flex flex-col gap-3">
       <Panel v-if="nextAction !== null" tone="muted" class="space-y-3">
         <div v-if="nextAction.notify && (mailAvailable || smsAvailable)" class="flex flex-wrap gap-x-4 gap-y-1">
@@ -302,5 +271,5 @@ const openForceConfirm = (): void => {
         </Panel>
       </div>
     </div>
-  </SectionCard>
+  </component>
 </template>

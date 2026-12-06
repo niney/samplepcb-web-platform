@@ -56,6 +56,8 @@ export const buttonVariants = cva(
         "adm-sm": "h-6.5 gap-1 px-2 py-1 text-adm-sm leading-none",
         // 접고 펴기 단추 — 26px · 왼쪽 8 · 글자와 꺾쇠 사이 10(꺾쇠 그림이 오른쪽 여백을 품고 있어 오른쪽은 2).
         "adm-toggle": "h-6.5 gap-2.5 pr-0.5 pl-2 text-xs leading-6",
+        // 고르기 단추(주문결제 상세의 [상태 변경 ⌄]) — adm-xs 와 같은 24px, 글자와 꺾쇠 사이만 6.
+        "adm-select": "h-6 gap-1.5 px-2 py-1 text-adm-sm leading-none",
         // 글 속 링크 단추 — 여백 없이 글자 높이 그대로.
         "adm-inline": "h-auto gap-1 rounded-none p-0 text-xs",
         "icon": "size-8",

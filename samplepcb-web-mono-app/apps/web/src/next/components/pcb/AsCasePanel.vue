@@ -63,7 +63,9 @@ import type { BadgeVariant } from './pcb-badges';
 // 첨부·수정은 draft 에서만 — 전송 후엔 협력사가 보는 내용이라 고정(회수로 되돌림).
 // 모양은 피그마 「02-1-1 PCB_진행현황 상세」(2026-12-06): 늘 펼친 평평한 섹션(접수가 없으면 빈 상태 상자), 머리에
 // [대리 접수][A/S 접수]. 고객 클레임(따로 서던 섹션)은 여기 합쳤다 — 신호 줄은 설명 아래, 대리 접수는 머리 단추.
-const props = defineProps<{ specId: number }>();
+// collapsed = 진입 맥락이 접어 둔 상태(주문결제에서 들어온 Case) — 머리 한 줄 + [펼치기], 펼치면 expand 를 올린다.
+const props = defineProps<{ specId: number; collapsed?: boolean }>();
+const emit = defineEmits<{ expand: [] }>();
 const specIdRef = computed(() => props.specId);
 const claimRef = ref<InstanceType<typeof ClaimStrip> | null>(null);
 
@@ -274,7 +276,7 @@ const trackLabel = (parentPartnerId: number, parentPartnerName: string | null): 
 </script>
 
 <template>
-  <AdmSection title="A/S 재발주">
+  <AdmSection title="A/S 재발주" :collapsed="props.collapsed === true" @expand="emit('expand')">
     <template #actions>
       <!-- 고객 클레임 대리 접수(전화·메일 건) — 따로 서던 클레임 섹션을 여기 합쳤다(피그마 「02-1-1」). -->
       <Button

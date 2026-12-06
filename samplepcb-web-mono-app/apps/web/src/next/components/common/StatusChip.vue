@@ -7,9 +7,11 @@ import type { BadgeVariant } from './badge-types';
 // pcb-badges.ts 의 { label, variant }). 새 디자인으로 옮긴 화면은 Badge 대신 이것을 쓴다.
 //   success → 초록(#d6fce3/#00772f) · warning → 노랑(#fef9c2/#c26011) · info → 파랑(#d6e7fe/#1741e3)
 //   danger·destructive → 빨강 · secondary·outline·default → 회색(#eff3f8/#0e172b, 시안의 '발주')
-const props = defineProps<{ variant: BadgeVariant }>();
+//   primary → 옅은 파랑(#ebf2ff/#1e64fd) — 진행 스텝퍼의 '지금 단계'(주문결제 상세 02-4-1). Badge 사전에는 없는 칩 전용 색.
+const props = defineProps<{ variant: BadgeVariant | 'primary' }>();
 
-const TONE: Readonly<Record<BadgeVariant, string>> = {
+const TONE: Readonly<Record<BadgeVariant | 'primary', string>> = {
+  primary: 'bg-adm-chip-primary-soft text-adm-primary',
   success: 'bg-adm-chip-success-soft text-adm-chip-success',
   warning: 'bg-adm-chip-warning-soft text-adm-chip-warning',
   info: 'bg-adm-chip-info-soft text-adm-chip-info',

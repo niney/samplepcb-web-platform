@@ -14,6 +14,7 @@ import StatusChip from '@/next/components/common/StatusChip.vue';
 import type { BadgeVariant } from '@/next/components/common/badge-types';
 import { pcbCategoryBadge } from '@/next/components/pcb/pcb-badges';
 import { rateNote } from './case-core';
+import OrderProgressBlock from './OrderProgressBlock.vue';
 import { usePcbCaseContext } from './usePcbCase';
 
 // '주문현황' 섹션 — 피그마 「02-1-1 PCB_진행현황 상세」(2026-12-06). 세 덩어리를 위아래로 쌓는다:
@@ -22,8 +23,10 @@ import { usePcbCaseContext } from './usePcbCase';
 //   고객 견적 — ① 확정가 → ② 발송 단계 글 + 공급가액 · 부가세 · 확정 총액(강조 칸). 선정 원가는 마진을 보려고 총액 옆에 작게.
 //   주문 현황 — 주문번호 · 주문일자(+상태 알약) · 결제 금액(강조 칸). 미수·입금확인·주문 취소·전하실 말씀·세부는 그럴 때만.
 // 확정가(판매가)는 주문 후 불변 — 주문된 건에선 [확정가 수정]이 사라진다(D10).
+// 주문결제 목록에서 들어오면(피그마 「02-4-1」) 맨 위에 주문 진행현황(스텝퍼·PG·[상태 변경])이 하나 더 선다 — OrderProgressBlock.
 const {
   detail,
+  orderEntry,
   specId,
   specHeadline,
   specEntries,
@@ -101,6 +104,7 @@ const openEstimate = (): void => {
     </template>
 
     <div class="flex flex-col gap-4 pt-2.5">
+      <OrderProgressBlock v-if="orderEntry && detail.order !== null" />
       <!-- ── 제작사양 ─────────────────────────────────────────────────────────── -->
       <div class="flex flex-col gap-2.5">
         <div class="flex min-h-6 flex-wrap items-center gap-x-3.5 gap-y-2">
