@@ -23,8 +23,9 @@ import { NEXT_SMT_ROUTES, safeSmtCrossReturnTo } from '@/next/smt-navigation';
 // 접힘·견적서 발송 상태·주문 수금·두 축 불일치)을 그대로 옮겼다. 조작별 상태는 case-rfq·case-po·
 // case-shipment 가 이 값을 받아 더한다. 판정식·문구는 옛 화면과 같게 둔다(의미 변경 금지).
 
-/** 무관 섹션 접힘 대상 — RFQ 패널 · 발주·EQ 패널 · A/S 재발주(주문결제 진입에서 함께 접는다). */
-export type CaseSection = 'rfq' | 'po' | 'as';
+/** 무관 섹션 접힘 대상 — RFQ 패널 · 발주·EQ 패널 · A/S 재발주(주문결제 진입에서 함께 접는다)
+ *  + 주문현황 안의 두 덩어리: 'spec' = 제작사양 전 항목 표, 'money' = 고객 견적·주문 현황 칸(발주·EQ 진입에서 접는다). */
+export type CaseSection = 'rfq' | 'po' | 'as' | 'spec' | 'money';
 
 /** 견적서 발송 상태의 뜻 — 색은 화면이 토큰으로 고른다. */
 export type EstimateSendTone = 'warning' | 'success' | 'danger';
@@ -85,20 +86,30 @@ export function useCaseCore() {
 
   // 역할별 진입 컨텍스트(§6.12 미러) — 무관 섹션은 한 줄 접힘으로 줄인다(존재 신호 + 한 클릭 복원).
   // 완전히 숨기지 않는 이유: 인접 단계 참조가 잦고, 같은 URL 이 경로에 따라 달라 보이면 버그로 오인된다.
-  // 제작 사양은 발주·선적 때 확인이 잦아 접지 않는다. from 없음(진행현황·북마크)=전체 표시.
+  // 제작 사양 한 줄 요약은 발주·선적 때 확인이 잦아 늘 둔다(발주·EQ 진입은 전 항목 표만 접는다). from 없음(진행현황·북마크)=전체 표시.
   const INITIAL_COLLAPSED: Record<string, CaseSection[]> = {
     rfqs: ['po'],
     // 주문결제 상세(피그마 02-4-1, 2026-12-06) — 시안은 견적요청·발주·A/S 를 숨겼다. 숨기지 않고 머리 한 줄로 접는다(사용자 결정).
     orders: ['rfq', 'po', 'as'],
-    pos: ['rfq'],
+    // 발주·EQ 상세(피그마 「02-4-1 PCB_PCB발주EQ 상세」 276:124748, 2026-12-06) — 시안은 견적요청을 펼치고 A/S 를 숨겼으며,
+    // 주문현황을 제작사양 한 줄 + 고객 요청으로 줄였다. 사양 표는 [PCB Spec]으로, 견적·주문 칸은 한 줄로 접는다(사용자 결정).
+    pos: ['as', 'spec', 'money'],
     shipments: ['rfq'],
   };
+  const entry = String(route.query.from ?? '');
   // 주문결제 목록에서 들어왔다 — 주문현황 맨 위에 주문 진행현황(od 스텝퍼·PG·[상태 변경])을 둔다(02-4-1 에만 있는 블록).
   const orderEntry = computed(() => String(route.query.from ?? '') === 'orders');
-  const collapsed = ref<Set<CaseSection>>(new Set(INITIAL_COLLAPSED[String(route.query.from ?? '')] ?? []));
+  /** 사양 표를 [PCB Spec]으로 접고 펴는 진입 — 처음에 접어 둔 진입에만 그 단추를 둔다(나머지는 늘 펼친 02-1-1 모양). */
+  const specFoldable = (INITIAL_COLLAPSED[entry] ?? []).includes('spec');
+  const collapsed = ref<Set<CaseSection>>(new Set(INITIAL_COLLAPSED[entry] ?? []));
   const expandSection = (section: CaseSection): void => {
     const next = new Set(collapsed.value);
     next.delete(section);
+    collapsed.value = next;
+  };
+  const toggleSection = (section: CaseSection): void => {
+    const next = new Set(collapsed.value);
+    if (!next.delete(section)) next.add(section);
     collapsed.value = next;
   };
   const rfqSectionEl = ref<HTMLElement | null>(null);
@@ -374,6 +385,8 @@ export function useCaseCore() {
     backTarget,
     collapsed,
     expandSection,
+    toggleSection,
+    specFoldable,
     orderEntry,
     rfqSectionEl,
     poSelectionGuide,
