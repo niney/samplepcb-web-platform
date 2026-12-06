@@ -12,7 +12,13 @@ import { cn } from '@/next/lib/utils';
 //
 // variant="boxed" — 피그마 Samplepcb_Admin 목록 검색(2026-12-06, PCB 진행현황부터): 돋보기 없는 입력 상자(234×36 ·
 // 테두리 #d9d9d9) 오른쪽에 파란 'Search' 단추를 10px 띄워 둔다. Enter 와 단추가 같은 확정 신호를 낸다.
-const props = defineProps<{ placeholder: string; class?: HTMLAttributes['class']; variant?: 'default' | 'boxed' }>();
+// 상자 폭은 화면마다 안내 글 길이를 따라 다르다(시안 201~260) — inputClass 로 덮어쓴다(예: 'sm:w-[247px]').
+const props = defineProps<{
+  placeholder: string;
+  class?: HTMLAttributes['class'];
+  inputClass?: HTMLAttributes['class'];
+  variant?: 'default' | 'boxed';
+}>();
 const model = defineModel<string>({ required: true });
 const emit = defineEmits<{ search: [] }>();
 
@@ -28,15 +34,17 @@ const onInput = (value: string | number): void => {
     :class="cn('flex w-full items-center gap-2.5 sm:w-auto', props.class)"
     @submit.prevent="emit('search')"
   >
-    <Input
-      :model-value="model"
-      type="search"
-      :placeholder="placeholder"
-      :aria-label="placeholder"
-      variant="adm"
-      class="min-w-0 flex-1 sm:w-[234px] sm:flex-none"
-      @update:model-value="onInput"
-    />
+    <span :class="cn('min-w-0 flex-1 sm:w-[234px] sm:flex-none', props.inputClass)">
+      <Input
+        :model-value="model"
+        type="search"
+        :placeholder="placeholder"
+        :aria-label="placeholder"
+        variant="adm"
+        class="w-full"
+        @update:model-value="onInput"
+      />
+    </span>
     <Button type="submit" variant="adm-action" size="adm-md" class="shrink-0">
       Search
     </Button>

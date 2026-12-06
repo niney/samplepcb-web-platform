@@ -28,13 +28,18 @@ const emit = defineEmits<{ 'update:page': [page: number] }>();
 
 const totalPages = computed(() => Math.max(1, Math.ceil(props.total / props.pageSize)));
 
-// numbers — 지금 쪽을 가운데 두는 다섯 칸 창(양끝에서는 창이 끝에 붙는다).
+// numbers — 지금 쪽을 가운데 두는 다섯 칸 창(양끝에서는 창이 끝에 붙는다). 창 밖에 쪽이 남으면 첫 쪽·끝 쪽을
+// 양끝에 붙이고 사이를 '…'로 잇는다(1 … 5 6 7 8 9 … 819) — 이관 주문처럼 수백 쪽이면 끝으로 한 번에 갈 길이 있어야 한다.
 const WINDOW = 5;
-const windowPages = computed<number[]>(() => {
+type PageItem = number | 'gap-start' | 'gap-end';
+const windowPages = computed<PageItem[]>(() => {
   const last = totalPages.value;
   const start = Math.max(1, Math.min(props.page - Math.floor(WINDOW / 2), last - WINDOW + 1));
   const end = Math.min(last, start + WINDOW - 1);
-  return Array.from({ length: Math.max(0, end - start + 1) }, (_, index) => start + index);
+  const items: PageItem[] = Array.from({ length: Math.max(0, end - start + 1) }, (_, index) => start + index);
+  if (start > 1) items.unshift(...(start > 2 ? [1, 'gap-start' as const] : [1]));
+  if (end < last) items.push(...(end < last - 1 ? ['gap-end' as const, last] : [last]));
+  return items;
 });
 const go = (page: number): void => {
   if (page >= 1 && page <= totalPages.value && page !== props.page) emit('update:page', page);
@@ -55,7 +60,9 @@ const go = (page: number): void => {
       </button>
       <ol class="flex items-center gap-4.5 text-center text-base leading-normal whitespace-nowrap">
         <li v-for="item in windowPages" :key="item">
+          <span v-if="typeof item !== 'number'" class="text-adm-page-ink" aria-hidden="true">…</span>
           <button
+            v-else
             type="button"
             class="tabular-nums"
             :class="item === page

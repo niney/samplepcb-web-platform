@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowRightIcon } from '@lucide/vue';
 import type { AdminPcbRfqCaseItemType, AdminPcbRfqTabType } from '@sp/api-contract';
 import { pcbMarginPercent } from '@sp/api-contract';
 import { fmtKstDate as fmtDate } from '@sp/utils';
@@ -11,7 +10,6 @@ import { useListOrigin } from '@/next/lib/admin-origin';
 import { useRowSelection } from '@/admin/useRowSelection';
 import { fmtPcbAmount, pcbKrwSuffix } from '@/lib/pcb-money';
 import { pcbCaseTo, queryPage, queryString, queryTab, replacePcbListQuery } from '@/next/pcb-navigation';
-import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/next/components/ui/tooltip';
@@ -20,7 +18,7 @@ import PageHeader from '@/next/components/common/PageHeader.vue';
 import QueueTabs from '@/next/components/common/QueueTabs.vue';
 import RowCheckbox from '@/next/components/common/RowCheckbox.vue';
 import SearchInput from '@/next/components/common/SearchInput.vue';
-import TableCard from '@/next/components/common/TableCard.vue';
+import StatusChip from '@/next/components/common/StatusChip.vue';
 import TableEmptyRow from '@/next/components/common/TableEmptyRow.vue';
 import type { QueueTab } from '@/next/components/common/queue-tabs';
 import CustomerCell from '@/next/components/common/CustomerCell.vue';
@@ -28,11 +26,16 @@ import DeleteQuoteDialog from '@/next/components/pcb/DeleteQuoteDialog.vue';
 import SelectionBar from '@/next/components/common/SelectionBar.vue';
 import TodoQueue from '@/next/components/pcb/TodoQueue.vue';
 import { pcbCategoryBadge, pcbQuoteBadge, pcbRfqReplyBadge } from '@/next/components/pcb/pcb-badges';
+import rowChevron from '@/assets/admin/case/ic-chevron-more.svg';
 
 // PCB 견적요청(RFQ) 워크큐 — docs/PCB_PARTNER_TRACK.md §5.4. 큐 흐름:
 //   요청 대기(RFQ 미발송 — 스펙 축) → 회신 대기 → 선정 대기(내 차례) → 확정가 대기 → 견적 완료.
 // 첫 탭이 스펙 축인 이유: RFQ 행이 없는 건은 RFQ 축 모수에 들어올 수 없다. 배정·비교·선정
 // 조작은 Case 상세(RFQ 패널)가 전담하고, 여기서는 조감과 진입만.
+//
+// 모양 — 피그마 Samplepcb_Admin 의 PCB 목록 틀(발주·EQ 「02-4」 등, 2026-12-06). 이 화면 자체의 시안은 없어 같은 틀에
+// 칸을 다시 짰다: 상태(고객 견적 + 협력사 회신)는 가운데 칩 칸, 확정가는 굵은 금액 칸, 선정 협력사는 이름 위·선정가 아래
+// 두 줄, 마진은 따로 칸(음수면 빨강 — 판단에 쓰는 숫자라 행을 훑을 때 보여야 한다).
 
 type RfqTabKey = AdminPcbRfqTabType | 'todo';
 
@@ -67,6 +70,13 @@ const tabs = computed<QueueTab<RfqTabKey>[]>(() => [
   { key: 'priced', label: '견적 완료', count: counts.value?.priced ?? null },
   { key: 'all', label: '전체', count: counts.value?.all ?? null },
 ]);
+
+// 머리 설명 — 요청 대기 탭은 다른 목록(스펙 축)이라 그 큐가 무엇인지를 말한다.
+const description = computed(() =>
+  tab.value === 'todo'
+    ? '협력사 견적요청을 아직 보내지 않은 건입니다 — 행을 열어 RFQ 패널에서 시작하세요. 레거시 이관 건은 이 큐에서 제외됩니다.'
+    : '협력사 견적요청부터 선정·확정가까지 — 배정·비교·선정은 Case 상세의 RFQ 패널에서 합니다.',
+);
 
 // 배치 삭제 선택 — 행은 견적(Case) 단위라 진행현황과 같은 규칙·툴바·대화상자를 쓴다
 // (차단·경고·사유 판정은 서버가 정본 — RFQ 만 나간 건은 "메일은 회수되지 않는다" 경고가 붙는다).
@@ -111,142 +121,195 @@ const marginOf = (row: AdminPcbRfqCaseItemType): number | null =>
     ? null
     : pcbMarginPercent(row.finalPrice, row.selectedKrwAmount);
 
+// 최근 요청 경과일 — 회신이 덜 모인 건만 붙인다(협력사를 기다린 날수). 회신이 다 모인 건의 D+n 은 소음이다.
+const waitingDays = (row: AdminPcbRfqCaseItemType): number | null =>
+  row.rfqQuoted >= row.rfqTotal
+    ? null
+    : Math.max(0, Math.floor((Date.now() - new Date(row.latestRequestedAt).getTime()) / 86_400_000));
+
 function openCase(specId: number): void {
   void router.push(pcbCaseTo(specId, 'rfqs', route.fullPath));
 }
 </script>
 
 <template>
-  <div class="flex flex-col gap-6">
-    <PageHeader
-      title="PCB 견적요청 (RFQ)"
-      description="협력사 견적요청부터 선정·확정가까지 — 배정·비교·선정은 Case 상세의 RFQ 패널에서 합니다."
-    />
+  <div class="flex flex-col">
+    <PageHeader title="PCB 견적요청" :description="description" inline />
 
-    <QueueTabs v-model="tab" :tabs="tabs">
-      <template v-if="tab !== 'todo'" #end>
-        <SearchInput v-model="searchText" placeholder="프로젝트명·고객명·아이디 검색" @search="applySearch" />
-      </template>
-    </QueueTabs>
+    <QueueTabs v-model="tab" :tabs="tabs" variant="pill" class="mt-[22px]" />
 
     <!-- 요청 대기 — RFQ 행이 아직 없는 스펙 축(RFQ 축에는 존재하지 않는 모수) -->
     <TodoQueue v-if="tab === 'todo'" kind="todo_rfq" from="rfqs" action-label="견적요청" empty-text="요청 대기 건이 없습니다." />
 
     <template v-else>
-      <SelectionBar :count="selection.selectedIds.value.length" @delete="deleteIds = [...selection.selectedIds.value]" />
+      <div class="mt-4 flex flex-wrap items-end justify-between gap-3">
+        <SearchInput
+          v-model="searchText"
+          variant="boxed"
+          placeholder="프로젝트, 고객명, 아이디 검색"
+          @search="applySearch"
+        />
+        <SelectionBar compact :count="selection.selectedIds.value.length" @delete="deleteIds = [...selection.selectedIds.value]" />
+      </div>
 
-      <TableCard>
-        <TooltipProvider>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead class="w-10">
+      <!-- 표 — 1632px 기준 열 폭. 프로젝트 칸이 남는 폭을 갖는다. -->
+      <TooltipProvider>
+        <Table variant="adm" class="mt-5 min-w-[1500px] table-fixed">
+          <colgroup>
+            <col class="w-[150px]">
+            <col>
+            <col class="w-[156px]">
+            <col class="w-[146px]">
+            <col class="w-[176px]">
+            <col class="w-[136px]">
+            <col class="w-[196px]">
+            <col class="w-[86px]">
+            <col class="w-[156px]">
+            <col class="w-[110px]">
+          </colgroup>
+          <TableHeader>
+            <TableRow>
+              <TableHead>
+                <span class="flex items-center gap-5">
                   <RowCheckbox
                     :checked="headerChecked"
                     label="현재 페이지 전체 선택"
                     :disabled="rows.length === 0"
+                    variant="adm"
                     @change="selection.toggleAll"
                   />
-                </TableHead>
-                <TableHead>견적</TableHead>
-                <TableHead>프로젝트</TableHead>
-                <TableHead>고객명</TableHead>
-                <TableHead>분류/수량</TableHead>
-                <TableHead>고객 견적</TableHead>
-                <TableHead>협력사 RFQ</TableHead>
-                <TableHead>선정 협력사</TableHead>
-                <TableHead>최근 요청</TableHead>
-                <TableHead />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              <TableRow
-                v-for="row in rows"
-                :key="row.specId"
-                class="cursor-pointer"
-                :data-state="selection.isSelected(row.specId) ? 'selected' : undefined"
-                @click="openCase(row.specId)"
-              >
-                <TableCell>
+                  견적
+                </span>
+              </TableHead>
+              <TableHead>프로젝트</TableHead>
+              <TableHead>고객명</TableHead>
+              <TableHead>분류/수량</TableHead>
+              <TableHead class="text-center">상태</TableHead>
+              <TableHead>확정가</TableHead>
+              <TableHead>선정 협력사</TableHead>
+              <TableHead>마진</TableHead>
+              <TableHead>최근 요청</TableHead>
+              <TableHead><span class="sr-only">열기</span></TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            <TableRow
+              v-for="row in rows"
+              :key="row.specId"
+              class="h-[50px] cursor-pointer"
+              :data-state="selection.isSelected(row.specId) ? 'selected' : undefined"
+              :data-rfq-row="row.specId"
+              @click="openCase(row.specId)"
+            >
+              <TableCell>
+                <span class="flex items-center gap-5">
                   <RowCheckbox
                     :checked="selection.isSelected(row.specId)"
                     :label="`Q${String(row.specId)} 선택`"
+                    variant="adm"
                     @change="selection.toggleOne(row.specId)"
                   />
-                </TableCell>
-                <TableCell>
-                  <span class="text-muted-foreground font-mono text-xs">Q{{ row.specId }}</span>
-                </TableCell>
-                <TableCell>
-                  <span class="block max-w-xs truncate font-medium" :title="row.projectName">{{ row.projectName }}</span>
-                </TableCell>
-                <TableCell>
-                  <CustomerCell :name="row.customerName" :mb-id="row.mbId" :smt="row.smt" />
-                </TableCell>
-                <!-- 분류는 배지로 — standard 와 advance 는 공정·단가가 다른 물건이라 행을 훑을 때 갈려야 한다 -->
-                <TableCell>
-                  <span class="inline-flex items-center gap-1.5">
-                    <Badge :variant="pcbCategoryBadge(row.category).variant">
-                      {{ pcbCategoryBadge(row.category).label }}
-                    </Badge>
-                    <span class="tabular-nums">{{ row.qty }}매</span>
-                  </span>
-                </TableCell>
-                <TableCell>
-                  <span class="inline-flex items-center gap-1.5">
-                    <Badge :variant="pcbQuoteBadge(row.quoteStatus).variant">{{ pcbQuoteBadge(row.quoteStatus).label }}</Badge>
-                    <span v-if="row.finalPrice !== null" class="text-muted-foreground text-xs tabular-nums">
-                      {{ fmtPcbAmount('KRW', row.finalPrice) }}
-                    </span>
-                  </span>
-                </TableCell>
-                <TableCell>
-                  <Badge :variant="pcbRfqReplyBadge(row.rfqQuoted, row.rfqTotal).variant">
+                  <span class="text-adm-ink text-sm leading-5">Q{{ row.specId }}</span>
+                </span>
+              </TableCell>
+              <TableCell>
+                <span class="text-adm-ink font-noto block truncate text-sm leading-5 font-medium" :title="row.projectName">
+                  {{ row.projectName }}
+                </span>
+              </TableCell>
+              <TableCell>
+                <CustomerCell :name="row.customerName" :mb-id="row.mbId" :smt="row.smt" stacked />
+              </TableCell>
+              <!-- 분류는 칩으로 — standard 와 advance 는 공정·단가가 다른 물건이라 행을 훑을 때 갈려야 한다 -->
+              <TableCell>
+                <span class="inline-flex items-center gap-1.5">
+                  <StatusChip :variant="pcbCategoryBadge(row.category).variant">{{ pcbCategoryBadge(row.category).label }}</StatusChip>
+                  <span class="text-adm-ink text-sm leading-4 tabular-nums">{{ row.qty }}매</span>
+                </span>
+              </TableCell>
+              <!-- 상태 — 고객 견적(확정가 게이트) + 협력사 회신 진척 -->
+              <TableCell class="text-center">
+                <span class="inline-flex flex-wrap items-center justify-center gap-1 py-1">
+                  <StatusChip :variant="pcbQuoteBadge(row.quoteStatus).variant">{{ pcbQuoteBadge(row.quoteStatus).label }}</StatusChip>
+                  <StatusChip :variant="pcbRfqReplyBadge(row.rfqQuoted, row.rfqTotal).variant">
                     {{ pcbRfqReplyBadge(row.rfqQuoted, row.rfqTotal).label }}
-                  </Badge>
-                </TableCell>
-                <TableCell>
-                  <!-- 선정가(우리 원가) — 확정가를 매기러 행을 열지 않아도 목록에서 판단이 서게 한다.
-                       값은 선정 시점 박제라 오늘 환율로 흔들리지 않는다. -->
-                  <div v-if="row.selectedPartnerName !== null" class="space-y-0.5">
-                    <Badge variant="outline">{{ row.selectedPartnerName }}</Badge>
-                    <p v-if="row.selectedPrice !== null" class="flex items-center gap-1.5 text-xs tabular-nums">
-                      {{ fmtPcbAmount(row.selectedCurrency ?? 'KRW', row.selectedPrice) }}
-                      <span class="text-muted-foreground">
-                        {{ pcbKrwSuffix(row.selectedCurrency ?? 'KRW', row.selectedKrwAmount) }}
-                      </span>
-                      <Tooltip v-if="marginOf(row) !== null">
-                        <TooltipTrigger as-child>
-                          <Badge :variant="(marginOf(row) ?? 0) < 0 ? 'danger' : 'secondary'">마진 {{ marginOf(row) }}%</Badge>
-                        </TooltipTrigger>
-                        <TooltipContent>확정가에서 VAT 를 걷어낸 뒤 선정가와 비교한 값입니다 — 선정 모달의 마진%와 같은 식.</TooltipContent>
-                      </Tooltip>
-                    </p>
-                  </div>
-                  <span v-else class="text-muted-foreground">—</span>
-                </TableCell>
-                <TableCell>
-                  <span class="text-muted-foreground">{{ fmtDate(row.latestRequestedAt) }}</span>
-                </TableCell>
-                <TableCell class="text-right">
-                  <Button variant="outline" size="sm" @click.stop="openCase(row.specId)">
-                    RFQ 관리
-                    <ArrowRightIcon />
-                  </Button>
-                </TableCell>
-              </TableRow>
-              <TableEmptyRow
-                v-if="rows.length === 0"
-                :colspan="10"
-                :loading="list.isFetching.value"
-                text="해당 상태의 견적요청이 없습니다 — 시작은 [요청 대기] 탭에서 합니다."
-              />
-            </TableBody>
-          </Table>
-        </TooltipProvider>
-      </TableCard>
+                  </StatusChip>
+                </span>
+              </TableCell>
+              <TableCell>
+                <span v-if="row.finalPrice !== null" class="text-adm-ink text-sm leading-4 font-bold tabular-nums">
+                  {{ fmtPcbAmount('KRW', row.finalPrice) }}
+                </span>
+                <span v-else class="text-adm-ink-4 text-sm leading-4">-</span>
+              </TableCell>
+              <!-- 선정가(우리 원가) — 확정가를 매기러 행을 열지 않아도 목록에서 판단이 서게 한다.
+                   값은 선정 시점 박제라 오늘 환율로 흔들리지 않는다. -->
+              <TableCell>
+                <span v-if="row.selectedPartnerName !== null" class="font-noto flex min-w-0 flex-col gap-0.5">
+                  <span class="text-adm-ink truncate text-sm leading-5" :title="row.selectedPartnerName">{{ row.selectedPartnerName }}</span>
+                  <span v-if="row.selectedPrice !== null" class="text-adm-ink-4 truncate text-xs leading-4 tabular-nums">
+                    {{ fmtPcbAmount(row.selectedCurrency ?? 'KRW', row.selectedPrice) }}
+                    {{ pcbKrwSuffix(row.selectedCurrency ?? 'KRW', row.selectedKrwAmount) }}
+                  </span>
+                </span>
+                <span v-else class="text-adm-ink-4 text-sm leading-4">-</span>
+              </TableCell>
+              <TableCell>
+                <Tooltip v-if="marginOf(row) !== null">
+                  <TooltipTrigger as-child>
+                    <span
+                      class="text-sm leading-4 font-bold tabular-nums"
+                      :class="(marginOf(row) ?? 0) < 0 ? 'text-adm-danger' : 'text-adm-ink'"
+                      data-rfq-margin
+                    >
+                      {{ marginOf(row) }}%
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent>확정가에서 VAT 를 걷어낸 뒤 선정가와 비교한 값입니다 — 선정 모달의 마진%와 같은 식.</TooltipContent>
+                </Tooltip>
+                <span v-else class="text-adm-ink-4 text-sm leading-4">-</span>
+              </TableCell>
+              <TableCell>
+                <span class="font-noto inline-flex items-center gap-1.5 text-sm leading-4 whitespace-nowrap tabular-nums">
+                  <span class="text-adm-ink-2">{{ fmtDate(row.latestRequestedAt) }}</span>
+                  <span
+                    v-if="waitingDays(row) !== null"
+                    class="text-adm-ink font-medium"
+                    title="회신이 덜 모인 건 — 최근 요청 뒤 지난 날수"
+                  >D+{{ waitingDays(row) }}</span>
+                </span>
+              </TableCell>
+              <TableCell class="text-right">
+                <Button variant="adm-outline" size="adm-xs" @click.stop="openCase(row.specId)">
+                  견적 상세
+                  <span class="relative ml-0.5 h-1.5 w-[3px] shrink-0">
+                    <img :src="rowChevron" alt="" class="absolute inset-[-8.33%_-23.57%_-8.33%_-16.67%] block max-w-none">
+                  </span>
+                </Button>
+              </TableCell>
+            </TableRow>
+            <TableEmptyRow
+              v-if="rows.length === 0"
+              variant="adm"
+              :colspan="10"
+              :loading="list.isFetching.value"
+              text="해당 상태의 견적요청이 없습니다."
+            >
+              해당 상태의 견적요청이 없습니다.<br>
+              견적요청은 [요청 대기] 탭에서 시작합니다.
+            </TableEmptyRow>
+          </TableBody>
+        </Table>
+      </TooltipProvider>
 
-      <ListPagination :page="filters.page" :page-size="filters.pageSize" :total="total" @update:page="setPage" />
+      <ListPagination
+        variant="numbers"
+        class="mt-[26px]"
+        :page="filters.page"
+        :page-size="filters.pageSize"
+        :total="total"
+        @update:page="setPage"
+      />
     </template>
 
     <!-- 배치 영구 삭제 — 진행현황·견적 관리와 같은 대화상자(서버 판정이 정본) -->

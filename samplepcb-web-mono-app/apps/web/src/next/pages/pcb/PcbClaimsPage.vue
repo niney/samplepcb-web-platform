@@ -23,6 +23,7 @@ import {
   useUploadAdminPcbClaimFile,
   type AdminPcbClaimFilters,
 } from '@/admin/useAdminPcbClaims';
+import rowChevron from '@/assets/admin/case/ic-chevron-more.svg';
 import { useAdminPcbAsCandidates } from '@/admin/useAdminPcbAsCases';
 import { pcbCaseTo, queryPage, queryString, queryTab, replacePcbListQuery } from '@/next/pcb-navigation';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
@@ -49,13 +50,16 @@ import PageHeader from '@/next/components/common/PageHeader.vue';
 import Panel from '@/next/components/common/Panel.vue';
 import QueueTabs from '@/next/components/common/QueueTabs.vue';
 import SearchInput from '@/next/components/common/SearchInput.vue';
-import TableCard from '@/next/components/common/TableCard.vue';
+import StatusChip from '@/next/components/common/StatusChip.vue';
 import TableEmptyRow from '@/next/components/common/TableEmptyRow.vue';
 import type { QueueTab } from '@/next/components/common/queue-tabs';
 import { pcbClaimStatusBadge } from '@/next/components/pcb/claims/claim-badges';
 
 // PCB A/S·클레임 워크큐(P5) — 배송 후 고객 접수를 검토·판정하는 단일 창구.
 // 다른 PCB 워크큐와 같은 골격: 탭+검색(URL 쿼리 동기화)·표·Case 딥링크(?from=claims).
+// 모양은 피그마 Samplepcb_Admin 「02-6 PCB_A/S클레임」(276:127714, 2026-12-06) — 진행현황 목록과 같은 골격(제목+설명 한 줄 →
+// 알약 탭 → 검색 상자·Search → 표 → 쪽 번호). 시안에 잘못 붙은 머리('협력사 선적 …')·설명(삭제기록 문구)·빈 칸 문구
+// (배송 화면 것)는 옮기지 않았다.
 // 판정의 PCB 고유 축: 귀책(faultType)·처리(resolutionKind)·재생산 핸드오프(대상 협력사 지정 시
 // A/S 케이스 초안 생성·연결)·금액 기록·회수 메모. 실행(재생산 회신·환불 실집행)은 각자의 창구가 맡는다.
 
@@ -304,110 +308,159 @@ const claimOpen = (status: PcbClaimStatusType): boolean =>
 </script>
 
 <template>
-  <div class="flex flex-col gap-6">
-    <PageHeader title="PCB A/S·클레임">
+  <div class="flex flex-col">
+    <PageHeader title="A/S·클레임" inline>
       <template #description>
-        배송 후 고객 접수를 검토하고 <b class="text-foreground font-semibold">귀책·처리 방식을 판정</b>합니다 — 재생산은
-        A/S 케이스로, 환불은 주문 환불 기록으로 이어지며 주문 상태를 자동으로 바꾸지 않습니다. 대리 접수는 Case 상세에서.
+        배송 후 고객 접수를 검토하고 귀책·처리 방식을 판정합니다 — 재생산은 A/S 케이스로, 환불은 주문 환불 기록으로
+        이어지며 주문 상태를 자동으로 바꾸지 않습니다. 대리 접수는 Case 상세에서.
       </template>
     </PageHeader>
 
-    <QueueTabs v-model="tab" :tabs="tabs">
-      <template #end>
-        <SearchInput v-model="searchText" placeholder="프로젝트·고객 아이디·주문번호 검색" @search="applySearch" />
-      </template>
-    </QueueTabs>
+    <QueueTabs v-model="tab" :tabs="tabs" variant="pill" class="mt-[22px]" />
 
-    <TableCard>
-      <TooltipProvider>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>접수일</TableHead>
-              <TableHead>상태</TableHead>
-              <TableHead>프로젝트</TableHead>
-              <TableHead>유형</TableHead>
-              <TableHead>증상</TableHead>
-              <TableHead>고객</TableHead>
-              <TableHead>문제 수량</TableHead>
-              <TableHead>고객 희망</TableHead>
-              <TableHead>판정</TableHead>
-              <TableHead />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            <TableRow v-for="claim in items" :key="claim.id" class="cursor-pointer" @click="openDetail(claim.id)">
-              <TableCell class="text-muted-foreground">{{ fmtDate(claim.submittedAt) }}</TableCell>
-              <TableCell>
-                <span class="inline-flex items-center gap-1">
-                  <Badge :variant="pcbClaimStatusBadge(claim.status).variant">
-                    {{ pcbClaimStatusBadge(claim.status).label }}
-                  </Badge>
-                  <Tooltip v-if="claim.createdByRole === 'admin'">
-                    <TooltipTrigger as-child>
-                      <Badge variant="outline">대리</Badge>
-                    </TooltipTrigger>
-                    <TooltipContent>관리자가 전화·메일 접수를 대신 입력한 건</TooltipContent>
-                  </Tooltip>
+    <SearchInput
+      v-model="searchText"
+      variant="boxed"
+      input-class="sm:w-[247px]"
+      class="mt-4"
+      placeholder="프로젝트, 고객, 아이디, 주문번호 검색"
+      @search="applySearch"
+    />
+
+    <!-- 표 — 피그마 「02-6 PCB_A/S클레임」(276:127714) 1632px 기준 열 폭(접수일 230 · 상태 ~103 · 유형 167 ·
+         증상 166 · 고객 136 · 문제 수량 97 · 고객 희망 167). 시안은 빈 상태뿐이라 행 끝 단추 칸이 없다 — 단추 칸(150)을
+         덧붙인 만큼 프로젝트 칸이 줄어 유형부터 오른쪽 머리가 시안보다 왼쪽에 선다. 상태는 칩 두 개(대리)면 줄바꿈.
+         행 클릭 = 처리 대화상자(이 화면이 판정의 단일 창구), Case 는 오른쪽 [주문상세]. -->
+    <TooltipProvider>
+      <Table variant="adm" class="mt-5 min-w-[1500px] table-fixed">
+        <colgroup>
+          <col class="w-[230px]">
+          <col class="w-[110px]">
+          <col>
+          <col class="w-[167px]">
+          <col class="w-[166px]">
+          <col class="w-[136px]">
+          <col class="w-[97px]">
+          <col class="w-[167px]">
+          <col class="w-[137px]">
+          <col class="w-[150px]">
+        </colgroup>
+        <TableHeader>
+          <TableRow>
+            <TableHead>접수일</TableHead>
+            <TableHead>상태</TableHead>
+            <TableHead>프로젝트</TableHead>
+            <TableHead>유형</TableHead>
+            <TableHead>증상</TableHead>
+            <TableHead>고객</TableHead>
+            <TableHead>문제 수량</TableHead>
+            <TableHead>고객 희망</TableHead>
+            <TableHead>판정</TableHead>
+            <TableHead><span class="sr-only">동작</span></TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <TableRow
+            v-for="claim in items"
+            :key="claim.id"
+            class="h-[50px] cursor-pointer"
+            :data-claim-row="claim.id"
+            @click="openDetail(claim.id)"
+          >
+            <TableCell>
+              <span class="text-adm-ink-2 text-sm leading-4 tabular-nums">{{ fmtDate(claim.submittedAt) }}</span>
+            </TableCell>
+            <TableCell>
+              <span class="flex flex-wrap items-center gap-1">
+                <StatusChip :variant="pcbClaimStatusBadge(claim.status).variant">
+                  {{ pcbClaimStatusBadge(claim.status).label }}
+                </StatusChip>
+                <Tooltip v-if="claim.createdByRole === 'admin'">
+                  <TooltipTrigger as-child>
+                    <StatusChip variant="secondary">대리</StatusChip>
+                  </TooltipTrigger>
+                  <TooltipContent>관리자가 전화·메일 접수를 대신 입력한 건</TooltipContent>
+                </Tooltip>
+              </span>
+            </TableCell>
+            <TableCell>
+              <span class="font-noto flex min-w-0 flex-col gap-0.5" :title="claim.projectName">
+                <span class="text-adm-ink truncate text-sm leading-5 font-medium">{{ claim.projectName }}</span>
+                <span class="text-adm-ink-4 text-xs leading-4">Q{{ claim.specId }}</span>
+              </span>
+            </TableCell>
+            <TableCell>
+              <span class="text-adm-ink text-sm leading-5">{{ PCB_CLAIM_KIND_LABELS[claim.kind] }}</span>
+            </TableCell>
+            <TableCell>
+              <span class="text-adm-ink-2 flex min-w-0 items-center gap-1.5 text-sm leading-5" :title="claim.description">
+                <span class="truncate">{{ claim.description }}</span>
+                <span v-if="claim.files.length > 0" class="inline-flex shrink-0 items-center gap-0.5 text-xs">
+                  <PaperclipIcon class="size-3" />{{ claim.files.length }}
                 </span>
-              </TableCell>
-              <TableCell>
-                <span class="flex max-w-56 items-baseline gap-1.5" :title="claim.projectName">
-                  <span class="text-muted-foreground shrink-0 font-mono text-xs">Q{{ claim.specId }}</span>
-                  <span class="truncate font-medium">{{ claim.projectName }}</span>
-                </span>
-              </TableCell>
-              <TableCell>{{ PCB_CLAIM_KIND_LABELS[claim.kind] }}</TableCell>
-              <TableCell>
-                <span class="text-muted-foreground flex max-w-xs items-center gap-1.5" :title="claim.description">
-                  <span class="truncate">{{ claim.description }}</span>
-                  <span v-if="claim.files.length > 0" class="inline-flex shrink-0 items-center gap-0.5 text-xs">
-                    <PaperclipIcon class="size-3" />{{ claim.files.length }}
+              </span>
+            </TableCell>
+            <TableCell>
+              <span class="font-noto flex min-w-0 flex-col gap-0.5">
+                <span class="text-adm-ink truncate text-sm leading-5">{{ claim.mbId }}</span>
+                <span class="text-adm-ink-4 truncate text-xs leading-4 tabular-nums">{{ claim.odId }}</span>
+              </span>
+            </TableCell>
+            <TableCell>
+              <span class="text-adm-ink text-sm leading-4 tabular-nums">{{ claim.affectedQty }} / {{ claim.orderedQty }}</span>
+            </TableCell>
+            <TableCell>
+              <span class="text-adm-ink-2 block truncate text-sm leading-5">{{ PCB_CLAIM_REMEDY_LABELS[claim.requestedRemedy] }}</span>
+            </TableCell>
+            <TableCell>
+              <span v-if="claim.resolutionKind !== null" class="inline-flex items-center gap-1.5">
+                <StatusChip variant="success">{{ PCB_CLAIM_RESOLUTION_LABELS[claim.resolutionKind] }}</StatusChip>
+                <StatusChip v-if="claim.asCaseId !== null" variant="info">A/S #{{ claim.asCaseId }}</StatusChip>
+              </span>
+              <span v-else-if="claim.status === 'rejected'" class="text-adm-ink-4 text-sm leading-4">처리 불가</span>
+              <span v-else class="text-adm-ink-4 text-sm leading-4">-</span>
+            </TableCell>
+            <TableCell class="text-right">
+              <span class="inline-flex items-center gap-1.5">
+                <Button
+                  :variant="claimOpen(claim.status) ? 'adm-primary' : 'adm-outline'"
+                  size="adm-xs"
+                  data-claim-open
+                  @click.stop="openDetail(claim.id)"
+                >
+                  {{ claimOpen(claim.status) ? '처리' : '내용' }}
+                </Button>
+                <Button variant="adm-outline" size="adm-xs" @click.stop="openCase(claim.specId)">
+                  주문상세
+                  <span class="relative ml-0.5 h-1.5 w-[3px] shrink-0">
+                    <img :src="rowChevron" alt="" class="absolute inset-[-8.33%_-23.57%_-8.33%_-16.67%] block max-w-none">
                   </span>
-                </span>
-              </TableCell>
-              <TableCell>
-                {{ claim.mbId }}
-                <span class="text-muted-foreground block font-mono text-xs">{{ claim.odId }}</span>
-              </TableCell>
-              <TableCell class="tabular-nums">{{ claim.affectedQty }} / {{ claim.orderedQty }}</TableCell>
-              <TableCell class="text-muted-foreground text-xs">{{ PCB_CLAIM_REMEDY_LABELS[claim.requestedRemedy] }}</TableCell>
-              <TableCell>
-                <span v-if="claim.resolutionKind !== null" class="inline-flex items-center gap-1">
-                  <Badge variant="success">{{ PCB_CLAIM_RESOLUTION_LABELS[claim.resolutionKind] }}</Badge>
-                  <Badge v-if="claim.asCaseId !== null" variant="info">A/S #{{ claim.asCaseId }}</Badge>
-                </span>
-                <span v-else-if="claim.status === 'rejected'" class="text-muted-foreground text-xs">처리 불가</span>
-                <span v-else class="text-muted-foreground">—</span>
-              </TableCell>
-              <TableCell class="text-right">
-                <span class="inline-flex items-center gap-1.5">
-                  <Button
-                    :variant="claimOpen(claim.status) ? 'default' : 'outline'"
-                    size="sm"
-                    @click.stop="openDetail(claim.id)"
-                  >
-                    {{ claimOpen(claim.status) ? '처리' : '내용' }}
-                  </Button>
-                  <Button variant="outline" size="sm" @click.stop="openCase(claim.specId)">
-                    Case 열기
-                    <ArrowRightIcon />
-                  </Button>
-                </span>
-              </TableCell>
-            </TableRow>
-            <TableEmptyRow
-              v-if="items.length === 0"
-              :colspan="10"
-              :loading="listQuery.isFetching.value"
-              text="해당 상태의 접수가 없습니다."
-            />
-          </TableBody>
-        </Table>
-      </TooltipProvider>
-    </TableCard>
+                </Button>
+              </span>
+            </TableCell>
+          </TableRow>
+          <TableEmptyRow
+            v-if="items.length === 0"
+            variant="adm"
+            :colspan="10"
+            :loading="listQuery.isFetching.value"
+            text="해당 상태의 접수가 없습니다."
+          >
+            해당 상태의 A/S·클레임 접수가 없습니다.<br>
+            고객이 배송 후 접수하거나 Case 상세에서 대리 접수하면 여기로 들어옵니다.
+          </TableEmptyRow>
+        </TableBody>
+      </Table>
+    </TooltipProvider>
 
-    <ListPagination :page="filters.page" :page-size="filters.pageSize" :total="total" @update:page="setPage" />
+    <ListPagination
+      variant="numbers"
+      class="mt-[26px]"
+      :page="filters.page"
+      :page-size="filters.pageSize"
+      :total="total"
+      @update:page="setPage"
+    />
 
     <!-- 처리 대화상자 — 배경 클릭·Esc 로 닫힌다(처리 중에는 닫지 않는다) -->
     <Dialog :open="selectedClaim !== null" @update:open="onDialogOpenChange">

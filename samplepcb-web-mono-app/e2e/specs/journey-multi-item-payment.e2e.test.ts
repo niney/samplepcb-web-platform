@@ -176,8 +176,8 @@ describe.skipIf(!RUN || !JOURNEY)('다건 PCB 주문·결제 단위 진단(3회 
   ): Promise<any> => {
     await admin.page.goto(`${BASE_URL}/app/admin/pcb/orders`, { waitUntil: 'domcontentloaded' });
     await admin.page.getByRole('heading', { name: 'PCB 주문·결제' }).waitFor({ timeout: 30_000 });
-    if (tab === 'active') await admin.page.getByRole('button', { name: /^진행 중/ }).click();
-    const search = admin.page.getByPlaceholder('프로젝트·고객명·아이디·주문번호 검색');
+    if (tab === 'active') await admin.page.getByRole('tab', { name: /^진행 중/ }).click();
+    const search = admin.page.getByPlaceholder('프로젝트, 고객명, 아이디, 주문번호 검색');
     await search.fill(odId);
     await search.press('Enter');
     const rows = admin.page.locator('tbody tr').filter({ hasText: odId });
@@ -389,8 +389,9 @@ describe.skipIf(!RUN || !JOURNEY)('다건 PCB 주문·결제 단위 진단(3회 
 
       const activeRows = await searchAdminRows(placed.odId, 'active');
       expect(await activeRows.count()).toBe(2);
+      // 주문 결제 칸(주문 단위 — 굵은 주문 금액 + 내역 title)은 묶음당 한 번만(rowspan).
       expect(
-        await activeRows.getByText('현금수납', { exact: true }).count(),
+        await activeRows.locator('[data-order-payment]').count(),
         '주문 전체 결제 블록은 묶음당 한 번만 표시',
       ).toBe(1);
       for (const price of expectedPrices) {
@@ -478,8 +479,11 @@ describe.skipIf(!RUN || !JOURNEY)('다건 PCB 주문·결제 단위 진단(3회 
           `현금수납 ${String(due)}원, 환불 ${String(canceledLinePrice)}원, 순결제 ${String(remainingPrice)}원, 미수 0을 분리한다.`,
       );
       const refundRows = await searchAdminRows(placed.odId, 'active');
-      expect(await refundRows.getByText('환불', { exact: true }).count()).toBe(1);
-      expect(await refundRows.getByText('순결제', { exact: true }).count()).toBe(1);
+      // 환불이 끼면 주문 결제 칸에 순결제 한 줄이 붙고, 환불 내역은 칸의 title 에 남는다.
+      const refundPayment = refundRows.locator('[data-order-payment]');
+      expect(await refundPayment.count()).toBe(1);
+      expect(await refundPayment.innerText()).toContain('순결제');
+      expect(await refundPayment.getAttribute('title')).toContain(`환불 -₩${canceledLinePrice.toLocaleString('en-US')}`);
       await admin.page.goto(
         `${BASE_URL}/app/admin/pcb/cases/${String(Number(remaining?.specId ?? 0))}`,
         { waitUntil: 'domcontentloaded' },

@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowRightIcon } from '@lucide/vue';
 import {
   ADMIN_PCB_REMITTANCE_TAB_LABELS,
   ADMIN_PCB_REMITTANCE_TABS,
-  PCB_PO_STATUS_LABELS,
   type AdminPcbRemittanceItemType,
   type AdminPcbRemittanceTabType,
 } from '@sp/api-contract';
-import { fmtKstDate, kstDateOnly, kstToday } from '@sp/utils';
+import { fmtKstDate, kstToday } from '@sp/utils';
+import rowChevron from '@/assets/admin/case/ic-chevron-more.svg';
+import icSubtotal from '@/assets/admin/remit/ic-subtotal.svg';
 import {
   useAdminPcbRemittancePartners,
   useAdminPcbRemittances,
@@ -17,34 +17,36 @@ import {
 } from '@/admin/useAdminPcbRemittances';
 import { fmtPcbAmount } from '@/lib/pcb-money';
 import { pcbCaseTo, queryPage, queryString, queryTab, replacePcbListQuery } from '@/next/pcb-navigation';
-import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
-import { ButtonGroup } from '@/next/components/ui/button-group';
-import { Input } from '@/next/components/ui/input';
-import { NativeSelect, NativeSelectOption } from '@/next/components/ui/native-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
+import AdmDateFilter, { type AdmDatePreset } from '@/next/components/common/AdmDateFilter.vue';
 import ListPagination from '@/next/components/common/ListPagination.vue';
 import PageHeader from '@/next/components/common/PageHeader.vue';
 import QueueTabs from '@/next/components/common/QueueTabs.vue';
 import SearchInput from '@/next/components/common/SearchInput.vue';
-import TableCard from '@/next/components/common/TableCard.vue';
+import StatusChip from '@/next/components/common/StatusChip.vue';
 import TableEmptyRow from '@/next/components/common/TableEmptyRow.vue';
 import type { QueueTab } from '@/next/components/common/queue-tabs';
 import CustomerCell from '@/next/components/common/CustomerCell.vue';
 import RemittancePanel from '@/next/components/pcb/RemittancePanel.vue';
+import { pcbPoStatusBadge } from '@/next/components/pcb/pos/pos-badges';
 import {
   PCB_FREE_AS_BADGE,
   pcbReorderRoundBadge,
+  pcbRemittanceDueTiming,
   pcbRemittanceStatusBadge,
 } from '@/next/components/pcb/remittance/remittance-badges';
 
 // PCB 송금 워크큐(P3.11) — 경리·재무 역할 화면. 역할별 워크큐 교리(D12) 그대로 첫 탭이 대기 큐
 // (= 발주됐는데 한 푼도 안 나간 건)이고 배지도 그 수다. '협력사별' 탭은 "파트너사에 송금했는지"
 // 조감 — 통화별 잔액 한 줄.
+//
+// 모양은 피그마 Samplepcb_Admin 「02-5 PCB_PCB송금」(276:120886, 2026-12-06) — 진행현황 목록 골격에, 검색 왼쪽에
+// 통화별 소계 상자(지갑 그림 · '통화별 소계 | USD : 발주 …, 송금 …, 잔액 … (n건) - 무상 A/S 제외'). 견적번호는 프로젝트
+// 아래 줄로, 옛 '최근 송금' 칸은 송금액의 title 로 내렸다(최근 송금 날짜 조건은 남긴다 — 송금 대기 탭 밖에서).
+// 사용자 결정(12-06): 송금 예정은 시안의 'D+2' 대신 지금 말(D-n · 오늘 · n일 지연), 행 끝 단추는 [송금 기록] + [주문상세].
 
 type View = AdminPcbRemittanceTabType | 'partners';
-type LastRemittedFilterMode = 'single' | 'range';
-type LastRemittedPreset = 'today' | 'thisMonth' | 'lastMonth';
 const route = useRoute();
 const router = useRouter();
 const VIEW_KEYS: readonly View[] = [...ADMIN_PCB_REMITTANCE_TABS, 'partners'];
@@ -90,122 +92,59 @@ const elapsedDays = (iso: string): number => {
   return Math.max(0, Math.floor(ms / 86_400_000));
 };
 
-const DAY_MS = 86_400_000;
-/** 미지급 잔액이 있는 행만 예정일의 남은 날/지연을 말한다. 완납 뒤에는 과거 일정 경고를 끈다. */
+/** 미지급 잔액이 있는 행만 예정일의 남은 날/지연을 말한다(판정은 송금 팝업과 같은 pcbRemittanceDueTiming). */
+const DUE_TONE_CLASS = {
+  danger: 'text-adm-danger font-bold',
+  warning: 'text-adm-chip-warning font-bold',
+  info: 'text-adm-ink font-medium',
+} as const;
 const dueTiming = (row: AdminPcbRemittanceItemType): { label: string; className: string } | null => {
-  const dueOn = kstDateOnly(row.remittanceDueOn);
-  if (dueOn === null || row.summary.balance <= 0) return null;
-  const delta = Math.round((Date.parse(`${dueOn}T00:00:00Z`) - Date.parse(`${kstToday()}T00:00:00Z`)) / DAY_MS);
-  if (delta < 0) return { label: `${String(-delta)}일 지연`, className: 'text-destructive' };
-  if (delta === 0) return { label: '오늘', className: 'text-warning' };
-  return { label: `D-${String(delta)}`, className: 'text-info' };
+  const timing = pcbRemittanceDueTiming(row.remittanceDueOn, row.summary.balance);
+  return timing === null ? null : { label: timing.label, className: DUE_TONE_CLASS[timing.tone] };
 };
 
-// 최근 송금 필터 — 목록은 발주서 1행 + 전체 원장 누적이므로, 기간 중 임의 송금이 아니라 표에
-// 보이는 summary.lastRemittedOn 을 검색한다. 송금 전·협력사 집계에는 적용하지 않는다.
-const lastRemittedMode = ref<LastRemittedFilterMode>(
-  filters.value.lastRemittedFrom !== '' && filters.value.lastRemittedFrom !== filters.value.lastRemittedTo
-    ? 'range'
-    : 'single',
-);
-const lastRemittedSingle = ref(
-  filters.value.lastRemittedFrom === filters.value.lastRemittedTo ? filters.value.lastRemittedFrom : '',
-);
-const lastRemittedFrom = ref(filters.value.lastRemittedFrom);
-const lastRemittedTo = ref(filters.value.lastRemittedTo);
-const lastRemittedPreset = ref<'' | LastRemittedPreset>('');
-const lastRemittedError = ref('');
-const lastRemittedFiltered = computed(
-  () => filters.value.lastRemittedFrom !== '' && filters.value.lastRemittedTo !== '',
-);
-const lastRemittedFilterLabel = computed(() =>
-  filters.value.lastRemittedFrom === filters.value.lastRemittedTo
-    ? filters.value.lastRemittedFrom
-    : `${filters.value.lastRemittedFrom} ~ ${filters.value.lastRemittedTo}`,
-);
+/** 송금액 칸의 title — 옛 '최근 송금' 칸과 송금 횟수를 여기로 내렸다. */
+const paidTitle = (row: AdminPcbRemittanceItemType): string =>
+  row.summary.lastRemittedOn === null
+    ? '아직 송금 기록이 없습니다'
+    : `최근 송금 ${fmtKstDate(row.summary.lastRemittedOn)} · 누적 ${String(row.summary.count)}회`;
 
-const setLastRemittedMode = (mode: LastRemittedFilterMode): void => {
-  lastRemittedMode.value = mode;
-  lastRemittedPreset.value = '';
-  lastRemittedError.value = '';
-};
-
-const commitLastRemittedFilter = (from: string, to: string): void => {
-  if (from === '' || to === '') {
-    lastRemittedError.value =
-      lastRemittedMode.value === 'single' ? '최근 송금일을 선택해 주세요.' : '시작일과 종료일을 모두 선택해 주세요.';
-    return;
-  }
-  if (from > to) {
-    lastRemittedError.value = '종료일은 시작일보다 빠를 수 없습니다.';
-    return;
-  }
-  lastRemittedError.value = '';
+// 최근 송금 날짜 조건 — 목록은 발주서 1행 + 전체 원장 누적이므로, 기간 중 임의 송금이 아니라
+// summary.lastRemittedOn 을 검색한다. 송금 대기·협력사 집계에는 실제 송금일이 없어 띄우지 않는다.
+const ymd = (date: Date): string => date.toISOString().slice(0, 10);
+const todayUtc = (): Date => new Date(`${kstToday()}T00:00:00Z`);
+const LAST_REMITTED_PRESETS: readonly AdmDatePreset[] = [
+  { key: 'today', label: '오늘', range: () => ({ from: ymd(todayUtc()), to: ymd(todayUtc()) }) },
+  {
+    key: 'thisMonth',
+    label: '이번 달',
+    range: () => {
+      const t = todayUtc();
+      return { from: ymd(new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), 1))), to: ymd(t) };
+    },
+  },
+  {
+    key: 'lastMonth',
+    label: '지난달',
+    range: () => {
+      const t = todayUtc();
+      return {
+        from: ymd(new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() - 1, 1))),
+        to: ymd(new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), 0))),
+      };
+    },
+  },
+];
+const applyLastRemitted = (from: string, to: string): void => {
   filters.value = { ...filters.value, lastRemittedFrom: from, lastRemittedTo: to, page: 1 };
 };
-
-const applyLastRemittedFilter = (): void => {
-  lastRemittedPreset.value = '';
-  const from = lastRemittedMode.value === 'single' ? lastRemittedSingle.value : lastRemittedFrom.value;
-  const to = lastRemittedMode.value === 'single' ? lastRemittedSingle.value : lastRemittedTo.value;
-  commitLastRemittedFilter(from, to);
-};
-
-const resetLastRemittedInputs = (): void => {
-  lastRemittedSingle.value = '';
-  lastRemittedFrom.value = '';
-  lastRemittedTo.value = '';
-  lastRemittedPreset.value = '';
-  lastRemittedError.value = '';
-};
-
-const clearLastRemittedFilter = (): void => {
-  resetLastRemittedInputs();
+const clearLastRemitted = (): void => {
   filters.value = { ...filters.value, lastRemittedFrom: '', lastRemittedTo: '', page: 1 };
-};
-
-const ymd = (date: Date): string => date.toISOString().slice(0, 10);
-const presetLastRemittedRange = (preset: LastRemittedPreset): { from: string; to: string } => {
-  const today = new Date(`${kstToday()}T00:00:00Z`);
-  if (preset === 'today') return { from: ymd(today), to: ymd(today) };
-  if (preset === 'thisMonth') {
-    return { from: ymd(new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1))), to: ymd(today) };
-  }
-  return {
-    from: ymd(new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 1, 1))),
-    to: ymd(new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 0))),
-  };
-};
-
-const applyLastRemittedPreset = (event: Event): void => {
-  const preset = (event.target as HTMLSelectElement).value;
-  if (preset !== 'today' && preset !== 'thisMonth' && preset !== 'lastMonth') return;
-  const range = presetLastRemittedRange(preset);
-  lastRemittedPreset.value = preset;
-  if (preset === 'today') {
-    lastRemittedMode.value = 'single';
-    lastRemittedSingle.value = range.from;
-  } else {
-    lastRemittedMode.value = 'range';
-    lastRemittedFrom.value = range.from;
-    lastRemittedTo.value = range.to;
-  }
-  commitLastRemittedFilter(range.from, range.to);
-};
-
-// 날짜를 손으로 고치면 빠른 선택 표시는 풀린다(선택값과 입력이 어긋나 보이지 않게).
-const onDateInput = (target: 'single' | 'from' | 'to', value: string | number): void => {
-  const text = String(value);
-  if (target === 'single') lastRemittedSingle.value = text;
-  else if (target === 'from') lastRemittedFrom.value = text;
-  else lastRemittedTo.value = text;
-  lastRemittedPreset.value = '';
 };
 
 watch(view, (next) => {
   if (next === 'partners' || next === 'pending') {
     // 협력사별 집계·송금 대기에는 실제 송금일이 없다 — 최근 송금 조건을 떼고 넘어간다.
-    resetLastRemittedInputs();
     filters.value = {
       ...filters.value,
       ...(next === 'pending' ? { tab: next } : {}),
@@ -244,7 +183,6 @@ watch(
  *  비운다(필터는 지워졌는데 입력창에 옛 검색어가 남으면 화면과 조건이 어긋난다). */
 function drillPartner(partnerId: number): void {
   searchText.value = '';
-  resetLastRemittedInputs();
   const next: AdminPcbRemittanceFilters = {
     tab: 'all',
     q: '',
@@ -281,329 +219,306 @@ function openCase(specId: number): void {
 </script>
 
 <template>
-  <div class="flex flex-col gap-6">
-    <PageHeader title="PCB 송금">
+  <div class="flex flex-col">
+    <PageHeader title="PCB 송금" inline>
       <template #description>
-        협력사에 나가는 돈을 발주서 단위로 기록합니다. 부분·분할 송금이 가능하며
-        <span class="text-foreground font-medium">미지급 잔액 = 발주가 − 송금 합계</span>입니다.
+        협력사에 나가는 돈을 발주서 단위로 기록합니다. 부분·분할 송금이 가능하며 미지급 잔액 = 발주가 − 송금 합계입니다.
       </template>
     </PageHeader>
 
-    <QueueTabs v-model="view" :tabs="tabs">
-      <template v-if="!isPartnerView" #end>
-        <div class="flex min-w-0 flex-col items-end gap-1">
-          <div class="flex flex-wrap items-center justify-end gap-2">
-            <!-- 최근 송금 도구를 검색 바로 왼쪽에 둔다. 송금 대기는 실제 송금일이 없으므로 숨긴다. -->
-            <form
-              v-if="view !== 'pending'"
-              class="flex flex-wrap items-center justify-end gap-1.5"
-              @submit.prevent="applyLastRemittedFilter"
-            >
-              <span
-                class="text-muted-foreground text-xs font-medium"
-                title="발주서별 가장 최근 실제 송금일 기준입니다. 기간은 양끝 날짜를 모두 포함합니다."
-              >최근 송금</span>
-              <ButtonGroup role="group" aria-label="최근 송금일 검색 방식">
-                <Button
-                  type="button"
-                  size="sm"
-                  :variant="lastRemittedMode === 'single' ? 'default' : 'outline'"
-                  :aria-pressed="lastRemittedMode === 'single'"
-                  @click="setLastRemittedMode('single')"
-                >
-                  단일일
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  :variant="lastRemittedMode === 'range' ? 'default' : 'outline'"
-                  :aria-pressed="lastRemittedMode === 'range'"
-                  @click="setLastRemittedMode('range')"
-                >
-                  기간
-                </Button>
-              </ButtonGroup>
-
-              <Input
-                v-if="lastRemittedMode === 'single'"
-                :model-value="lastRemittedSingle"
-                type="date"
-                aria-label="최근 송금일"
-                class="w-37"
-                @update:model-value="onDateInput('single', $event)"
-              />
-              <template v-else>
-                <Input
-                  :model-value="lastRemittedFrom"
-                  type="date"
-                  aria-label="최근 송금 시작일"
-                  class="w-37"
-                  @update:model-value="onDateInput('from', $event)"
-                />
-                <span class="text-muted-foreground">~</span>
-                <Input
-                  :model-value="lastRemittedTo"
-                  type="date"
-                  aria-label="최근 송금 종료일"
-                  class="w-37"
-                  @update:model-value="onDateInput('to', $event)"
-                />
-              </template>
-
-              <NativeSelect
-                :model-value="lastRemittedPreset"
-                aria-label="최근 송금일 빠른 선택"
-                @change="applyLastRemittedPreset"
-              >
-                <NativeSelectOption value="">빠른 선택</NativeSelectOption>
-                <NativeSelectOption value="today">오늘</NativeSelectOption>
-                <NativeSelectOption value="thisMonth">이번 달</NativeSelectOption>
-                <NativeSelectOption value="lastMonth">지난달</NativeSelectOption>
-              </NativeSelect>
-              <Button type="submit">적용</Button>
-              <Button v-if="lastRemittedFiltered" type="button" variant="outline" @click="clearLastRemittedFilter">
-                초기화
-              </Button>
-            </form>
-
-            <SearchInput v-model="searchText" placeholder="프로젝트·협력사·고객명·견적번호" @search="applySearch" />
-          </div>
-          <p v-if="lastRemittedError !== ''" role="alert" class="text-destructive text-xs font-medium">
-            {{ lastRemittedError }}
-          </p>
-          <p v-else-if="lastRemittedFiltered" class="text-info text-xs font-medium">
-            최근 송금 {{ lastRemittedFilterLabel }} 적용 · 송금액과 잔액은 발주별 전체 누적
-          </p>
-        </div>
-      </template>
-    </QueueTabs>
+    <QueueTabs v-model="view" :tabs="tabs" variant="pill" class="mt-[22px]" />
 
     <!-- ── 발주서별 지급 목록 ─────────────────────────────────────────── -->
     <template v-if="!isPartnerView">
-      <p v-if="filters.partnerId !== undefined" class="text-muted-foreground flex items-center gap-1 text-sm">
-        협력사 필터가 걸려 있습니다.
-        <Button variant="link" size="xs" @click="clearPartnerFilter">전체 보기</Button>
-      </p>
-
-      <!-- 통화별 소계 — 목록 한 열에 ₩·$가 섞이므로 합계는 통화별로만 뜻이 있다 -->
-      <div v-if="byCurrency.length > 0" class="flex flex-wrap items-center gap-2 text-xs">
-        <span class="text-muted-foreground font-medium">통화별 소계</span>
-        <Badge v-for="c in byCurrency" :key="c.currency" variant="outline">
-          <span class="text-muted-foreground font-normal tabular-nums">
-            <span class="text-foreground mr-1 font-semibold">{{ c.currency }}</span>
-            발주 {{ fmtPcbAmount(c.currency, c.poAmount) }} · 송금 {{ fmtPcbAmount(c.currency, c.paidAmount) }} · 잔액
-            <span class="font-semibold" :class="c.balance > 0 ? 'text-destructive' : 'text-muted-foreground'">
-              {{ fmtPcbAmount(c.currency, c.balance) }}
+      <div class="mt-4 flex flex-wrap items-start gap-3.5">
+        <!-- 통화별 소계 — 목록 한 열에 ₩·$가 섞이므로 합계는 통화별로만 뜻이 있다(조건 전체, 무상 A/S 제외) -->
+        <!-- ui-audit-allow: 피그마 02-5 의 검색 줄 안 36px 정보 상자(검색 상자와 같은 테두리) — Panel 은 카드 여백·모서리가 달라 줄 높이가 깨진다 -->
+        <div class="border-adm-line-strong flex min-h-9 items-center gap-2 rounded-md border bg-white px-3.5 py-1.5 font-sans text-adm-sm" data-remit-subtotal>
+          <img :src="icSubtotal" alt="" class="size-4.5 shrink-0">
+          <span class="text-adm-ink whitespace-nowrap">통화별 소계</span>
+          <span class="text-adm-ink-2">|</span>
+          <span class="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+            <span v-if="byCurrency.length === 0" class="text-adm-ink-4">해당 발주 없음</span>
+            <span v-for="c in byCurrency" :key="c.currency" class="whitespace-nowrap tabular-nums">
+              <span class="font-semibold text-black">{{ c.currency }}</span>
+              <span class="text-adm-ink"> : </span>
+              <span class="text-adm-ink-2">발주 <span class="font-medium">{{ fmtPcbAmount(c.currency, c.poAmount) }}</span>,
+                송금 <span class="font-medium">{{ fmtPcbAmount(c.currency, c.paidAmount) }}</span>, 잔액 </span>
+              <span class="font-medium" :class="c.balance > 0 ? 'text-adm-danger' : 'text-adm-ink-2'">
+                {{ fmtPcbAmount(c.currency, c.balance) }}
+              </span>
+              <span class="text-adm-ink font-semibold"> ({{ c.poCount }}건)</span>
             </span>
-            <span class="ml-1">({{ c.poCount }}건)</span>
+            <span class="text-adm-ink-2 whitespace-nowrap">- 무상 A/S 제외</span>
           </span>
-        </Badge>
-        <span class="text-muted-foreground">무상 A/S 제외</span>
+        </div>
+        <AdmDateFilter
+          v-if="view !== 'pending'"
+          :from="filters.lastRemittedFrom"
+          :to="filters.lastRemittedTo"
+          :labels="{ single: '최근 송금일', range: '최근 송금 기간' }"
+          :presets="LAST_REMITTED_PRESETS"
+          hint="발주서별 가장 최근 실제 송금일 기준입니다(기간은 양끝 날짜 포함). 송금액·잔액은 발주별 전체 누적입니다."
+          @apply="applyLastRemitted"
+          @clear="clearLastRemitted"
+        />
+        <SearchInput
+          v-model="searchText"
+          variant="boxed"
+          input-class="sm:w-[260px]"
+          placeholder="프로젝트, 협력사, 고객명, 견적번호 검색"
+          @search="applySearch"
+        />
+        <p v-if="filters.partnerId !== undefined" class="text-adm-ink-2 flex h-9 items-center gap-1.5 text-adm-sm">
+          협력사 필터가 걸려 있습니다.
+          <Button variant="adm-link" size="adm-inline" @click="clearPartnerFilter">전체 보기</Button>
+        </p>
       </div>
 
-      <TableCard>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>견적</TableHead>
-              <TableHead>프로젝트</TableHead>
-              <TableHead>고객명</TableHead>
-              <TableHead>협력사</TableHead>
-              <TableHead>발주 상태</TableHead>
-              <TableHead>결제조건</TableHead>
-              <TableHead>송금 예정</TableHead>
-              <TableHead>발주일</TableHead>
-              <TableHead class="text-right">발주가</TableHead>
-              <TableHead class="text-right">송금액</TableHead>
-              <TableHead class="text-right">잔액</TableHead>
-              <TableHead>지급</TableHead>
-              <TableHead>최근 송금</TableHead>
-              <TableHead />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            <TableRow v-for="row in rows" :key="row.poId" class="cursor-pointer" @click="openPanel(row)">
-              <TableCell>
-                <span class="inline-flex items-center gap-1.5">
-                  <span class="text-muted-foreground font-mono text-xs">Q{{ row.specId }}</span>
-                  <Badge v-if="row.isLegacy" variant="outline" title="레거시 이관 건">이관</Badge>
-                </span>
-              </TableCell>
-              <TableCell>
-                <span class="inline-flex max-w-xs items-center gap-1.5">
-                  <span class="truncate font-medium" :title="row.projectName">{{ row.projectName }}</span>
+      <!-- 표 — 1632px 기준 열 폭(칸 폭 + 사이 17px 를 오른쪽에). 프로젝트 칸이 남는 폭을 갖는다. -->
+      <Table variant="adm" class="mt-5 min-w-[1500px] table-fixed">
+        <colgroup>
+          <col>
+          <col class="w-[117px]">
+          <col class="w-[117px]">
+          <col class="w-[97px]">
+          <col class="w-[117px]">
+          <col class="w-[167px]">
+          <col class="w-[137px]">
+          <col class="w-[107px]">
+          <col class="w-[107px]">
+          <col class="w-[107px]">
+          <col class="w-[97px]">
+          <col class="w-[163px]">
+        </colgroup>
+        <TableHeader>
+          <TableRow>
+            <TableHead>프로젝트</TableHead>
+            <TableHead>고객명</TableHead>
+            <TableHead>협력사</TableHead>
+            <TableHead class="text-center">상태</TableHead>
+            <TableHead>결제조건</TableHead>
+            <TableHead>송금 예정</TableHead>
+            <TableHead>발주일</TableHead>
+            <TableHead>발주가</TableHead>
+            <TableHead>송금액</TableHead>
+            <TableHead>잔액</TableHead>
+            <TableHead class="text-center">지급</TableHead>
+            <TableHead><span class="sr-only">동작</span></TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <TableRow
+            v-for="row in rows"
+            :key="row.poId"
+            class="h-[50px] cursor-pointer"
+            :data-remit-row="row.poId"
+            @click="openPanel(row)"
+          >
+            <TableCell>
+              <span class="font-noto flex min-w-0 flex-col gap-0.5">
+                <span class="flex min-w-0 items-center gap-1.5">
+                  <span class="text-adm-ink truncate text-sm leading-5 font-medium" :title="row.projectName">{{ row.projectName }}</span>
                   <!-- A/S 회차 — 같은 프로젝트가 회차만큼 여러 줄로 선다(Case·포털과 같은 배지) -->
-                  <Badge v-if="row.reorderRound > 0" :variant="pcbReorderRoundBadge(row.reorderRound).variant">
+                  <StatusChip v-if="row.reorderRound > 0" :variant="pcbReorderRoundBadge(row.reorderRound).variant">
                     {{ pcbReorderRoundBadge(row.reorderRound).label }}
-                  </Badge>
+                  </StatusChip>
                 </span>
-              </TableCell>
-              <TableCell>
-                <CustomerCell :name="row.customerName" :mb-id="row.mbId" :smt="row.smt" />
-              </TableCell>
-              <TableCell>
-                <span class="text-muted-foreground">{{ row.partnerName }}</span>
-              </TableCell>
-              <TableCell>
-                <Badge variant="secondary">{{ PCB_PO_STATUS_LABELS[row.poTrack][row.poStatus] }}</Badge>
-              </TableCell>
-              <!-- 결제조건·경과일 — "언제까지 줘야 하나"를 이 화면에서 판단하려면 필요하다 -->
-              <TableCell>
-                <span class="text-muted-foreground block max-w-48 truncate text-xs" :title="row.paymentTerms ?? ''">
-                  {{ row.paymentTerms ?? '—' }}
+                <span class="flex items-center gap-1.5 text-xs leading-4">
+                  <span class="text-adm-ink-4">Q{{ row.specId }}</span>
+                  <span v-if="row.isLegacy" class="text-adm-ink-4" title="레거시 이관 건">· 이관</span>
                 </span>
-              </TableCell>
-              <TableCell>
-                <span class="text-muted-foreground text-xs">
-                  {{ fmtKstDate(row.remittanceDueOn) }}
-                  <span
-                    v-if="dueTiming(row) !== null"
-                    class="ml-1 font-semibold tabular-nums"
-                    :class="dueTiming(row)?.className"
-                  >{{ dueTiming(row)?.label }}</span>
-                </span>
-              </TableCell>
-              <TableCell>
-                <span class="text-muted-foreground text-xs">
-                  {{ fmtKstDate(row.issuedAt) }}
-                  <span class="ml-1 tabular-nums">D+{{ elapsedDays(row.issuedAt) }}</span>
-                </span>
-              </TableCell>
-              <TableCell class="text-right">
-                <span class="tabular-nums">{{ fmtPcbAmount(row.summary.currency, row.summary.poAmount) }}</span>
-              </TableCell>
-              <TableCell class="text-right">
-                <span class="tabular-nums">{{ fmtPcbAmount(row.summary.currency, row.summary.paidAmount) }}</span>
-                <span v-if="row.summary.count > 1" class="text-muted-foreground ml-1 text-xs">{{ row.summary.count }}회</span>
-              </TableCell>
-              <TableCell class="text-right">
-                <span
-                  class="font-semibold tabular-nums"
-                  :class="row.summary.balance > 0 ? 'text-destructive' : 'text-muted-foreground'"
-                >
-                  {{ fmtPcbAmount(row.summary.currency, row.summary.balance) }}
-                </span>
-              </TableCell>
-              <TableCell>
-                <!-- 무상 A/S 회차 — 지급 대상이 아니다(잔액 0 취급). 지급 상태 대신 배지로. -->
-                <Badge
-                  v-if="row.isFreeAs"
-                  :variant="PCB_FREE_AS_BADGE.variant"
-                  title="무상 A/S 재생산 — 지급 대상이 아닙니다(발주가는 원가 참고)"
-                >
-                  {{ PCB_FREE_AS_BADGE.label }}
-                </Badge>
-                <Badge v-else :variant="pcbRemittanceStatusBadge(row.summary.status).variant">
-                  {{ pcbRemittanceStatusBadge(row.summary.status).label }}
-                </Badge>
-              </TableCell>
-              <TableCell>
-                <span class="text-muted-foreground">
-                  {{ row.summary.lastRemittedOn === null ? '—' : fmtKstDate(row.summary.lastRemittedOn) }}
-                </span>
-              </TableCell>
-              <TableCell class="text-right">
-                <span class="inline-flex items-center gap-1">
-                  <Button size="sm" @click.stop="openPanel(row)">송금 기록</Button>
-                  <Button variant="outline" size="sm" @click.stop="openCase(row.specId)">
-                    Case
-                    <ArrowRightIcon />
-                  </Button>
-                </span>
-              </TableCell>
-            </TableRow>
-            <TableEmptyRow
-              v-if="rows.length === 0"
-              :colspan="14"
-              :loading="list.isFetching.value"
-              text="해당하는 발주가 없습니다."
-            />
-          </TableBody>
-        </Table>
-      </TableCard>
+              </span>
+            </TableCell>
+            <TableCell>
+              <CustomerCell :name="row.customerName" :mb-id="row.mbId" :smt="row.smt" stacked />
+            </TableCell>
+            <TableCell>
+              <span class="text-adm-ink block truncate text-sm leading-5" :title="row.partnerName">{{ row.partnerName }}</span>
+            </TableCell>
+            <TableCell class="text-center">
+              <StatusChip :variant="pcbPoStatusBadge(row.poTrack, row.poStatus).variant">
+                {{ pcbPoStatusBadge(row.poTrack, row.poStatus).label }}
+              </StatusChip>
+            </TableCell>
+            <!-- 결제조건·경과일 — "언제까지 줘야 하나"를 이 화면에서 판단하려면 필요하다 -->
+            <TableCell>
+              <span class="text-adm-ink block truncate text-sm leading-5" :title="row.paymentTerms ?? ''">
+                {{ row.paymentTerms ?? '-' }}
+              </span>
+            </TableCell>
+            <TableCell>
+              <span class="font-noto inline-flex items-center gap-1.5 text-sm leading-4 whitespace-nowrap tabular-nums">
+                <span class="text-adm-ink-2">{{ fmtKstDate(row.remittanceDueOn) }}</span>
+                <span v-if="dueTiming(row) !== null" :class="dueTiming(row)?.className">{{ dueTiming(row)?.label }}</span>
+              </span>
+            </TableCell>
+            <TableCell>
+              <span class="font-noto inline-flex items-center gap-1.5 text-sm leading-4 whitespace-nowrap tabular-nums">
+                <span class="text-adm-ink-2">{{ fmtKstDate(row.issuedAt) }}</span>
+                <span class="text-adm-ink font-medium">D+{{ elapsedDays(row.issuedAt) }}</span>
+              </span>
+            </TableCell>
+            <TableCell>
+              <span class="text-adm-ink text-sm leading-4 font-bold tabular-nums">
+                {{ fmtPcbAmount(row.summary.currency, row.summary.poAmount) }}
+              </span>
+            </TableCell>
+            <TableCell>
+              <span class="text-adm-ink text-sm leading-4 font-bold tabular-nums" :title="paidTitle(row)" data-remit-paid>
+                {{ fmtPcbAmount(row.summary.currency, row.summary.paidAmount) }}
+              </span>
+            </TableCell>
+            <TableCell>
+              <span
+                class="text-sm leading-4 font-bold tabular-nums"
+                :class="row.summary.balance > 0 && !row.isFreeAs ? 'text-adm-danger' : 'text-adm-ink-4'"
+              >
+                {{ fmtPcbAmount(row.summary.currency, row.summary.balance) }}
+              </span>
+            </TableCell>
+            <TableCell class="text-center">
+              <!-- 무상 A/S 회차 — 지급 대상이 아니다(잔액 0 취급). 지급 상태 대신 배지로. -->
+              <StatusChip
+                v-if="row.isFreeAs"
+                :variant="PCB_FREE_AS_BADGE.variant"
+                title="무상 A/S 재생산 — 지급 대상이 아닙니다(발주가는 원가 참고)"
+              >
+                {{ PCB_FREE_AS_BADGE.label }}
+              </StatusChip>
+              <StatusChip v-else :variant="pcbRemittanceStatusBadge(row.summary.status).variant">
+                {{ pcbRemittanceStatusBadge(row.summary.status).label }}
+              </StatusChip>
+            </TableCell>
+            <TableCell class="text-right">
+              <span class="inline-flex items-center gap-1.5">
+                <Button variant="adm-soft" size="adm-xs" class="w-[65px]" @click.stop="openPanel(row)">송금 기록</Button>
+                <Button variant="adm-outline" size="adm-xs" @click.stop="openCase(row.specId)">
+                  주문상세
+                  <span class="relative ml-0.5 h-1.5 w-[3px] shrink-0">
+                    <img :src="rowChevron" alt="" class="absolute inset-[-8.33%_-23.57%_-8.33%_-16.67%] block max-w-none">
+                  </span>
+                </Button>
+              </span>
+            </TableCell>
+          </TableRow>
+          <TableEmptyRow
+            v-if="rows.length === 0"
+            variant="adm"
+            :colspan="12"
+            :loading="list.isFetching.value"
+            text="해당하는 발주가 없습니다."
+          />
+        </TableBody>
+      </Table>
 
-      <ListPagination :page="filters.page" :page-size="filters.pageSize" :total="total" @update:page="setPage" />
+      <ListPagination
+        variant="numbers"
+        class="mt-[26px]"
+        :page="filters.page"
+        :page-size="filters.pageSize"
+        :total="total"
+        @update:page="setPage"
+      />
     </template>
 
     <!-- ── 협력사별 잔액 조감 ─────────────────────────────────────────── -->
     <template v-else>
-      <p class="text-muted-foreground text-sm">
-        협력사마다 통화가 달라 <span class="text-foreground font-medium">통화별로 나눠</span> 셉니다.
-        <span class="text-foreground font-medium">KRW 환산 잔액</span>은 발주서의 회계 박제(발주 시점 환율) 기준
-        참고값이고, <span class="text-foreground font-medium">실지급</span>은 송금 원장의 실제 환율로 나간 금액 합입니다
-        — 기준이 다르므로 둘의 합이 발주 총액과 맞지 않는 것이 정상이며 그 차이가 환차입니다.
-        <span class="text-foreground font-medium">무상 A/S 회차는 모수에서 제외</span>됩니다.
+      <p class="text-adm-ink-2 mt-4 text-adm-md leading-6">
+        협력사마다 통화가 달라 통화별로 나눠 셉니다. KRW 환산 잔액은 발주서의 회계 박제(발주 시점 환율) 기준 참고값이고,
+        실지급은 송금 원장의 실제 환율로 나간 금액 합입니다 — 기준이 다르므로 둘의 합이 발주 총액과 맞지 않는 것이
+        정상이며 그 차이가 환차입니다. 무상 A/S 회차는 모수에서 제외됩니다.
       </p>
-      <TableCard>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>협력사</TableHead>
-              <TableHead>통화별 발주 · 송금 · 잔액</TableHead>
-              <TableHead class="text-right">KRW 환산 잔액</TableHead>
-              <!-- '미착수'는 한 푼도 안 나간 건만 센다 — 이름을 사실대로 하고 잔여를 함께 낸다 -->
-              <TableHead class="text-right">미착수 발주</TableHead>
-              <TableHead class="text-right">잔여 발주</TableHead>
-              <TableHead>최근 송금</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            <TableRow v-for="p in partnerRows" :key="p.partnerId" class="cursor-pointer" @click="drillPartner(p.partnerId)">
-              <TableCell>
-                <span class="inline-flex items-baseline gap-1.5">
-                  <span class="font-medium">{{ p.partnerName }}</span>
-                  <span v-if="p.country !== null" class="text-muted-foreground text-xs">{{ p.country }}</span>
-                </span>
-              </TableCell>
-              <TableCell>
-                <div v-for="c in p.byCurrency" :key="c.currency" class="text-muted-foreground text-xs tabular-nums">
-                  <span class="mr-1 font-semibold">{{ c.currency }}</span>
+      <Table variant="adm" class="mt-5 min-w-[1100px] table-fixed">
+        <colgroup>
+          <col class="w-[260px]">
+          <col>
+          <col class="w-[260px]">
+          <col class="w-[140px]">
+          <col class="w-[140px]">
+          <col class="w-[160px]">
+        </colgroup>
+        <TableHeader>
+          <TableRow>
+            <TableHead>협력사</TableHead>
+            <TableHead>통화별 발주 · 송금 · 잔액</TableHead>
+            <TableHead class="text-right">KRW 환산 잔액</TableHead>
+            <!-- '미착수'는 한 푼도 안 나간 건만 센다 — 이름을 사실대로 하고 잔여를 함께 낸다 -->
+            <TableHead class="text-right">미착수 발주</TableHead>
+            <TableHead class="text-right">잔여 발주</TableHead>
+            <TableHead class="text-right">최근 송금</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <TableRow
+            v-for="p in partnerRows"
+            :key="p.partnerId"
+            class="h-[50px] cursor-pointer"
+            @click="drillPartner(p.partnerId)"
+          >
+            <TableCell>
+              <span class="flex min-w-0 items-baseline gap-1.5">
+                <span class="text-adm-ink truncate text-sm leading-5 font-medium">{{ p.partnerName }}</span>
+                <span v-if="p.country !== null" class="text-adm-ink-4 text-xs">{{ p.country }}</span>
+              </span>
+            </TableCell>
+            <TableCell>
+              <div class="py-2">
+                <div v-for="c in p.byCurrency" :key="c.currency" class="text-adm-ink-2 text-adm-sm leading-5 tabular-nums">
+                  <span class="mr-1 font-semibold text-black">{{ c.currency }}</span>
                   {{ fmtPcbAmount(c.currency, c.poAmount) }} · {{ fmtPcbAmount(c.currency, c.paidAmount) }} ·
-                  <span class="font-semibold" :class="c.balance > 0 ? 'text-destructive' : 'text-muted-foreground'">
+                  <span class="font-semibold" :class="c.balance > 0 ? 'text-adm-danger' : 'text-adm-ink-4'">
                     {{ fmtPcbAmount(c.currency, c.balance) }}
                   </span>
                   <span class="ml-1">({{ c.poCount }}건)</span>
                 </div>
-              </TableCell>
-              <TableCell class="text-right">
-                <span class="font-semibold tabular-nums" :class="p.krwBalance > 0 ? 'text-destructive' : 'text-muted-foreground'">
-                  {{ fmtPcbAmount('KRW', p.krwBalance) }}
-                </span>
-                <!-- 실지급은 원장 실합(비례배분 추정 아님) — 환차가 여기서 드러난다 -->
-                <span class="text-muted-foreground mt-0.5 block text-xs">
-                  실지급 {{ fmtPcbAmount('KRW', p.krwPaidAmount) }}
-                  <span
-                    v-if="p.krwPaidRateMissing"
-                    class="text-warning ml-1 font-semibold"
-                    title="환율을 적지 않은 송금이 있어 실지급 합계에서 빠졌습니다"
-                  >일부 환율 미기입</span>
-                </span>
-              </TableCell>
-              <TableCell class="text-right">
-                <span class="tabular-nums" :class="p.unpaidPoCount > 0 ? 'font-semibold' : 'text-muted-foreground'">
-                  {{ p.unpaidPoCount }}
-                </span>
-              </TableCell>
-              <TableCell class="text-right">
-                <span class="tabular-nums" :class="p.openPoCount > 0 ? 'text-destructive font-semibold' : 'text-muted-foreground'">
-                  {{ p.openPoCount }}
-                </span>
-              </TableCell>
-              <TableCell>
-                <span class="text-muted-foreground">{{ p.lastRemittedOn === null ? '—' : fmtKstDate(p.lastRemittedOn) }}</span>
-              </TableCell>
-            </TableRow>
-            <TableEmptyRow
-              v-if="partnerRows.length === 0"
-              :colspan="6"
-              :loading="partners.isFetching.value"
-              text="발주가 있는 협력사가 없습니다."
-            />
-          </TableBody>
-        </Table>
-      </TableCard>
+              </div>
+            </TableCell>
+            <TableCell class="text-right">
+              <span class="text-sm leading-5 font-bold tabular-nums" :class="p.krwBalance > 0 ? 'text-adm-danger' : 'text-adm-ink-4'">
+                {{ fmtPcbAmount('KRW', p.krwBalance) }}
+              </span>
+              <!-- 실지급은 원장 실합(비례배분 추정 아님) — 환차가 여기서 드러난다 -->
+              <span class="text-adm-ink-4 block text-xs leading-4">
+                실지급 {{ fmtPcbAmount('KRW', p.krwPaidAmount) }}
+                <span
+                  v-if="p.krwPaidRateMissing"
+                  class="text-adm-chip-warning ml-1 font-semibold"
+                  title="환율을 적지 않은 송금이 있어 실지급 합계에서 빠졌습니다"
+                >일부 환율 미기입</span>
+              </span>
+            </TableCell>
+            <TableCell class="text-right">
+              <span class="text-sm tabular-nums" :class="p.unpaidPoCount > 0 ? 'text-adm-ink font-bold' : 'text-adm-ink-4'">
+                {{ p.unpaidPoCount }}
+              </span>
+            </TableCell>
+            <TableCell class="text-right">
+              <span class="text-sm tabular-nums" :class="p.openPoCount > 0 ? 'text-adm-danger font-bold' : 'text-adm-ink-4'">
+                {{ p.openPoCount }}
+              </span>
+            </TableCell>
+            <TableCell class="text-right">
+              <span class="text-adm-ink-2 text-sm tabular-nums">{{ p.lastRemittedOn === null ? '-' : fmtKstDate(p.lastRemittedOn) }}</span>
+            </TableCell>
+          </TableRow>
+          <TableEmptyRow
+            v-if="partnerRows.length === 0"
+            variant="adm"
+            :colspan="6"
+            :loading="partners.isFetching.value"
+            text="발주가 있는 협력사가 없습니다."
+          />
+        </TableBody>
+      </Table>
     </template>
 
-    <RemittancePanel v-if="panelPoId !== null" :po-id="panelPoId" @close="panelPoId = null" />
+    <RemittancePanel
+      v-if="panelPoId !== null"
+      :po-id="panelPoId"
+      case-link
+      @close="panelPoId = null"
+      @open-case="openCase"
+    />
   </div>
 </template>

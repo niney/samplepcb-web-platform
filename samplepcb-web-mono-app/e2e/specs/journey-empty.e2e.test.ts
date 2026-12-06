@@ -49,10 +49,10 @@ const EMPTY_WORDS = ['없습니다', '없음', '아직', '비어', '0건', '결�
  */
 const ADMIN_QUEUES: readonly [string, string, string, string | null][] = [
   ['/app/admin/pcb/cases', '프로젝트, 고객명, 아이디, 주문번호', 'pcb-cases', null],
-  ['/app/admin/pcb/rfqs', '프로젝트명·회원ID 검색', 'pcb-rfqs', '전체'],
-  ['/app/admin/pcb/orders', '프로젝트·회원ID·주문번호 검색', 'pcb-orders', null],
-  ['/app/admin/pcb/pos', '프로젝트·협력사 검색', 'pcb-pos', '전체'],
-  ['/app/admin/pcb/remittances', '프로젝트·협력사·견적번호', 'pcb-remittances', null],
+  ['/app/admin/pcb/rfqs', '프로젝트, 고객명, 아이디 검색', 'pcb-rfqs', '전체'],
+  ['/app/admin/pcb/orders', '프로젝트, 고객명, 아이디, 주문번호 검색', 'pcb-orders', null],
+  ['/app/admin/pcb/pos', '프로젝트, 협력사, 고객명 검색', 'pcb-pos', '전체'],
+  ['/app/admin/pcb/remittances', '프로젝트, 협력사, 고객명, 견적번호 검색', 'pcb-remittances', null],
 ];
 
 /** 협력사 포털 — 신규 조직이 처음 보는 화면들. */
@@ -131,7 +131,7 @@ describe.skipIf(!RUN || !JOURNEY)('여정 35호 — 빈 상태의 말', () => {
       // 기본 탭에 검색창이 없는 큐는 먼저 탭을 옮긴다(그 사실 자체가 관찰거리다).
       if (tab !== null) {
         await adminView.page
-          .getByRole('button', { name: new RegExp(`^${tab}`) })
+          .getByRole('tab', { name: new RegExp(`^${tab}`) })
           .first()
           .click()
           .catch(() => undefined);
