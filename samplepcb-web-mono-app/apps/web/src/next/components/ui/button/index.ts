@@ -46,6 +46,9 @@ export const buttonVariants = cva(
         // adm-link   = 글자만 있는 파란 단추(입력칸 이름 옆 '자동 환율') — 크기는 adm-inline 과 짝.
         "adm-submit": "rounded-sm bg-adm-action font-sans font-medium text-adm-primary-foreground hover:bg-adm-action/90",
         "adm-link": "font-sans font-medium text-adm-chip-info hover:underline",
+        // 목록 출처 고르기(02-1 BOM 진행현황, 2026-12-10) — 테두리 상자 안의 글자 칸. 고른 쪽(aria-pressed)만 옅은 파랑 바탕 ·
+        // 굵은 파란 글자, 나머지는 회색 글자. 크기는 adm-filter 와 짝.
+        "adm-filter": "rounded-sm font-sans font-medium text-adm-ink-5 hover:text-adm-ink aria-pressed:bg-adm-chip-primary-soft aria-pressed:font-bold aria-pressed:text-adm-nav-active",
       },
       size: {
         "default": "h-8 px-3 py-1.5 has-[>svg]:px-2.5",
@@ -69,6 +72,8 @@ export const buttonVariants = cva(
         "adm-label": "h-auto gap-1 rounded-none p-0 text-adm-md leading-[1.2]",
         // 팝업 머리 줄의 닫기(18px 그림 그대로, 상자 없음).
         "adm-icon": "size-4.5 rounded-sm p-0",
+        // 출처 고르기 글자 칸 — 28px(위아래 2 · 좌우 8 · 13px/24).
+        "adm-filter": "h-7 px-2 py-0.5 text-adm-sm leading-6",
         "icon": "size-8",
         "icon-md": "size-9",
         "icon-xs": "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3",

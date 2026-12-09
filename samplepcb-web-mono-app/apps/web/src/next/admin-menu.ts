@@ -1,7 +1,6 @@
 import type { Component } from 'vue';
 import type { LocationQueryRaw, RouteLocationRaw, RouteParamsRawGeneric } from 'vue-router';
 import {
-  ClipboardCheck,
   ClipboardList,
   Cpu,
   CreditCard,
@@ -24,7 +23,6 @@ import {
   ReceiptText,
   Settings,
   ShoppingBag,
-  ShoppingCart,
   Trash2,
   Truck,
   Users,
@@ -33,7 +31,9 @@ import {
 import { adminModules, isSmtAdminRoute, type AdminModuleKey } from '@/admin/menu';
 import pcbCasesIcon from '@/assets/admin/menu/cases.svg';
 import pcbClaimsIcon from '@/assets/admin/menu/claims.svg';
+import confirmsIcon from '@/assets/admin/menu/confirms.svg';
 import pcbOrdersIcon from '@/assets/admin/menu/orders.svg';
+import poCartIcon from '@/assets/admin/menu/po-cart.svg';
 import pcbPosIcon from '@/assets/admin/menu/pos.svg';
 import pcbRemittancesIcon from '@/assets/admin/menu/remittances.svg';
 import pcbRfqsIcon from '@/assets/admin/menu/rfqs.svg';
@@ -204,19 +204,21 @@ const smartbomModule: NextModule = {
   key: 'smartbom',
   labelKey: 'admin.modules.smartbom',
   // 진행현황(총괄 조감) → 견적관리 → 주문·결제 → 발주 → 부품 확인 → 선적·배송 → 클레임, 아래에 BOM 업로드.
+  // 아이콘은 피그마 Samplepcb_Admin 「02-1 BOM_진행현황」 사이드바의 것 — PCB 와 같은 그림은 같은 파일을 쓰고, 발주(카트) ·
+  // 부품 확인(체크 문서)만 BOM 것. BOM 업로드는 시안에 없어 그대로 둔다(2026-12-10 사용자 결정). '대시보드'는 화면이 생기면 더한다.
   items: [
-    smartbomItem('cases', 'admin.menu.smartbomCases', ClipboardList, {
+    smartbomItem('cases', 'admin.menu.smartbomCases', maskIcon(pcbCasesIcon), {
       activeRouteNames: [NEXT_SMARTBOM_ROUTES.case],
     }),
-    smartbomItem('quotes', 'admin.menu.smartbomQuotes', MessageSquareQuote, { badge: 'bomQuotesRequested' }),
-    smartbomItem('orders', 'admin.menu.smartbomOrders', CreditCard, { badge: 'bomOrdersAwaiting' }),
-    smartbomItem('pos', 'admin.menu.smartbomPos', ShoppingCart, { badge: 'bomPosAwaiting' }),
-    smartbomItem('confirms', 'admin.menu.smartbomConfirms', ClipboardCheck, { badge: 'bomConfirmsNeedsAction' }),
-    smartbomItem('logistics', 'admin.menu.smartbomLogistics', Truck, {
+    smartbomItem('quotes', 'admin.menu.smartbomQuotes', maskIcon(pcbRfqsIcon), { badge: 'bomQuotesRequested' }),
+    smartbomItem('orders', 'admin.menu.smartbomOrders', maskIcon(pcbOrdersIcon), { badge: 'bomOrdersAwaiting' }),
+    smartbomItem('pos', 'admin.menu.smartbomPos', maskIcon(poCartIcon), { badge: 'bomPosAwaiting' }),
+    smartbomItem('confirms', 'admin.menu.smartbomConfirms', maskIcon(confirmsIcon), { badge: 'bomConfirmsNeedsAction' }),
+    smartbomItem('logistics', 'admin.menu.smartbomLogistics', maskIcon(pcbShipmentsIcon), {
       badge: 'bomShipmentPending',
       activeRouteNames: [NEXT_SMARTBOM_ROUTES.package],
     }),
-    smartbomItem('claims', 'admin.menu.smartbomClaims', LifeBuoy, { badge: 'bomClaimsPending' }),
+    smartbomItem('claims', 'admin.menu.smartbomClaims', maskIcon(pcbClaimsIcon), { badge: 'bomClaimsPending' }),
     smartbomItem('bom', 'admin.menu.bom', FileUp, {
       placement: 'bottom',
       activeRouteNames: [NEXT_SMARTBOM_ROUTES.bomQuote],

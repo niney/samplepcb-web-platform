@@ -55,6 +55,33 @@ export const smartbomQuoteStatusBadge = (status: BomQuoteStatusType): StatusBadg
   variant: QUOTE_STATUS[status],
 });
 
+// ── 진행 단계 칩 ────────────────────────────────────────────────────────────
+// 목록의 '현재 단계' 한 칸(피그마 Samplepcb_Admin 「02-1 BOM_진행현황」, 2026-12-10) — 'n. 이름' 알약. 이름은 상세 스텝퍼
+// (SMARTBOM_STEPS)를 목록 폭에 맞게 줄인 것이고, 마지막은 시안대로 '배송완료'. 색은 구간: 견적(1~5) 노랑 →
+// 주문·발주·입고(6~10) 파랑 → 배송·완료(11~12) 초록. 결제 전 주문 취소는 ⑥ 자리에 빨강 '주문 취소'(재주문 대기).
+const STEP_CHIP_LABELS = [
+  '견적요청',
+  '견적접수',
+  '파트너 견적요청',
+  '파트너 견적회신',
+  '견적서 발송',
+  '주문서 접수',
+  '결제',
+  '조달 발주',
+  '선적',
+  '검수',
+  '국내배송',
+  '배송완료',
+] as const;
+
+export const smartbomStepBadge = (step: number, orderCanceled: boolean): StatusBadge => {
+  if (orderCanceled) return { label: `${String(step)}. 주문 취소`, variant: 'danger' };
+  return {
+    label: `${String(step)}. ${STEP_CHIP_LABELS[step - 1] ?? ''}`,
+    variant: step <= 5 ? 'warning' : step <= 10 ? 'info' : 'success',
+  };
+};
+
 /** RFQ 실황 — reviewing 인데 미발송이면 다음 액션이 'RFQ 보내기'임을 큐에서 바로 보이게. 해당 없음은 null. */
 export const smartbomRfqBadge = (q: AdminBomQuoteSummaryType): StatusBadge | null => {
   if (q.rfqTotal === 0) return q.status === 'reviewing' ? { label: 'RFQ 미발송', variant: 'warning' } : null;
