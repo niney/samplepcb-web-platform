@@ -30,6 +30,8 @@ export const buttonVariants = cva(
         "adm-action": "rounded-lg bg-adm-action font-noto font-bold text-adm-action-foreground hover:bg-adm-action/90",
         "adm-outline": "rounded-sm border border-adm-line-strong bg-background font-sans font-medium text-adm-ink hover:bg-adm-head",
         "adm-danger": "rounded-sm border border-adm-danger-line bg-background font-sans font-medium text-adm-danger hover:bg-adm-danger/5",
+        // adm-action-outline = 검색 줄 [Search] 옆의 회색 테두리 버튼(BOM 선적·배송 「입고 패널」, 02-6) — adm-action 과 같은 틀 · Pretendard 굵게.
+        "adm-action-outline": "rounded-lg border border-adm-line-strong bg-background font-sans font-bold text-adm-ink hover:bg-adm-head",
         // 상세 화면(02-1-1, 2026-12-06):
         // adm-soft    = 회색 바탕 버튼(보내기 · 선정 해제 · 대리 접수) — 테두리 없음.
         // adm-primary = 파란 실행 버튼(협력사 견적요청 변경 · 송금 · A/S 접수 · 선적 진행) — 옅은 파란 테두리.
