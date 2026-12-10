@@ -801,6 +801,7 @@ export async function getOrderHeadersLite(odIds: string[]): Promise<Map<string, 
 // 차단(결제완료=PG환불 취소 도메인) 판정에 쓰인다. read-only.
 export interface OrderInfo {
   odId: string;
+  orderedAt: string | null; // od_time(zero-date → null)
   odStatus: string; // '주문'(미입금)|'입금'|'배송'|'완료'…
   isPaid: boolean; // od_status !== '주문' — 결제완료(삭제 차단 대상) 판정
   receiptPrice: number; // od_receipt_price 수납액
@@ -857,12 +858,12 @@ async function loadOrderInfoByCtId(
     ? await pool.query<RowDataPacket[]>(
         `SELECT mb_id, od_status, od_receipt_price, od_receipt_point,
                 od_cart_coupon, od_coupon, od_send_coupon,
-                od_cart_price, od_settle_case, od_tno, od_pg, od_misu
+                od_cart_price, od_settle_case, od_tno, od_pg, od_misu, od_time
            FROM g5_shop_order WHERE od_id = ?`,
         [odId],
       )
     : await pool.query<RowDataPacket[]>(
-        `SELECT od_status, od_receipt_price, od_cart_price, od_settle_case, od_tno, od_pg, od_misu
+        `SELECT od_status, od_receipt_price, od_cart_price, od_settle_case, od_tno, od_pg, od_misu, od_time
            FROM g5_shop_order WHERE od_id = ?`,
         [odId],
       );
@@ -872,8 +873,10 @@ async function loadOrderInfoByCtId(
     `SELECT ct_id, it_name, io_id, ct_status FROM g5_shop_cart WHERE od_id = ? AND ct_id <> ?`,
     [odId, ctId],
   );
+  const odTime = String(order.od_time ?? '');
   const info: OrderInfo = {
     odId,
+    orderedAt: odTime.startsWith('0000') || odTime === '' ? null : odTime,
     odStatus: String(order.od_status),
     isPaid: String(order.od_status) !== '주문',
     receiptPrice: Number(order.od_receipt_price ?? 0),

@@ -49,6 +49,13 @@ export const buttonVariants = cva(
         // 목록 출처 고르기(02-1 BOM 진행현황, 2026-12-10) — 테두리 상자 안의 글자 칸. 고른 쪽(aria-pressed)만 옅은 파랑 바탕 ·
         // 굵은 파란 글자, 나머지는 회색 글자. 크기는 adm-filter 와 짝.
         "adm-filter": "rounded-sm font-sans font-medium text-adm-ink-5 hover:text-adm-ink aria-pressed:bg-adm-chip-primary-soft aria-pressed:font-bold aria-pressed:text-adm-nav-active",
+        // Case 상세(02-1-1 BOM, 2026-12-10):
+        // adm-card = 누르면 펼쳐 보는 작은 카드(선정 공급사 — 종류 알약 · 이름 / 품목 수 · 합계). data-tone="sub" 면 옅은 회청 바탕(협력사).
+        // adm-chip = 표 위 빠른 고르기(저항 제외·37) — 옅은 테두리 · 13px, 지금 고른 묶음(aria-pressed)만 파란 테두리 · 굵은 파란 글자.
+        // adm-tag  = 표 안 상태 점 + 이름 단추(품목의 협력사 RFQ) — adm-outline 과 같은 틀에 굵은 글자.
+        "adm-card": "rounded-adm-card border border-adm-card-line bg-background text-left font-sans font-normal text-adm-ink hover:border-adm-primary/40 data-[tone=sub]:bg-adm-sub",
+        "adm-chip": "rounded-sm border border-adm-line bg-background font-sans font-medium text-adm-tab-ink hover:bg-adm-head aria-pressed:border-adm-primary/40 aria-pressed:font-bold aria-pressed:text-adm-chip-info",
+        "adm-tag": "rounded-sm border border-adm-line-strong bg-background font-sans font-bold text-adm-ink hover:bg-adm-head",
       },
       size: {
         "default": "h-8 px-3 py-1.5 has-[>svg]:px-2.5",
@@ -64,16 +71,24 @@ export const buttonVariants = cva(
         "adm-sm": "h-6.5 gap-1 px-2 py-1 text-adm-sm leading-none",
         // 접고 펴기 단추 — 26px · 왼쪽 8 · 글자와 꺾쇠 사이 10(꺾쇠 그림이 오른쪽 여백을 품고 있어 오른쪽은 2).
         "adm-toggle": "h-6.5 gap-2.5 pr-0.5 pl-2 text-xs leading-6",
+        // 꺾쇠 없는 접고 펴기 단추(BOM 발주 덧줄의 [송금 기록]) — 같은 26px · 좌우 8.
+        "adm-toggle-text": "h-6.5 px-2 text-xs leading-6",
         // 고르기 단추(주문결제 상세의 [상태 변경 ⌄]) — adm-xs 와 같은 24px, 글자와 꺾쇠 사이만 6.
         "adm-select": "h-6 gap-1.5 px-2 py-1 text-adm-sm leading-none",
         // 글 속 링크 단추 — 여백 없이 글자 높이 그대로.
         "adm-inline": "h-auto gap-1 rounded-none p-0 text-xs",
+        // 카드 안 링크 단추(BOM 발주 덧줄의 「DigiKey 리스트 열기(1회용 URL)→」) — 여백 없이 13px.
+        "adm-inline-sm": "h-auto gap-1 rounded-none p-0 text-adm-sm leading-normal",
         // 입력칸 이름 줄의 링크 단추(팝업 '자동 환율') — 이름과 같은 14px/120%.
         "adm-label": "h-auto gap-1 rounded-none p-0 text-adm-md leading-[1.2]",
         // 팝업 머리 줄의 닫기(18px 그림 그대로, 상자 없음).
         "adm-icon": "size-4.5 rounded-sm p-0",
         // 출처 고르기 글자 칸 — 28px(위아래 2 · 좌우 8 · 13px/24).
         "adm-filter": "h-7 px-2 py-0.5 text-adm-sm leading-6",
+        // 선정 공급사 카드 — 173px · 위아래 12 · 좌우 14, 두 줄 사이 4.
+        "adm-card": "h-auto w-43.25 flex-col items-stretch justify-start gap-1 px-3.5 py-3 text-sm whitespace-normal",
+        // 빠른 고르기 — 30px · 좌우 10 · 13px/24.
+        "adm-chip": "h-7.5 px-2.5 py-1.5 text-adm-sm leading-6",
         "icon": "size-8",
         "icon-md": "size-9",
         "icon-xs": "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3",

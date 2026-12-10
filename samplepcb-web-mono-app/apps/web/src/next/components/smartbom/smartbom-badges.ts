@@ -59,7 +59,7 @@ export const smartbomQuoteStatusBadge = (status: BomQuoteStatusType): StatusBadg
 // 목록의 '현재 단계' 한 칸(피그마 Samplepcb_Admin 「02-1 BOM_진행현황」, 2026-12-10) — 'n. 이름' 알약. 이름은 상세 스텝퍼
 // (SMARTBOM_STEPS)를 목록 폭에 맞게 줄인 것이고, 마지막은 시안대로 '배송완료'. 색은 구간: 견적(1~5) 노랑 →
 // 주문·발주·입고(6~10) 파랑 → 배송·완료(11~12) 초록. 결제 전 주문 취소는 ⑥ 자리에 빨강 '주문 취소'(재주문 대기).
-const STEP_CHIP_LABELS = [
+export const STEP_CHIP_LABELS = [
   '견적요청',
   '견적접수',
   '파트너 견적요청',

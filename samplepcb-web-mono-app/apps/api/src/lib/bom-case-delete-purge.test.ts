@@ -202,6 +202,7 @@ describe('SmartBOM Case 영구 삭제 실행 순서', () => {
     };
     resetPlan.orderInfo = {
       odId: '202608010001',
+      orderedAt: null,
       odStatus: '주문',
       isPaid: false,
       receiptPrice: 0,
@@ -263,6 +264,7 @@ describe('SmartBOM Case 영구 삭제 실행 순서', () => {
     };
     paidRacePlan.orderInfo = {
       odId: '202608010001',
+      orderedAt: null,
       odStatus: '주문',
       isPaid: false,
       receiptPrice: 0,
@@ -329,6 +331,7 @@ describe('SmartBOM Case 영구 삭제 실행 순서', () => {
     };
     paidPlan.orderInfo = {
       odId: '202608010002',
+      orderedAt: null,
       odStatus: '입금',
       isPaid: true,
       receiptPrice: 1000,

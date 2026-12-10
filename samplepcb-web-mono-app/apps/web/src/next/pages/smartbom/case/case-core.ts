@@ -1,4 +1,4 @@
-import { computed, nextTick, ref, watch, type Ref } from 'vue';
+import { computed, ref, type Ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { apiGet, apiGetBlob, ApiRequestError } from '@sp/shared';
 import { BomQuotePrintResponse, apiRoutes } from '@sp/api-contract';
@@ -129,28 +129,6 @@ export function useCaseCore(options: CaseCoreOptions = {}) {
   });
   const orderCanceled = computed(() => detail.value?.orderState === 'canceled');
 
-  // 12단계 줄 — 좁은 화면에서도 현재 단계가 첫 화면 밖에 숨지 않도록 진행이 바뀔 때 가운데로 맞춘다.
-  const timelineScroll = ref<HTMLElement | null>(null);
-  function moveTimeline(direction: -1 | 1): void {
-    timelineScroll.value?.scrollBy({ left: direction * 260, behavior: 'smooth' });
-  }
-  watch(
-    currentStep,
-    (step) => {
-      if (step <= 0) return;
-      void nextTick(() => {
-        const container = timelineScroll.value;
-        const target = container?.querySelector<HTMLElement>(`[data-smartbom-step="${String(step)}"]`);
-        if (container === null || target === undefined || target === null) return;
-        container.scrollTo({
-          left: Math.max(0, target.offsetLeft - (container.clientWidth - target.offsetWidth) / 2),
-          behavior: 'smooth',
-        });
-      });
-    },
-    { immediate: true },
-  );
-
   // 요청 부품행 범위(서버 loadRfqScopeItems 와 동일 파생) — 시트 선택 + included.
   const scopeItems = computed(() => {
     if (detail.value === null) return [];
@@ -198,8 +176,6 @@ export function useCaseCore(options: CaseCoreOptions = {}) {
     pos,
     currentStep,
     orderCanceled,
-    timelineScroll,
-    moveTimeline,
     scopeItems,
     downloadOriginal,
   };

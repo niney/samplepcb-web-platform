@@ -26,11 +26,12 @@ import {
   TableHeader,
   TableRow,
 } from '@/next/components/ui/table';
-import { ADMIN_ATTENTION_META, type ItemRfqBadgeTone } from '@/next/components/smartbom/smartbom-badges';
+import type { ItemRfqBadgeTone } from '@/next/components/smartbom/smartbom-badges';
 import {
   ADMIN_ITEM_FILTER_OPTIONS,
   isManualQuoteItem,
   itemLabel,
+  itemReviewBadge,
   itemLocation,
   RFQ_ROW_PICKER_ID,
   rfqEngineComponentType,
@@ -38,7 +39,9 @@ import {
 } from './case-items';
 import { useSmartbomCaseContext } from './useSmartbomCase';
 
-// 품목·검토 표 — 관리자 확인 대기열(엔진 판정은 그대로 두고 업무 우선순위·완료 이력만 투영) +
+// 품목·검토 표(옛 카드 모양) — SMT 견적 상세의 부품 표(partsOnly)가 쓴다. 스마트 BOM Case 상세는 피그마 02-1-1 모양의
+// CaseItemsSection.vue 로 옮겼다(2026-12-10) — 동작·상태는 같은 useSmartbomCase 를 쓴다.
+// 관리자 확인 대기열(엔진 판정은 그대로 두고 업무 우선순위·완료 이력만 투영) +
 // 다음 RFQ 발송 행 선택(§6.13 — 체크는 이 표에서, 발송 대화상자는 확인만) + 행별 후보·검색·교체·제거.
 // 옛 화면은 확인 대상 행을 바탕·왼쪽 막대로 칠했지만, 리뉴얼은 '검토 상태' 배지 하나로만 말한다.
 //
@@ -101,19 +104,6 @@ const RFQ_DOT: Record<ItemRfqBadgeTone, string> = {
   replied: 'bg-success',
   missing: 'bg-warning',
   closed: 'bg-muted-foreground',
-};
-
-const reviewBadgeVariant = (view: AdminItemView) =>
-  view.attention.reviewRequired && view.item.adminReview.completed
-    ? 'success'
-    : ADMIN_ATTENTION_META[view.attention.kind].variant;
-
-const reviewBadgeLabel = (view: AdminItemView): string => {
-  if (view.attention.reviewRequired && view.item.adminReview.completed) {
-    return view.attention.reasons.includes('unmatched') ? '미매칭 확인' : '확인 완료';
-  }
-  if (view.item.adminReview.stale) return '재확인 필요';
-  return ADMIN_ATTENTION_META[view.attention.kind].label;
 };
 
 const reviewActionTitle = (view: AdminItemView): string =>
@@ -335,9 +325,9 @@ function moveTable(direction: -1 | 1): void {
               />
             </TableCell>
             <TableCell class="min-w-28 align-top">
-              <Badge :variant="reviewBadgeVariant(view)" :title="adminAttentionTitle(view)">
+              <Badge :variant="itemReviewBadge(view).variant" :title="adminAttentionTitle(view)">
                 <CheckIcon v-if="view.attention.reviewRequired && view.item.adminReview.completed" />
-                {{ reviewBadgeLabel(view) }}
+                {{ itemReviewBadge(view).label }}
               </Badge>
               <p
                 v-if="view.attention.reasons.length > 0"

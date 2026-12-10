@@ -52,10 +52,12 @@ import { Label } from '@/next/components/ui/label';
 import { NativeSelect, NativeSelectOption } from '@/next/components/ui/native-select';
 import { RadioGroup, RadioGroupItem } from '@/next/components/ui/radio-group';
 import { Textarea } from '@/next/components/ui/textarea';
+import icPlus from '@/assets/admin/case/ic-plus.svg';
+import AdmEmpty from '@/next/components/common/AdmEmpty.vue';
+import AdmSection from '@/next/components/common/AdmSection.vue';
 import DialogScrollBody from '@/next/components/common/DialogScrollBody.vue';
-import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import Panel from '@/next/components/common/Panel.vue';
-import SectionCard from '@/next/components/common/SectionCard.vue';
+import StatusChip from '@/next/components/common/StatusChip.vue';
 import { confirmDialog, promptDialog, type PromptField } from '@/next/lib/dialog';
 import ConfirmComposePanel from './ConfirmComposePanel.vue';
 import { confirmIssueStatusClass } from './confirm/confirm-tones';
@@ -415,35 +417,39 @@ function issueCanFollowup(issue: AdminBomConfirmIssueType): boolean {
 </script>
 
 <template>
-  <SectionCard aria-labelledby="bom-confirm-panel-title">
-    <template #title><span id="bom-confirm-panel-title">부품 확인 요청</span></template>
-    <template #meta>
-      <Badge v-if="openCount > 0" variant="warning">진행 {{ openCount }}</Badge>
+  <!-- 피그마 Samplepcb_Admin 「02-1-1 BOM_진행현황 상세」의 「고객 확인 요청·부품」 덩어리 모양(SMT 건은 SmtEqCard 가 같은 자리) —
+       제목 줄 + 설명 한 줄 + 검은 윗선 아래 본문, 빈 상태는 AdmEmpty. 회차 카드(Panel)는 그대로 둔다. -->
+  <AdmSection title="부품 확인 요청" aria-labelledby="bom-confirm-panel-title">
+    <template #title>
+      <span id="bom-confirm-panel-title">부품 확인 요청</span>
+      <StatusChip v-if="openCount > 0" variant="warning" class="ml-2 align-middle">진행 {{ openCount }}</StatusChip>
     </template>
     <template #actions>
       <Button
-        size="sm"
+        variant="adm-outline"
+        size="adm-xs"
         :disabled="data === null || !data.eligibility.canCreate"
         :title="data?.eligibility.canCreate === false ? '결제 확인 뒤·배송 전 주문에만 보낼 수 있습니다' : ''"
         @click="composeOpen = true"
       >
+        <img :src="icPlus" alt="" width="14" height="14">
         {{ composeHasDraft ? '작성 이어가기' : '확인 요청 보내기' }}
       </Button>
     </template>
+    <template #description>
+      결제 뒤 부품·금액·수량·도착일이 바뀌면 선택지를 묻고(가격 인하·단종은 안내만), 답에 따라 적용·정산합니다.
+    </template>
     <template #notice>
-      <NoticeBand class="text-xs">
-        결제 뒤 부품·금액·수량·도착일이 바뀌면 선택지를 묻고(가격 인하·단종은 안내만), 답에 따라 적용·정산합니다.
-      </NoticeBand>
+      <Alert v-if="notice !== null" :variant="notice.tone === 'ok' ? 'success' : 'destructive'" size="sm" role="status">
+        <AlertDescription>{{ notice.text }}</AlertDescription>
+      </Alert>
     </template>
 
-    <Alert v-if="notice !== null" :variant="notice.tone === 'ok' ? 'success' : 'destructive'" size="sm" role="status">
-      <AlertDescription>{{ notice.text }}</AlertDescription>
-    </Alert>
-    <p v-if="caseQuery.isLoading.value" class="text-muted-foreground text-xs">불러오는 중…</p>
-    <p v-else-if="caseQuery.isError.value" class="text-destructive text-xs">부품 확인 요청을 불러오지 못했습니다.</p>
-    <p v-else-if="requests.length === 0" class="text-muted-foreground text-xs">보낸 확인 요청이 없습니다.</p>
+    <p v-if="caseQuery.isLoading.value" class="text-adm-ink-3 pt-3.5 text-xs">불러오는 중…</p>
+    <p v-else-if="caseQuery.isError.value" class="text-destructive pt-3.5 text-xs">부품 확인 요청을 불러오지 못했습니다.</p>
+    <AdmEmpty v-else-if="requests.length === 0">보낸 확인 요청이 없습니다.</AdmEmpty>
 
-    <ol v-if="requests.length > 0" class="grid gap-3">
+    <ol v-if="requests.length > 0" class="grid gap-3 pt-3.5">
       <li v-for="request in requests" :id="`bomc-admin-${request.id}`" :key="request.id" class="scroll-mt-20">
         <Panel>
           <div class="flex flex-wrap items-center gap-2 text-xs">
@@ -637,5 +643,5 @@ function issueCanFollowup(issue: AdminBomConfirmIssueType): boolean {
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  </SectionCard>
+  </AdmSection>
 </template>

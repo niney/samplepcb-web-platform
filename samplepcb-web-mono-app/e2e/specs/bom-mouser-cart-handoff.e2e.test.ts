@@ -439,10 +439,9 @@ describe.skipIf(!RUN || !MOUSER_RUN)('Mouser 카트 인계(D41) — 고정 CartK
     adminView = await newSession({ mbId: 'e2e-admin', isAdmin: true });
     const page = adminView.page;
     await page.goto(`${BASE_URL}/app/admin/smartbom/cases/${String(quoteId)}`, { waitUntil: 'domcontentloaded' });
-    const expand = page.getByRole('button', { name: /조달 발주 \(\d+건\)/ });
+    const expand = page.locator('section').filter({ has: page.getByRole('heading', { name: /조달·발주서/ }) }).getByRole('button', { name: '펼치기' });
     if (await expand.count()) await expand.first().click();
-    const row = page.locator('tr').filter({ hasText: SUPPLIER_NAME }).first();
-    const box = row.getByTestId('mouser-cart-box');
+    const box = page.locator(`tr[data-bom-po-sub][data-po-partner="${SUPPLIER_NAME}"]`).first().getByTestId('mouser-cart-box');
     await box.waitFor({ state: 'visible', timeout: 30_000 });
     await expect.poll(() => box.textContent()).toContain(`Mouser 카트 담김 · ${String(SKU_LINES.length)}행`);
     // 기본은 접힘(한눈 줄 + 버튼 줄) — 식별자·안내·가져오기는 [자세히] 안
@@ -476,8 +475,7 @@ describe.skipIf(!RUN || !MOUSER_RUN)('Mouser 카트 인계(D41) — 고정 CartK
     if (adminView === null || cartKey === null) throw new Error('M08 선행');
     await mouserRemoveAll(cartKey);
     const page = adminView.page;
-    const row = page.locator('tr').filter({ hasText: SUPPLIER_NAME }).first();
-    const box = row.getByTestId('mouser-cart-box');
+    const box = page.locator(`tr[data-bom-po-sub][data-po-partner="${SUPPLIER_NAME}"]`).first().getByTestId('mouser-cart-box');
     const health = box.getByTestId('mouser-cart-health');
     const checkWait = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`${base()}/external/check`), { timeout: 30_000 });
     await box.getByRole('button', { name: '카트 상태 확인', exact: true }).click();
@@ -520,9 +518,9 @@ describe.skipIf(!RUN || !MOUSER_RUN)('Mouser 카트 인계(D41) — 고정 CartK
       );
       await page.goto(`${BASE_URL}/app/admin/smartbom/cases/${String(quoteId)}`, { waitUntil: 'domcontentloaded' });
       expect((await autoCheck).status(), '진입만으로 확인 요청이 나간다').toBe(200);
-      const expand = page.getByRole('button', { name: /조달 발주 \(\d+건\)/ });
+      const expand = page.locator('section').filter({ has: page.getByRole('heading', { name: /조달·발주서/ }) }).getByRole('button', { name: '펼치기' });
       if (await expand.count()) await expand.first().click();
-      const box = page.locator('tr').filter({ hasText: SUPPLIER_NAME }).first().getByTestId('mouser-cart-box');
+      const box = page.locator(`tr[data-bom-po-sub][data-po-partner="${SUPPLIER_NAME}"]`).first().getByTestId('mouser-cart-box');
       await box.waitFor({ state: 'visible', timeout: 30_000 });
       await expect.poll(() => box.getByTestId('mouser-cart-health').textContent()).toContain('비어 있음');
       expect(fresh.pageErrors, fresh.pageErrors.join('\n')).toEqual([]);
@@ -561,9 +559,9 @@ describe.skipIf(!RUN || !MOUSER_RUN)('Mouser 카트 인계(D41) — 고정 CartK
 
     const page = adminView.page;
     await page.goto(`${BASE_URL}/app/admin/smartbom/cases/${String(quoteId)}`, { waitUntil: 'domcontentloaded' });
-    const expand = page.getByRole('button', { name: /조달 발주 \(\d+건\)/ });
+    const expand = page.locator('section').filter({ has: page.getByRole('heading', { name: /조달·발주서/ }) }).getByRole('button', { name: '펼치기' });
     if (await expand.count()) await expand.first().click();
-    const dkBox = page.locator('tr').filter({ hasText: 'DigiKey' }).first().getByTestId('digikey-list-box');
+    const dkBox = page.locator('tr[data-bom-po-sub]').getByTestId('digikey-list-box').first();
     await dkBox.waitFor({ state: 'visible', timeout: 30_000 });
     expect(await dkBox.textContent()).toContain('DigiKey 리스트 생성됨 · 2행');
     expect(await dkBox.textContent()).toContain('1회용 URL');
@@ -578,7 +576,7 @@ describe.skipIf(!RUN || !MOUSER_RUN)('Mouser 카트 인계(D41) — 고정 CartK
       expect(await dkBox.getByRole('button', { name, exact: true }).count(), name).toBe(1);
     }
     // 두 박스의 구조적 동형 — 같은 골격 클래스·같은 섹션 구성(한눈 줄·버튼 줄 + 펼친 상세 p 3)
-    const mouserBox = page.locator('tr').filter({ hasText: SUPPLIER_NAME }).first().getByTestId('mouser-cart-box');
+    const mouserBox = page.locator(`tr[data-bom-po-sub][data-po-partner="${SUPPLIER_NAME}"]`).first().getByTestId('mouser-cart-box');
     if ((await mouserBox.getByTestId('mouser-cart-detail').count()) === 0) {
       await mouserBox.getByRole('button', { name: '자세히', exact: true }).click();
     }

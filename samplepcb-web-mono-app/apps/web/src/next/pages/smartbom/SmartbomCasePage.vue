@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { RotateCwIcon, TriangleAlertIcon } from '@lucide/vue';
 import CaseCustomerCard from '@/next/components/common/CaseCustomerCard.vue';
-import SectionCard from '@/next/components/common/SectionCard.vue';
 import SmtEqCard from '@/next/components/smt/SmtEqCard.vue';
 import SmtParentNotice from '@/next/components/smt/SmtParentNotice.vue';
 import ConfirmPanel from '@/next/components/smartbom/ConfirmPanel.vue';
@@ -12,9 +11,8 @@ import { Button } from '@/next/components/ui/button';
 import { Spinner } from '@/next/components/ui/spinner';
 import CaseExternals from './case/CaseExternals.vue';
 import CaseHeader from './case/CaseHeader.vue';
-import CaseSummaryStrip from './case/CaseSummaryStrip.vue';
-import CaseTimeline from './case/CaseTimeline.vue';
-import ItemsSection from './case/ItemsSection.vue';
+import CaseItemsSection from './case/CaseItemsSection.vue';
+import CaseOrderSection from './case/CaseOrderSection.vue';
 import MailSection from './case/MailSection.vue';
 import ReviewPanel from './case/ReviewPanel.vue';
 import CompletionDialog from './case/dialogs/CompletionDialog.vue';
@@ -26,10 +24,11 @@ import ReplyDialog from './case/dialogs/ReplyDialog.vue';
 import ResendEmailDialog from './case/dialogs/ResendEmailDialog.vue';
 import { provideSmartbomCase } from './case/useSmartbomCase';
 
-// SmartBOM Case 상세 — docs/SMARTBOM_PARTNER_RFQ.md. 옛 pages/admin/AdminSmartbomCase.vue 의 리뉴얼(배치 동일).
-// 12단계 타임라인 + 고객 + 요약 + 협력사 RFQ + 결제 후 부품 확인(D43) + 조달 발주(D18) + 품목·검토 + 보낸 메일.
-// Case 삭제는 머리(PCB 와 같은 자리). 무관 파트에서 들어오면(?from=) 큰 섹션을 한 줄로 접는다(§6.12). 상태·조작은 case/useSmartbomCase
-// (core·rfq·items·po·review)가 한 곳에 들고, 섹션 컴포넌트는 그리기만 한다.
+// SmartBOM Case 상세 — docs/SMARTBOM_PARTNER_RFQ.md. 피그마 Samplepcb_Admin 「02-1-1 BOM_진행현황 상세」(2026-12-10) 배치:
+// 머리 → 고객정보 → 주문현황(12단계 스텝퍼 · 주문 내역 · 고객 견적 · 주문 현황) → 협력사 견적요청 → 고객 확인 요청(SMT)/부품 확인 요청(D43)
+// → 조달·발주서(D18) → 검토·고객 회신 → 관리자 품목 확인 → 보낸 메일. 섹션 사이 24px(PCB 상세와 같다).
+// Case 삭제는 머리(PCB 와 같은 자리). 무관 파트에서 들어오면(?from=) 큰 섹션을 머리 줄만 남기고 접는다(§6.12 — AdmSection collapsed).
+// 상태·조작은 case/useSmartbomCase(core·rfq·items·po·review)가 한 곳에 들고, 섹션 컴포넌트는 그리기만 한다.
 const {
   detail,
   detailQuery,
@@ -68,52 +67,42 @@ const {
   openShipment,
   openShortageRecovery,
 } = provideSmartbomCase();
-
-const onExpand = (section: 'rfq' | 'po' | 'items', open: boolean): void => {
-  if (open) expandSection(section);
-};
 </script>
 
 <template>
-  <div class="flex flex-col gap-4">
-    <CaseHeader />
+  <div class="flex flex-col gap-6">
+    <div class="flex flex-col gap-4 pb-1.5">
+      <CaseHeader />
 
-    <p v-if="detailQuery.isLoading.value" class="text-muted-foreground flex items-center gap-2 text-sm">
-      <Spinner />
-      불러오는 중…
-    </p>
-    <p v-else-if="detailQuery.isError.value && detailNotFound" class="text-muted-foreground text-sm">Case를 찾을 수 없습니다.</p>
-    <Alert v-else-if="detailQuery.isError.value" variant="destructive">
-      <TriangleAlertIcon />
-      <AlertDescription>
-        <div class="flex flex-wrap items-center gap-3">
-          <span>{{ detailErrorMessage }}</span>
-          <Button variant="outline" size="sm" :disabled="detailQuery.isFetching.value" @click="void retryDetail()">
-            <RotateCwIcon />
-            {{ detailQuery.isFetching.value ? '다시 불러오는 중…' : '다시 시도' }}
-          </Button>
-        </div>
-      </AlertDescription>
-    </Alert>
-    <p v-else-if="detail === null" class="text-muted-foreground text-sm">Case를 찾을 수 없습니다.</p>
+      <p v-if="detailQuery.isLoading.value" class="text-muted-foreground flex items-center gap-2 text-sm">
+        <Spinner />
+        불러오는 중…
+      </p>
+      <p v-else-if="detailQuery.isError.value && detailNotFound" class="text-muted-foreground text-sm">Case를 찾을 수 없습니다.</p>
+      <Alert v-else-if="detailQuery.isError.value" variant="destructive">
+        <TriangleAlertIcon />
+        <AlertDescription>
+          <div class="flex flex-wrap items-center gap-3">
+            <span>{{ detailErrorMessage }}</span>
+            <Button variant="outline" size="sm" :disabled="detailQuery.isFetching.value" @click="void retryDetail()">
+              <RotateCwIcon />
+              {{ detailQuery.isFetching.value ? '다시 불러오는 중…' : '다시 시도' }}
+            </Button>
+          </div>
+        </AlertDescription>
+      </Alert>
+      <p v-else-if="detail === null" class="text-muted-foreground text-sm">Case를 찾을 수 없습니다.</p>
 
-    <template v-else>
       <!-- SMT 의뢰의 이행 파트(§13.6) — 이 Case 는 고객 주문이 없다. 결제 · 취소는 상위 SMT 주문을 따른다. -->
-      <SmtParentNotice v-if="detail.smtParent !== null" :parent="detail.smtParent" part="parts" />
-      <CaseTimeline />
-      <CaseCustomerCard :customer="detail.customer" />
-      <CaseSummaryStrip />
+      <SmtParentNotice v-if="detail !== null && detail.smtParent !== null" :parent="detail.smtParent" part="parts" />
+    </div>
 
-      <!-- 협력사 RFQ 현황 — 무관 파트 진입 시 한 줄 접힘(§6.12) -->
-      <SectionCard
-        v-if="collapsed.has('rfq')"
-        :title="`협력사 RFQ (${String(rfqs.length)}건)`"
-        collapsible
-        :open="false"
-        @update:open="(open) => onExpand('rfq', open)"
-      />
+    <template v-if="detail !== null">
+      <CaseCustomerCard :customer="detail.customer" variant="adm" />
+      <CaseOrderSection />
+
+      <!-- 협력사 견적요청 — 무관 파트 진입 시 머리 줄만(§6.12) -->
       <RfqPanel
-        v-else
         :rfqs="rfqs"
         :scope-items="scopeItems"
         :supplier-comparison-target-count="supplierComparisonTargetCount"
@@ -123,6 +112,8 @@ const onExpand = (section: 'rfq' | 'po' | 'items', open: boolean): void => {
         :busy="reissueLink.isPending.value"
         :action-notice="rfqLinkNotice"
         :action-error="rfqLinkError"
+        :collapsed="collapsed.has('rfq')"
+        @expand="expandSection('rfq')"
         @send="sendOpen = true"
         @compare="compareOpen = true"
         @reply="openRfqReply"
@@ -131,7 +122,12 @@ const onExpand = (section: 'rfq' | 'po' | 'items', open: boolean): void => {
 
       <!-- SMT 의뢰의 부품 파트(§13.9) — 「결제 후 부품 확인」(추가 결제 · 환불) 대신 SMT 의 고객 확인 요청으로 묻는다.
            고객이 결제한 것은 SMT 주문 한 줄이라 금액을 바꾸지 않는다. 회신은 SMT 주문내역에서 받는다. -->
-      <SmtEqCard v-if="detail.smtParent !== null && detail.smtParent.odId !== null" :order-row-id="detail.smtParent.orderRowId" topic="parts" />
+      <SmtEqCard
+        v-if="detail.smtParent !== null && detail.smtParent.odId !== null"
+        :order-row-id="detail.smtParent.orderRowId"
+        topic="parts"
+        variant="adm"
+      />
 
       <!-- 결제 후 부품 확인 요청(D43) — 주문이 있는 Case 에만. 발주 게이트와 맞물려 발주 바로 위에 둔다. -->
       <ConfirmPanel
@@ -141,49 +137,35 @@ const onExpand = (section: 'rfq' | 'po' | 'items', open: boolean): void => {
         :case-label="`${caseNo} · ${detail.title}`"
       />
 
-      <!-- 협력사 발주(D18) — 결제 확인 후 -->
-      <SectionCard
-        v-if="collapsed.has('po')"
-        :title="`조달 발주 (${String(pos.length)}건)`"
-        collapsible
-        :open="false"
-        @update:open="(open) => onExpand('po', open)"
-      />
-      <PoPanel
-        v-else
-        :pos="pos"
-        :loading="poQuery.isLoading.value"
-        :can-issue="canIssuePo"
-        :issue-disabled-reason="issueDisabledReason"
-        :busy="poBusy"
-        :checking-po-id="checkingPoId"
-        @create="openPoCreate"
-        @remove="(po) => void removePo(po)"
-        @confirm-supplier="(po) => void confirmSupplierPurchase(po)"
-        @close="(po) => void closePoRow(po)"
-        @external="(po) => void retryExternalPo(po)"
-        @check="(po) => void checkExternalPo(po)"
-        @import-file="(po) => void downloadPoImportFile(po)"
-        @shipment="openShipment"
-        @recover="openShortageRecovery"
-      />
-      <Alert v-if="poError !== ''" variant="destructive" size="sm" role="alert">
-        <AlertDescription>{{ poError }}</AlertDescription>
-      </Alert>
-
-      <!-- 품목 표+검토 — 견적 담당 외 진입에선 접힘(가장 큰 몸통, §6.12). 넓은 화면은 표 | 검토 2단. -->
-      <SectionCard
-        v-if="collapsed.has('items')"
-        :title="`품목·검토 (${String(detail.items.length)}행)`"
-        collapsible
-        :open="false"
-        @update:open="(open) => onExpand('items', open)"
-      />
-      <!-- SMT 의뢰의 부품 파트에는 「검토·고객 회신」이 없다 — 고객 회신 · 확정가는 SMT 확정 견적서의 몫이다(§13.6). 품목 표만 둔다. -->
-      <div v-else class="grid gap-4 min-[1760px]:grid-cols-[minmax(0,1fr)_340px]">
-        <ItemsSection class="order-2 min-w-0 min-[1760px]:order-1" />
-        <ReviewPanel class="order-1 h-fit min-[1760px]:order-2" />
+      <!-- 조달·발주서(D18) — 결제 확인 후 -->
+      <div class="flex flex-col gap-3">
+        <PoPanel
+          :pos="pos"
+          :loading="poQuery.isLoading.value"
+          :can-issue="canIssuePo"
+          :issue-disabled-reason="issueDisabledReason"
+          :busy="poBusy"
+          :checking-po-id="checkingPoId"
+          :collapsed="collapsed.has('po')"
+          @expand="expandSection('po')"
+          @create="openPoCreate"
+          @remove="(po) => void removePo(po)"
+          @confirm-supplier="(po) => void confirmSupplierPurchase(po)"
+          @close="(po) => void closePoRow(po)"
+          @external="(po) => void retryExternalPo(po)"
+          @check="(po) => void checkExternalPo(po)"
+          @import-file="(po) => void downloadPoImportFile(po)"
+          @shipment="openShipment"
+          @recover="openShortageRecovery"
+        />
+        <Alert v-if="poError !== ''" variant="destructive" size="sm" role="alert">
+          <AlertDescription>{{ poError }}</AlertDescription>
+        </Alert>
       </div>
+
+      <!-- 검토·고객 회신 → 관리자 품목 확인 — 견적 담당 외 진입에선 둘 다 머리 줄만(가장 큰 몸통, §6.12). -->
+      <ReviewPanel :collapsed="collapsed.has('items')" @expand="expandSection('items')" />
+      <CaseItemsSection :collapsed="collapsed.has('items')" @expand="expandSection('items')" />
 
       <MailSection />
     </template>

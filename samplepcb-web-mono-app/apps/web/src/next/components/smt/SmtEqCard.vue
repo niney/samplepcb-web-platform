@@ -13,11 +13,15 @@ import {
   type SmtEqTopic,
 } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
+import icPlus from '@/assets/admin/case/ic-plus.svg';
 import { confirmDialog, promptDialog } from '@/next/lib/dialog';
 import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
+import AdmEmpty from '@/next/components/common/AdmEmpty.vue';
+import AdmSection from '@/next/components/common/AdmSection.vue';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
+import StatusChip from '@/next/components/common/StatusChip.vue';
 import { smtDateTime } from './smt-format';
 import { useAdminSmtEqsOfOrder, useCancelSmtEq, useCloseSmtEq, useCreateSmtEq } from './useAdminSmt';
 
@@ -32,7 +36,13 @@ const props = defineProps<{
   orderRowId: number;
   /** 주면 그 주제의 요청만 보이고 그 주제로 만든다. 없으면 모두 보이고 조립으로 만든다. */
   topic?: SmtEqTopic;
+  /**
+   * adm — 피그마 Samplepcb_Admin 「02-1-1 BOM_진행현황 상세」의 「고객 확인 요청·부품」 덩어리(AdmSection · 빈 상태는 AdmEmpty).
+   * 스마트 BOM Case 가 쓴다. 기본(card)은 SMT 상세의 SectionCard 그대로다.
+   */
+  variant?: 'card' | 'adm';
 }>();
+const adm = computed(() => props.variant === 'adm');
 
 const orderRowId = toRef(props, 'orderRowId');
 const query = useAdminSmtEqsOfOrder(orderRowId, props.topic);
@@ -54,6 +64,15 @@ const STATUS_VARIANTS: Readonly<Record<SmtEqStatus, 'warning' | 'info' | 'succes
   closed: 'success',
   canceled: 'secondary',
 };
+const countText = computed(
+  () =>
+    `${openCount.value > 0 ? `진행 중 ${String(openCount.value)}건 — ` : ''}${
+      props.topic === 'parts'
+        ? 'SMT 의뢰의 고객에게 부품에 대해 묻습니다(추가 결제 없음). 회신은 SMT 주문내역에서 받습니다'
+        : '고객에게 확인할 것을 적어 보내고, 주문내역에서 회신을 받습니다'
+    }`,
+);
+const sectionTitle = computed(() => `고객 확인 요청${props.topic === undefined ? '' : `·${SMT_EQ_TOPIC_LABELS[props.topic]}`}`);
 const viewEqs = computed(() =>
   eqs.value.map((eq) => ({
     eq,
@@ -167,25 +186,25 @@ async function withdraw(eq: AdminSmtEqType): Promise<void> {
 </script>
 
 <template>
-  <SectionCard data-testid="smt-eq-card">
-    <template #title>고객 확인 요청<template v-if="topic !== undefined"> · {{ SMT_EQ_TOPIC_LABELS[topic] }}</template></template>
-    <template #meta>
-      <span data-testid="smt-eq-count">
-        <template v-if="openCount > 0">진행 중 {{ openCount }}건 — </template>
-        <template v-if="topic === 'parts'">SMT 의뢰의 고객에게 부품에 대해 묻습니다(추가 결제 없음). 회신은 SMT 주문내역에서 받습니다</template>
-        <template v-else>고객에게 확인할 것을 적어 보내고, 주문내역에서 회신을 받습니다</template>
-      </span>
+  <!-- 두 모양이 슬롯 이름만 다르다(SectionCard #meta ↔ AdmSection #description) — 본문은 하나로 둔다. -->
+  <component :is="adm ? AdmSection : SectionCard" :title="adm ? sectionTitle : ''" data-testid="smt-eq-card">
+    <template #title>
+      <template v-if="adm">{{ sectionTitle }}</template>
+      <template v-else>고객 확인 요청<template v-if="topic !== undefined"> · {{ SMT_EQ_TOPIC_LABELS[topic] }}</template></template>
     </template>
+    <template #meta><span data-testid="smt-eq-count">{{ countText }}</span></template>
+    <template #description><span data-testid="smt-eq-count">{{ countText }}</span></template>
     <template #actions>
       <Button
-        size="xs"
-        variant="outline"
+        :size="adm ? 'adm-xs' : 'xs'"
+        :variant="adm ? 'adm-outline' : 'outline'"
         :disabled="busy || blockReason !== null || query.isLoading.value"
         :title="blockText"
         data-testid="smt-eq-create"
         @click="void write()"
       >
-        <PlusIcon />
+        <img v-if="adm" :src="icPlus" alt="" width="14" height="14">
+        <PlusIcon v-else />
         확인 요청 쓰기
       </Button>
     </template>
@@ -194,23 +213,38 @@ async function withdraw(eq: AdminSmtEqType): Promise<void> {
       <NoticeBand v-if="error !== ''" tone="destructive" role="alert">{{ error }}</NoticeBand>
     </template>
 
-    <p v-if="viewEqs.length === 0" class="text-muted-foreground text-sm" data-testid="smt-eq-empty">
-      {{ blockReason !== null ? blockText : '보낸 확인 요청이 없습니다.' }}
-    </p>
-    <ul v-else class="flex flex-col divide-y text-sm">
-      <li v-for="v in viewEqs" :key="v.eq.id" class="flex flex-col gap-2 py-3 first:pt-0 last:pb-0" :data-testid="`smt-eq-${v.eq.id}`">
+    <template v-if="viewEqs.length === 0">
+      <AdmEmpty v-if="adm" data-testid="smt-eq-empty">{{ blockReason !== null ? blockText : '보낸 확인 요청이 없습니다.' }}</AdmEmpty>
+      <p v-else class="text-muted-foreground text-sm" data-testid="smt-eq-empty">
+        {{ blockReason !== null ? blockText : '보낸 확인 요청이 없습니다.' }}
+      </p>
+    </template>
+    <ul v-else class="flex flex-col divide-y text-sm" :class="adm ? 'divide-adm-line font-sans' : ''">
+      <li
+        v-for="v in viewEqs"
+        :key="v.eq.id"
+        class="flex flex-col gap-2"
+        :class="adm ? 'px-3.5 py-3.5' : 'py-3 first:pt-0 last:pb-0'"
+        :data-testid="`smt-eq-${v.eq.id}`"
+      >
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <Badge :variant="v.statusVariant" data-testid="smt-eq-status">{{ v.statusLabel }}</Badge>
-          <Badge v-if="topic === undefined" variant="outline">{{ v.topicLabel }}</Badge>
-          <span class="text-muted-foreground min-w-0 flex-1 text-xs">
+          <template v-if="adm">
+            <StatusChip :variant="v.statusVariant" data-testid="smt-eq-status">{{ v.statusLabel }}</StatusChip>
+            <StatusChip v-if="topic === undefined" variant="secondary" outline>{{ v.topicLabel }}</StatusChip>
+          </template>
+          <template v-else>
+            <Badge :variant="v.statusVariant" data-testid="smt-eq-status">{{ v.statusLabel }}</Badge>
+            <Badge v-if="topic === undefined" variant="outline">{{ v.topicLabel }}</Badge>
+          </template>
+          <span class="min-w-0 flex-1 text-xs" :class="adm ? 'text-adm-ink-3' : 'text-muted-foreground'">
             요청 {{ smtDateTime(v.eq.requestedAt) }} · {{ v.eq.requestedBy }}
             <template v-if="v.eq.answeredAt !== null"> · 회신 {{ smtDateTime(v.eq.answeredAt) }}</template>
             <template v-if="v.eq.closedAt !== null"> · {{ v.eq.status === 'canceled' ? '취소' : '마침' }} {{ smtDateTime(v.eq.closedAt) }} · {{ v.eq.closedBy }}</template>
           </span>
           <Button
             v-if="v.eq.status === 'requested'"
-            variant="ghost"
-            size="xs"
+            :variant="adm ? 'adm-soft' : 'ghost'"
+            :size="adm ? 'adm-xs' : 'xs'"
             :disabled="busy"
             data-testid="smt-eq-cancel"
             @click="void withdraw(v.eq)"
@@ -219,8 +253,8 @@ async function withdraw(eq: AdminSmtEqType): Promise<void> {
           </Button>
           <Button
             v-if="v.eq.status === 'requested' || v.eq.status === 'answered'"
-            size="xs"
-            :variant="v.eq.status === 'answered' ? 'default' : 'outline'"
+            :size="adm ? 'adm-xs' : 'xs'"
+            :variant="v.eq.status === 'answered' ? (adm ? 'adm-primary' : 'default') : adm ? 'adm-outline' : 'outline'"
             :disabled="busy"
             data-testid="smt-eq-close"
             @click="void finish(v.eq)"
@@ -228,15 +262,23 @@ async function withdraw(eq: AdminSmtEqType): Promise<void> {
             {{ v.eq.status === 'answered' ? '확인 완료' : '회신 없이 마치기…' }}
           </Button>
         </div>
-        <p v-if="v.eq.message !== ''" class="text-muted-foreground whitespace-pre-wrap">{{ v.eq.message }}</p>
+        <p v-if="v.eq.message !== ''" class="whitespace-pre-wrap" :class="adm ? 'text-adm-ink-2' : 'text-muted-foreground'">{{ v.eq.message }}</p>
         <ol class="flex flex-col gap-1.5">
           <li v-for="(item, index) in v.eq.items" :key="index" class="flex gap-2" data-testid="smt-eq-item">
-            <span class="text-muted-foreground w-5 shrink-0 text-right tabular-nums">{{ index + 1 }}.</span>
+            <span class="w-5 shrink-0 text-right tabular-nums" :class="adm ? 'text-adm-ink-3' : 'text-muted-foreground'">{{ index + 1 }}.</span>
             <div class="min-w-0 flex-1">
               <p class="whitespace-pre-wrap">{{ item.question }}</p>
               <p
                 class="mt-0.5 whitespace-pre-wrap"
-                :class="item.answer === null ? 'text-muted-foreground text-xs' : 'text-primary font-medium'"
+                :class="
+                  item.answer === null
+                    ? adm
+                      ? 'text-adm-ink-3 text-xs'
+                      : 'text-muted-foreground text-xs'
+                    : adm
+                      ? 'text-adm-link font-medium'
+                      : 'text-primary font-medium'
+                "
                 data-testid="smt-eq-answer"
               >
                 {{ item.answer === null ? (v.eq.status === 'requested' ? '회신 대기' : '회신 없음') : `↳ ${item.answer}` }}
@@ -244,8 +286,10 @@ async function withdraw(eq: AdminSmtEqType): Promise<void> {
             </div>
           </li>
         </ol>
-        <p v-if="v.eq.closeNote !== null" class="text-muted-foreground text-xs" data-testid="smt-eq-note">확인 메모 — {{ v.eq.closeNote }}</p>
+        <p v-if="v.eq.closeNote !== null" class="text-xs" :class="adm ? 'text-adm-ink-3' : 'text-muted-foreground'" data-testid="smt-eq-note">
+          확인 메모 — {{ v.eq.closeNote }}
+        </p>
       </li>
     </ul>
-  </SectionCard>
+  </component>
 </template>

@@ -147,14 +147,14 @@ describe.skipIf(!RUN)('상태 매트릭스 실측 — BOM 전 구간(견적요�
       await ap.waitForTimeout(800);
       const res = await ap.evaluate((cands: string[]) => {
         const badge = [...document.querySelectorAll('span')].find(
-          (s) => s.className.includes('font-semibold') && s.className.includes('px-2') && cands.includes((s.textContent ?? '').trim()),
+          // 상태 칩 — 옛 Badge(font-semibold) · 새 StatusChip(font-bold) 둘 다.
+          (s) => (s.className.includes('font-semibold') || s.className.includes('font-bold')) && s.className.includes('px-2') && cands.includes((s.textContent ?? '').trim()),
         );
-        const cur = [...document.querySelectorAll('li[data-smartbom-step]')].find((li) => {
-          const dot = li.querySelector('span');
-          return dot !== null && (dot.className.includes('bg-blue-600') || dot.className.includes('bg-red-600'));
-        });
+        // 12단계 진행 — 현재 단계 li 는 aria-current="step", 마지막 span 이 단계 이름(2026-12-10 피그마 재편).
+        const cur = document.querySelector('li[data-smartbom-step][aria-current="step"]');
         const no = cur?.getAttribute('data-smartbom-step') ?? '';
-        const stepText = (cur?.querySelectorAll('span')[1]?.textContent ?? '').trim();
+        const spans = cur?.querySelectorAll('span');
+        const stepText = (spans !== undefined && spans.length > 0 ? spans[spans.length - 1]?.textContent ?? '' : '').trim();
         // '다음 작업' 안내 — Case 화면이 관리자에게 무엇을 하라고 말하는지.
         const next = [...document.querySelectorAll('*')].map((el) => (el.textContent ?? '').trim()).find((t) => t.startsWith('다음 작업') && t.length < 60) ?? '';
         return { badge: (badge?.textContent ?? '').trim(), step: no === '' ? '(현재 단계 없음)' : `${no} ${stepText}`, next };

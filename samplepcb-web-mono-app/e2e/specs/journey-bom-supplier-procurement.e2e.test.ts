@@ -402,12 +402,13 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 7호 — 외부공급사 수동 �
     expect(po.externalRef?.state, 'SKU 누락 실행 실패 박제').toBe('failed');
     expect(po.externalRef?.skippedNoSku).toBe(LINES.length);
 
-    const poRow = page.locator('tr').filter({ hasText: SUPPLIER_NAME }).first();
-    await poRow
+    // 실패 카드는 발주서 줄 아래 덧줄에 있다(피그마 02-1-1 이식).
+    const poSub = page.locator(`tr[data-bom-po-sub][data-po-partner="${SUPPLIER_NAME}"]`).first();
+    await poSub
       .getByText('자동 실행 실패 · 수동 주문 필요', { exact: true })
       .waitFor({ timeout: 30_000 });
-    await poRow.getByText(`SKU 없음 ${String(LINES.length)}행 제외`, { exact: true }).waitFor();
-    expect(await poRow.getByRole('button', { name: '자동 실행 재시도' }).count()).toBe(0);
+    await poSub.getByText(`SKU 없음 ${String(LINES.length)}행 제외`, { exact: true }).waitFor();
+    expect(await poSub.getByRole('button', { name: '자동 실행 재시도' }).count()).toBe(0);
     ledger.push(`sp_bom_po #${String(poId)}(${SUPPLIER_NAME})`);
   });
 
@@ -423,7 +424,8 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 7호 — 외부공급사 수동 �
     expect(blocked.json?.error).toBe('PO_NOT_CONFIRMED');
 
     const page = adminView.page;
-    const poRow = page.locator('tr').filter({ hasText: SUPPLIER_NAME }).first();
+    const poRow = page.locator('tr[data-bom-po-row]').filter({ hasText: SUPPLIER_NAME }).first();
+    const poSub = page.locator(`tr[data-bom-po-sub][data-po-partner="${SUPPLIER_NAME}"]`).first();
     const shipmentButton = poRow.getByRole('button', { name: '선적 관리' });
     expect(await shipmentButton.isDisabled()).toBe(true);
     const confirmButton = poRow.getByRole('button', { name: '구매 완료 처리' });
@@ -444,7 +446,7 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 7호 — 외부공급사 수동 �
     expect((await confirmWait).status()).toBe(200);
     await expect.poll(() => shipmentButton.isDisabled()).toBe(false);
     await poRow.getByText('구매 완료', { exact: true }).waitFor({ timeout: 30_000 });
-    await poRow
+    await poSub
       .getByText('자동 실행 실패 · 수동 구매 완료', { exact: true })
       .waitFor({ timeout: 30_000 });
 

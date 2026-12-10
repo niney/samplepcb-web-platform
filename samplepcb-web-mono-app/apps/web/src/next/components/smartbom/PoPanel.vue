@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { ArrowLeftIcon, ArrowRightIcon, PackageIcon, PlusIcon, XCircleIcon } from '@lucide/vue';
+import { ArrowLeftIcon, ArrowRightIcon } from '@lucide/vue';
 import {
   BOM_PO_SHORTAGE_REASON_LABELS,
   BOM_SHIPMENT_DOMESTIC_PREPARING_LABEL,
@@ -12,9 +12,11 @@ import {
   type AdminBomPoViewType,
   type BomPoItemViewType,
 } from '@sp/api-contract';
+import icFold from '@/assets/admin/case/ic-chevron-fold.svg';
+import icPlusWhite from '@/assets/admin/case/ic-plus-white.svg';
+import icRow from '@/assets/admin/case/ic-sub-row.svg';
 import { smartbomFmtDate, smartbomFmtWon } from '@/admin/smartbom';
 import { partnerAmountText } from '@/admin/bom-partner-money';
-import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import {
   Table,
@@ -24,9 +26,10 @@ import {
   TableHeader,
   TableRow,
 } from '@/next/components/ui/table';
+import AdmEmpty from '@/next/components/common/AdmEmpty.vue';
+import AdmSection from '@/next/components/common/AdmSection.vue';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
-import Panel from '@/next/components/common/Panel.vue';
-import SectionCard from '@/next/components/common/SectionCard.vue';
+import StatusChip from '@/next/components/common/StatusChip.vue';
 import { mouserCartHealthLabel, mouserCartTone } from './po/mouser-cart';
 import PoExtrasRow from './PoExtrasRow.vue';
 import { bomPoStatusBadge } from './smartbom-badges';
@@ -40,6 +43,7 @@ const props = defineProps<{
   issueDisabledReason: string;
   busy: boolean;
   checkingPoId: number | null; // 카트 상태 확인 중인 발주서(D41) — 확인 버튼만 잠근다
+  collapsed?: boolean; // 진입 맥락(?from=)이 접어 둔 섹션 — 머리 줄과 [펼치기]만
 }>();
 const emit = defineEmits<{
   create: [];
@@ -51,6 +55,7 @@ const emit = defineEmits<{
   importFile: [po: AdminBomPoViewType]; // 공급사 장바구니 가져오기 파일(D41)
   shipment: [po: AdminBomPoViewType]; // 선적 관리(D21)
   recover: [po: AdminBomPoViewType, item: BomPoItemViewType]; // 부족분 대체발주(D31)
+  expand: [];
 }>();
 
 function openExternal(url: string): void {
@@ -67,6 +72,12 @@ function toggleExternalDetail(poId: number): void {
   else next.add(poId);
   externalDetailOpen.value = next;
 }
+/** 카트 상태 글자색 — mouserCartTone 의 뜻(완료·중립·주의)을 카드 안 한 줄 글자로. */
+const CART_TONE_TEXT: Readonly<Record<ReturnType<typeof mouserCartTone>, string>> = {
+  success: 'text-adm-chip-success',
+  muted: 'text-adm-ink-3',
+  warning: 'text-adm-chip-warning',
+};
 const shortCartKey = (key: string): string => `${key.slice(0, 8)}…`;
 const copiedKey = ref<string | null>(null);
 async function copyCartKey(key: string): Promise<void> {
@@ -154,17 +165,18 @@ function moveTable(direction: -1 | 1): void {
 </script>
 
 <template>
-  <SectionCard title="조달 발주 (PO)" flush>
-    <template #meta>
-      <template v-if="pos.length > 0">
-        발주서 <b class="text-foreground">{{ pos.length }}</b> · 확인 <b class="text-success">{{ confirmedCount }}</b>
-        <template v-if="adminPendingCount > 0"> · <b class="text-info">선적 처리 필요 {{ adminPendingCount }}</b></template>
-        <template v-if="openShortageCount > 0"> · <b class="text-destructive">대체발주 대기 {{ openShortageCount }}</b></template>
-      </template>
+  <!-- 피그마 Samplepcb_Admin 「02-1-1 BOM_진행현황 상세」의 「조달·발주서」 — 제목 줄 + 표(검은 윗선 머리) ·
+       발주서 한 줄 아래에 옅은 덧줄(꺾인 화살표): 공급사 카트·리스트 카드, 공급 부족 카드, 송금(PoExtrasRow).
+       접힘은 진입 맥락(?from=)이 정한다 — 접힌 때만 [펼치기]. -->
+  <AdmSection title="조달·발주서" :ruled="false" :collapsed="collapsed" @expand="emit('expand')">
+    <template #title>
+      조달<span class="font-normal">·</span>발주서<template v-if="pos.length > 0"> (발주서 {{ pos.length }} · 확인 {{ confirmedCount }})</template>
+      <StatusChip v-if="adminPendingCount > 0" variant="info" class="ml-2 align-middle">선적 처리 필요 {{ adminPendingCount }}</StatusChip>
+      <StatusChip v-if="openShortageCount > 0" variant="danger" class="ml-2 align-middle">대체발주 대기 {{ openShortageCount }}</StatusChip>
     </template>
     <template #actions>
-      <Button size="sm" :disabled="!canIssue" :title="canIssue ? '' : issueDisabledReason" @click="emit('create')">
-        <PlusIcon />
+      <Button variant="adm-primary" size="adm-xs" :disabled="!canIssue" :title="canIssue ? '' : issueDisabledReason" @click="emit('create')">
+        <img :src="icPlusWhite" alt="" width="14" height="14">
         발주서 생성
       </Button>
     </template>
@@ -180,302 +192,116 @@ function moveTable(direction: -1 | 1): void {
       </NoticeBand>
     </template>
 
-    <p v-if="loading && pos.length === 0" class="text-muted-foreground px-4 py-6 text-center text-sm">불러오는 중…</p>
-    <p v-else-if="pos.length === 0" class="text-muted-foreground px-4 py-6 text-center text-sm">
-      아직 발행한 발주서가 없습니다{{ canIssue ? '' : ` — ${issueDisabledReason}` }}.
-    </p>
-    <div v-else ref="tableWrap">
-      <Table class="min-w-240">
-        <TableHeader>
+    <div ref="tableWrap">
+      <Table variant="adm" font="sans" class="min-w-[1500px] table-fixed">
+        <!-- 열 너비 = 시안 열 시작점 사이 간격. 구매처 칸만 시안 261 에서 14 줄였다 — 본문 폭이 1630 이라 동작 칸(선적 관리·마감 123)이 두 줄로 꺾였다. -->
+        <colgroup>
+          <col class="w-[247px]">
+          <col class="w-[167px]">
+          <col class="w-[147px]">
+          <col class="w-[237px]">
+          <col class="w-[317px]">
+          <col class="w-[367px]">
+          <col>
+        </colgroup>
+        <TableHeader ruled>
           <TableRow>
             <TableHead>구매처</TableHead>
-            <TableHead>상태</TableHead>
-            <TableHead class="text-right">품목</TableHead>
-            <TableHead class="text-right">발주 문서 / 실제 공급(VAT 별도)</TableHead>
+            <TableHead><span class="block w-25 text-center">상태</span></TableHead>
+            <TableHead>품목</TableHead>
+            <TableHead>발주 문서 / 실제 공급 (VAT 별도)</TableHead>
             <TableHead>선적·입고</TableHead>
-            <TableHead>발행/확인</TableHead>
-            <TableHead />
+            <TableHead>발행 / 확인</TableHead>
+            <TableHead><span class="sr-only">동작</span></TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
+          <TableRow v-if="pos.length === 0">
+            <TableCell :colspan="7">
+              <p v-if="loading" class="text-adm-ink-3 py-6 text-center text-sm">불러오는 중…</p>
+              <AdmEmpty v-else class="-mx-3.5">
+                아직 발행한 발주서가 없습니다{{ canIssue ? '' : ` — ${issueDisabledReason}` }}.
+              </AdmEmpty>
+            </TableCell>
+          </TableRow>
           <template v-for="po in pos" :key="po.poId">
-            <TableRow>
-              <TableCell class="align-top font-medium whitespace-normal">
+            <TableRow class="h-12.5" data-bom-po-row :data-po-id="po.poId" :data-state="shipmentAdminPending(po) ? 'selected' : undefined">
+              <TableCell class="text-sm leading-5 whitespace-normal">
                 <span class="inline-flex flex-wrap items-center gap-1">
                   {{ po.partnerName }}
-                  <span v-if="po.supplierCode !== null" class="text-muted-foreground font-mono text-xs">{{ po.supplierCode }}</span>
+                  <span v-if="po.supplierCode !== null" class="text-adm-ink-3 font-mono text-xs">{{ po.supplierCode }}</span>
                 </span>
-                <Panel
-                  v-for="item in procurementItems(po)"
-                  :key="`procurement-${String(item.poItemId)}`"
-                  size="xs"
-                  :tone="item.shortage !== null ? 'destructive' : 'info'"
-                  class="mt-1.5 text-xs font-normal"
-                >
-                  <template v-if="item.shortage !== null">
-                    <p class="font-semibold">
-                      {{ item.mpn || '품번 미기재' }} · {{ BOM_PO_SHORTAGE_REASON_LABELS[item.shortage.reason] }} · 부족
-                      {{ item.shortage.shortageQty.toLocaleString('ko-KR') }}개
-                    </p>
-                    <p>원 PO 공급 {{ item.shortage.suppliedQty.toLocaleString('ko-KR') }}/{{ item.qty.toLocaleString('ko-KR') }}개</p>
-                    <p class="font-medium">실제 공급 금액 {{ smartbomFmtWon(item.shortage.suppliedAmount) }}</p>
-                    <p v-if="item.shortage.recovery !== null" class="text-success font-medium">
-                      → {{ item.shortage.recovery.partnerName }} 대체 PO #{{ item.shortage.recovery.poId }}
-                      <template v-if="item.shortage.recovery.receivedAt !== null"> · 입고 완료</template>
-                    </p>
-                    <Button v-else variant="destructive" size="xs" class="mt-1" :disabled="busy" @click="emit('recover', po, item)">
-                      잔량 대체발주
-                    </Button>
-                  </template>
-                  <template v-else-if="item.recoverySource !== null">
-                    <b>{{ item.mpn || '품번 미기재' }} · 대체발주 {{ item.qty.toLocaleString('ko-KR') }}개</b>
-                    <p>{{ item.recoverySource.sourcePartnerName }} 공급 부족분 회복</p>
-                  </template>
-                </Panel>
-
-                <!-- 외부 실행 결과(D20) — 카트/리스트까지, 실결제는 공급사 사이트에서 -->
-                <div v-if="po.externalRef !== null" class="mt-1 text-xs font-normal">
-                  <template v-if="po.externalRef.state === 'ok' && po.externalRef.cartKey !== undefined">
-                    <Panel size="xs" :tone="mouserCartTone(po)" data-testid="mouser-cart-box">
-                      <p class="flex flex-wrap items-center gap-x-1.5">
-                        <b>Mouser 카트 담김 · {{ po.externalRef.lineCount ?? 0 }}행</b>
-                        <span class="text-muted-foreground">
-                          {{ fmtMoney(po.externalRef.merchandiseTotal, po.externalRef.currencyCode) }} · {{ smartbomFmtDate(po.externalRef.executedAt) }}
-                        </span>
-                        <span
-                          class="font-semibold"
-                          data-testid="mouser-cart-health"
-                          :title="po.externalRef.checkError ?? (po.externalRef.liveDiff ?? []).join('\n')"
-                        >{{ mouserCartHealthLabel(po) }}</span>
-                        <span
-                          v-if="(po.externalRef.errors?.length ?? 0) > 0"
-                          class="text-warning"
-                          :title="po.externalRef.errors?.join('\n')"
-                        >행 오류 {{ po.externalRef.errors?.length }}</span>
-                      </p>
-                      <p class="mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5">
-                        <Button
-                          v-if="po.status === 'issued'"
-                          variant="link"
-                          size="xs"
-                          :disabled="busy || checkingPoId === po.poId"
-                          @click="emit('check', po)"
-                        >
-                          {{ checkingPoId === po.poId ? '확인 중…' : '카트 상태 확인' }}
-                        </Button>
-                        <Button
-                          v-if="po.status === 'issued'"
-                          variant="link"
-                          size="xs"
-                          :disabled="busy"
-                          title="같은 CartKey 카트를 발주 품목으로 다시 채웁니다(전체 교체)"
-                          @click="emit('external', po)"
-                        >
-                          다시 담기
-                        </Button>
-                        <Button
-                          v-if="po.externalRef.cartWebUrl !== undefined"
-                          variant="link"
-                          size="xs"
-                          @click="openExternal(po.externalRef.cartWebUrl)"
-                        >
-                          Mouser 열기
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          :aria-expanded="externalDetailOpen.has(po.poId)"
-                          @click="toggleExternalDetail(po.poId)"
-                        >
-                          {{ externalDetailOpen.has(po.poId) ? '접기' : '자세히' }}
-                        </Button>
-                      </p>
-                      <div v-if="externalDetailOpen.has(po.poId)" class="mt-1 border-t pt-1" data-testid="mouser-cart-detail">
-                        <p class="text-muted-foreground flex flex-wrap items-center gap-1 font-mono" :title="po.externalRef.cartKey">
-                          CartKey {{ shortCartKey(po.externalRef.cartKey) }}
-                          <Button variant="link" size="xs" @click="copyCartKey(po.externalRef.cartKey)">
-                            {{ copiedKey === po.externalRef.cartKey ? '복사됨' : '복사' }}
-                          </Button>
-                          <span v-if="(po.externalRef.refilledCount ?? 0) > 0" class="font-sans">· 다시 담기 {{ po.externalRef.refilledCount }}회</span>
-                        </p>
-                        <p v-if="po.externalRef.checkedAt !== undefined" class="mt-0.5">
-                          <template v-if="po.externalRef.checkError !== undefined">확인 실패 · {{ po.externalRef.checkError }}</template>
-                          <template v-else-if="(po.externalRef.liveLineCount ?? 0) === 0">
-                            카트가 비어 있습니다(만료·삭제됨) — [다시 담기] 뒤 바로 주문하세요.
-                          </template>
-                          <template v-else-if="po.externalRef.liveMatches === false">
-                            발주와 다름 · {{ (po.externalRef.liveDiff ?? []).join(', ') }}
-                          </template>
-                          <template v-else>
-                            카트 {{ po.externalRef.liveLineCount }}행 일치 · {{ smartbomFmtDate(po.externalRef.checkedAt) }} 확인
-                          </template>
-                        </p>
-                        <p v-else class="text-muted-foreground mt-0.5">아직 확인 전 — API 카트는 시간이 지나면 비워질 수 있습니다.</p>
-                        <p v-if="po.status === 'issued'" class="mt-0.5">
-                          <Button
-                            variant="link"
-                            size="xs"
-                            :disabled="busy"
-                            title="API 카트와 무관하게 Mouser 장바구니 '스프레드시트 업로드'에 올리는 .csv"
-                            @click="emit('importFile', po)"
-                          >
-                            가져오기 파일(.csv)
-                          </Button>
-                          <span class="text-muted-foreground">
-                            SamplePCB 계정 로그인 → '저장한 장바구니'에서 이 CartKey 카트 선택. 비어 있으면 [다시 담기] 또는 .csv 업로드.
-                          </span>
-                        </p>
-                      </div>
-                    </Panel>
-                  </template>
-                  <template v-else-if="po.externalRef.state === 'ok' && po.externalRef.singleUseUrl !== undefined">
-                    <!-- DigiKey 리스트(D20·D41) — Mouser 카트 상자와 같은 틀 -->
-                    <Panel size="xs" tone="success" data-testid="digikey-list-box">
-                      <p class="flex flex-wrap items-center gap-x-1.5">
-                        <b>DigiKey 리스트 생성됨 · {{ po.externalRef.lineCount ?? 0 }}행</b>
-                        <span class="text-muted-foreground">{{ smartbomFmtDate(po.externalRef.executedAt) }}</span>
-                        <span
-                          class="font-semibold"
-                          data-testid="digikey-list-health"
-                          title="열면 담당자 본인 DigiKey 계정 myLists 에 담기며 URL 은 소진됩니다"
-                        >1회용 URL</span>
-                      </p>
-                      <p class="mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5">
-                        <Button
-                          variant="link"
-                          size="xs"
-                          title="1회용 URL — 열면 소진되며 [재발급]으로 다시 만들 수 있습니다"
-                          @click="openExternal(po.externalRef.singleUseUrl)"
-                        >
-                          DigiKey 리스트 열기(1회용)
-                        </Button>
-                        <Button
-                          v-if="po.status === 'issued'"
-                          variant="link"
-                          size="xs"
-                          :disabled="busy"
-                          title="새 single-use URL 을 발급합니다(이전 URL 은 그대로 소진)"
-                          @click="emit('external', po)"
-                        >
-                          재발급
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          :aria-expanded="externalDetailOpen.has(po.poId)"
-                          @click="toggleExternalDetail(po.poId)"
-                        >
-                          {{ externalDetailOpen.has(po.poId) ? '접기' : '자세히' }}
-                        </Button>
-                      </p>
-                      <div v-if="externalDetailOpen.has(po.poId)" class="mt-1 border-t pt-1" data-testid="digikey-list-detail">
-                        <p class="text-muted-foreground font-mono" :title="po.externalRef.listName ?? ''">
-                          리스트 {{ po.externalRef.listName ?? '—' }}
-                          <span v-if="(po.externalRef.refilledCount ?? 0) > 0" class="font-sans"> · 재발급 {{ po.externalRef.refilledCount }}회</span>
-                        </p>
-                        <p class="mt-0.5">
-                          열면 담당자 본인 DigiKey 계정 myLists 에 담기며 URL 은 소진됩니다. 소진됐으면 [재발급]으로 새 URL 을 만듭니다.
-                        </p>
-                        <p v-if="po.status === 'issued'" class="mt-0.5">
-                          <Button
-                            variant="link"
-                            size="xs"
-                            :disabled="busy"
-                            title="리스트와 무관하게 DigiKey 장바구니 업로드에 쓰는 .csv"
-                            @click="emit('importFile', po)"
-                          >
-                            가져오기 파일(.csv)
-                          </Button>
-                          <span class="text-muted-foreground">리스트와 무관하게 DigiKey 장바구니 업로드에 쓰는 .csv</span>
-                        </p>
-                      </div>
-                    </Panel>
-                  </template>
-                  <template v-else>
-                    <Panel size="xs" :tone="externalFailureResolved(po) ? 'warning' : 'destructive'">
-                      <p class="font-semibold">
-                        {{ externalFailureResolved(po) ? '자동 실행 실패 · 수동 구매 완료' : '자동 실행 실패 · 수동 주문 필요' }}
-                      </p>
-                      <p class="break-words" :title="po.externalRef.error">
-                        {{ po.externalRef.error ?? '공급사 자동 실행을 완료하지 못했습니다.' }}
-                      </p>
-                      <Button v-if="externalFailureRetryable(po)" variant="link" size="xs" :disabled="busy" @click="emit('external', po)">
-                        자동 실행 재시도
-                      </Button>
-                    </Panel>
-                  </template>
-                  <span v-if="(po.externalRef.skippedNoSku ?? 0) > 0" class="text-warning">SKU 없음 {{ po.externalRef.skippedNoSku }}행 제외</span>
-                </div>
               </TableCell>
               <TableCell>
-                <Badge :variant="bomPoStatusBadge(po).variant">{{ bomPoStatusBadge(po).label }}</Badge>
+                <span class="flex w-25 justify-center">
+                  <StatusChip :variant="bomPoStatusBadge(po).variant">{{ bomPoStatusBadge(po).label }}</StatusChip>
+                </span>
               </TableCell>
-              <TableCell class="text-right tabular-nums">{{ po.itemCount }}</TableCell>
-              <TableCell class="text-right tabular-nums">
-                <p>{{ smartbomFmtWon(po.totalAmount) }}</p>
-                <p
-                  v-if="po.totalOriginal !== null"
-                  class="text-muted-foreground mt-0.5 text-xs"
-                  title="협력사에게 지급할 결제통화 금액 · 발주서 발행 시점의 실제 환율"
-                >
-                  {{ partnerAmountText(po.totalOriginal, po.currency) }}
-                  <template v-if="po.exchangeRate !== null"> · 환율 {{ po.exchangeRate.toLocaleString('ko-KR') }}</template>
-                </p>
-                <p v-if="po.actualSupplyAmount !== po.totalAmount" class="text-warning mt-0.5 text-xs font-semibold">
-                  실제 공급 {{ smartbomFmtWon(po.actualSupplyAmount) }}
-                </p>
+              <TableCell class="text-adm-ink-2 text-sm leading-4 tabular-nums">{{ po.itemCount }}</TableCell>
+              <TableCell class="text-sm leading-4 tabular-nums">
+                <span class="block w-42.5 text-right">
+                  <span class="block font-bold">{{ smartbomFmtWon(po.totalAmount) }}</span>
+                  <span
+                    v-if="po.totalOriginal !== null"
+                    class="text-adm-ink-3 mt-0.5 block text-xs"
+                    title="협력사에게 지급할 결제통화 금액 · 발주서 발행 시점의 실제 환율"
+                  >
+                    {{ partnerAmountText(po.totalOriginal, po.currency) }}
+                    <template v-if="po.exchangeRate !== null"> · 환율 {{ po.exchangeRate.toLocaleString('ko-KR') }}</template>
+                  </span>
+                  <span v-if="po.actualSupplyAmount !== po.totalAmount" class="text-adm-chip-warning mt-0.5 block text-xs font-semibold">
+                    실제 공급 {{ smartbomFmtWon(po.actualSupplyAmount) }}
+                  </span>
+                </span>
               </TableCell>
               <!-- 선적(D21·D22) — 모드·상태·송장 + 차례 표시 + 입고 확인 -->
-              <TableCell>
-                <span class="inline-flex flex-wrap items-center gap-1">
+              <TableCell class="whitespace-normal">
+                <span class="flex flex-wrap items-center gap-2 py-1.5">
                   <span
-                    :class="po.shipment === null
-                      ? 'text-muted-foreground'
-                      : shipmentAdminPending(po)
-                        ? 'text-info font-semibold'
-                        : ''"
+                    class="text-sm leading-4"
+                    :class="po.shipment === null ? 'text-adm-ink-4' : shipmentAdminPending(po) ? 'text-adm-chip-info font-semibold' : 'text-adm-ink-2'"
                   >{{ shipmentLabel(po) }}</span>
-                  <Badge
+                  <StatusChip
                     v-if="shipmentCaseRefPending(po)"
                     variant="warning"
                     title="협력사가 샘플피씨비 운송의 발송 참조번호(Case ID)를 기다리고 있습니다."
-                  >Case ID 요청</Badge>
-                  <Badge
+                  >Case ID 요청</StatusChip>
+                  <StatusChip
                     v-else-if="shipmentNextActor(po) === 'ADMIN'"
                     variant="info"
                     :title="`협력사가 단계를 넘겼습니다 — [선적 관리]에서 '${shipmentNextLabel(po)}' 처리를 진행해 주세요`"
-                  >{{ shipmentNextLabel(po) }} 처리 필요</Badge>
+                  >{{ shipmentNextLabel(po) }} 처리 필요</StatusChip>
                   <span
                     v-else-if="shipmentNextActor(po) === 'PARTNER'"
-                    class="text-muted-foreground text-xs"
+                    class="text-adm-ink-3 text-xs"
                     :title="`협력사의 '${shipmentNextLabel(po)}' 처리를 기다리는 중`"
                   >협력사 차례</span>
                   <!-- 선적 그룹(§6.10) — 여러 발주서 한 물류 묶음 -->
-                  <Badge
+                  <StatusChip
                     v-if="(po.shipment?.groupPos.length ?? 0) > 1"
-                    variant="outline"
+                    variant="secondary"
+                    outline
                     :title="po.shipment?.groupPos.map((g) => g.quoteTitle).join('\n')"
                   >
-                    <PackageIcon />
                     묶음 {{ po.shipment?.groupPos.length }}건
-                  </Badge>
+                  </StatusChip>
                   <span
                     v-if="po.shipment?.trackingNumber != null"
-                    class="text-muted-foreground font-mono text-xs"
+                    class="text-adm-ink-3 font-mono text-xs"
                     :title="po.shipment.carrier ?? ''"
                   >{{ po.shipment.trackingNumber }}</span>
-                  <Badge v-if="po.shipment?.receivedAt != null" variant="success" :title="po.shipment.receivedNote ?? ''">입고 완료</Badge>
+                  <StatusChip v-if="po.shipment?.receivedAt != null" variant="success" :title="po.shipment.receivedNote ?? ''">입고 완료</StatusChip>
                 </span>
               </TableCell>
-              <TableCell class="text-muted-foreground">
+              <TableCell class="text-adm-ink-2 text-sm leading-4 whitespace-normal">
                 {{ smartbomFmtDate(po.issuedAt) }}
                 <template v-if="po.confirmedAt !== null"> → {{ smartbomFmtDate(po.confirmedAt) }}</template>
               </TableCell>
-              <TableCell class="text-right">
-                <span class="inline-flex flex-wrap justify-end gap-1">
+              <TableCell class="whitespace-normal">
+                <span class="flex flex-wrap justify-end gap-2 py-1.5">
                   <Button
-                    :variant="shipmentAdminPending(po) ? 'default' : 'outline'"
-                    size="xs"
+                    :variant="shipmentAdminPending(po) ? 'adm-primary' : 'adm-outline'"
+                    size="adm-xs"
                     :disabled="busy || po.status === 'issued'"
                     :title="shipmentTitle(po)"
                     @click="emit('shipment', po)"
@@ -484,7 +310,8 @@ function moveTable(direction: -1 | 1): void {
                   </Button>
                   <Button
                     v-if="po.supplierCode !== null && po.status === 'issued'"
-                    size="xs"
+                    variant="adm-primary"
+                    size="adm-xs"
                     :disabled="busy"
                     @click="emit('confirmSupplier', po)"
                   >
@@ -492,25 +319,272 @@ function moveTable(direction: -1 | 1): void {
                   </Button>
                   <Button
                     v-if="po.status === 'issued'"
-                    variant="outline"
-                    size="xs"
+                    variant="adm-danger"
+                    size="adm-xs"
                     :disabled="busy"
                     title="미확인 발주서 발행 취소(재발행 = 삭제 후 재생성)"
                     @click="emit('remove', po)"
                   >
-                    <XCircleIcon class="text-destructive" />
                     발행 취소
                   </Button>
-                  <Button v-if="po.status !== 'closed'" variant="ghost" size="xs" :disabled="busy" @click="emit('close', po)">
+                  <Button v-if="po.status !== 'closed'" variant="adm-soft" size="adm-xs" class="w-12" :disabled="busy" @click="emit('close', po)">
                     마감
                   </Button>
                 </span>
               </TableCell>
             </TableRow>
+
+            <!-- 덧줄 — 공급사 자동 실행 결과(D20·D41) 카드와 공급 부족(D31) 카드. 카트·리스트까지, 실결제는 공급사 사이트에서. -->
+            <TableRow
+              v-if="po.externalRef !== null || procurementItems(po).length > 0"
+              data-bom-po-sub
+              :data-po-id="po.poId"
+              :data-po-partner="po.partnerName"
+            >
+              <TableCell :colspan="7" class="bg-adm-sub whitespace-normal">
+                <div class="flex items-start gap-1 py-3.25">
+                  <span class="flex h-5.5 shrink-0 items-center"><img :src="icRow" alt=""></span>
+                  <div class="flex min-w-0 flex-1 flex-wrap items-start gap-3.5">
+                    <template v-if="po.externalRef !== null">
+                      <!-- Mouser 카트 — 한눈 줄(사실·상태) + 링크 줄, 식별자·상세·안내는 [자세히] 안 -->
+                      <div
+                        v-if="po.externalRef.state === 'ok' && po.externalRef.cartKey !== undefined"
+                        class="bg-background border-adm-card-line rounded-adm-card flex w-135.25 max-w-full flex-col gap-2.5 border px-3.5 py-3 font-sans"
+                        data-testid="mouser-cart-box"
+                      >
+                        <div class="flex items-start justify-between gap-3">
+                          <div class="flex min-w-0 flex-col gap-1">
+                            <p class="flex flex-wrap items-baseline gap-x-1 leading-tight">
+                              <b class="text-adm-strong text-sm font-semibold">Mouser 카트 담김 · {{ po.externalRef.lineCount ?? 0 }}행</b>
+                              <span class="text-adm-ink-3 text-adm-sm">
+                                {{ fmtMoney(po.externalRef.merchandiseTotal, po.externalRef.currencyCode) }} · {{ smartbomFmtDate(po.externalRef.executedAt) }}
+                              </span>
+                              <span
+                                class="text-adm-sm font-semibold"
+                                :class="CART_TONE_TEXT[mouserCartTone(po)]"
+                                data-testid="mouser-cart-health"
+                                :title="po.externalRef.checkError ?? (po.externalRef.liveDiff ?? []).join('\n')"
+                              >{{ mouserCartHealthLabel(po) }}</span>
+                              <span
+                                v-if="(po.externalRef.errors?.length ?? 0) > 0"
+                                class="text-adm-chip-warning text-adm-sm"
+                                :title="po.externalRef.errors?.join('\n')"
+                              >행 오류 {{ po.externalRef.errors?.length }}</span>
+                            </p>
+                            <p class="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                              <Button
+                                v-if="po.externalRef.cartWebUrl !== undefined"
+                                variant="adm-link"
+                                size="adm-inline-sm"
+                                @click="openExternal(po.externalRef.cartWebUrl)"
+                              >
+                                Mouser 열기→
+                              </Button>
+                              <Button
+                                v-if="po.status === 'issued'"
+                                variant="adm-link"
+                                size="adm-inline-sm"
+                                :disabled="busy || checkingPoId === po.poId"
+                                @click="emit('check', po)"
+                              >
+                                {{ checkingPoId === po.poId ? '확인 중…' : '카트 상태 확인' }}
+                              </Button>
+                              <Button
+                                v-if="po.status === 'issued'"
+                                variant="adm-link"
+                                size="adm-inline-sm"
+                                :disabled="busy"
+                                title="같은 CartKey 카트를 발주 품목으로 다시 채웁니다(전체 교체)"
+                                @click="emit('external', po)"
+                              >
+                                다시 담기
+                              </Button>
+                            </p>
+                          </div>
+                          <Button
+                            variant="adm-outline"
+                            size="adm-sm"
+                            :aria-expanded="externalDetailOpen.has(po.poId)"
+                            @click="toggleExternalDetail(po.poId)"
+                          >
+                            {{ externalDetailOpen.has(po.poId) ? '접기' : '자세히' }}
+                            <img :src="icFold" alt="" :class="externalDetailOpen.has(po.poId) ? '-rotate-90' : 'rotate-90'">
+                          </Button>
+                        </div>
+                        <div
+                          v-if="externalDetailOpen.has(po.poId)"
+                          class="border-adm-card-line text-adm-ink text-adm-sm flex flex-col gap-1 border-t pt-2.5 leading-tight"
+                          data-testid="mouser-cart-detail"
+                        >
+                          <p class="flex flex-wrap items-center gap-1 font-medium" :title="po.externalRef.cartKey">
+                            <span class="font-mono">CartKey {{ shortCartKey(po.externalRef.cartKey) }}</span>
+                            <Button variant="adm-link" size="adm-inline-sm" @click="copyCartKey(po.externalRef.cartKey)">
+                              {{ copiedKey === po.externalRef.cartKey ? '복사됨' : '복사' }}
+                            </Button>
+                            <span v-if="(po.externalRef.refilledCount ?? 0) > 0" class="text-adm-ink-3">· 다시 담기 {{ po.externalRef.refilledCount }}회</span>
+                          </p>
+                          <p v-if="po.externalRef.checkedAt !== undefined">
+                            <template v-if="po.externalRef.checkError !== undefined">확인 실패 · {{ po.externalRef.checkError }}</template>
+                            <template v-else-if="(po.externalRef.liveLineCount ?? 0) === 0">
+                              카트가 비어 있습니다(만료·삭제됨) — [다시 담기] 뒤 바로 주문하세요.
+                            </template>
+                            <template v-else-if="po.externalRef.liveMatches === false">
+                              발주와 다름 · {{ (po.externalRef.liveDiff ?? []).join(', ') }}
+                            </template>
+                            <template v-else>
+                              카트 {{ po.externalRef.liveLineCount }}행 일치 · {{ smartbomFmtDate(po.externalRef.checkedAt) }} 확인
+                            </template>
+                          </p>
+                          <p v-else class="text-adm-ink-4 text-adm-xs">아직 확인 전 — API 카트는 시간이 지나면 비워질 수 있습니다.</p>
+                          <p v-if="po.status === 'issued'" class="flex flex-wrap items-center gap-x-2">
+                            <Button
+                              variant="adm-link"
+                              size="adm-inline-sm"
+                              :disabled="busy"
+                              title="API 카트와 무관하게 Mouser 장바구니 '스프레드시트 업로드'에 올리는 .csv"
+                              @click="emit('importFile', po)"
+                            >
+                              가져오기 파일(.csv)
+                            </Button>
+                            <span class="text-adm-ink-4 text-adm-xs">
+                              SamplePCB 계정 로그인 → '저장한 장바구니'에서 이 CartKey 카트 선택. 비어 있으면 [다시 담기] 또는 .csv 업로드.
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+
+                      <!-- DigiKey 리스트(D20·D41) — Mouser 카트 카드와 같은 틀 -->
+                      <div
+                        v-else-if="po.externalRef.state === 'ok' && po.externalRef.singleUseUrl !== undefined"
+                        class="bg-background border-adm-card-line rounded-adm-card flex w-135.25 max-w-full flex-col gap-2.5 border px-3.5 py-3 font-sans"
+                        data-testid="digikey-list-box"
+                      >
+                        <div class="flex items-center justify-between gap-3">
+                          <div class="flex min-w-0 flex-col gap-1">
+                            <p class="flex flex-wrap items-baseline gap-x-1 leading-tight">
+                              <b class="text-adm-strong text-sm font-semibold">DigiKey 리스트 생성됨 · {{ po.externalRef.lineCount ?? 0 }}행</b>
+                              <span class="text-adm-ink-3 text-adm-sm">{{ smartbomFmtDate(po.externalRef.executedAt) }}</span>
+                            </p>
+                            <p class="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                              <Button
+                                variant="adm-link"
+                                size="adm-inline-sm"
+                                title="1회용 URL — 열면 소진되며 [재발급]으로 다시 만들 수 있습니다"
+                                @click="openExternal(po.externalRef.singleUseUrl)"
+                              >
+                                <span>DigiKey 리스트 열기(<span data-testid="digikey-list-health">1회용 URL</span>)→</span>
+                              </Button>
+                            </p>
+                          </div>
+                          <Button
+                            variant="adm-outline"
+                            size="adm-sm"
+                            :aria-expanded="externalDetailOpen.has(po.poId)"
+                            @click="toggleExternalDetail(po.poId)"
+                          >
+                            {{ externalDetailOpen.has(po.poId) ? '접기' : '자세히' }}
+                            <img :src="icFold" alt="" :class="externalDetailOpen.has(po.poId) ? '-rotate-90' : 'rotate-90'">
+                          </Button>
+                        </div>
+                        <div
+                          v-if="externalDetailOpen.has(po.poId)"
+                          class="border-adm-card-line flex flex-col gap-1 border-t pt-2.5 leading-tight"
+                          data-testid="digikey-list-detail"
+                        >
+                          <p class="text-adm-ink text-adm-sm flex flex-wrap items-center gap-x-2 font-medium" :title="po.externalRef.listName ?? ''">
+                            <span>리스트 {{ po.externalRef.listName ?? '—' }}</span>
+                            <span v-if="(po.externalRef.refilledCount ?? 0) > 0" class="text-adm-ink-3 font-normal">· 재발급 {{ po.externalRef.refilledCount }}회</span>
+                            <Button
+                              v-if="po.status === 'issued'"
+                              variant="adm-link"
+                              size="adm-inline-sm"
+                              :disabled="busy"
+                              title="새 single-use URL 을 발급합니다(이전 URL 은 그대로 소진)"
+                              @click="emit('external', po)"
+                            >
+                              재발급
+                            </Button>
+                            <Button
+                              v-if="po.status === 'issued'"
+                              variant="adm-link"
+                              size="adm-inline-sm"
+                              :disabled="busy"
+                              title="리스트와 무관하게 DigiKey 장바구니 업로드에 쓰는 .csv"
+                              @click="emit('importFile', po)"
+                            >
+                              가져오기 파일(.csv)
+                            </Button>
+                          </p>
+                          <p class="text-adm-ink-4 text-adm-xs">
+                            : 열면 담당자 본인 DigiKey 계정 myLists 에 담기며 URL 은 소진됩니다. 소진됐으면 [재발급]으로 새 URL 을 만듭니다.
+                          </p>
+                        </div>
+                      </div>
+
+                      <!-- 자동 실행 실패 — 수동 주문으로 넘긴다 -->
+                      <div
+                        v-else
+                        class="bg-background border-adm-card-line rounded-adm-card flex w-135.25 max-w-full flex-col gap-1 border px-3.5 py-3 font-sans"
+                      >
+                        <p
+                          class="text-sm leading-tight font-semibold"
+                          :class="externalFailureResolved(po) ? 'text-adm-chip-warning' : 'text-adm-danger'"
+                        >
+                          {{ externalFailureResolved(po) ? '자동 실행 실패 · 수동 구매 완료' : '자동 실행 실패 · 수동 주문 필요' }}
+                        </p>
+                        <p class="text-adm-ink-2 text-adm-sm break-words" :title="po.externalRef.error">
+                          {{ po.externalRef.error ?? '공급사 자동 실행을 완료하지 못했습니다.' }}
+                        </p>
+                        <p v-if="(po.externalRef.skippedNoSku ?? 0) > 0" class="text-adm-chip-warning text-adm-sm">SKU 없음 {{ po.externalRef.skippedNoSku }}행 제외</p>
+                        <p v-if="externalFailureRetryable(po)">
+                          <Button variant="adm-link" size="adm-inline-sm" :disabled="busy" @click="emit('external', po)">
+                            자동 실행 재시도
+                          </Button>
+                        </p>
+                      </div>
+                      <span
+                        v-if="po.externalRef.state === 'ok' && (po.externalRef.skippedNoSku ?? 0) > 0"
+                        class="text-adm-chip-warning text-adm-sm self-center"
+                      >SKU 없음 {{ po.externalRef.skippedNoSku }}행 제외</span>
+                    </template>
+
+                    <!-- 공급 부족(D31) · 대체발주로 회복한 품목 -->
+                    <div
+                      v-for="item in procurementItems(po)"
+                      :key="`procurement-${String(item.poItemId)}`"
+                      class="bg-background border-adm-card-line rounded-adm-card flex w-135.25 max-w-full flex-col gap-1 border px-3.5 py-3 font-sans"
+                    >
+                      <template v-if="item.shortage !== null">
+                        <p class="text-adm-danger text-sm leading-tight font-semibold">
+                          {{ item.mpn || '품번 미기재' }} · {{ BOM_PO_SHORTAGE_REASON_LABELS[item.shortage.reason] }} · 부족
+                          {{ item.shortage.shortageQty.toLocaleString('ko-KR') }}개
+                        </p>
+                        <p class="text-adm-ink-2 text-adm-sm">
+                          원 PO 공급 {{ item.shortage.suppliedQty.toLocaleString('ko-KR') }}/{{ item.qty.toLocaleString('ko-KR') }}개 · 실제 공급 금액
+                          {{ smartbomFmtWon(item.shortage.suppliedAmount) }}
+                        </p>
+                        <p v-if="item.shortage.recovery !== null" class="text-adm-chip-success text-adm-sm font-medium">
+                          → {{ item.shortage.recovery.partnerName }} 대체 PO #{{ item.shortage.recovery.poId }}
+                          <template v-if="item.shortage.recovery.receivedAt !== null"> · 입고 완료</template>
+                        </p>
+                        <p v-else>
+                          <Button variant="adm-danger" size="adm-xs" :disabled="busy" @click="emit('recover', po, item)">잔량 대체발주</Button>
+                        </p>
+                      </template>
+                      <template v-else-if="item.recoverySource !== null">
+                        <p class="text-adm-chip-info text-sm leading-tight font-semibold">{{ item.mpn || '품번 미기재' }} · 대체발주 {{ item.qty.toLocaleString('ko-KR') }}개</p>
+                        <p class="text-adm-ink-2 text-adm-sm">{{ item.recoverySource.sourcePartnerName }} 공급 부족분 회복</p>
+                      </template>
+                    </div>
+                  </div>
+                </div>
+              </TableCell>
+            </TableRow>
+
             <PoExtrasRow :po="po" :colspan="7" />
           </template>
         </TableBody>
       </Table>
     </div>
-  </SectionCard>
+  </AdmSection>
 </template>

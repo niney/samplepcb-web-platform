@@ -8,7 +8,8 @@ import type { BadgeVariant } from './badge-types';
 //   success → 초록(#d6fce3/#00772f) · warning → 노랑(#fef9c2/#c26011) · info → 파랑(#d6e7fe/#1741e3)
 //   danger·destructive → 빨강 · secondary·outline·default → 회색(#eff3f8/#0e172b, 시안의 '발주')
 //   primary → 옅은 파랑(#ebf2ff/#1e64fd) — 진행 스텝퍼의 '지금 단계'(주문결제 상세 02-4-1). Badge 사전에는 없는 칩 전용 색.
-const props = defineProps<{ variant: BadgeVariant | 'primary' }>();
+// outline — 바탕 없이 같은 색의 옅은(40%) 테두리 + 진한 글자(02-1-1 BOM 선정 공급사의 API · RFQ 종류 알약).
+const props = defineProps<{ variant: BadgeVariant | 'primary'; outline?: boolean }>();
 
 const TONE: Readonly<Record<BadgeVariant | 'primary', string>> = {
   primary: 'bg-adm-chip-primary-soft text-adm-primary',
@@ -21,7 +22,18 @@ const TONE: Readonly<Record<BadgeVariant | 'primary', string>> = {
   outline: 'bg-adm-chip-neutral-soft text-adm-chip-neutral',
   default: 'bg-adm-chip-neutral-soft text-adm-chip-neutral',
 };
-const tone = computed(() => TONE[props.variant]);
+const OUTLINE: Readonly<Record<BadgeVariant | 'primary', string>> = {
+  primary: 'border-adm-primary/40 text-adm-primary',
+  success: 'border-adm-chip-success/40 text-adm-chip-success',
+  warning: 'border-adm-chip-warning/40 text-adm-chip-warning',
+  info: 'border-adm-primary/40 text-adm-primary',
+  danger: 'border-adm-chip-danger/40 text-adm-chip-danger',
+  destructive: 'border-adm-chip-danger/40 text-adm-chip-danger',
+  secondary: 'border-adm-line-strong text-adm-ink-2',
+  outline: 'border-adm-line-strong text-adm-ink-2',
+  default: 'border-adm-line-strong text-adm-ink-2',
+};
+const tone = computed(() => (props.outline ? `border ${OUTLINE[props.variant]}` : TONE[props.variant]));
 </script>
 
 <template>

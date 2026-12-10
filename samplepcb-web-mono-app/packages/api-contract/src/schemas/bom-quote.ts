@@ -1361,6 +1361,10 @@ export const AdminBomQuoteOrderInfo = z.object({
   isPaid: z.boolean(),
   receiptPrice: z.number(),
   settleCase: z.string(), // 결제수단
+  /** 주문 일시(od_time, zero-date → null) — Case 상세 '주문 현황'의 주문 일자. */
+  orderedAt: z.string().nullable().default(null),
+  /** 이 BOM 카트행의 줄 총액(주문 시점 박제, 할인 전) — Case 상세 '주문 현황'의 결제 금액. */
+  lineAmount: z.number().default(0),
 });
 export type AdminBomQuoteOrderInfoType = z.infer<typeof AdminBomQuoteOrderInfo>;
 

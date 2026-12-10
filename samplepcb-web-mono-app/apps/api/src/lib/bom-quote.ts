@@ -7711,6 +7711,8 @@ export async function toAdminDetailDto(
             isPaid: isPaidOrderLineStatus(info.rowCtStatus),
             receiptPrice: info.receiptPrice,
             settleCase: info.settleCase,
+            orderedAt: info.orderedAt,
+            lineAmount: info.rowLineAmount,
           },
   };
 }

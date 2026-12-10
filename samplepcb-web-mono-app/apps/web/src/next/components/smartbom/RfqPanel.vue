@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { CheckIcon, CopyIcon, LinkIcon, PencilLineIcon, ScaleIcon, SendIcon } from '@lucide/vue';
 import {
   ADMIN_BOM_LIVE_SUPPLIERS,
   type AdminBomLiveSupplierType,
@@ -8,25 +7,30 @@ import {
   type BomQuoteItemType,
 } from '@sp/api-contract';
 import { fmtKstDate } from '@sp/utils';
+import icCopy from '@/assets/admin/case/ic-copy.svg';
+import icLink from '@/assets/admin/case/ic-link.svg';
+import icQuote from '@/assets/admin/case/ic-quote.svg';
 import { smartbomFmtDate } from '@/admin/smartbom';
 import { childReplyCountText, isForeignCurrency, partnerAmountText } from '@/admin/bom-partner-money';
 import { partnerPortalActAsUrl } from '@/admin/useAdminPartners';
-import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
-import { Item } from '@/next/components/ui/item';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
-import NoticeBand from '@/next/components/common/NoticeBand.vue';
-import SectionCard from '@/next/components/common/SectionCard.vue';
-import TableEmptyRow from '@/next/components/common/TableEmptyRow.vue';
+import AdmEmpty from '@/next/components/common/AdmEmpty.vue';
+import AdmSection from '@/next/components/common/AdmSection.vue';
+import StatusChip from '@/next/components/common/StatusChip.vue';
 import { confirmDialog, promptDialog } from '@/next/lib/dialog';
 import SelectedProcurementDialog from './SelectedProcurementDialog.vue';
 import { bomRfqStatusBadge, procurementKindBadge, type ProcurementProviderKind } from './smartbom-badges';
 
-// Case 상세의 협력사 RFQ 현황 패널 — 옛 components/admin/smartbom/BomRfqPanel.vue 의 짝(같은 props·emits).
+// Case 상세의 협력사 견적요청 섹션 — 옛 components/admin/smartbom/BomRfqPanel.vue 의 짝(같은 props·emits).
 // 발송·회신 현황 + 대리 입력 진입 + 선정 공급처 요약. 공급사 시세는 여기 없다(후보/구매 조건 원장 파생 —
 // 부품행의 선정 구매 조건이 그 자리, D6).
+// 모양은 피그마 Samplepcb_Admin 「02-1-1 BOM_진행현황 상세」(324:4454, 2026-12-10): 제목에 협력사·회신·회신 대기 수,
+// 선정 공급사 카드(173px — API 초록 · RFQ 파랑 테두리 알약), 그 아래 adm 표(열 시작 = 시안 x 좌표). 진입 맥락이 접으면 머리 줄만.
+// 납기 열은 회신 납기 하나다 — PCB 의 '제시 → 회신' 과 달리 BOM 견적요청에는 제시 납기가 없다.
 
 const props = defineProps<{
+  collapsed?: boolean;
   rfqs: AdminBomRfqViewType[];
   scopeItems: BomQuoteItemType[];
   supplierComparisonTargetCount: number;
@@ -39,6 +43,7 @@ const props = defineProps<{
   actionError?: string;
 }>();
 const emit = defineEmits<{
+  expand: [];
   send: [];
   reply: [rfq: AdminBomRfqViewType];
   compare: [];
@@ -172,171 +177,171 @@ const replyActionLabel = (rfq: AdminBomRfqViewType): string =>
 </script>
 
 <template>
-  <SectionCard title="협력사 견적요청 (RFQ)" flush>
-    <template v-if="props.rfqs.length > 0" #meta>
-      협력사 <b class="text-foreground">{{ props.rfqs.length }}</b> · 회신 <b class="text-success">{{ repliedCount }}</b> ·
-      회신 대기 <b class="text-info">{{ pendingCount }}</b>
+  <AdmSection title="협력사 견적요청" :ruled="false" :collapsed="props.collapsed" @expand="emit('expand')">
+    <template #title>
+      협력사 견적요청<template v-if="props.rfqs.length > 0">
+        (협력사 {{ props.rfqs.length }} · 회신 {{ repliedCount }} · 회신 대기 {{ pendingCount }})
+      </template><template v-else-if="props.collapsed">
+        ({{ props.rfqs.length }}건)
+      </template>
     </template>
     <template #actions>
       <Button
         v-if="comparisonAvailable"
-        variant="outline"
-        size="sm"
+        variant="adm-outline"
+        size="adm-xs"
         :disabled="!props.canSend"
         :title="props.canSend ? '' : '검토 중 상태에서만 선정을 변경할 수 있습니다'"
         @click="emit('compare')"
       >
-        <ScaleIcon />
         공급사 비교·선정
       </Button>
       <Button
-        size="sm"
+        variant="adm-primary"
+        size="adm-xs"
         :disabled="!props.canSend"
         :title="props.canSend ? '' : '검토 중 상태에서만 발송할 수 있습니다'"
         @click="emit('send')"
       >
-        <SendIcon />
         협력사 견적요청 보내기
-        <Badge
-          v-if="(props.selectedItemCount ?? 0) > 0"
-          variant="secondary"
-          class="tabular-nums"
-          title="품목 표에서 체크한 행만 요청합니다"
-        >
-          {{ props.selectedItemCount }}행 선택
-        </Badge>
+        <span v-if="(props.selectedItemCount ?? 0) > 0" class="tabular-nums" title="품목 표에서 체크한 행만 요청합니다">
+          · {{ props.selectedItemCount }}행 선택
+        </span>
       </Button>
     </template>
-    <template #notice>
-      <NoticeBand v-if="props.actionNotice !== undefined && props.actionNotice !== ''" role="status" tone="success" class="font-medium">
-        {{ props.actionNotice }}
-      </NoticeBand>
-      <NoticeBand v-else-if="props.actionError !== undefined && props.actionError !== ''" role="alert" tone="destructive" class="font-medium">
-        {{ props.actionError }}
-      </NoticeBand>
+    <template v-if="(props.actionNotice ?? '') !== '' || (props.actionError ?? '') !== ''" #description>
+      <span v-if="(props.actionNotice ?? '') !== ''" role="status" class="text-adm-chip-success block font-medium">{{ props.actionNotice }}</span>
+      <span v-else role="alert" class="text-adm-danger block font-medium">{{ props.actionError }}</span>
     </template>
 
-    <!-- 선정 공급사 — 공급처마다 선정 품목 수·합계, 누르면 품목 목록 -->
-    <section class="bg-muted border-b px-4 py-3">
-      <p class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-        <span class="font-semibold">선정 공급사</span>
-        <span class="text-muted-foreground text-xs">
-          선정 <b class="text-primary">{{ selectedProcurementItemCount }}개</b> · 합계
-          <b class="text-foreground tabular-nums">{{ fmtWon(selectedProcurementTotal) }}</b>
+    <!-- 선정 공급사 — 공급처마다 선정 품목 수·합계, 누르면 품목 목록. API 3사는 늘 칸을 두고(0건이면 '미선정'). -->
+    <div class="flex flex-col gap-2.5 pb-3.5">
+      <p class="flex flex-wrap items-center gap-x-4 gap-y-1 font-sans">
+        <span class="text-adm-ink text-adm-md inline-flex items-center gap-1 leading-4 font-medium">
+          <img :src="icQuote" alt="">
+          선정 공급사
         </span>
-        <span class="text-muted-foreground text-xs">공급사를 누르면 선정 품목을 확인할 수 있습니다.</span>
+        <span class="text-adm-sm flex flex-wrap items-center gap-x-2.5 gap-y-1 leading-tight">
+          <span class="text-adm-ink font-medium">
+            선정 <b class="text-adm-primary font-bold">{{ selectedProcurementItemCount }}개</b> · 합계
+            <b class="text-adm-primary font-bold tabular-nums">{{ fmtWon(selectedProcurementTotal) }}</b>
+          </span>
+          <span class="text-adm-ink-2">공급사를 누르면 선정 품목을 확인할 수 있습니다.</span>
+        </span>
       </p>
-      <div class="mt-2 flex gap-2 overflow-x-auto pb-1">
-        <!-- 옛 화면 밀도의 작은 타일 두 줄: [종류] 이름 (선정 수) / 품목 보기 · 합계. 미선정은 흐리게·눌리지 않게. -->
-        <Item
+      <div class="flex flex-wrap gap-2.5">
+        <Button
           v-for="provider in selectedProcurementProviders"
           :key="provider.key"
-          as="button"
-          type="button"
-          :variant="provider.kind === 'supplier' ? 'outline-success' : provider.kind === 'partner' ? 'outline-info' : 'outline'"
-          size="xs"
-          class="min-w-40 shrink-0"
+          variant="adm-card"
+          size="adm-card"
+          :data-tone="provider.kind === 'partner' ? 'sub' : undefined"
           :disabled="provider.items.length === 0"
+          :title="provider.items.length === 0 ? '선정 품목이 없습니다' : `${provider.name} 선정 품목 보기`"
           @click="openSelectedProvider(provider)"
         >
-          <span class="flex w-full min-w-0 flex-col gap-1">
-            <span class="flex items-center gap-2">
-              <Badge :variant="procurementKindBadge(provider.kind).variant">{{ procurementKindBadge(provider.kind).short }}</Badge>
-              <span class="min-w-0 flex-1 truncate text-sm font-semibold">{{ provider.name }}</span>
-              <Badge :variant="provider.items.length > 0 ? 'default' : 'secondary'" class="tabular-nums">
-                {{ provider.items.length }}
-              </Badge>
-            </span>
-            <span class="flex items-center justify-between gap-2 text-xs">
-              <span class="text-muted-foreground">{{ provider.items.length > 0 ? '품목 보기' : '미선정' }}</span>
-              <b class="tabular-nums">{{ fmtWon(providerTotal(provider)) }}</b>
-            </span>
+          <span class="flex min-w-0 items-center gap-1.5">
+            <StatusChip :variant="procurementKindBadge(provider.kind).variant" outline>{{ procurementKindBadge(provider.kind).short }}</StatusChip>
+            <span class="text-adm-strong min-w-0 truncate text-sm leading-tight font-semibold">{{ provider.name }}</span>
           </span>
-        </Item>
+          <span class="flex items-center justify-between gap-2 whitespace-nowrap">
+            <span class="text-adm-ink-3 text-adm-sm leading-tight">
+              <template v-if="provider.items.length > 0">품목 <b class="text-adm-primary font-bold">{{ provider.items.length }}개</b></template>
+              <template v-else>미선정</template>
+            </span>
+            <b class="text-adm-ink text-sm leading-4 font-bold tabular-nums">{{ provider.items.length > 0 ? fmtWon(providerTotal(provider)) : '-' }}</b>
+          </span>
+        </Button>
       </div>
-    </section>
+    </div>
 
-    <Table>
-      <TableHeader>
+    <Table variant="adm" font="sans" class="min-w-[1280px] table-fixed">
+      <colgroup>
+        <col class="w-[234px]">
+        <col class="w-[140px]">
+        <col class="w-[120px]">
+        <col class="w-[190px]">
+        <col class="w-[190px]">
+        <col class="w-[190px]">
+        <col class="w-[340px]">
+        <col>
+      </colgroup>
+      <TableHeader ruled>
         <TableRow>
           <TableHead>협력사</TableHead>
-          <TableHead>상태</TableHead>
-          <TableHead class="text-right">회신 행</TableHead>
-          <TableHead class="text-right">회신 합계</TableHead>
+          <TableHead><span class="block w-25 text-center">상태</span></TableHead>
+          <TableHead>회신 행</TableHead>
+          <TableHead>회신 합계</TableHead>
           <TableHead>납기</TableHead>
-          <TableHead>회신 메모</TableHead>
-          <TableHead>요청/회신일</TableHead>
-          <TableHead class="text-right">액션</TableHead>
+          <TableHead>메모</TableHead>
+          <TableHead>요청 → 회신일</TableHead>
+          <TableHead><span class="sr-only">동작</span></TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
         <template v-for="rfq in props.rfqs" :key="rfq.rfqId">
-          <TableRow>
-            <TableCell class="font-medium">{{ rfq.partnerName }}</TableCell>
+          <TableRow class="h-12.5">
+            <TableCell class="text-sm">{{ rfq.partnerName }}</TableCell>
             <TableCell>
-              <Badge :variant="bomRfqStatusBadge(rfq.status).variant">{{ bomRfqStatusBadge(rfq.status).label }}</Badge>
-            </TableCell>
-            <TableCell class="text-right tabular-nums">
-              <span class="inline-flex items-center justify-end gap-1">
-                {{ rfq.repliedItemCount }}<template v-if="rfq.requestedItemIds !== null">/{{ rfq.requestedItemIds.length }}</template>
-                <!-- 부분 행 선택(§6.13) — 전체가 아닌 요청은 배지로 구분 -->
-                <Badge v-if="rfq.requestedItemIds !== null" variant="outline" title="일부 부품행만 요청했습니다">부분</Badge>
+              <span class="flex w-25 justify-center">
+                <StatusChip :variant="bomRfqStatusBadge(rfq.status).variant">{{ bomRfqStatusBadge(rfq.status).label }}</StatusChip>
               </span>
             </TableCell>
-            <TableCell class="text-right tabular-nums">
-              {{ partnerAmountText(rfq.totalAmount, rfq.currency) }}
-              <span
-                v-if="isForeignCurrency(rfq.currency) && rfq.totalAmountKrw !== null"
-                class="text-muted-foreground block text-xs"
-              >
+            <TableCell class="text-sm tabular-nums">
+              <span class="inline-flex items-center gap-1.5">
+                {{ rfq.repliedItemCount }}<template v-if="rfq.requestedItemIds !== null">/{{ rfq.requestedItemIds.length }}</template>
+                <!-- 부분 행 선택(§6.13) — 전체가 아닌 요청은 알약으로 구분 -->
+                <StatusChip v-if="rfq.requestedItemIds !== null" variant="secondary" title="일부 부품행만 요청했습니다">부분</StatusChip>
+              </span>
+            </TableCell>
+            <TableCell class="leading-4 tabular-nums">
+              <span class="text-sm font-bold">{{ partnerAmountText(rfq.totalAmount, rfq.currency) }}</span>
+              <span v-if="isForeignCurrency(rfq.currency) && rfq.totalAmountKrw !== null" class="text-adm-ink-4 block text-xs">
                 ≈ {{ fmtWon(rfq.totalAmountKrw) }}
               </span>
             </TableCell>
-            <TableCell class="text-muted-foreground">{{ fmtKstDate(rfq.deliveryDate) }}</TableCell>
-            <TableCell class="text-muted-foreground max-w-48 truncate" :title="rfq.memo ?? ''">{{ rfq.memo ?? '—' }}</TableCell>
-            <TableCell class="text-muted-foreground text-xs">
-              {{ smartbomFmtDate(rfq.requestedAt) }}
-              <template v-if="rfq.respondedAt !== null"> → {{ smartbomFmtDate(rfq.respondedAt) }}</template>
+            <TableCell class="text-adm-ink-2 text-sm">{{ fmtKstDate(rfq.deliveryDate, '-') }}</TableCell>
+            <TableCell class="truncate text-sm" :title="rfq.memo ?? ''">{{ rfq.memo ?? '-' }}</TableCell>
+            <TableCell class="text-adm-ink-2 text-sm">
+              {{ smartbomFmtDate(rfq.requestedAt) }}<template v-if="rfq.respondedAt !== null"> → {{ smartbomFmtDate(rfq.respondedAt) }}</template>
             </TableCell>
-            <TableCell class="text-right">
-              <span class="inline-flex flex-wrap justify-end gap-1">
+            <TableCell>
+              <span class="flex flex-wrap items-center justify-end gap-2">
+                <Button :variant="rfq.status === 'requested' ? 'adm-outline' : 'adm-soft'" size="adm-xs" @click="emit('reply', rfq)">
+                  {{ replyActionLabel(rfq) }}
+                </Button>
                 <!-- 매직링크(§6.9) — 무로그인 회신 URL 수동 전달·회수 -->
                 <Button
                   v-if="rfq.magicToken !== null"
-                  variant="ghost"
-                  size="sm"
+                  variant="adm-outline"
+                  size="adm-xs"
                   title="가입 없이 회신할 수 있는 전용 링크를 복사합니다"
                   @click="void copyMagicLink(rfq)"
                 >
-                  <CheckIcon v-if="copiedRfqId === rfq.rfqId" />
-                  <CopyIcon v-else />
-                  {{ copiedRfqId === rfq.rfqId ? '복사됨' : '링크 복사' }}
+                  <img :src="icCopy" alt="">
+                  {{ copiedRfqId === rfq.rfqId ? '복사됨' : '복사' }}
                 </Button>
                 <Button
-                  variant="ghost"
-                  size="sm"
+                  variant="adm-outline"
+                  size="adm-xs"
                   :disabled="props.busy === true"
                   :title="rfq.magicToken === null ? '이 RFQ 는 링크 발급 전입니다 — 재발급으로 만들 수 있습니다' : '기존 링크를 무효화하고 새 링크를 만듭니다'"
                   @click="void reissue(rfq)"
                 >
-                  <LinkIcon />
+                  <img :src="icLink" alt="">
                   재발급
-                </Button>
-                <Button variant="outline" size="sm" @click="emit('reply', rfq)">
-                  <PencilLineIcon v-if="rfq.status === 'requested'" />
-                  {{ replyActionLabel(rfq) }}
                 </Button>
               </span>
             </TableCell>
           </TableRow>
           <!-- 마스터딜러의 하위 재요청 — 관리자는 전부 본다. 대신 처리하려면 그 조직으로 대리 접속한다 -->
           <TableRow v-if="rfq.children.length > 0" data-testid="bom-rfq-children">
-            <TableCell :colspan="8">
-              <div class="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                <b class="text-foreground">└ 마스터딜러 하위 재요청 {{ childReplyCountText(rfq.children) }}</b>
-                <span v-for="child in rfq.children" :key="child.rfqId" class="inline-flex items-center gap-1 whitespace-nowrap">
-                  {{ child.partnerName }}
-                  <Badge :variant="bomRfqStatusBadge(child.status).variant">{{ bomRfqStatusBadge(child.status).label }}</Badge>
+            <TableCell :colspan="8" class="bg-adm-sub">
+              <div class="text-adm-ink-3 flex flex-wrap items-center gap-x-3 gap-y-1 py-3 pl-4.5 text-xs">
+                <b class="text-adm-link font-medium">└ 마스터딜러 하위 재요청 {{ childReplyCountText(rfq.children) }}</b>
+                <span v-for="child in rfq.children" :key="child.rfqId" class="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span class="text-adm-ink font-medium">{{ child.partnerName }}</span>
+                  <StatusChip :variant="bomRfqStatusBadge(child.status).variant">{{ bomRfqStatusBadge(child.status).label }}</StatusChip>
                   <template v-if="child.totalAmount !== null">
                     {{ partnerAmountText(child.totalAmount, child.currency) }} · {{ child.repliedItemCount }}행
                   </template>
@@ -345,7 +350,7 @@ const replyActionLabel = (rfq: AdminBomRfqViewType): string =>
                   :href="partnerPortalActAsUrl(rfq.partnerId)"
                   target="_blank"
                   rel="noopener"
-                  class="text-primary ml-auto font-semibold underline"
+                  class="text-adm-link ml-auto font-semibold underline"
                   title="이 마스터딜러의 포털을 새 탭으로 엽니다 — 하위 재요청·선정·마진을 대신 처리할 수 있습니다"
                 >
                   마스터딜러 포털로 대리 접속
@@ -354,12 +359,13 @@ const replyActionLabel = (rfq: AdminBomRfqViewType): string =>
             </TableCell>
           </TableRow>
         </template>
-        <TableEmptyRow
-          v-if="props.rfqs.length === 0"
-          :colspan="8"
-          :loading="props.loading"
-          text="아직 발송한 견적요청이 없습니다."
-        />
+        <TableRow v-if="props.rfqs.length === 0">
+          <TableCell :colspan="8">
+            <AdmEmpty class="-mx-3.5">
+              {{ props.loading ? '불러오는 중…' : '아직 발송한 견적요청이 없습니다.' }}
+            </AdmEmpty>
+          </TableCell>
+        </TableRow>
       </TableBody>
     </Table>
 
@@ -371,5 +377,5 @@ const replyActionLabel = (rfq: AdminBomRfqViewType): string =>
       :items="selectedProvider.items"
       @close="selectedProviderKey = null"
     />
-  </SectionCard>
+  </AdmSection>
 </template>

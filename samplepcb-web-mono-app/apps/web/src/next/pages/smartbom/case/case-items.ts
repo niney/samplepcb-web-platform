@@ -27,6 +27,7 @@ import {
 } from '@/admin/useAdminBomQuotes';
 import { useAdminBomQuotePartnerStock } from '@/admin/useAdminBomRfqs';
 import { confirmDialog } from '@/next/lib/dialog';
+import type { BadgeVariant } from '@/next/components/common/badge-types';
 import type { CaseCore } from './case-core';
 import {
   ADMIN_ATTENTION_META,
@@ -93,6 +94,18 @@ export const ADMIN_ITEM_FILTER_OPTIONS: readonly { key: AdminItemFilter; label: 
   { key: 'ready', label: '정상·완료' },
   { key: 'excluded', label: '제외' },
 ];
+
+/**
+ * 품목 표 '검토 상태' 알약 — 확인을 마친 확인 대상은 완료(미매칭 예외는 '미매칭 확인'), 다시 볼 행은 '재확인 필요',
+ * 그 밖은 엔진 판정 종류(ADMIN_ATTENTION_META). Case 상세 품목 표와 SMT 견적의 부품 표가 함께 쓴다.
+ */
+export function itemReviewBadge(view: AdminItemView): { label: string; variant: BadgeVariant } {
+  if (view.attention.reviewRequired && view.item.adminReview.completed) {
+    return { label: view.attention.reasons.includes('unmatched') ? '미매칭 확인' : '확인 완료', variant: 'success' };
+  }
+  const meta = ADMIN_ATTENTION_META[view.attention.kind];
+  return { label: view.item.adminReview.stale ? '재확인 필요' : meta.label, variant: meta.variant };
+}
 
 interface AdminPartSelectionImpact {
   forceReason: string | null;
