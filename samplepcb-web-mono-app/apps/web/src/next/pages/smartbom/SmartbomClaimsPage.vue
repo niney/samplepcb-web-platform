@@ -3,13 +3,16 @@ import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ArrowRightIcon } from '@lucide/vue';
 import { ApiRequestError } from '@sp/shared';
+import { fmtKstDate } from '@sp/utils';
 import {
   BOM_CLAIM_KIND_LABELS,
   BOM_CLAIM_RESOLUTION_LABELS,
   BOM_CLAIM_STATUS_LABELS,
   type AdminBomClaimListQueryType,
   type BomClaimResolutionKindType,
+  type BomClaimStatusType,
 } from '@sp/api-contract';
+import rowChevron from '@/assets/admin/chevron-row.svg';
 import {
   useAdminBomClaim,
   useAdminBomClaims,
@@ -21,7 +24,6 @@ import { smartbomCaseTo } from '@/next/smartbom-navigation';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
 import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
-import { Card, CardContent, CardFooter, CardHeader } from '@/next/components/ui/card';
 import {
   Dialog,
   DialogContent,
@@ -29,7 +31,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/next/components/ui/dialog';
-import { Empty, EmptyDescription } from '@/next/components/ui/empty';
 import { Field, FieldLabel } from '@/next/components/ui/field';
 import { NativeSelect, NativeSelectOption } from '@/next/components/ui/native-select';
 import { Spinner } from '@/next/components/ui/spinner';
@@ -41,13 +42,19 @@ import PageHeader from '@/next/components/common/PageHeader.vue';
 import Panel from '@/next/components/common/Panel.vue';
 import QueueTabs from '@/next/components/common/QueueTabs.vue';
 import SearchInput from '@/next/components/common/SearchInput.vue';
+import StatusChip from '@/next/components/common/StatusChip.vue';
 import TableCard from '@/next/components/common/TableCard.vue';
+import TableEmptyRow from '@/next/components/common/TableEmptyRow.vue';
 import type { QueueTab } from '@/next/components/common/queue-tabs';
 import { bomClaimStatusBadge } from '@/next/components/smartbom/smartbom-badges';
 
 // SmartBOM 완료·클레임 — 배송 후 고객 문제를 접수 순서대로 검토하고 답변한다(옛 AdminSmartbomClaims).
 // 주문·환불 상태는 자동으로 바꾸지 않는다 — 실제 환불·재발송은 별도 운영 절차, 여기는 고객에게 약속한
 // 처리 내용을 남기는 단일 창구다. 처리는 낙관적 잠금(expectedVersion) — 409 면 최신을 다시 읽는다.
+//
+// 목록 모양은 피그마 Samplepcb_Admin 「02-7 BOM_A/S클레임」(324:14006, 2026-12-10): 제목+설명 한 줄 → 알약 탭 → 검색 →
+// 1632px 표(행 50px). 시안은 PCB A/S 시안의 복사본이라(설명 · 소제목 · '고객 희망' 칸) BOM 에 없는 것은 옮기지 않는다.
+// 출처 고르기도 그리지 않는다 — SMT 의뢰의 클레임·A/S 는 SMT 메뉴에서 따로 받는다(§13.14). 처리 대화상자는 그대로.
 
 type ClaimTab = AdminBomClaimListQueryType['status'];
 const TAB_KEYS: readonly ClaimTab[] = ['pending', 'open', 'reviewing', 'resolved', 'rejected', 'all'];
@@ -103,6 +110,10 @@ watch(
 
 const affectedTotal = (claim: { items: readonly { affectedQty: number }[] }): number =>
   claim.items.reduce((sum, item) => sum + item.affectedQty, 0);
+const orderedTotal = (claim: { items: readonly { orderedQty: number }[] }): number =>
+  claim.items.reduce((sum, item) => sum + item.orderedQty, 0);
+// 관리자 차례(새 접수 · 검토 중)면 행 끝 단추가 [처리], 닫힌 건은 [내용].
+const claimOpen = (status: BomClaimStatusType): boolean => status === 'open' || status === 'reviewing';
 
 // ── 처리 대화상자 — 상세는 최신 상태를 따로 읽는다(목록 행은 열기 전 자리표시) ──────────────────
 const selectedClaimId = ref<string | null>(null);
@@ -178,77 +189,144 @@ const fmtDate = (value: string): string =>
 </script>
 
 <template>
-  <div class="flex flex-col gap-4">
+  <div class="flex flex-col">
     <PageHeader
       title="완료·클레임"
+      inline
       description="배송 후 고객 문제를 접수 순서대로 검토하고 답변합니다. 주문·환불 상태는 자동으로 바꾸지 않습니다."
-    >
-      <template #actions>
-        <Badge variant="warning">
-          처리 필요 <span class="tabular-nums">{{ counts?.pending ?? '—' }}</span>건
-        </Badge>
-      </template>
-    </PageHeader>
+    />
 
-    <QueueTabs v-model="tab" :tabs="tabs">
-      <template #end>
-        <SearchInput v-model="searchText" placeholder="Case명·고객 ID·주문번호·제목" @search="applySearch" />
-      </template>
-    </QueueTabs>
+    <QueueTabs v-model="tab" :tabs="tabs" variant="pill" class="mt-[22px]" />
 
-    <Alert v-if="listQuery.isError.value" variant="destructive" size="sm">
+    <SearchInput
+      v-model="searchText"
+      variant="boxed"
+      input-class="sm:w-[247px]"
+      class="mt-4"
+      placeholder="프로젝트, 아이디, 주문번호, 제목 검색"
+      @search="applySearch"
+    />
+
+    <Alert v-if="listQuery.isError.value" variant="destructive" size="sm" class="mt-4">
       <AlertDescription>클레임 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.</AlertDescription>
     </Alert>
-    <p v-else-if="listQuery.isFetching.value && items.length === 0" class="text-muted-foreground flex items-center gap-2 text-sm">
-      <Spinner />
-      클레임 목록을 확인하는 중…
-    </p>
-    <Card v-else-if="items.length === 0" class="py-0">
-      <Empty>
-        <EmptyDescription>이 조건에 맞는 클레임이 없습니다.</EmptyDescription>
-      </Empty>
-    </Card>
 
-    <!-- 접수 카드 — 한 장에 무엇이 어느 주문에서 몇 개 문제인지까지 보이게 한다(옛 화면과 같은 2단 카드) -->
-    <section v-else class="grid gap-3 lg:grid-cols-2" aria-label="클레임 목록">
-      <Card v-for="claim in items" :key="claim.id" class="gap-3 py-4">
-        <CardHeader class="px-4">
-          <div class="flex flex-wrap items-center gap-2">
-            <Badge :variant="bomClaimStatusBadge(claim.status).variant">{{ bomClaimStatusBadge(claim.status).label }}</Badge>
-            <span class="text-muted-foreground text-xs font-medium">{{ BOM_CLAIM_KIND_LABELS[claim.kind] }}</span>
-            <span class="text-muted-foreground ml-auto text-xs tabular-nums">#{{ claim.id }} · {{ fmtDate(claim.submittedAt) }}</span>
-          </div>
-          <h3 class="truncate text-base font-semibold">{{ claim.subject }}</h3>
-        </CardHeader>
-        <CardContent class="flex flex-col gap-3 px-4">
-          <p class="text-muted-foreground line-clamp-2 min-h-10 text-sm leading-5">{{ claim.description }}</p>
-          <Panel muted>
-            <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-              <dt class="text-muted-foreground">Case</dt>
-              <dd class="truncate font-medium">{{ claim.quoteTitle }}</dd>
-              <dt class="text-muted-foreground">고객</dt>
-              <dd class="truncate font-medium">{{ claim.mbId }}</dd>
-              <dt class="text-muted-foreground">주문</dt>
-              <dd class="truncate font-medium">{{ claim.odId }} · {{ claim.orderSnapshot.odStatus }}</dd>
-              <dt class="text-muted-foreground">품목</dt>
-              <dd class="font-medium tabular-nums">{{ claim.items.length }}종 · 문제 {{ affectedTotal(claim) }}개</dd>
-            </dl>
-          </Panel>
-        </CardContent>
-        <CardFooter class="px-4">
-          <Button
-            variant="outline"
-            class="w-full"
-            :aria-label="`${claim.subject} 클레임 상세 열기`"
-            @click="selectedClaimId = claim.id"
-          >
-            처리 내용 확인
-          </Button>
-        </CardFooter>
-      </Card>
-    </section>
+    <!-- 표 — 피그마 「02-7 BOM_A/S클레임」(324:14006)은 PCB A/S 시안의 복사본이라(설명 글 · 「협력사 선적」 소제목까지 PCB 것)
+         PCB A/S 목록(PcbClaimsPage)과 같은 틀에 BOM 클레임의 칸을 담는다. 시안의 '고객 희망' 칸은 BOM 클레임에 없는 값이라 뺐고
+         그 폭은 프로젝트 칸이 갖는다. 증상 = 고객이 쓴 제목(본문은 말풍선). 행 클릭 = 처리 대화상자, Case 는 오른쪽 [주문 상세]. -->
+    <Table variant="adm" font="sans" class="mt-5 min-w-[1400px] table-fixed" aria-label="클레임 목록">
+      <colgroup>
+        <col class="w-[160px]">
+        <col class="w-[120px]">
+        <col>
+        <col class="w-[167px]">
+        <col class="w-[260px]">
+        <col class="w-[170px]">
+        <col class="w-[97px]">
+        <col class="w-[137px]">
+        <col class="w-[150px]">
+      </colgroup>
+      <TableHeader>
+        <TableRow>
+          <TableHead>접수일</TableHead>
+          <TableHead>상태</TableHead>
+          <TableHead>프로젝트</TableHead>
+          <TableHead>유형</TableHead>
+          <TableHead>증상</TableHead>
+          <TableHead>고객</TableHead>
+          <TableHead>문제 수량</TableHead>
+          <TableHead>판정</TableHead>
+          <TableHead><span class="sr-only">동작</span></TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        <TableRow
+          v-for="claim in items"
+          :key="claim.id"
+          class="h-[50px] cursor-pointer"
+          :data-claim-row="claim.id"
+          @click="selectedClaimId = claim.id"
+        >
+          <TableCell>
+            <span class="text-adm-ink-2 leading-4 tabular-nums">{{ fmtKstDate(claim.submittedAt) }}</span>
+          </TableCell>
+          <TableCell>
+            <StatusChip :variant="bomClaimStatusBadge(claim.status).variant">{{ bomClaimStatusBadge(claim.status).label }}</StatusChip>
+          </TableCell>
+          <TableCell>
+            <span class="flex min-w-0 flex-col gap-0.5" :title="claim.quoteTitle">
+              <span class="truncate leading-5 font-medium">
+                <span class="text-adm-primary font-bold">[BOM]</span><span class="ml-1">{{ claim.quoteTitle }}</span>
+              </span>
+              <span class="text-adm-ink-4 text-xs leading-4 tabular-nums">클레임 #{{ claim.id }}</span>
+            </span>
+          </TableCell>
+          <TableCell>
+            <span class="leading-5">{{ BOM_CLAIM_KIND_LABELS[claim.kind] }}</span>
+          </TableCell>
+          <TableCell>
+            <span class="text-adm-ink-2 block truncate leading-5" :title="claim.description">{{ claim.subject }}</span>
+          </TableCell>
+          <TableCell>
+            <span class="flex min-w-0 flex-col gap-0.5">
+              <span class="truncate leading-5">{{ claim.mbId }}</span>
+              <span class="text-adm-ink-4 truncate text-xs leading-4 tabular-nums">{{ claim.odId }}</span>
+            </span>
+          </TableCell>
+          <TableCell>
+            <span class="leading-4 tabular-nums" :title="`${String(claim.items.length)}종`">
+              {{ affectedTotal(claim) }} / {{ orderedTotal(claim) }}
+            </span>
+          </TableCell>
+          <TableCell>
+            <StatusChip v-if="claim.resolutionKind !== null" variant="success">
+              {{ BOM_CLAIM_RESOLUTION_LABELS[claim.resolutionKind] }}
+            </StatusChip>
+            <span v-else-if="claim.status === 'rejected'" class="text-adm-ink-4 leading-4">처리 불가</span>
+            <span v-else class="text-adm-ink-4 leading-4">—</span>
+          </TableCell>
+          <TableCell class="text-right">
+            <span class="inline-flex items-center gap-1.5">
+              <Button
+                :variant="claimOpen(claim.status) ? 'adm-primary' : 'adm-outline'"
+                size="adm-xs"
+                :aria-label="`${claim.subject} 클레임 상세 열기`"
+                @click.stop="selectedClaimId = claim.id"
+              >
+                {{ claimOpen(claim.status) ? '처리' : '내용' }}
+              </Button>
+              <Button variant="adm-outline" size="adm-xs" as-child>
+                <RouterLink :to="smartbomCaseTo(claim.quoteId, 'claims')" @click.stop>
+                  주문 상세
+                  <span class="relative ml-0.5 h-1.5 w-[3px] shrink-0">
+                    <img :src="rowChevron" alt="" class="absolute inset-[-8.33%_-23.57%_-8.33%_-16.67%] block max-w-none">
+                  </span>
+                </RouterLink>
+              </Button>
+            </span>
+          </TableCell>
+        </TableRow>
+        <TableEmptyRow
+          v-if="items.length === 0"
+          variant="adm"
+          :colspan="9"
+          :loading="listQuery.isFetching.value"
+          text="이 조건에 맞는 클레임이 없습니다."
+        >
+          이 조건에 맞는 클레임이 없습니다.<br>
+          고객이 배송 후 문제를 접수하면 여기로 들어옵니다.
+        </TableEmptyRow>
+      </TableBody>
+    </Table>
 
-    <ListPagination :page="listState.page" :page-size="PAGE_SIZE" :total="total" @update:page="setPage" />
+    <ListPagination
+      variant="numbers"
+      class="mt-[26px]"
+      :page="listState.page"
+      :page-size="PAGE_SIZE"
+      :total="total"
+      @update:page="setPage"
+    />
 
     <!-- 처리 대화상자 — 배경 클릭·Esc 로 닫힌다(처리 중에는 닫지 않는다). 포커스 가두기·스크롤 잠금은 Dialog 가 한다. -->
     <Dialog :open="selectedClaimId !== null" @update:open="onDialogOpenChange">

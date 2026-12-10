@@ -577,7 +577,8 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 11호 — 배송 후 클레임 접
     await page.goto(`${BASE_URL}/app/admin/smartbom/claims`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: '완료·클레임', exact: true }).waitFor();
     await page.getByText(CLAIM_SUBJECT, { exact: true }).waitFor({ timeout: 30_000 });
-    await page.getByText(`처리 필요 ${String(pendingBefore + 1)}건`, { exact: true }).waitFor();
+    // 머리의 「처리 필요 N건」 배지는 피그마 이식(12-10)에서 빠졌다 — 같은 숫자를 처리 필요 탭이 단다.
+    await page.locator(`[data-tab="pending"][data-count="${String(pendingBefore + 1)}"]`).waitFor();
     const trigger = page.getByRole('button', { name: `${CLAIM_SUBJECT} 클레임 상세 열기` });
     await trigger.click();
     const dialog = page.getByRole('dialog', { name: `클레임 #${claimId} 상세`, exact: true });
