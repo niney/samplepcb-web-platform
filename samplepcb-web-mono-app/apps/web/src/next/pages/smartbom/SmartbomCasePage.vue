@@ -15,6 +15,7 @@ import CaseItemsSection from './case/CaseItemsSection.vue';
 import CaseOrderSection from './case/CaseOrderSection.vue';
 import MailSection from './case/MailSection.vue';
 import ReviewPanel from './case/ReviewPanel.vue';
+import ShipGoodsSection from './case/ShipGoodsSection.vue';
 import CompletionDialog from './case/dialogs/CompletionDialog.vue';
 import PartAddConfirmDialog from './case/dialogs/PartAddConfirmDialog.vue';
 import PartRemoveConfirmDialog from './case/dialogs/PartRemoveConfirmDialog.vue';
@@ -31,6 +32,8 @@ import { provideSmartbomCase } from './case/useSmartbomCase';
 // 상태·조작은 case/useSmartbomCase(core·rfq·items·po·review)가 한 곳에 들고, 섹션 컴포넌트는 그리기만 한다.
 const {
   detail,
+  detailId,
+  entry,
   detailQuery,
   detailNotFound,
   detailErrorMessage,
@@ -67,6 +70,12 @@ const {
   openShipment,
   openShortageRecovery,
 } = provideSmartbomCase();
+
+// 선적·배송 진입(피그마 「02-6-1 BOM_선적배송 상세」) — 주문현황 바로 아래로 선적 상품 정보 → 선적·배송 현황(발주 표)이
+// 이어지고, 접힌 견적요청 · 확인 요청은 그 아래로 내린다(PCB 선적·배송 상세와 같은 순서). 섹션은 한 벌만 두고 순서만 바꾼다.
+const shipEntry = entry === 'logistics';
+type MidSection = 'ship' | 'rfq' | 'smtEq' | 'confirm' | 'po';
+const midSections: MidSection[] = shipEntry ? ['ship', 'po', 'rfq', 'smtEq', 'confirm'] : ['rfq', 'smtEq', 'confirm', 'po'];
 </script>
 
 <template>
@@ -101,67 +110,77 @@ const {
       <CaseCustomerCard :customer="detail.customer" variant="adm" />
       <CaseOrderSection />
 
-      <!-- 협력사 견적요청 — 무관 파트 진입 시 머리 줄만(§6.12) -->
-      <RfqPanel
-        :rfqs="rfqs"
-        :scope-items="scopeItems"
-        :supplier-comparison-target-count="supplierComparisonTargetCount"
-        :loading="rfqQuery.isLoading.value"
-        :can-send="detail.status === 'reviewing'"
-        :selected-item-count="rfqItemSelection.size"
-        :busy="reissueLink.isPending.value"
-        :action-notice="rfqLinkNotice"
-        :action-error="rfqLinkError"
-        :collapsed="collapsed.has('rfq')"
-        @expand="expandSection('rfq')"
-        @send="sendOpen = true"
-        @compare="compareOpen = true"
-        @reply="openRfqReply"
-        @reissue-link="(rfq) => void reissueMagicLink(rfq)"
-      />
+      <template v-for="section in midSections" :key="section">
+        <!-- 선적 상품 정보 — 선적·배송 진입에만(02-6-1) -->
+        <ShipGoodsSection v-if="section === 'ship'" />
 
-      <!-- SMT 의뢰의 부품 파트(§13.9) — 「결제 후 부품 확인」(추가 결제 · 환불) 대신 SMT 의 고객 확인 요청으로 묻는다.
-           고객이 결제한 것은 SMT 주문 한 줄이라 금액을 바꾸지 않는다. 회신은 SMT 주문내역에서 받는다. -->
-      <SmtEqCard
-        v-if="detail.smtParent !== null && detail.smtParent.odId !== null"
-        :order-row-id="detail.smtParent.orderRowId"
-        topic="parts"
-        variant="adm"
-      />
-
-      <!-- 결제 후 부품 확인 요청(D43) — 주문이 있는 Case 에만. 발주 게이트와 맞물려 발주 바로 위에 둔다. -->
-      <ConfirmPanel
-        v-if="detail.orderInfo !== null"
-        :quote-id="detail.id"
-        :usd-krw-rate="detail.usdKrwRateUsed"
-        :case-label="`${caseNo} · ${detail.title}`"
-      />
-
-      <!-- 조달·발주서(D18) — 결제 확인 후 -->
-      <div class="flex flex-col gap-3">
-        <PoPanel
-          :pos="pos"
-          :loading="poQuery.isLoading.value"
-          :can-issue="canIssuePo"
-          :issue-disabled-reason="issueDisabledReason"
-          :busy="poBusy"
-          :checking-po-id="checkingPoId"
-          :collapsed="collapsed.has('po')"
-          @expand="expandSection('po')"
-          @create="openPoCreate"
-          @remove="(po) => void removePo(po)"
-          @confirm-supplier="(po) => void confirmSupplierPurchase(po)"
-          @close="(po) => void closePoRow(po)"
-          @external="(po) => void retryExternalPo(po)"
-          @check="(po) => void checkExternalPo(po)"
-          @import-file="(po) => void downloadPoImportFile(po)"
-          @shipment="openShipment"
-          @recover="openShortageRecovery"
+        <!-- 협력사 견적요청 — 무관 파트 진입 시 머리 줄만(§6.12) -->
+        <RfqPanel
+          v-else-if="section === 'rfq'"
+          :rfqs="rfqs"
+          :scope-items="scopeItems"
+          :supplier-comparison-target-count="supplierComparisonTargetCount"
+          :loading="rfqQuery.isLoading.value"
+          :can-send="detail.status === 'reviewing'"
+          :selected-item-count="rfqItemSelection.size"
+          :busy="reissueLink.isPending.value"
+          :action-notice="rfqLinkNotice"
+          :action-error="rfqLinkError"
+          :collapsed="collapsed.has('rfq')"
+          @expand="expandSection('rfq')"
+          @send="sendOpen = true"
+          @compare="compareOpen = true"
+          @reply="openRfqReply"
+          @reissue-link="(rfq) => void reissueMagicLink(rfq)"
         />
-        <Alert v-if="poError !== ''" variant="destructive" size="sm" role="alert">
-          <AlertDescription>{{ poError }}</AlertDescription>
-        </Alert>
-      </div>
+
+        <!-- SMT 의뢰의 부품 파트(§13.9) — 「결제 후 부품 확인」(추가 결제 · 환불) 대신 SMT 의 고객 확인 요청으로 묻는다.
+             고객이 결제한 것은 SMT 주문 한 줄이라 금액을 바꾸지 않는다. 회신은 SMT 주문내역에서 받는다. -->
+        <SmtEqCard
+          v-else-if="section === 'smtEq' && detail.smtParent !== null && detail.smtParent.odId !== null"
+          :order-row-id="detail.smtParent.orderRowId"
+          topic="parts"
+          variant="adm"
+        />
+
+        <!-- 결제 후 부품 확인 요청(D43) — 주문이 있는 Case 에만. 발주 게이트와 맞물려 발주 바로 위에 둔다. -->
+        <ConfirmPanel
+          v-else-if="section === 'confirm' && detail.orderInfo !== null"
+          :quote-id="detail.id"
+          :usd-krw-rate="detail.usdKrwRateUsed"
+          :case-label="`${caseNo} · ${detail.title}`"
+          :collapsed="collapsed.has('confirm')"
+          @expand="expandSection('confirm')"
+        />
+
+        <!-- 조달·발주서(D18) — 결제 확인 후. 선적·배송 진입이면 「선적·배송 현황」(협력사 국제 선적 줄 + 서류 카드). -->
+        <div v-else-if="section === 'po'" class="flex flex-col gap-3">
+          <PoPanel
+            :pos="pos"
+            :loading="poQuery.isLoading.value"
+            :can-issue="canIssuePo"
+            :issue-disabled-reason="issueDisabledReason"
+            :busy="poBusy"
+            :checking-po-id="checkingPoId"
+            :collapsed="collapsed.has('po')"
+            :ship-entry="shipEntry"
+            :quote-id="detailId ?? ''"
+            @expand="expandSection('po')"
+            @create="openPoCreate"
+            @remove="(po) => void removePo(po)"
+            @confirm-supplier="(po) => void confirmSupplierPurchase(po)"
+            @close="(po) => void closePoRow(po)"
+            @external="(po) => void retryExternalPo(po)"
+            @check="(po) => void checkExternalPo(po)"
+            @import-file="(po) => void downloadPoImportFile(po)"
+            @shipment="openShipment"
+            @recover="openShortageRecovery"
+          />
+          <Alert v-if="poError !== ''" variant="destructive" size="sm" role="alert">
+            <AlertDescription>{{ poError }}</AlertDescription>
+          </Alert>
+        </div>
+      </template>
 
       <!-- 검토·고객 회신 → 관리자 품목 확인 — 견적 담당 외 진입에선 둘 다 머리 줄만(가장 큰 몸통, §6.12). -->
       <ReviewPanel :collapsed="collapsed.has('review')" @expand="expandSection('review')" />

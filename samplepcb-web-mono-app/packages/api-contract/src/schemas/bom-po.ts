@@ -293,6 +293,11 @@ export const BomShipmentGroupPo = z.object({
   currency: z.string().default('KRW'),
   /** 대표(생성) 발주서 — 묶음에서 제외 불가(선적 자체의 기준). */
   isPrimary: z.boolean(),
+  // 관리자 응답 전용(협력사 응답엔 싣지 않는다 — 고객 식별이 섞인다). 선적·배송 상세의 「선적 상품 정보」가
+  // 묶음의 다른 고객 발주를 Case 로 열고 주문자·품목 수를 보인다(2026-12-10).
+  quoteId: z.number().optional(),
+  mbId: z.string().optional(),
+  itemCount: z.number().optional(),
 });
 export type BomShipmentGroupPoType = z.infer<typeof BomShipmentGroupPo>;
 

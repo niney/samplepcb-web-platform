@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { ArrowLeftIcon, ArrowRightIcon } from '@lucide/vue';
 import {
+  SHIPMENT_TRANSPORT_LABELS,
   BOM_PO_SHORTAGE_REASON_LABELS,
   BOM_SHIPMENT_DOMESTIC_PREPARING_LABEL,
   BOM_SHIPMENT_MODE_LABELS,
@@ -32,6 +33,7 @@ import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import StatusChip from '@/next/components/common/StatusChip.vue';
 import { mouserCartHealthLabel, mouserCartTone } from './po/mouser-cart';
 import PoExtrasRow from './PoExtrasRow.vue';
+import PoShipmentRow from './PoShipmentRow.vue';
 import { bomPoStatusBadge } from './smartbom-badges';
 
 // Case 상세의 협력사 발주서 패널(D18) — 옛 components/admin/smartbom/BomPoPanel.vue 의 짝(같은 props·emits).
@@ -44,6 +46,13 @@ const props = defineProps<{
   busy: boolean;
   checkingPoId: number | null; // 카트 상태 확인 중인 발주서(D41) — 확인 버튼만 잠근다
   collapsed?: boolean; // 진입 맥락(?from=)이 접어 둔 섹션 — 머리 줄과 [펼치기]만
+  /**
+   * 선적·배송 목록에서 들어왔다(피그마 「02-6-1 BOM_선적배송 상세」) — 표가 「선적·배송 현황」이 된다: 품목·발행 대신
+   * 송금 · 운송사 · 선적일 · 입고일, 협력사(RFQ) 국제 선적 아래에 서류 카드 줄(PoShipmentRow). 구매 도구(카트·부족분
+   * 카드)와 [발주서 생성]은 이 단계에서 쓸 일이 없어 뺀다.
+   */
+  shipEntry?: boolean;
+  quoteId?: string; // 선적 줄의 파일·생성기 API 가 쓴다(shipEntry 일 때)
 }>();
 const emit = defineEmits<{
   create: [];
@@ -57,6 +66,27 @@ const emit = defineEmits<{
   recover: [po: AdminBomPoViewType, item: BomPoItemViewType]; // 부족분 대체발주(D31)
   expand: [];
 }>();
+
+/** 표의 칸 수 — 하위 줄이 colspan 으로 전체 폭을 덮는다. */
+const colCount = computed(() => (props.shipEntry ? 8 : 7));
+/** 시안 「항공·DHL」 — 운송수단(국제만 박제) · 운송회사. 둘 다 없으면 —. */
+function carrierLabel(po: AdminBomPoViewType): string {
+  const s = po.shipment;
+  if (s === null) return '—';
+  const parts = [s.transport === null ? '' : SHIPMENT_TRANSPORT_LABELS[s.transport], s.carrier ?? ''].filter((part) => part !== '');
+  return parts.length === 0 ? '—' : parts.join('·');
+}
+/** 선적일 — 실제로 선적한 날. 아직이면 협력사가 정한 출고예정일을 흐리게 '예정'으로(PCB 선적·배송 상세와 같다). */
+function shipDay(po: AdminBomPoViewType): { text: string; planned: boolean } {
+  const s = po.shipment;
+  if (s === null) return { text: '—', planned: false };
+  if (s.shippedAt !== null) return { text: smartbomFmtDate(s.shippedAt), planned: false };
+  if (s.shipDate !== null) return { text: `${smartbomFmtDate(s.shipDate)} 예정`, planned: true };
+  return { text: '—', planned: false };
+}
+/** 선적 줄(서류 카드)을 세울 발주 — 협력사(RFQ) 국제 선적만(2026-12-10 사용자 결정). */
+const hasShipRow = (po: AdminBomPoViewType): boolean =>
+  props.shipEntry && po.supplierCode === null && po.shipment?.mode === 'international';
 
 function openExternal(url: string): void {
   window.open(url, '_blank', 'noopener');
@@ -168,17 +198,27 @@ function moveTable(direction: -1 | 1): void {
   <!-- 피그마 Samplepcb_Admin 「02-1-1 BOM_진행현황 상세」의 「조달·발주서」 — 제목 줄 + 표(검은 윗선 머리) ·
        발주서 한 줄 아래에 옅은 덧줄(꺾인 화살표): 공급사 카트·리스트 카드, 공급 부족 카드, 송금(PoExtrasRow).
        접힘은 진입 맥락(?from=)이 정한다 — 접힌 때만 [펼치기]. -->
-  <AdmSection title="조달·발주서" :ruled="false" :collapsed="collapsed" @expand="emit('expand')">
+  <AdmSection :title="shipEntry ? '선적·배송 현황' : '조달·발주서'" :ruled="false" :collapsed="collapsed" @expand="emit('expand')">
     <template #title>
-      조달<span class="font-normal">·</span>발주서<template v-if="pos.length > 0"> (발주서 {{ pos.length }} · 확인 {{ confirmedCount }})</template>
+      <template v-if="shipEntry">선적<span class="font-normal">·</span>배송 현황</template>
+      <template v-else>조달<span class="font-normal">·</span>발주서<template v-if="pos.length > 0"> (발주서 {{ pos.length }} · 확인 {{ confirmedCount }})</template></template>
       <StatusChip v-if="adminPendingCount > 0" variant="info" class="ml-2 align-middle">선적 처리 필요 {{ adminPendingCount }}</StatusChip>
       <StatusChip v-if="openShortageCount > 0" variant="danger" class="ml-2 align-middle">대체발주 대기 {{ openShortageCount }}</StatusChip>
     </template>
-    <template #actions>
+    <template v-if="!shipEntry" #actions>
       <Button variant="adm-primary" size="adm-xs" :disabled="!canIssue" :title="canIssue ? '' : issueDisabledReason" @click="emit('create')">
         <img :src="icPlusWhite" alt="" width="14" height="14">
         발주서 생성
       </Button>
+    </template>
+    <!-- 시안의 단계 이름(선적 대기·선적일 전달·선적 방법 선택·운송장 발급·배송 시작)은 화면 알약에 없는 말이라,
+         관리자가 실제로 보게 될 상태 이름으로 쓴다(선적 줄 알약 · [선적 관리]). -->
+    <template v-if="shipEntry" #description>
+      협력사가 출고예정일과 인보이스를 붙여 선적을 요청합니다. <b class="text-adm-ink font-semibold">선적 준비</b> →
+      <b class="text-adm-ink font-semibold">선적 요청</b>(협력사 출고예정일·인보이스) →
+      <b class="text-adm-ink font-semibold">선적</b>(운송서류·운송장, Case ID 요청이면 회신) → <b class="text-adm-ink font-semibold">국내도착</b> →
+      <b class="text-adm-ink font-semibold">통관</b> → <b class="text-adm-ink font-semibold">완료</b>(입고 확인). 국내 발송은
+      <b class="text-adm-ink font-semibold">배송 준비</b> → <b class="text-adm-ink font-semibold">배송 중</b> → <b class="text-adm-ink font-semibold">입고 완료</b>
     </template>
     <template v-if="pos.length > 0" #notice>
       <NoticeBand class="flex items-center gap-2 text-xs xl:hidden">
@@ -195,7 +235,18 @@ function moveTable(direction: -1 | 1): void {
     <div ref="tableWrap">
       <Table variant="adm" font="sans" class="min-w-[1500px] table-fixed">
         <!-- 열 너비 = 시안 열 시작점 사이 간격. 구매처 칸만 시안 261 에서 14 줄였다 — 본문 폭이 1630 이라 동작 칸(선적 관리·마감 123)이 두 줄로 꺾였다. -->
-        <colgroup>
+        <!-- 선적·배송 현황 — 시안 고정 폭(300·100·150·150·120·120·120 + 동작 141)에 칸 사이 몫(약 58px)을 더한 열 시작점 간격. -->
+        <colgroup v-if="shipEntry">
+          <col class="w-[358px]">
+          <col class="w-[158px]">
+          <col class="w-[208px]">
+          <col class="w-[208px]">
+          <col class="w-[178px]">
+          <col class="w-[178px]">
+          <col class="w-[178px]">
+          <col>
+        </colgroup>
+        <colgroup v-else>
           <col class="w-[247px]">
           <col class="w-[167px]">
           <col class="w-[147px]">
@@ -206,18 +257,27 @@ function moveTable(direction: -1 | 1): void {
         </colgroup>
         <TableHeader ruled>
           <TableRow>
-            <TableHead>구매처</TableHead>
+            <TableHead>{{ shipEntry ? '협력사' : '구매처' }}</TableHead>
             <TableHead><span class="block w-25 text-center">상태</span></TableHead>
-            <TableHead>품목</TableHead>
-            <TableHead>발주 문서 / 실제 공급 (VAT 별도)</TableHead>
-            <TableHead>선적·입고</TableHead>
-            <TableHead>발행 / 확인</TableHead>
+            <template v-if="shipEntry">
+              <TableHead>발주가</TableHead>
+              <TableHead>송금</TableHead>
+              <TableHead>운송사</TableHead>
+              <TableHead>선적일</TableHead>
+              <TableHead>입고일</TableHead>
+            </template>
+            <template v-else>
+              <TableHead>품목</TableHead>
+              <TableHead>발주 문서 / 실제 공급 (VAT 별도)</TableHead>
+              <TableHead>선적·입고</TableHead>
+              <TableHead>발행 / 확인</TableHead>
+            </template>
             <TableHead><span class="sr-only">동작</span></TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           <TableRow v-if="pos.length === 0">
-            <TableCell :colspan="7">
+            <TableCell :colspan="colCount">
               <p v-if="loading" class="text-adm-ink-3 py-6 text-center text-sm">불러오는 중…</p>
               <AdmEmpty v-else class="-mx-3.5">
                 아직 발행한 발주서가 없습니다{{ canIssue ? '' : ` — ${issueDisabledReason}` }}.
@@ -234,69 +294,96 @@ function moveTable(direction: -1 | 1): void {
               </TableCell>
               <TableCell>
                 <span class="flex w-25 justify-center">
-                  <StatusChip :variant="bomPoStatusBadge(po).variant">{{ bomPoStatusBadge(po).label }}</StatusChip>
-                </span>
-              </TableCell>
-              <TableCell class="text-adm-ink-2 text-sm leading-4 tabular-nums">{{ po.itemCount }}</TableCell>
-              <TableCell class="text-sm leading-4 tabular-nums">
-                <span class="block w-42.5 text-right">
-                  <span class="block font-bold">{{ smartbomFmtWon(po.totalAmount) }}</span>
-                  <span
-                    v-if="po.totalOriginal !== null"
-                    class="text-adm-ink-3 mt-0.5 block text-xs"
-                    title="협력사에게 지급할 결제통화 금액 · 발주서 발행 시점의 실제 환율"
-                  >
-                    {{ partnerAmountText(po.totalOriginal, po.currency) }}
-                    <template v-if="po.exchangeRate !== null"> · 환율 {{ po.exchangeRate.toLocaleString('ko-KR') }}</template>
-                  </span>
-                  <span v-if="po.actualSupplyAmount !== po.totalAmount" class="text-adm-chip-warning mt-0.5 block text-xs font-semibold">
-                    실제 공급 {{ smartbomFmtWon(po.actualSupplyAmount) }}
-                  </span>
-                </span>
-              </TableCell>
-              <!-- 선적(D21·D22) — 모드·상태·송장 + 차례 표시 + 입고 확인 -->
-              <TableCell class="whitespace-normal">
-                <span class="flex flex-wrap items-center gap-2 py-1.5">
-                  <span
-                    class="text-sm leading-4"
-                    :class="po.shipment === null ? 'text-adm-ink-4' : shipmentAdminPending(po) ? 'text-adm-chip-info font-semibold' : 'text-adm-ink-2'"
-                  >{{ shipmentLabel(po) }}</span>
-                  <StatusChip
-                    v-if="shipmentCaseRefPending(po)"
-                    variant="warning"
-                    title="협력사가 샘플피씨비 운송의 발송 참조번호(Case ID)를 기다리고 있습니다."
-                  >Case ID 요청</StatusChip>
-                  <StatusChip
-                    v-else-if="shipmentNextActor(po) === 'ADMIN'"
-                    variant="info"
-                    :title="`협력사가 단계를 넘겼습니다 — [선적 관리]에서 '${shipmentNextLabel(po)}' 처리를 진행해 주세요`"
-                  >{{ shipmentNextLabel(po) }} 처리 필요</StatusChip>
-                  <span
-                    v-else-if="shipmentNextActor(po) === 'PARTNER'"
-                    class="text-adm-ink-3 text-xs"
-                    :title="`협력사의 '${shipmentNextLabel(po)}' 처리를 기다리는 중`"
-                  >협력사 차례</span>
-                  <!-- 선적 그룹(§6.10) — 여러 발주서 한 물류 묶음 -->
-                  <StatusChip
-                    v-if="(po.shipment?.groupPos.length ?? 0) > 1"
-                    variant="secondary"
-                    outline
-                    :title="po.shipment?.groupPos.map((g) => g.quoteTitle).join('\n')"
-                  >
-                    묶음 {{ po.shipment?.groupPos.length }}건
+                  <!-- 선적·배송 현황은 선적 상태를, 선적 전이면 발주 상태를 -->
+                  <StatusChip v-if="shipEntry && po.shipment !== null" :variant="po.shipment.receivedAt !== null ? 'success' : 'info'">
+                    {{ po.shipment.receivedAt !== null ? '입고 완료' : bomShipmentStatusLabel(po.shipment.mode, po.shipment.status) }}
                   </StatusChip>
-                  <span
-                    v-if="po.shipment?.trackingNumber != null"
-                    class="text-adm-ink-3 font-mono text-xs"
-                    :title="po.shipment.carrier ?? ''"
-                  >{{ po.shipment.trackingNumber }}</span>
-                  <StatusChip v-if="po.shipment?.receivedAt != null" variant="success" :title="po.shipment.receivedNote ?? ''">입고 완료</StatusChip>
+                  <StatusChip v-else :variant="bomPoStatusBadge(po).variant">{{ bomPoStatusBadge(po).label }}</StatusChip>
                 </span>
               </TableCell>
-              <TableCell class="text-adm-ink-2 text-sm leading-4 whitespace-normal">
-                {{ smartbomFmtDate(po.issuedAt) }}
-                <template v-if="po.confirmedAt !== null"> → {{ smartbomFmtDate(po.confirmedAt) }}</template>
-              </TableCell>
+              <template v-if="shipEntry">
+                <TableCell class="text-sm leading-4 tabular-nums">
+                  <span class="block font-bold">{{ smartbomFmtWon(po.totalAmount) }}</span>
+                  <span v-if="po.totalOriginal !== null" class="text-adm-ink-3 mt-0.5 block text-xs">{{ partnerAmountText(po.totalOriginal, po.currency) }}</span>
+                </TableCell>
+                <TableCell class="text-sm leading-5" data-ship-remit>
+                  <template v-if="po.remittance === null"><span class="text-adm-ink-4">—</span></template>
+                  <template v-else-if="po.remittance.paidAmount === 0"><span class="text-adm-ink-3">송금 전</span></template>
+                  <template v-else>
+                    송금 <b class="font-bold tabular-nums">{{ partnerAmountText(po.remittance.paidAmount, po.remittance.currency) }}</b>
+                    <span v-if="po.remittance.balance > 0" class="text-adm-ink-3 block text-xs tabular-nums">잔액 {{ partnerAmountText(po.remittance.balance, po.remittance.currency) }}</span>
+                  </template>
+                </TableCell>
+                <TableCell class="text-adm-ink-2 text-sm leading-4 whitespace-nowrap" data-ship-carrier>{{ carrierLabel(po) }}</TableCell>
+                <TableCell class="text-sm leading-4 whitespace-nowrap" :class="shipDay(po).planned ? 'text-adm-ink-4' : 'text-adm-ink-2'" data-ship-day>
+                  {{ shipDay(po).text }}
+                </TableCell>
+                <TableCell class="text-adm-ink-2 text-sm leading-4 whitespace-nowrap" data-ship-received>
+                  {{ po.shipment?.receivedAt == null ? '—' : smartbomFmtDate(po.shipment.receivedAt) }}
+                </TableCell>
+              </template>
+              <template v-else>
+                <TableCell class="text-adm-ink-2 text-sm leading-4 tabular-nums">{{ po.itemCount }}</TableCell>
+                <TableCell class="text-sm leading-4 tabular-nums">
+                  <span class="block w-42.5 text-right">
+                    <span class="block font-bold">{{ smartbomFmtWon(po.totalAmount) }}</span>
+                    <span
+                      v-if="po.totalOriginal !== null"
+                      class="text-adm-ink-3 mt-0.5 block text-xs"
+                      title="협력사에게 지급할 결제통화 금액 · 발주서 발행 시점의 실제 환율"
+                    >
+                      {{ partnerAmountText(po.totalOriginal, po.currency) }}
+                      <template v-if="po.exchangeRate !== null"> · 환율 {{ po.exchangeRate.toLocaleString('ko-KR') }}</template>
+                    </span>
+                    <span v-if="po.actualSupplyAmount !== po.totalAmount" class="text-adm-chip-warning mt-0.5 block text-xs font-semibold">
+                      실제 공급 {{ smartbomFmtWon(po.actualSupplyAmount) }}
+                    </span>
+                  </span>
+                </TableCell>
+                <!-- 선적(D21·D22) — 모드·상태·송장 + 차례 표시 + 입고 확인 -->
+                <TableCell class="whitespace-normal">
+                  <span class="flex flex-wrap items-center gap-2 py-1.5">
+                    <span
+                      class="text-sm leading-4"
+                      :class="po.shipment === null ? 'text-adm-ink-4' : shipmentAdminPending(po) ? 'text-adm-chip-info font-semibold' : 'text-adm-ink-2'"
+                    >{{ shipmentLabel(po) }}</span>
+                    <StatusChip
+                      v-if="shipmentCaseRefPending(po)"
+                      variant="warning"
+                      title="협력사가 샘플피씨비 운송의 발송 참조번호(Case ID)를 기다리고 있습니다."
+                    >Case ID 요청</StatusChip>
+                    <StatusChip
+                      v-else-if="shipmentNextActor(po) === 'ADMIN'"
+                      variant="info"
+                      :title="`협력사가 단계를 넘겼습니다 — [선적 관리]에서 '${shipmentNextLabel(po)}' 처리를 진행해 주세요`"
+                    >{{ shipmentNextLabel(po) }} 처리 필요</StatusChip>
+                    <span
+                      v-else-if="shipmentNextActor(po) === 'PARTNER'"
+                      class="text-adm-ink-3 text-xs"
+                      :title="`협력사의 '${shipmentNextLabel(po)}' 처리를 기다리는 중`"
+                    >협력사 차례</span>
+                    <!-- 선적 그룹(§6.10) — 여러 발주서 한 물류 묶음 -->
+                    <StatusChip
+                      v-if="(po.shipment?.groupPos.length ?? 0) > 1"
+                      variant="secondary"
+                      outline
+                      :title="po.shipment?.groupPos.map((g) => g.quoteTitle).join('\n')"
+                    >
+                      묶음 {{ po.shipment?.groupPos.length }}건
+                    </StatusChip>
+                    <span
+                      v-if="po.shipment?.trackingNumber != null"
+                      class="text-adm-ink-3 font-mono text-xs"
+                      :title="po.shipment.carrier ?? ''"
+                    >{{ po.shipment.trackingNumber }}</span>
+                    <StatusChip v-if="po.shipment?.receivedAt != null" variant="success" :title="po.shipment.receivedNote ?? ''">입고 완료</StatusChip>
+                  </span>
+                </TableCell>
+                <TableCell class="text-adm-ink-2 text-sm leading-4 whitespace-normal">
+                  {{ smartbomFmtDate(po.issuedAt) }}
+                  <template v-if="po.confirmedAt !== null"> → {{ smartbomFmtDate(po.confirmedAt) }}</template>
+                </TableCell>
+              </template>
               <TableCell class="whitespace-normal">
                 <span class="flex flex-wrap justify-end gap-2 py-1.5">
                   <Button
@@ -336,12 +423,12 @@ function moveTable(direction: -1 | 1): void {
 
             <!-- 덧줄 — 공급사 자동 실행 결과(D20·D41) 카드와 공급 부족(D31) 카드. 카트·리스트까지, 실결제는 공급사 사이트에서. -->
             <TableRow
-              v-if="po.externalRef !== null || procurementItems(po).length > 0"
+              v-if="!shipEntry && (po.externalRef !== null || procurementItems(po).length > 0)"
               data-bom-po-sub
               :data-po-id="po.poId"
               :data-po-partner="po.partnerName"
             >
-              <TableCell :colspan="7" class="bg-adm-sub whitespace-normal">
+              <TableCell :colspan="colCount" class="bg-adm-sub whitespace-normal">
                 <div class="flex items-start gap-1 py-3.25">
                   <span class="flex h-5.5 shrink-0 items-center"><img :src="icRow" alt=""></span>
                   <div class="flex min-w-0 flex-1 flex-wrap items-start gap-3.5">
@@ -581,7 +668,8 @@ function moveTable(direction: -1 | 1): void {
               </TableCell>
             </TableRow>
 
-            <PoExtrasRow :po="po" :colspan="7" />
+            <PoShipmentRow v-if="hasShipRow(po) && po.shipment !== null" :po="po" :shipment="po.shipment" :quote-id="quoteId ?? ''" :colspan="colCount" />
+            <PoExtrasRow :po="po" :colspan="colCount" />
           </template>
         </TableBody>
       </Table>

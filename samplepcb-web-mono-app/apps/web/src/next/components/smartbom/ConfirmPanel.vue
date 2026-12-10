@@ -68,7 +68,10 @@ const props = withDefaults(defineProps<{
   usdKrwRate: number | null;
   /** 작성 패널 머리에 보일 Case 표시(번호·제목). */
   caseLabel?: string;
-}>(), { caseLabel: '' });
+  /** 진입 맥락이 접어 둔 섹션 — 머리 줄만(§6.12). */
+  collapsed?: boolean;
+}>(), { caseLabel: '', collapsed: false });
+const emit = defineEmits<{ expand: [] }>();
 
 /** 정산 상태 알약(피그마 02-5-1 '추가 결제 대기' = 노랑) — 대기는 주의, 감액은 진행, 결제·환불은 끝남, 취소는 흐림. */
 const SETTLEMENT_VARIANT: Readonly<Record<BomSettlementType['status'], BadgeVariant>> = {
@@ -436,7 +439,7 @@ function issueCanFollowup(issue: AdminBomConfirmIssueType): boolean {
 <template>
   <!-- 피그마 Samplepcb_Admin 「02-1-1 BOM_진행현황 상세」의 「고객 확인 요청·부품」 덩어리 모양(SMT 건은 SmtEqCard 가 같은 자리) —
        제목 줄 + 설명 한 줄 + 검은 윗선 아래 본문, 빈 상태는 AdmEmpty. 회차 카드(Panel)는 그대로 둔다. -->
-  <AdmSection title="부품 확인 요청" aria-labelledby="bom-confirm-panel-title">
+  <AdmSection title="부품 확인 요청" aria-labelledby="bom-confirm-panel-title" :collapsed="collapsed" @expand="emit('expand')">
     <template #title>
       <span id="bom-confirm-panel-title">부품 확인 요청</span>
       <StatusChip v-if="openCount > 0" variant="warning" class="ml-2 align-middle">진행 {{ openCount }}</StatusChip>

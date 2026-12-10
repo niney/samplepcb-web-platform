@@ -12,7 +12,7 @@ import { NEXT_SMARTBOM_ROUTES, smartbomSectionOf, type SmartbomSection } from '@
 // 진입 접힘·12단계 파생·요청 범위·견적서·원본 다운로드)을 그대로 옮겼다. 판정식·문구는 옛 화면과 같다.
 
 /** 무관 섹션 접힘 대상 — RFQ 패널·발주 패널·검토·고객 회신·품목 표(가장 큰 몸통). */
-export type CaseSection = 'rfq' | 'po' | 'review' | 'items';
+export type CaseSection = 'rfq' | 'confirm' | 'po' | 'review' | 'items';
 
 // 역할별 메뉴 진입 컨텍스트(§6.12 개정) — ?from= 로 들어오면 무관 섹션을 한 줄 접힘으로 축소한다
 // (존재 신호 + 한 클릭 복원). 진행현황·북마크(from 없음)는 전체 표시. 상세는 여전히 단일 척추.
@@ -25,8 +25,8 @@ const INITIAL_COLLAPSED: Partial<Record<SmartbomSection, CaseSection[]>> = {
   orders: ['review', 'items'],
   // 구매 — 시안대로 발주 패널 + 관리자 품목 확인(선정가는 발주 스냅샷에 박제됨).
   pos: ['rfq', 'review'],
-  // 물류 — 발주 패널의 [선적 관리]가 진입점.
-  logistics: ['rfq', 'review', 'items'],
+  // 물류 — 발주 패널(선적·배송 현황)이 진입점. 시안 02-6-1 은 그 아래가 비어 있어 부품 확인 요청도 접는다.
+  logistics: ['rfq', 'confirm', 'review', 'items'],
   // 부품 확인(D43) — 확인 요청 패널. 발주 패널은 확인 요청이 막는 [구매 완료]가 있어 유지.
   confirms: ['rfq', 'review', 'items'],
 };

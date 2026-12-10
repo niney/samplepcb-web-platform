@@ -348,7 +348,8 @@ export const loadShipmentGroupMap = async (
           totalAmount: true,
           totalOriginal: true,
           currency: true,
-          quote: { select: { title: true } },
+          quote: { select: { id: true, title: true, mbId: true } },
+          _count: { select: { items: true } },
         },
       },
     },
@@ -364,6 +365,10 @@ export const loadShipmentGroupMap = async (
         totalAmount: poTotalFor(link.po, audience),
         currency: audience === 'partner' ? link.po.currency : 'KRW',
         isPrimary: link.po.id === link.shipment.poId,
+        // 관리자만 — 협력사 응답에 고객 아이디를 싣지 않는다.
+        ...(audience === 'admin'
+          ? { quoteId: Number(link.po.quote.id), mbId: link.po.quote.mbId, itemCount: link.po._count.items }
+          : {}),
       },
     ]);
   }
