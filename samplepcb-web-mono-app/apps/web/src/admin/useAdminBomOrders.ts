@@ -11,7 +11,7 @@ import {
   type AdminBomOrderListQueryType,
   type AdminOrderForceStatusRequestType,
 } from '@sp/api-contract';
-import { useAdminOrigin, withOrigin } from '@/next/lib/admin-origin';
+import { useListOrigin, withOrigin } from '@/next/lib/admin-origin';
 
 // 스마트 BOM 주문·결제(주문 축, D19) — 목록은 /api/admin/bom-orders 파생,
 // 입금확인·배송·완료는 기존 /api/admin/orders/status 재사용(조작 경로 단일, D21-3).
@@ -24,8 +24,8 @@ export interface AdminBomOrderFilters {
 
 /** enabled — 그 칸을 그리지 않는 화면(SMT 메뉴의 탭 안의 고객 배송)에서는 끈다. */
 export function useAdminBomOrders(filters: Ref<AdminBomOrderFilters>, enabled = true) {
-  // SMT 메뉴의 탭 안이면 SMT 의뢰의 파트만(§13.8) — 발주 대기에만 있다(§13.12).
-  const origin = useAdminOrigin();
+  // SMT 메뉴의 탭 안이면 SMT 의뢰의 파트만(§13.8) — 발주 대기에만 있다(§13.12). BOM 메뉴에서는 고른 출처(?origin=, §13.9).
+  const origin = useListOrigin();
   return useQuery({
     enabled,
     queryKey: ['admin', 'bom-orders', 'list', filters, origin],
@@ -35,7 +35,7 @@ export function useAdminBomOrders(filters: Ref<AdminBomOrderFilters>, enabled = 
         pageSize: String(filters.value.pageSize),
         tab: filters.value.tab,
       });
-      return apiGet(withOrigin(`${apiRoutes.adminBomOrders}?${params.toString()}`, origin), AdminBomOrderListResponse);
+      return apiGet(withOrigin(`${apiRoutes.adminBomOrders}?${params.toString()}`, origin.value), AdminBomOrderListResponse);
     },
     placeholderData: keepPreviousData,
   });
