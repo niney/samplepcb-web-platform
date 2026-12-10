@@ -37,7 +37,6 @@ import {
   useResolveBomConfirm,
 } from '@/admin/useAdminBomConfirms';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
-import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import {
   Dialog,
@@ -52,15 +51,16 @@ import { Label } from '@/next/components/ui/label';
 import { NativeSelect, NativeSelectOption } from '@/next/components/ui/native-select';
 import { RadioGroup, RadioGroupItem } from '@/next/components/ui/radio-group';
 import { Textarea } from '@/next/components/ui/textarea';
+import icCheck from '@/assets/admin/case/ic-check.svg';
 import icPlus from '@/assets/admin/case/ic-plus.svg';
 import AdmEmpty from '@/next/components/common/AdmEmpty.vue';
 import AdmSection from '@/next/components/common/AdmSection.vue';
 import DialogScrollBody from '@/next/components/common/DialogScrollBody.vue';
 import Panel from '@/next/components/common/Panel.vue';
 import StatusChip from '@/next/components/common/StatusChip.vue';
+import type { BadgeVariant } from '@/next/components/common/badge-types';
 import { confirmDialog, promptDialog, type PromptField } from '@/next/lib/dialog';
 import ConfirmComposePanel from './ConfirmComposePanel.vue';
-import { confirmIssueStatusClass } from './confirm/confirm-tones';
 import { bomConfirmStatusVariant } from './smartbom-badges';
 
 const props = withDefaults(defineProps<{
@@ -69,6 +69,23 @@ const props = withDefaults(defineProps<{
   /** 작성 패널 머리에 보일 Case 표시(번호·제목). */
   caseLabel?: string;
 }>(), { caseLabel: '' });
+
+/** 정산 상태 알약(피그마 02-5-1 '추가 결제 대기' = 노랑) — 대기는 주의, 감액은 진행, 결제·환불은 끝남, 취소는 흐림. */
+const SETTLEMENT_VARIANT: Readonly<Record<BomSettlementType['status'], BadgeVariant>> = {
+  pending: 'warning',
+  reduced: 'info',
+  paid: 'success',
+  refunded: 'success',
+  canceled: 'secondary',
+};
+/** 품목 상태 글자색 — 시안의 'A 적용 완료'는 파랑 굵게. 고객 선택 대기=회색 · 적용 대기=주의 · 종결·취소=흐림. */
+const ISSUE_STATUS_TEXT: Readonly<Record<AdminBomConfirmIssueType['status'], string>> = {
+  pending: 'text-adm-ink-3',
+  decided: 'text-adm-chip-warning',
+  applied: 'text-adm-primary',
+  closed: 'text-adm-ink-4',
+  canceled: 'text-adm-ink-4',
+};
 
 const quoteIdRef = computed(() => props.quoteId);
 const caseQuery = useAdminBomConfirmCase(quoteIdRef);
@@ -449,125 +466,221 @@ function issueCanFollowup(issue: AdminBomConfirmIssueType): boolean {
     <p v-else-if="caseQuery.isError.value" class="text-destructive pt-3.5 text-xs">부품 확인 요청을 불러오지 못했습니다.</p>
     <AdmEmpty v-else-if="requests.length === 0">보낸 확인 요청이 없습니다.</AdmEmpty>
 
-    <ol v-if="requests.length > 0" class="grid gap-3 pt-3.5">
-      <li v-for="request in requests" :id="`bomc-admin-${request.id}`" :key="request.id" class="scroll-mt-20">
-        <Panel>
-          <div class="flex flex-wrap items-center gap-2 text-xs">
-            <Badge :variant="bomConfirmStatusVariant(request.status)">{{ BOM_CONFIRM_REQUEST_STATUS_LABELS[request.status] }}</Badge>
-            <Badge v-if="request.notice" variant="info">알림</Badge>
-            <span class="font-semibold">#{{ request.id }}</span>
-            <span class="text-muted-foreground">요청 {{ fmtKstDate(request.requestedAt) }} · {{ request.requestedBy }}</span>
-            <span v-if="request.dueOn !== null" :class="request.overdue ? 'text-destructive font-semibold' : 'text-muted-foreground'">
-              기한 {{ request.dueOn }}{{ request.overdue ? ' · 지남' : '' }}
+    <!-- 회차 — 피그마 「02-5-1 BOM_부품확인 상세」(324:13054): 정산 상자(흰 바탕 · 진회색 테두리) → 요청 머리 줄(66px, 위아래 옅은 선)
+         → 품목마다 회색 바탕 덩어리(MPN · 유형 알약 · 상태 / 설명 · 근거 / 선택지 줄 — 고객이 고른 것만 파란 상자 + ✓ 고객 선택).
+         시안은 회차가 하나라 정산 상자가 맨 위에 있다 — 회차가 여럿이면 회차마다 같은 순서로 쌓고 사이를 띄운다.
+         시안의 'A'(모든 선택지가 A)·'admin기한'·'금액 변동 없음예상'처럼 붙은 글자는 자리표시라 실제 코드·구분점으로 그린다.
+         품목 덩어리는 article — e2e(journey-bom-confirm-admin)가 #bomc-admin-N article 로 찾는다. -->
+    <ol v-if="requests.length > 0" class="flex flex-col gap-6 pt-3.5">
+      <li v-for="request in requests" :id="`bomc-admin-${request.id}`" :key="request.id" class="flex scroll-mt-20 flex-col gap-3.5 font-sans">
+        <!-- 정산 -->
+        <div
+          v-if="request.settlement !== null"
+          class="bg-background border-adm-nav-icon rounded-adm-card flex min-h-12.5 flex-wrap items-center justify-between gap-x-5 gap-y-2.5 border px-3.5 py-2.5"
+        >
+          <div class="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2">
+            <span class="flex items-center gap-2.5">
+              <span class="flex items-center gap-2 whitespace-nowrap">
+                <span class="text-adm-ink text-adm-sm leading-tight">{{ BOM_SETTLEMENT_KIND_LABELS[request.settlement.kind] }}</span>
+                <span class="text-adm-ink text-adm-md leading-4 font-bold tabular-nums">{{ smartbomFmtWon(request.settlement.amount) }}</span>
+              </span>
+              <StatusChip :variant="SETTLEMENT_VARIANT[request.settlement.status]">{{ request.settlement.statusLabel }}</StatusChip>
             </span>
-            <span v-if="request.answeredAt !== null" class="text-muted-foreground">
-              회신 {{ fmtKstDate(request.answeredAt) }}{{ request.answeredRole === 'admin' ? ` · 대리(${request.answerChannel === null ? '' : BOM_CONFIRM_ANSWER_CHANNEL_LABELS[request.answerChannel]})` : ' · 고객' }}
+            <span
+              v-if="request.settlement.kind === 'charge' && request.settlement.status === 'pending'"
+              class="text-adm-ink-3 text-adm-sm leading-tight"
+            >고객 결제 대기(마이페이지에서 추가결제)</span>
+            <span v-if="request.settlement.paidOdId !== null" class="text-adm-ink-3 text-adm-sm leading-tight">
+              추가결제 주문 {{ request.settlement.paidOdId }}
             </span>
-            <span v-if="request.netDelta !== null" class="font-semibold">순액 {{ deltaText(request.netDelta) }}</span>
-            <span class="ml-auto flex flex-wrap gap-1">
-              <Button v-if="request.status === 'requested'" variant="outline" size="sm" :disabled="busy" @click="openProxy(request)">대리 회신</Button>
-              <Button v-if="request.status === 'answered'" variant="outline" size="sm" :disabled="busy" @click="void resolveRequest(request)">처리 완료</Button>
+            <span v-if="request.settlement.kind === 'refund' && request.settlement.odId !== null" class="text-adm-ink-3 text-adm-sm leading-tight">
+              원 주문 {{ request.settlement.odId }}
+            </span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <template v-if="request.settlement.kind === 'refund'">
+              <Button
+                v-if="request.settlement.status === 'pending'"
+                variant="adm-outline"
+                size="adm-xs"
+                :disabled="busy"
+                @click="void reduceOrder(request.settlement)"
+              >
+                주문 금액 감액
+              </Button>
+              <Button
+                v-if="request.settlement.status === 'reduced' && request.settlement.odId !== null"
+                variant="adm-outline"
+                size="adm-xs"
+                as-child
+              >
+                <a :href="`/adm/shop_admin/orderform.php?od_id=${request.settlement.odId}`" target="_blank" rel="noopener">
+                  영카트 주문(부분취소)
+                  <ExternalLinkIcon />
+                </a>
+              </Button>
+              <Button
+                v-if="request.settlement.status === 'reduced'"
+                variant="adm-outline"
+                size="adm-xs"
+                :disabled="busy"
+                @click="void promptRefund(request.settlement)"
+              >
+                환불 기록
+              </Button>
+            </template>
+            <Button
+              v-if="request.settlement.status === 'pending'"
+              variant="adm-outline"
+              size="adm-xs"
+              :disabled="busy"
+              @click="void promptSettlementCancel(request.settlement)"
+            >
+              정산 취소
+            </Button>
+          </div>
+        </div>
+
+        <div class="flex flex-col">
+          <!-- 요청 머리 줄 -->
+          <div class="border-adm-line bg-background flex min-h-16.5 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-y px-3.5 py-2.5">
+            <div class="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+              <StatusChip :variant="bomConfirmStatusVariant(request.status)">{{ BOM_CONFIRM_REQUEST_STATUS_LABELS[request.status] }}</StatusChip>
+              <StatusChip v-if="request.notice" variant="info">알림</StatusChip>
+              <span class="text-adm-ink text-adm-md leading-5 font-bold">#{{ request.id }}</span>
+              <span class="text-adm-ink text-adm-md leading-5">
+                요청 {{ fmtKstDate(request.requestedAt) }} · {{ request.requestedBy }}
+                <template v-if="request.dueOn !== null">
+                  ·
+                  <span :class="request.overdue ? 'text-adm-danger font-bold' : ''">기한 {{ request.dueOn }}{{ request.overdue ? ' · 지남' : '' }}</span>
+                </template>
+                <template v-if="request.answeredAt !== null">
+                  · 회신 {{ fmtKstDate(request.answeredAt) }}{{
+                    request.answeredRole === 'admin'
+                      ? ` · 대리(${request.answerChannel === null ? '' : BOM_CONFIRM_ANSWER_CHANNEL_LABELS[request.answerChannel]})`
+                      : ' · 고객'
+                  }}
+                </template>
+              </span>
+              <span v-if="request.netDelta !== null" class="text-adm-ink text-adm-md leading-4 font-bold tabular-nums">순액 {{ deltaText(request.netDelta) }}</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <Button v-if="request.status === 'requested'" variant="adm-outline" size="adm-xs" :disabled="busy" @click="openProxy(request)">대리 회신</Button>
+              <Button v-if="request.status === 'answered'" variant="adm-primary" size="adm-xs" :disabled="busy" @click="void resolveRequest(request)">처리 완료</Button>
               <Button
                 v-if="request.status === 'requested' || request.status === 'answered'"
-                variant="ghost"
-                size="sm"
+                variant="adm-outline"
+                size="adm-xs"
                 :disabled="busy"
                 @click="void promptCancel(request)"
               >
                 요청 취소
               </Button>
-            </span>
+            </div>
           </div>
-          <p v-if="request.message !== null" class="text-muted-foreground mt-2 text-xs whitespace-pre-line">{{ request.message }}</p>
-          <Panel v-if="request.customerNote !== null" size="xs" tone="muted" class="mt-2 text-xs">고객 의견: {{ request.customerNote }}</Panel>
-          <p v-if="request.cancelReason !== null" class="text-muted-foreground mt-2 text-xs">취소 사유: {{ request.cancelReason }}</p>
-
-          <!-- 정산 -->
-          <Panel v-if="request.settlement !== null" tone="muted" class="mt-2 flex flex-wrap items-center gap-2 text-xs">
-            <span class="font-semibold">{{ BOM_SETTLEMENT_KIND_LABELS[request.settlement.kind] }} {{ smartbomFmtWon(request.settlement.amount) }}</span>
-            <Badge variant="outline">{{ request.settlement.statusLabel }}</Badge>
-            <span v-if="request.settlement.paidOdId !== null" class="text-muted-foreground">추가결제 주문 {{ request.settlement.paidOdId }}</span>
-            <span v-if="request.settlement.kind === 'refund' && request.settlement.odId !== null" class="text-muted-foreground">원 주문 {{ request.settlement.odId }}</span>
-            <span class="ml-auto flex flex-wrap gap-1">
-              <template v-if="request.settlement.kind === 'refund'">
-                <Button v-if="request.settlement.status === 'pending'" variant="outline" size="sm" :disabled="busy" @click="void reduceOrder(request.settlement)">주문 금액 감액</Button>
-                <Button v-if="request.settlement.status === 'reduced' && request.settlement.odId !== null" variant="outline" size="sm" as-child>
-                  <a :href="`/adm/shop_admin/orderform.php?od_id=${request.settlement.odId}`" target="_blank" rel="noopener">
-                    영카트 주문(부분취소)
-                    <ExternalLinkIcon />
-                  </a>
-                </Button>
-                <Button v-if="request.settlement.status === 'reduced'" variant="outline" size="sm" :disabled="busy" @click="void promptRefund(request.settlement)">환불 기록</Button>
-              </template>
-              <span v-if="request.settlement.kind === 'charge' && request.settlement.status === 'pending'" class="text-muted-foreground">고객 결제 대기(마이페이지에서 추가결제)</span>
-              <Button v-if="request.settlement.status === 'pending'" variant="ghost" size="sm" :disabled="busy" @click="void promptSettlementCancel(request.settlement)">정산 취소</Button>
-            </span>
-          </Panel>
+          <div
+            v-if="request.message !== null || request.customerNote !== null || request.cancelReason !== null"
+            class="border-adm-line text-adm-ink-2 text-adm-sm flex flex-col gap-1 border-b px-3.5 py-2.5 leading-tight"
+          >
+            <p v-if="request.message !== null" class="whitespace-pre-line">{{ request.message }}</p>
+            <p v-if="request.customerNote !== null"><span class="text-adm-ink font-bold">고객 의견</span> {{ request.customerNote }}</p>
+            <p v-if="request.cancelReason !== null">취소 사유: {{ request.cancelReason }}</p>
+          </div>
 
           <!-- 품목 -->
-          <div class="mt-2 grid gap-2">
-            <Panel v-for="issue in request.issues" :key="issue.id" class="text-xs">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="font-semibold">{{ issue.evidence.part.mpn }}</span>
-                <Badge :variant="isBomConfirmNoticeType(issue.issueType) ? 'info' : 'danger'">{{ BOM_CONFIRM_ISSUE_TYPE_LABELS[issue.issueType] }}</Badge>
-                <span class="font-semibold" :class="confirmIssueStatusClass(issue.status)">{{ BOM_CONFIRM_ISSUE_STATUS_LABELS[issue.status] }}</span>
-                <Badge v-if="issue.itemState.fulfillment !== 'normal'" variant="secondary">{{ BOM_ITEM_FULFILLMENT_LABELS[issue.itemState.fulfillment] }}</Badge>
-                <Badge v-if="issue.itemState.po !== null" variant="warning">{{ issue.itemState.po.partnerName }} #{{ issue.itemState.po.poId }} ({{ issue.itemState.po.status }})</Badge>
-                <span v-if="issue.itemState.mpn !== null && issue.itemState.mpn !== issue.evidence.part.mpn" class="text-muted-foreground">현재 품목 {{ issue.itemState.mpn }}</span>
-                <span class="ml-auto flex gap-1">
-                  <Button
-                    v-if="issue.status === 'decided'"
-                    :variant="applyNeedsPayment(request, issue) ? 'warning' : 'default'"
-                    size="sm"
-                    :disabled="busy || request.status !== 'answered'"
-                    @click="void applyIssue(request, issue)"
-                  >
-                    {{ applyNeedsPayment(request, issue) ? '선적용' : '적용' }}
-                  </Button>
-                  <Button v-if="issueCanFollowup(issue)" variant="outline" size="sm" :disabled="busy" @click="void promptFollowup(request, issue)">두 번째 발송 기록</Button>
-                </span>
+          <article
+            v-for="issue in request.issues"
+            :key="issue.id"
+            class="bg-adm-sub border-adm-line flex flex-col gap-2.5 border-b px-5 py-3.25"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex min-w-0 flex-wrap items-center gap-2.5">
+                <span class="text-adm-ink text-adm-md leading-5 font-bold">{{ issue.evidence.part.mpn }}</span>
+                <StatusChip :variant="isBomConfirmNoticeType(issue.issueType) ? 'info' : 'danger'">
+                  {{ BOM_CONFIRM_ISSUE_TYPE_LABELS[issue.issueType] }}
+                </StatusChip>
+                <StatusChip v-if="issue.itemState.fulfillment !== 'normal'" variant="secondary">
+                  {{ BOM_ITEM_FULFILLMENT_LABELS[issue.itemState.fulfillment] }}
+                </StatusChip>
+                <StatusChip v-if="issue.itemState.po !== null" variant="warning">
+                  {{ issue.itemState.po.partnerName }} #{{ issue.itemState.po.poId }} ({{ issue.itemState.po.status }})
+                </StatusChip>
+                <span
+                  v-if="issue.itemState.mpn !== null && issue.itemState.mpn !== issue.evidence.part.mpn"
+                  class="text-adm-ink-3 text-adm-sm"
+                >현재 품목 {{ issue.itemState.mpn }}</span>
               </div>
-              <p class="text-muted-foreground mt-1">{{ issue.description }}</p>
-              <p class="text-muted-foreground mt-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-adm-sm font-bold whitespace-nowrap" :class="ISSUE_STATUS_TEXT[issue.status]">
+                  {{ issue.chosenCode === null ? '' : `${issue.chosenCode} ` }}{{ BOM_CONFIRM_ISSUE_STATUS_LABELS[issue.status] }}
+                </span>
+                <Button
+                  v-if="issue.status === 'decided'"
+                  :variant="applyNeedsPayment(request, issue) ? 'adm-danger' : 'adm-primary'"
+                  size="adm-xs"
+                  :disabled="busy || request.status !== 'answered'"
+                  @click="void applyIssue(request, issue)"
+                >
+                  {{ applyNeedsPayment(request, issue) ? '선적용' : '적용' }}
+                </Button>
+                <Button v-if="issueCanFollowup(issue)" variant="adm-outline" size="adm-xs" :disabled="busy" @click="void promptFollowup(request, issue)">
+                  두 번째 발송 기록
+                </Button>
+              </div>
+            </div>
+            <div class="text-adm-ink-3 text-adm-sm flex flex-col gap-1 leading-tight">
+              <p>{{ issue.description }}</p>
+              <p>
                 근거({{ fmtKstDate(issue.evidence.observation.checkedAt) }}): {{ issue.evidence.observation.sourceLabel ?? '공급처 미표시' }}
                 · 재고 {{ issue.evidence.observation.stock ?? '—' }} · MOQ {{ issue.evidence.observation.moq ?? '—' }}
                 <template v-if="issue.evidence.observation.unitPriceKrw !== null"> · 지금 단가 {{ smartbomFmtWon(issue.evidence.observation.unitPriceKrw) }}</template>
                 <template v-if="issue.evidence.observation.leadTime !== null"> · {{ issue.evidence.observation.leadTime }}</template>
                 <template v-if="issue.evidence.observation.note !== null"> · {{ issue.evidence.observation.note }}</template>
               </p>
-              <ul class="mt-1 grid gap-1">
-                <li v-for="option in issue.options" :key="option.code">
-                  <!-- 고객이 고른 선택지만 완료 톤으로 — 나머지는 흐린 바탕. -->
-                  <Panel
-                    size="xs"
-                    :tone="option.code === issue.chosenCode ? 'success' : 'muted'"
-                    class="flex flex-wrap items-baseline gap-2"
-                  >
-                    <span class="font-semibold">{{ option.code }}</span>
-                    <span class="font-semibold">{{ option.title }}</span>
-                    <span class="text-muted-foreground">{{ deltaText(option.priceDelta) }}</span>
-                    <span v-if="option.referenceDelta !== null && option.referenceDelta !== option.priceDelta" class="text-muted-foreground">(참고 {{ deltaText(option.referenceDelta) }})</span>
-                    <span class="text-muted-foreground min-w-0 break-words">{{ optionDetail(option) }}</span>
-                    <span v-if="option.code === issue.chosenCode" class="text-success font-semibold">
-                      고객 선택{{ issue.shipPreference === null ? '' : ` · ${BOM_CONFIRM_SHIP_PREFERENCE_LABELS[issue.shipPreference]}` }}
-                    </span>
-                  </Panel>
-                </li>
-              </ul>
-              <p v-if="issue.followup !== null" class="text-info mt-1">두 번째 발송 {{ issue.followup.shippedAt }} · {{ issue.followup.carrier }} {{ issue.followup.invoice }}</p>
-              <p v-if="issue.appliedAt !== null" class="text-muted-foreground mt-1">적용 {{ fmtKstDate(issue.appliedAt) }} · {{ issue.appliedBy }}{{ issue.applyNote === null ? '' : ` — ${issue.applyNote}` }}</p>
-            </Panel>
-          </div>
+            </div>
+            <ul class="flex flex-col gap-1.5">
+              <li
+                v-for="option in issue.options"
+                :key="option.code"
+                class="rounded-adm-box flex min-h-8 items-center gap-2.5 border px-3 py-1"
+                :class="option.code === issue.chosenCode ? 'bg-adm-chip-info-soft border-adm-primary' : 'bg-background border-adm-line-strong'"
+              >
+                <span
+                  class="text-adm-md flex shrink-0 items-center gap-2 leading-6 whitespace-nowrap"
+                  :class="option.code === issue.chosenCode ? 'text-adm-primary font-bold' : 'text-adm-nav-ink font-medium'"
+                >
+                  <span>{{ option.code }}</span>
+                  <span>{{ option.title }}</span>
+                </span>
+                <span class="text-adm-ink-3 text-adm-sm min-w-0 flex-1 leading-tight break-words">
+                  {{ deltaText(option.priceDelta) }}<template v-if="option.referenceDelta !== null && option.referenceDelta !== option.priceDelta">
+                    (참고 {{ deltaText(option.referenceDelta) }})</template><template v-if="optionDetail(option) !== ''"> · {{ optionDetail(option) }}</template>
+                </span>
+                <span v-if="option.code === issue.chosenCode" class="text-adm-ink text-adm-sm flex shrink-0 items-center gap-1 leading-tight font-bold">
+                  <img :src="icCheck" alt="" width="14" height="14">
+                  고객 선택{{ issue.shipPreference === null ? '' : ` · ${BOM_CONFIRM_SHIP_PREFERENCE_LABELS[issue.shipPreference]}` }}
+                </span>
+              </li>
+            </ul>
+            <p v-if="issue.followup !== null" class="text-adm-link text-adm-sm leading-tight">
+              두 번째 발송 {{ issue.followup.shippedAt }} · {{ issue.followup.carrier }} {{ issue.followup.invoice }}
+            </p>
+            <p v-if="issue.appliedAt !== null" class="text-adm-ink-3 text-adm-sm leading-tight">
+              적용 {{ fmtKstDate(issue.appliedAt) }} · {{ issue.appliedBy }}{{ issue.applyNote === null ? '' : ` — ${issue.applyNote}` }}
+            </p>
+          </article>
 
-          <Button variant="link" size="xs" class="mt-1" @click="expanded[request.id] = !expanded[request.id]">
-            {{ expanded[request.id] === true ? '이력 접기' : `이력 ${request.events.length}건 보기` }}
-          </Button>
-          <ol v-if="expanded[request.id] === true" class="text-muted-foreground grid gap-0.5 text-xs">
-            <li v-for="event in request.events" :key="event.id">
-              {{ fmtKstDate(event.createdAt) }} · {{ BOM_CONFIRM_EVENT_ACTION_LABELS[event.action] }} · {{ event.actorRole === 'system' ? '시스템' : event.actorMbId }}{{ event.note === null ? '' : ` — ${event.note}` }}
-            </li>
-          </ol>
-        </Panel>
+          <div class="px-3.5 pt-2">
+            <Button variant="adm-link" size="adm-inline-sm" @click="expanded[request.id] = !expanded[request.id]">
+              {{ expanded[request.id] === true ? '이력 접기' : `이력 ${request.events.length}건 보기` }}
+            </Button>
+            <ol v-if="expanded[request.id] === true" class="text-adm-ink-3 text-adm-sm mt-1.5 flex flex-col gap-0.5 leading-tight">
+              <li v-for="event in request.events" :key="event.id">
+                {{ fmtKstDate(event.createdAt) }} · {{ BOM_CONFIRM_EVENT_ACTION_LABELS[event.action] }} · {{ event.actorRole === 'system' ? '시스템' : event.actorMbId }}{{ event.note === null ? '' : ` — ${event.note}` }}
+              </li>
+            </ol>
+          </div>
+        </div>
       </li>
     </ol>
 

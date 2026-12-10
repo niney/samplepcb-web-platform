@@ -11,17 +11,40 @@ import { NEXT_SMARTBOM_ROUTES, smartbomSectionOf, type SmartbomSection } from '@
 // SmartBOM Case 상세의 바탕 상태 — 옛 pages/admin/AdminSmartbomCase.vue 스크립트의 앞부분(조회·오류·
 // 진입 접힘·12단계 파생·요청 범위·견적서·원본 다운로드)을 그대로 옮겼다. 판정식·문구는 옛 화면과 같다.
 
-/** 무관 섹션 접힘 대상 — RFQ 패널·발주 패널·품목 표(가장 큰 몸통). */
-export type CaseSection = 'rfq' | 'po' | 'items';
+/** 무관 섹션 접힘 대상 — RFQ 패널·발주 패널·검토·고객 회신·품목 표(가장 큰 몸통). */
+export type CaseSection = 'rfq' | 'po' | 'review' | 'items';
 
 // 역할별 메뉴 진입 컨텍스트(§6.12 개정) — ?from= 로 들어오면 무관 섹션을 한 줄 접힘으로 축소한다
 // (존재 신호 + 한 클릭 복원). 진행현황·북마크(from 없음)는 전체 표시. 상세는 여전히 단일 척추.
+// 2026-12-10 피그마 「02-2-1 ~ 02-6-1」(목록별 상세)에 맞춰 다시 나눴다 — 시안이 보이는 섹션은 펴고, 시안에 없는
+// 섹션은 숨기지 않고 접는다. 시안에 없어도 그 목록의 일에 쓰는 섹션은 편 채로 둔다(아래 주석의 '유지').
 const INITIAL_COLLAPSED: Partial<Record<SmartbomSection, CaseSection[]>> = {
-  quotes: ['po'], // 견적 담당 — 품목·검토+RFQ 가 본업
-  orders: ['rfq', 'items'], // 경리 — 주문 정보(요약 줄)+발주 현황만
-  pos: ['rfq', 'items'], // 구매 — 발주 패널이 본업(선정가는 발주 스냅샷에 박제됨)
-  logistics: ['rfq', 'items'], // 물류 — 발주 패널의 [선적 관리]가 진입점
-  confirms: ['rfq', 'items'], // 부품 확인(D43) — 확인 요청 패널+발주 현황(패널은 접지 않는다)
+  // 견적 담당 — 시안은 RFQ 만 보이지만 검토·고객 회신과 품목 확인이 견적의 본업이라 유지.
+  quotes: ['po'],
+  // 경리 — 시안은 RFQ 를 편다. 발주 패널은 송금 기록 · 발주 막힘 사유(취소 주문 등)가 있어 유지.
+  orders: ['review', 'items'],
+  // 구매 — 시안대로 발주 패널 + 관리자 품목 확인(선정가는 발주 스냅샷에 박제됨).
+  pos: ['rfq', 'review'],
+  // 물류 — 발주 패널의 [선적 관리]가 진입점.
+  logistics: ['rfq', 'review', 'items'],
+  // 부품 확인(D43) — 확인 요청 패널. 발주 패널은 확인 요청이 막는 [구매 완료]가 있어 유지.
+  confirms: ['rfq', 'review', 'items'],
+};
+
+/** 주문현황 섹션에서 보일 덩어리 — 진행현황(스텝퍼) · 고객 견적 · 주문 현황. 주문 내역은 늘 보인다. */
+export interface CaseOrderBlocks {
+  progress: boolean;
+  quote: boolean;
+  order: boolean;
+}
+const ALL_ORDER_BLOCKS: CaseOrderBlocks = { progress: true, quote: true, order: true };
+// 목록별 상세 시안이 보이는 덩어리(02-2-1 견적 · 02-4-1 발주 · 02-5-1 부품 확인 · 02-6-1 선적·배송).
+// 주문·결제(02-3-1)와 진행현황(from 없음)·클레임은 전부 보인다.
+const ORDER_BLOCKS: Partial<Record<SmartbomSection, CaseOrderBlocks>> = {
+  quotes: { progress: false, quote: true, order: true },
+  pos: { progress: false, quote: false, order: false },
+  confirms: { progress: false, quote: false, order: false },
+  logistics: { progress: true, quote: false, order: false },
 };
 
 export interface CaseCoreOptions {
@@ -82,6 +105,7 @@ export function useCaseCore(options: CaseCoreOptions = {}) {
   const collapsed = ref<Set<CaseSection>>(
     new Set(fromSection === null ? [] : (INITIAL_COLLAPSED[fromSection] ?? [])),
   );
+  const orderBlocks: CaseOrderBlocks = fromSection === null ? ALL_ORDER_BLOCKS : (ORDER_BLOCKS[fromSection] ?? ALL_ORDER_BLOCKS);
   const expandSection = (section: CaseSection): void => {
     const next = new Set(collapsed.value);
     next.delete(section);
@@ -165,6 +189,8 @@ export function useCaseCore(options: CaseCoreOptions = {}) {
     onCaseDeleted,
     collapsed,
     expandSection,
+    entry: fromSection,
+    orderBlocks,
     estimateOpen,
     mailOpen,
     mailLogOpen,

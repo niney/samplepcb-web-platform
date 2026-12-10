@@ -615,7 +615,7 @@ onBeforeUnmount(() => {
         <header class="flex shrink-0 items-start justify-between gap-4 border-b py-3 pr-12 pl-5">
           <div class="min-w-0">
             <p class="text-info text-xs font-semibold tracking-widest uppercase">D43 · 결제 후 부품 확인</p>
-            <SheetTitle id="bom-confirm-compose-title" class="mt-0.5">부품 확인 요청 작성</SheetTitle>
+            <SheetTitle class="mt-0.5">부품 확인 요청 작성</SheetTitle>
             <SheetDescription class="mt-0.5">
               <span class="block truncate text-xs">
                 <template v-if="caseLabel !== ''">{{ caseLabel }} — </template>고객 결과(부품·금액·납기·수량)가 바뀔 때만 묻습니다. 같은 부품을 다른 협력사에서 같은 값에 받는 건 부족 신고·잔량 대체발주로.

@@ -25,7 +25,9 @@ import { useSmartbomCaseContext } from './useSmartbomCase';
 //   주문 현황 — 주문 번호 · 주문 일자(+상태 알약) · 결제 금액(이 BOM 줄의 주문 시점 금액, 강조 칸). 주문이 있을 때만.
 // 견적요청 상태의 첫 행동(검토 시작)은 스텝퍼 바로 아래에 둔다 — 이후 RFQ·품목 검토가 열리는 순서를 화면에서도
 // 서버 상태 머신(requested→reviewing)과 같게 보장한다.
-const { detail, currentStep, orderCanceled, downloadOriginal, patch, saveReview } = useSmartbomCaseContext();
+// 목록에서 들어오면(?from=) 그 목록의 상세 시안(02-2-1 ~ 02-6-1)대로 덩어리를 고른다 — case-core 의 orderBlocks.
+//   견적관리 = 스텝퍼 없이 · 발주·부품 확인 = 주문 내역만 · 선적·배송 = 스텝퍼 + 주문 내역 · 주문·결제 = 전부.
+const { detail, currentStep, orderCanceled, downloadOriginal, patch, saveReview, orderBlocks } = useSmartbomCaseContext();
 
 const statusChip = computed(() => (detail.value === null ? null : smartbomQuoteStatusBadge(detail.value.status)));
 
@@ -58,7 +60,7 @@ const orderChip = computed<{ label: string; variant: BadgeVariant } | null>(() =
   <AdmSection v-if="detail !== null" title="주문현황">
     <div class="flex flex-col gap-4 pt-2.75">
       <!-- ── 진행현황 ─────────────────────────────────────────────────────────── -->
-      <div class="flex flex-col gap-1" data-smartbom-progress>
+      <div v-if="orderBlocks.progress" class="flex flex-col gap-1" data-smartbom-progress>
         <div class="flex min-h-8.25 flex-wrap items-center gap-x-4 gap-y-1 py-1">
           <span class="text-adm-strong text-adm-md flex items-center gap-1 font-sans font-medium">
             <img :src="icProgress" alt="">
@@ -163,7 +165,7 @@ const orderChip = computed<{ label: string; variant: BadgeVariant } | null>(() =
       </div>
 
       <!-- ── 고객 견적 ─────────────────────────────────────────────────────────── -->
-      <div v-if="money !== null" class="flex flex-col gap-2.5">
+      <div v-if="orderBlocks.quote && money !== null" class="flex flex-col gap-2.5">
         <div class="flex min-h-4 flex-wrap items-center gap-x-3.5 gap-y-2">
           <span class="text-adm-ink text-adm-md inline-flex items-center gap-1 font-sans leading-4 font-medium">
             <img :src="icQuote" alt="">
@@ -196,7 +198,7 @@ const orderChip = computed<{ label: string; variant: BadgeVariant } | null>(() =
       </div>
 
       <!-- ── 주문 현황 — ct→od 조인 파생(저장 아님) ─────────────────────────────── -->
-      <div v-if="detail.orderInfo !== null" class="flex flex-col gap-2.5">
+      <div v-if="orderBlocks.order && detail.orderInfo !== null" class="flex flex-col gap-2.5">
         <div class="flex min-h-4 flex-wrap items-center gap-x-5 gap-y-2">
           <span class="text-adm-ink text-adm-md inline-flex items-center gap-1 font-sans leading-4 font-medium">
             <span class="flex size-3.5 shrink-0 items-center justify-center"><img :src="icOrder" alt=""></span>

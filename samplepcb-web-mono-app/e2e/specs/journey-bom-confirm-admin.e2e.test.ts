@@ -584,7 +584,8 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 23호 — 부품 확인 관리자 
     const page = adminPage();
     const panel = await openPanel();
     await panel.getByRole('button', { name: '확인 요청 보내기', exact: true }).click();
-    const compose = page.locator('[role="dialog"][aria-labelledby="bom-confirm-compose-title"]');
+    // 작성 패널(shadcn Sheet)의 aria-labelledby 는 reka 가 만든 id 라 제목 이름으로 찾는다.
+    const compose = page.getByRole('dialog', { name: '부품 확인 요청 작성', exact: true });
     await compose.waitFor({ state: 'visible' });
     // 넓은 오른쪽 패널 — 화면 오른쪽 끝에 붙어 전체 높이, 너비는 1200px 이하(가운데 팝업 아님).
     const viewport = page.viewportSize();
@@ -669,7 +670,8 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 23호 — 부품 확인 관리자 
     const page = adminPage();
     const panel = await openPanel();
     await panel.getByRole('button', { name: '확인 요청 보내기', exact: true }).click();
-    const compose = page.locator('[role="dialog"][aria-labelledby="bom-confirm-compose-title"]');
+    // 작성 패널(shadcn Sheet)의 aria-labelledby 는 reka 가 만든 id 라 제목 이름으로 찾는다.
+    const compose = page.getByRole('dialog', { name: '부품 확인 요청 작성', exact: true });
     await compose.waitFor({ state: 'visible' });
     // 진행 중 요청이 걸린 품목은 고를 수 없다(한 품목 한 이슈).
     expect(await compose.locator(`#bomc-item-${seeded.itemIds.sub}`).isDisabled(), '확인 요청 진행 중 품목 잠김').toBe(true);

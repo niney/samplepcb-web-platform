@@ -164,7 +164,7 @@ const {
       </div>
 
       <!-- 검토·고객 회신 → 관리자 품목 확인 — 견적 담당 외 진입에선 둘 다 머리 줄만(가장 큰 몸통, §6.12). -->
-      <ReviewPanel :collapsed="collapsed.has('items')" @expand="expandSection('items')" />
+      <ReviewPanel :collapsed="collapsed.has('review')" @expand="expandSection('review')" />
       <CaseItemsSection :collapsed="collapsed.has('items')" @expand="expandSection('items')" />
 
       <MailSection />
