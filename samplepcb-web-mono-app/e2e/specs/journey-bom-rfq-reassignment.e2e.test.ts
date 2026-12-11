@@ -383,9 +383,10 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 6호 — RFQ 미응답 회수·재
       waitUntil: 'domcontentloaded',
     });
     await page.getByRole('button', { name: '협력사 견적요청 보내기' }).click();
-    const row = page.locator('label').filter({ hasText: INITIAL_PARTNER_NAME }).first();
+    // 협력사 견적요청 창의 고르기는 reka Checkbox(role=checkbox) + label[for] — label 안에 input 이 없다(10-10 shadcn 컷오버).
+    const row = page.getByRole('checkbox', { name: INITIAL_PARTNER_NAME, exact: true });
     await row.waitFor({ state: 'visible', timeout: 30_000 });
-    await row.locator('input[type="checkbox"]').check();
+    await row.check();
     const responseWait = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST'
@@ -423,8 +424,8 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 6호 — RFQ 미응답 회수·재
       waitUntil: 'domcontentloaded',
     });
     await page.getByRole('button', { name: '협력사 견적요청 보내기' }).click();
-    const row = page.locator('label').filter({ hasText: INITIAL_PARTNER_NAME }).first();
-    await row.locator('input[type="checkbox"]').uncheck();
+    const row = page.getByRole('checkbox', { name: INITIAL_PARTNER_NAME, exact: true });
+    await row.uncheck();
     const responseWait = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST'
@@ -457,8 +458,8 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 6호 — RFQ 미응답 회수·재
       waitUntil: 'domcontentloaded',
     });
     await page.getByRole('button', { name: '협력사 견적요청 보내기' }).click();
-    const row = page.locator('label').filter({ hasText: REASSIGNED_PARTNER_NAME }).first();
-    await row.locator('input[type="checkbox"]').check();
+    const row = page.getByRole('checkbox', { name: REASSIGNED_PARTNER_NAME, exact: true });
+    await row.check();
     const sendWait = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST'

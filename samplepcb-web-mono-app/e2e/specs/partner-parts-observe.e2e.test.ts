@@ -219,7 +219,7 @@ describe.skipIf(!RUN)('협력사 보유 부품 — 화면 관찰', () => {
       // 퀵 액션 — 보유 행만 골라 담는다(3행 중 2행). 세 번째는 아무도 안 가진 품번.
       const quick = session.page.locator('button', { hasText: '협력사 보유' }).first();
       await quick.waitFor({ state: 'visible', timeout: 20_000 });
-      expect((await quick.textContent())?.trim()).toMatch(/협력사 보유\s+2$/);
+      expect((await quick.textContent())?.trim()).toMatch(/협력사 보유\s*·\s*2$/);
       await quick.click();
       // 행에도 보유 협력사 이름이 뜬다(관리자 전용 — 고객 화면엔 이름이 없다)
       expect(

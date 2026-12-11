@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { CircleCheckIcon, ExternalLinkIcon, TriangleAlertIcon } from '@lucide/vue';
 import { BOM_ORDER_CANCEL_BLOCK_LABELS } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
@@ -38,6 +38,29 @@ const cancelOrder = useCancelBomOrder();
 watch(reason, () => {
   validationError.value = '';
 });
+
+// 옛 모달처럼 취소할 수 있다고 확인되면 필수인 사유 칸에 커서를 둔다 — 열 때 이미 그려져 있으면 열 때,
+// 미리보기를 기다렸다면 도착했을 때(그 사이 사용자가 다른 입력칸에 들어갔으면 건드리지 않는다).
+const REASON_ID = 'bom-order-cancel-reason';
+function focusReason(): boolean {
+  const el = document.getElementById(REASON_ID);
+  if (el === null) return false;
+  el.focus();
+  return true;
+}
+const onOpenAutoFocus = (event: Event): void => {
+  if (focusReason()) event.preventDefault();
+};
+watch(
+  () => preview.value?.cancelable === true && !cancelOrder.isSuccess.value,
+  async (ready) => {
+    if (!ready) return;
+    await nextTick();
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return;
+    focusReason();
+  },
+);
 
 const actionError = computed(() => {
   const error = cancelOrder.error.value;
@@ -92,7 +115,7 @@ const onOpenChange = (open: boolean): void => {
 
 <template>
   <Dialog :open="true" @update:open="onOpenChange">
-    <DialogContent class="sm:max-w-lg">
+    <DialogContent class="sm:max-w-lg" @open-auto-focus="onOpenAutoFocus">
       <DialogHeader>
         <DialogTitle>
           <span class="text-destructive">Smart BOM 주문 취소</span>
@@ -157,12 +180,12 @@ const onOpenChange = (open: boolean): void => {
             </Alert>
 
             <Field>
-              <FieldLabel for="bom-order-cancel-reason">
+              <FieldLabel :for="REASON_ID">
                 취소 사유
                 <span class="text-destructive">*</span>
               </FieldLabel>
               <Textarea
-                id="bom-order-cancel-reason"
+                :id="REASON_ID"
                 v-model="reason"
                 rows="3"
                 maxlength="500"

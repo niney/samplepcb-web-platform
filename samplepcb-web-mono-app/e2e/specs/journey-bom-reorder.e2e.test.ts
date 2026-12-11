@@ -497,7 +497,7 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 4호 — 부분취소 → 재주�
     const page = adminView.page;
     const orderRow = page.locator('tr').filter({ hasText: originalOdId }).first();
     await orderRow.getByRole('button', { name: `${caseA.title} 주문 취소` }).click();
-    const dialog = page.getByRole('alertdialog', { name: 'Smart BOM 주문 취소' });
+    const dialog = page.getByRole('dialog', { name: 'Smart BOM 주문 취소' });
     await dialog.waitFor({ state: 'visible', timeout: 30_000 });
     await expect.poll(
       () => dialog.locator('textarea').evaluate((element) => document.activeElement === element),

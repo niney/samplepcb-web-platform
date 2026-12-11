@@ -56,7 +56,7 @@ describe.skipIf(!RUN)('입고 이력 견적 연결과 메뉴 이동', () => {
       });
       await page.goto('/app/admin/smartbom/logistics');
       await page.getByRole('button', { name: '입고 패널', exact: true }).click();
-      await page.locator('summary').filter({ hasText: '최근 입고 스캔' }).click();
+      await page.getByRole('button', { name: /^최근 입고 스캔/ }).click();
       const table = page.getByTestId('receiving-recent');
       await table.waitFor({ state: 'visible' });
       expect(await table.locator('tbody tr').count()).toBe(4);
@@ -67,12 +67,12 @@ describe.skipIf(!RUN)('입고 이력 견적 연결과 메뉴 이동', () => {
       expect(await table.getByRole('link').getAttribute('href'))
         .toBe('/app/admin/smartbom/cases/904?from=logistics');
 
-      await page.locator('aside a[href="/app/admin/smartbom/quotes"]').click();
+      await page.locator('[data-slot="sidebar"] a[href="/app/admin/smartbom/quotes"]').first().click();
       await page.getByRole('heading', { name: '견적관리', exact: true }).waitFor();
-      await page.locator('aside a[href="/app/admin/smartbom/logistics"]').click();
+      await page.locator('[data-slot="sidebar"] a[href="/app/admin/smartbom/logistics"]').first().click();
       await page.getByRole('heading', { name: '선적·배송', exact: true }).waitFor();
       await page.getByRole('button', { name: '입고 패널', exact: true }).click();
-      await page.locator('summary').filter({ hasText: '최근 입고 스캔' }).click();
+      await page.getByRole('button', { name: /^최근 입고 스캔/ }).click();
       await table.waitFor({ state: 'visible' });
       expect(await table.locator('tbody tr').count()).toBe(4);
       expect(pageErrors).toEqual([]);

@@ -581,11 +581,11 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 11호 — 배송 후 클레임 접
     await page.locator(`[data-tab="pending"][data-count="${String(pendingBefore + 1)}"]`).waitFor();
     const trigger = page.getByRole('button', { name: `${CLAIM_SUBJECT} 클레임 상세 열기` });
     await trigger.click();
-    const dialog = page.getByRole('dialog', { name: `클레임 #${claimId} 상세`, exact: true });
+    const dialog = page.getByRole('dialog', { name: new RegExp(`^클레임 #${String(claimId)}(\\s|$)`) });
     await dialog.waitFor({ state: 'visible' });
     await expectFocusInside(dialog, '관리자 클레임 상세');
     expect(await page.evaluate(() => document.body.style.overflow)).toBe('hidden');
-    await dialog.getByText('1. 검토 시작', { exact: true }).waitFor();
+    await dialog.getByText('① 검토 시작', { exact: true }).waitFor();
 
     const reviewWait = page.waitForResponse(
       (response) =>
@@ -595,7 +595,7 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 11호 — 배송 후 클레임 접
     );
     await dialog.getByRole('button', { name: '검토 시작', exact: true }).click();
     expect((await reviewWait).status()).toBe(200);
-    await dialog.getByText('2. 고객 답변 후 닫기', { exact: true }).waitFor({ timeout: 30_000 });
+    await dialog.getByText('② 고객 답변 후 닫기', { exact: true }).waitFor({ timeout: 30_000 });
     await dialog.getByText('검토 중', { exact: true }).first().waitFor();
 
     const stale = await api(adminToken, 'PATCH', `/api/admin/bom-claims/${claimId}`, {
@@ -614,7 +614,7 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 11호 — 배송 후 클레임 접
   test('K06. 관리자 390px 상세 → 구체적 답변과 해결 방식으로 종료', async (ctx) => {
     if (claimId === null) return ctx.skip();
     const page = adminView.page;
-    const dialog = page.getByRole('dialog', { name: `클레임 #${claimId} 상세`, exact: true });
+    const dialog = page.getByRole('dialog', { name: new RegExp(`^클레임 #${String(claimId)}(\\s|$)`) });
     await page.setViewportSize({ width: 390, height: 844 });
     await dialog.waitFor({ state: 'visible' });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

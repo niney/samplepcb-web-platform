@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ArrowRightIcon } from '@lucide/vue';
 import { ApiRequestError } from '@sp/shared';
@@ -124,6 +124,13 @@ const selectedClaim = computed(() => {
   if (detail !== undefined) return detail;
   return items.value.find((item) => item.id === selectedClaimId.value) ?? null;
 });
+// 닫히는 애니메이션 동안에도 마지막 클레임을 그린다 — 닫자마자 비우면 제목이 '클레임 확인 중…'으로 깜빡이고
+// (e2e 11호 K06 은 그 이름 바뀜을 '닫힘'으로 읽고 아직 잠긴 body 를 쟀다).
+const lastShownClaim = shallowRef(selectedClaim.value);
+watch(selectedClaim, (claim) => {
+  if (claim !== null) lastShownClaim.value = claim;
+});
+const shownClaim = computed(() => (selectedClaimId.value === null ? lastShownClaim.value : selectedClaim.value));
 const transitionClaim = useTransitionAdminBomClaim();
 const resolutionKind = ref<BomClaimResolutionKindType>('replacement');
 const responseText = ref('');
@@ -336,22 +343,22 @@ const fmtDate = (value: string): string =>
             <div class="min-w-0 space-y-1">
               <DialogTitle>
                 <span class="inline-flex flex-wrap items-center gap-1.5">
-                  {{ selectedClaim === null ? '클레임 확인 중…' : `클레임 #${selectedClaim.id}` }}
-                  <Badge v-if="selectedClaim !== null" :variant="bomClaimStatusBadge(selectedClaim.status).variant">
-                    {{ bomClaimStatusBadge(selectedClaim.status).label }}
+                  {{ shownClaim === null ? '클레임 확인 중…' : `클레임 #${shownClaim.id}` }}
+                  <Badge v-if="shownClaim !== null" :variant="bomClaimStatusBadge(shownClaim.status).variant">
+                    {{ bomClaimStatusBadge(shownClaim.status).label }}
                   </Badge>
                 </span>
               </DialogTitle>
               <DialogDescription>
-                <template v-if="selectedClaim !== null">
-                  {{ BOM_CLAIM_KIND_LABELS[selectedClaim.kind] }} · {{ selectedClaim.mbId }} · 주문 {{ selectedClaim.odId }} ·
-                  {{ fmtDate(selectedClaim.submittedAt) }} 접수
+                <template v-if="shownClaim !== null">
+                  {{ BOM_CLAIM_KIND_LABELS[shownClaim.kind] }} · {{ shownClaim.mbId }} · 주문 {{ shownClaim.odId }} ·
+                  {{ fmtDate(shownClaim.submittedAt) }} 접수
                 </template>
                 <template v-else>고객 접수 원장</template>
               </DialogDescription>
             </div>
-            <Button v-if="selectedClaim !== null" variant="outline" size="sm" as-child>
-              <RouterLink :to="smartbomCaseTo(selectedClaim.quoteId, 'claims')">
+            <Button v-if="shownClaim !== null" variant="outline" size="sm" as-child>
+              <RouterLink :to="smartbomCaseTo(shownClaim.quoteId, 'claims')">
                 Case 열기
                 <ArrowRightIcon />
               </RouterLink>
@@ -359,15 +366,15 @@ const fmtDate = (value: string): string =>
           </div>
         </DialogHeader>
 
-        <p v-if="detailQuery.isLoading.value && selectedClaim === null" class="text-muted-foreground flex items-center justify-center gap-2 py-10 text-sm">
+        <p v-if="detailQuery.isLoading.value && shownClaim === null" class="text-muted-foreground flex items-center justify-center gap-2 py-10 text-sm">
           <Spinner />
           최신 처리 상태를 불러오는 중…
         </p>
-        <DialogScrollBody v-else-if="selectedClaim !== null">
+        <DialogScrollBody v-else-if="shownClaim !== null">
           <div class="space-y-4">
             <section>
-              <h3 class="text-base font-semibold">{{ selectedClaim.subject }}</h3>
-              <p class="mt-2 text-sm leading-6 whitespace-pre-wrap">{{ selectedClaim.description }}</p>
+              <h3 class="text-base font-semibold">{{ shownClaim.subject }}</h3>
+              <p class="mt-2 text-sm leading-6 whitespace-pre-wrap">{{ shownClaim.description }}</p>
             </section>
 
             <section class="space-y-2">
@@ -382,7 +389,7 @@ const fmtDate = (value: string): string =>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    <TableRow v-for="item in selectedClaim.items" :key="item.id">
+                    <TableRow v-for="item in shownClaim.items" :key="item.id">
                       <TableCell class="font-medium">{{ item.mpn }}</TableCell>
                       <TableCell class="text-muted-foreground">{{ item.manufacturerName ?? '—' }}</TableCell>
                       <TableCell class="text-right font-semibold tabular-nums">{{ item.affectedQty }} / {{ item.orderedQty }}</TableCell>
@@ -396,7 +403,7 @@ const fmtDate = (value: string): string =>
             <Panel>
               <h3 class="text-sm font-semibold">처리 이력</h3>
               <ol class="mt-3 space-y-3 border-l-2 pl-4">
-                <li v-for="event in selectedClaim.events" :key="event.id" class="relative text-sm">
+                <li v-for="event in shownClaim.events" :key="event.id" class="relative text-sm">
                   <span class="bg-primary absolute top-1.5 -left-5 size-2 rounded-full" />
                   <p class="font-semibold">{{ BOM_CLAIM_STATUS_LABELS[event.toStatus] }}</p>
                   <p class="text-muted-foreground text-xs">{{ event.actorMbId }} · {{ fmtDate(event.createdAt) }}</p>
@@ -406,7 +413,7 @@ const fmtDate = (value: string): string =>
             </Panel>
 
             <!-- 판정 — ① 검토 시작(open) → ② 고객 답변 후 닫기(reviewing) → 최종 기록(종결) -->
-            <Panel v-if="selectedClaim.status === 'open'">
+            <Panel v-if="shownClaim.status === 'open'">
               <p class="text-info text-sm font-semibold">① 검토 시작</p>
               <p class="text-muted-foreground mt-0.5 text-xs">담당자가 접수를 확인했다는 상태를 고객에게 먼저 표시합니다.</p>
               <Button class="mt-2" size="sm" :disabled="transitionClaim.isPending.value" @click="void startReview()">
@@ -414,7 +421,7 @@ const fmtDate = (value: string): string =>
               </Button>
             </Panel>
 
-            <Panel v-else-if="selectedClaim.status === 'reviewing'" class="space-y-3">
+            <Panel v-else-if="shownClaim.status === 'reviewing'" class="space-y-3">
               <div>
                 <p class="text-success text-sm font-semibold">② 고객 답변 후 닫기</p>
                 <p class="text-muted-foreground mt-0.5 text-xs">
@@ -447,11 +454,11 @@ const fmtDate = (value: string): string =>
               </div>
             </Panel>
 
-            <Panel v-else-if="selectedClaim.adminResponse !== null" muted>
+            <Panel v-else-if="shownClaim.adminResponse !== null" muted>
               <h3 class="text-sm font-semibold">
-                최종 답변<span v-if="selectedClaim.resolutionKind !== null"> · {{ BOM_CLAIM_RESOLUTION_LABELS[selectedClaim.resolutionKind] }}</span>
+                최종 답변<span v-if="shownClaim.resolutionKind !== null"> · {{ BOM_CLAIM_RESOLUTION_LABELS[shownClaim.resolutionKind] }}</span>
               </h3>
-              <p class="mt-2 text-sm leading-6 whitespace-pre-wrap">{{ selectedClaim.adminResponse }}</p>
+              <p class="mt-2 text-sm leading-6 whitespace-pre-wrap">{{ shownClaim.adminResponse }}</p>
             </Panel>
 
             <Alert v-if="actionError !== ''" variant="destructive" size="sm">

@@ -492,7 +492,11 @@ const shipStateBadge = (item: AdminBomOrderListItemType) =>
                 <span class="leading-4 tabular-nums">{{ item.odId }}</span>
               </TableCell>
               <TableCell>
-                <CustomerCell :name="item.customerName" :mb-id="item.mbId" stacked />
+                <!-- 주문 이메일 = 배송 안내 메일이 가는 곳 — 배송 처리 전에 눈으로 확인한다(옛 화면부터 있던 줄, e2e 1호 B12). -->
+                <span class="flex min-w-0 flex-col gap-0.5">
+                  <CustomerCell :name="item.customerName" :mb-id="item.mbId" stacked />
+                  <span class="text-adm-ink-4 truncate text-xs leading-4" :title="item.customerEmail">{{ item.customerEmail || '이메일 없음' }}</span>
+                </span>
               </TableCell>
               <TableCell>
                 <span class="flex min-w-0 flex-col gap-0.5">

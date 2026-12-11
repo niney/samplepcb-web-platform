@@ -207,8 +207,7 @@ function openMail(q: AdminBomQuoteSummaryType): void {
                   v-else
                   class="text-adm-primary font-bold"
                   :data-testid="q.smt !== null ? 'smt-tag' : undefined"
-                >{{ q.smt !== null ? '[SMT]' : '[BOM]' }}</span>
-                {{ bareTitle(q.title) }}
+                >{{ q.smt !== null ? '[SMT]' : '[BOM]' }}</span> <span>{{ bareTitle(q.title) }}</span>
               </span>
             </TableCell>
             <TableCell>

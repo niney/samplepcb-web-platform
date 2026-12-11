@@ -156,8 +156,7 @@ const deltaText = (value: number | null): string => {
           <TableCell>
             <span class="flex min-w-0 flex-col gap-0.5">
               <span class="truncate leading-5 font-medium" :title="row.quoteTitle">
-                <span class="text-adm-primary font-bold">[BOM]</span>
-                {{ row.quoteTitle }}
+                <span class="text-adm-primary font-bold">[BOM]</span> <span>{{ row.quoteTitle }}</span>
               </span>
               <span class="text-adm-ink-4 text-xs leading-4 tabular-nums">#{{ row.quoteId }} · 주문 {{ row.odId }}</span>
             </span>

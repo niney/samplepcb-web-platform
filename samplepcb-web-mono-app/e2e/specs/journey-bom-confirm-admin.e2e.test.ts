@@ -15,6 +15,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import type { Locator, Page } from 'playwright-core';
+import { ADMIN_BOM_CONFIRM_TAB_LABELS } from '@sp/api-contract';
 import {
   API_URL,
   BASE_URL,
@@ -451,7 +452,8 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 23호 — 부품 확인 관리자 
   };
   /** 패널 안내 — 앞 조작의 안내가 남아 있을 수 있어 기대 문구가 뜰 때까지 기다린다. */
   const expectNotice = async (panel: Locator, ...texts: string[]): Promise<string> => {
-    const notice = panel.locator('p[role="status"]');
+    // 패널 안내는 shadcn Alert(role=status) — 10-10 리뉴얼 전엔 <p role=status> 였다.
+    const notice = panel.locator('[data-slot="alert"][role="status"]');
     await notice.waitFor({ state: 'visible', timeout: 30_000 });
     for (const text of texts) {
       await expect.poll(() => notice.innerText(), { timeout: 30_000, message: `패널 안내: ${text}` }).toContain(text);
@@ -474,15 +476,35 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 23호 — 부품 확인 관리자 
     await dialog.getByRole('button', { name: '확인', exact: true }).click();
     await dialog.waitFor({ state: 'detached', timeout: 30_000 });
   };
+  /**
+   * 서버가 거절하는 입력 대화상자 — 새 관리자 화면(PromptHost)은 실패하면 적은 사유를 지키려고 창을 연 채
+   * 서버 문구를 창 안(role=alert)에 띄운다(10-10 리뉴얼 전엔 창이 닫히고 패널 안내로 떴다). 문구를 확인하고 [취소]로 닫는다.
+   */
+  const promptModalRejected = async (title: string, fill: (dialog: Locator) => Promise<void>, expected: string): Promise<void> => {
+    const page = adminPage();
+    const dialog = page.locator('[role="dialog"]').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+    await dialog.waitFor({ state: 'visible', timeout: 10_000 });
+    await fill(dialog);
+    await dialog.getByRole('button', { name: '확인', exact: true }).click();
+    const error = dialog.getByRole('alert');
+    await error.waitFor({ state: 'visible', timeout: 30_000 });
+    expect(await error.innerText(), `${title} 거절 문구`).toContain(expected);
+    await dialog.getByRole('button', { name: '취소', exact: true }).click();
+    await dialog.waitFor({ state: 'detached', timeout: 30_000 });
+  };
   const issueArticle = (panel: Locator, requestId: string | null, key: LineKey): Locator =>
     panel.locator(`#bomc-admin-${String(requestId)} article`).filter({ hasText: line(key).mpn });
   /** 업무 목록 — Case 번호로 검색하고 탭을 눌러 그 요청 행(Case 열기 링크)이 있는지. */
   const queueHas = async (tabLabel: string, requestId: string | null): Promise<boolean> => {
     const page = adminPage();
     await page.goto(`${BASE_URL}/app/admin/smartbom/confirms`, { waitUntil: 'domcontentloaded' });
-    await page.locator('#bom-confirm-search').fill(seeded?.quoteId ?? '');
-    await page.getByRole('button', { name: '검색', exact: true }).click();
-    await page.locator('nav[aria-label="부품 확인 요청 탭"] button').filter({ hasText: tabLabel }).click();
+    // 목록은 피그마 이식(12-10)으로 알약 탭(data-tab=키) · 검색 상자 + [Search] 모양이 됐다.
+    const tabKey = (Object.entries(ADMIN_BOM_CONFIRM_TAB_LABELS) as [string, string][])
+      .find(([, label]) => label === tabLabel)?.[0];
+    if (tabKey === undefined) throw new Error(`모르는 탭: ${tabLabel}`);
+    await page.locator('form[role="search"] input').fill(seeded?.quoteId ?? '');
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
+    await page.locator(`[data-tab="${tabKey}"]`).click();
     await page.waitForLoadState('networkidle').catch(() => undefined);
     await page.waitForTimeout(300);
     return (await page.locator(`a[href$="#bomc-admin-${String(requestId)}"]`).count()) > 0;
@@ -589,6 +611,11 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 23호 — 부품 확인 관리자 
     await compose.waitFor({ state: 'visible' });
     // 넓은 오른쪽 패널 — 화면 오른쪽 끝에 붙어 전체 높이, 너비는 1200px 이하(가운데 팝업 아님).
     const viewport = page.viewportSize();
+    // 시트는 오른쪽에서 밀려 들어온다(250ms) — 보이기 시작한 순간 재면 이동 중 위치가 잡힌다. 멈출 때까지 기다린다.
+    await expect.poll(async () => {
+      const b = await compose.boundingBox();
+      return b === null ? null : Math.round(b.x + b.width);
+    }, { timeout: 5_000, message: '작성 패널 슬라이드 완료' }).toBe(viewport?.width ?? 0);
     const box = await compose.boundingBox();
     expect(box, '작성 패널 위치').not.toBeNull();
     if (box !== null && viewport !== null) {
@@ -606,12 +633,13 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 23호 — 부품 확인 관리자 
     await section.getByLabel('리드타임').fill('16주');
 
     await section.getByRole('button', { name: '대체 부품 고르기' }).click();
-    const drawer = page.locator('aside[role="dialog"][aria-labelledby="candidate-drawer-title"]');
+    // 후보 서랍·검토 확인창·대리 회신 창은 shadcn Sheet/Dialog — aria-labelledby 가 reka 가 만든 id 라 제목 이름으로 찾는다.
+    const drawer = page.getByRole('dialog', { name: '부품 선택', exact: true });
     await drawer.waitFor({ state: 'visible' });
     await drawer.getByText(SUB_MPN).first().waitFor({ state: 'visible', timeout: 30_000 });
     await rp.shot(adminView, 'C02-candidate-drawer');
     await drawer.getByRole('button', { name: '검토 후 선택' }).first().click();
-    const review = page.locator('[role="dialog"][aria-labelledby="review-selection-title"]');
+    const review = page.getByRole('dialog', { name: '검토 후보를 선택할까요?', exact: true });
     await review.waitFor({ state: 'visible' });
     await review.getByRole('button', { name: '확인 후 선택' }).click();
     await drawer.waitFor({ state: 'hidden' });
@@ -705,7 +733,8 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 23호 — 부품 확인 관리자 
     await tabs.waitFor({ state: 'visible' });
     await tabs.getByRole('tab', { name: '고객 미리보기', exact: true }).click();
     await compose.locator('p:visible', { hasText: '고객에게 보일 모습' }).waitFor({ state: 'visible' });
-    expect(await compose.locator('article:visible').count(), '미리보기 — 고른 세 품목').toBe(3);
+    // 미리보기 품목 = shadcn Card 한 장씩(작성 패널의 다른 칸은 Card 를 쓰지 않는다)
+    expect(await compose.locator('[data-slot="card"]:visible').count(), '미리보기 — 고른 세 품목').toBe(3);
     await rp.shot(adminView, 'C03-compose-narrow-preview');
     await tabs.getByRole('tab', { name: '작성', exact: true }).click();
     await page.setViewportSize({ width: 390, height: 844 });
@@ -748,11 +777,12 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 23호 — 부품 확인 관리자 
     const panel = await openPanel();
     const before = await adminRequest(r1);
     await panel.locator(`#bomc-admin-${r1}`).getByRole('button', { name: '대리 회신', exact: true }).click();
-    const proxy = page.locator('[role="dialog"][aria-labelledby="bomc-proxy-title"]');
+    const proxy = page.getByRole('dialog', { name: new RegExp(`^대리 회신 — 확인 요청 #${r1}$`) });
     await proxy.waitFor({ state: 'visible' });
     const record = proxy.getByRole('button', { name: '대리 회신 기록', exact: true });
     expect(await record.isDisabled(), '고르기 전에는 기록 불가').toBe(true);
-    await proxy.locator(`input[name="proxy-${String(issueOf(before, 'sub').id)}"][value="A"]`).check();
+    // 선택지는 reka RadioGroupItem(role=radio 단추, id=proxy-<issue>-<code>)
+    await proxy.locator(`#proxy-${String(issueOf(before, 'sub').id)}-A`).click();
     await proxy.getByLabel('받은 경로').selectOption('email');
     await proxy.getByLabel('메모(선택)').fill('고객 메일 회신 — 대체품으로 진행 요청');
     await rp.shot(adminView, 'C04-proxy-modal');
@@ -832,15 +862,13 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 23호 — 부품 확인 관리자 
     const panel = await openPanel();
     const requestCard = panel.locator(`#bomc-admin-${r1}`);
     await requestCard.getByRole('button', { name: '요청 취소', exact: true }).click();
-    await promptModal('확인 요청 취소', async (dialog) => {
+    await promptModalRejected('확인 요청 취소', async (dialog) => {
       await dialog.locator('textarea').fill('여정 23호 — 추가결제 주문을 낸 뒤 취소 시도');
-    });
-    await expectNotice(panel, '이미 적용했거나 돈이 오간 요청은 취소할 수 없습니다');
+    }, '이미 적용했거나 돈이 오간 요청은 취소할 수 없습니다');
     await requestCard.getByRole('button', { name: '정산 취소', exact: true }).click();
-    await promptModal('정산 취소', async (dialog) => {
+    await promptModalRejected('정산 취소', async (dialog) => {
       await dialog.locator('textarea').fill('여정 23호 — 주문서 제출 뒤 정산 취소 시도');
-    });
-    await expectNotice(panel, '고객이 추가결제 주문서를 이미 냈습니다');
+    }, '고객이 추가결제 주문서를 이미 냈습니다');
 
     const prisma = getPrisma();
     const quoteBefore = await prisma.spBomQuote.findUnique({ where: { id: BigInt(seeded.quoteId) } });

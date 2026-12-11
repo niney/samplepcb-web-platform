@@ -1090,8 +1090,9 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 5호 — 공급 차질 → 잔량 
     const orderGuide = page.getByText('좌우로 이동해 배송지·입고 상태·주문 금액과 작업 버튼을 확인하세요.');
     await shipmentGuide.waitFor({ state: 'visible', timeout: 30_000 });
     await orderGuide.waitFor({ state: 'visible', timeout: 30_000 });
-    const shipmentScroll = shipmentGuide.locator('../..');
-    const orderScroll = orderGuide.locator('../..');
+    // 가로 이동은 안내 줄 아래 표 상자(Table 의 data-slot=table-container)가 한다 — 단추(moveTable)도 그것을 민다(12-10 피그마 재편).
+    const shipmentScroll = shipmentGuide.locator('../..').locator('[data-slot="table-container"]').first();
+    const orderScroll = orderGuide.locator('../..').locator('[data-slot="table-container"]').first();
     expect(await shipmentScroll.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
     expect(await orderScroll.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
     // 조달 선적 표의 첫 열은 '구매처'다 — 외부공급사 조달이 들어오며 '협력사'에서

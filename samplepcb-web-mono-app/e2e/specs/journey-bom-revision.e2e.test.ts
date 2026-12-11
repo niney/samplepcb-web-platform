@@ -550,8 +550,9 @@ describe.skipIf(!RUN || !JOURNEY)(
       await page.getByRole('button', { name: '협력사 견적요청 보내기' }).click();
       const sendDialog = page.getByRole('dialog', { name: '협력사 견적요청' });
       await sendDialog.waitFor({ state: 'visible', timeout: 30_000 });
-      const partnerRow = sendDialog.locator('label').filter({ hasText: PARTNER_NAME }).first();
-      await partnerRow.locator('input[type="checkbox"]').check();
+      // 협력사 견적요청 창의 고르기는 reka Checkbox(role=checkbox) + label[for] — label 안에 input 이 없다(10-10 shadcn 컷오버).
+      const partnerRow = sendDialog.getByRole('checkbox', { name: PARTNER_NAME, exact: true });
+      await partnerRow.check();
       const responseWait = page.waitForResponse(
         (response) => response.request().method() === 'POST'
           && response.url().endsWith(`/api/admin/bom-quotes/${quoteId}/rfqs`),
@@ -754,7 +755,7 @@ describe.skipIf(!RUN || !JOURNEY)(
       const page = adminView.page;
 
       async function addPart(mpn: string, bomQty: number): Promise<void> {
-        await page.getByRole('button', { name: '＋ 부품 추가', exact: true }).click();
+        await page.getByRole('button', { name: '부품 추가', exact: true }).click();
         const addDialog = page.getByRole('dialog', { name: '견적에 부품 추가' });
         await addDialog.waitFor({ state: 'visible', timeout: 30_000 });
         await addDialog.locator('input[type="number"]').fill(String(bomQty));

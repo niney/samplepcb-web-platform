@@ -261,8 +261,7 @@ const bareTitle = (title: string): string => title.replace(/^\[SMT\]\s*/, '');
                     @click.stop
                   >[SMT]</RouterLink><span v-else class="text-adm-primary font-bold" :title="smtTitle(item.smt)" data-testid="smt-tag">[SMT]</span>
                 </template>
-                <span v-else class="text-adm-primary font-bold">[BOM]</span>
-                {{ bareTitle(item.quoteTitle) }}
+                <span v-else class="text-adm-primary font-bold">[BOM]</span> <span>{{ bareTitle(item.quoteTitle) }}</span>
               </span>
             </TableCell>
             <TableCell>

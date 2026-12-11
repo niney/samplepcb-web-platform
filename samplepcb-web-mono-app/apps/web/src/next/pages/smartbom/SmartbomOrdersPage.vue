@@ -239,8 +239,7 @@ async function confirmReceipt(item: AdminBomOrderListItemType): Promise<void> {
                   :class="entry.isCanceled || !entry.isCurrentAttempt ? 'text-adm-ink-4' : 'text-adm-ink'"
                   :title="entry.title"
                 >
-                  <span class="text-adm-primary font-bold">{{ item.smt !== null ? '[SMT]' : '[BOM]' }}</span>
-                  {{ entry.title }}
+                  <span class="text-adm-primary font-bold">{{ item.smt !== null ? '[SMT]' : '[BOM]' }}</span> <span>{{ entry.title }}</span>
                 </RouterLink>
                 <StatusChip :variant="bomOrderCaseBadge(entry).variant" class="shrink-0">{{ bomOrderCaseBadge(entry).label }}</StatusChip>
                 <Button

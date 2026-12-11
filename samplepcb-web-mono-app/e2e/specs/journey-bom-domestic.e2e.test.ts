@@ -487,9 +487,10 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 1호 — 다양한 BOM → 국내 
     await page.getByRole('heading', { name: '협력사 견적요청' }).waitFor({ timeout: 30_000 });
     const emptySubmit = page.getByRole('button', { name: '협력사를 선택해 주세요' });
     expect(await emptySubmit.isDisabled(), '첫 RFQ에서 0곳 제출 차단').toBe(true);
-    const partnerRow = page.locator('label').filter({ hasText: PARTNER_NAME }).first();
+    // 협력사 견적요청 창의 고르기는 reka Checkbox(role=checkbox) + label[for] — label 안에 input 이 없다(10-10 shadcn 컷오버).
+    const partnerRow = page.getByRole('checkbox', { name: PARTNER_NAME, exact: true });
     await partnerRow.waitFor({ state: 'visible', timeout: 30_000 });
-    await partnerRow.locator('input[type="checkbox"]').check();
+    await partnerRow.check();
     const responseWait = page.waitForResponse(
       (response: { request: () => { method: () => string }; url: () => string }) =>
         response.request().method() === 'POST'

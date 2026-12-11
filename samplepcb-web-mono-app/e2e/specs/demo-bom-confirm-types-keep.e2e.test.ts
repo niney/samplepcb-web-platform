@@ -8,7 +8,7 @@
 // 모든 품목은 UniKeyIC 구매 조건 — 발주서를 만들어도 실제 공급사 카트 API 를 부르지 않는다(§6.39 여정 23호 주석).
 // 실행: pnpm -F e2e demo:bom-confirm-types
 // 사전: nginx · API(3333) · 웹(5173) · Mailpit(127.0.0.1:25/8025 — 고객 메일이 밖으로 나가지 않고 여기 쌓인다)
-// 정리(원할 때 수동): 주행 끝에 찍히는 대장 참고 — Case 는 관리자 Case 상세의 [Case 강제 영구 삭제].
+// 정리(원할 때 수동): 주행 끝에 찍히는 대장 참고 — Case 는 관리자 Case 상세의 [Case 삭제].
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {

@@ -215,7 +215,7 @@ describe.skipIf(!RUN || !JOURNEY)('입고 스캔 주문 여정 — 주문 붙은
 
     const page = adminView.page;
     await page.goto(`${BASE_URL}/app/admin/smartbom/logistics`, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: /배송 처리 대기/ }).first().click();
+    await page.locator('[data-tab="to_ship"]').click(); // 고객 배송 탭(QueueTabs 알약 = role=tab)
     await page.waitForFunction((id: string) => document.body.innerText.includes(id), odId, { timeout: 30_000 });
     await rp.shot(adminView, 'B04-logistics-to-ship');
 

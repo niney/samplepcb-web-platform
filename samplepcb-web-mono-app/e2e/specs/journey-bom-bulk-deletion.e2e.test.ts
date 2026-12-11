@@ -299,7 +299,7 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 10호 — 일괄 삭제 혼합 성
     const page = adminView.page;
     const trigger = page.getByRole('button', { name: '선택 5건 영구 삭제', exact: true });
     await trigger.click();
-    const impact = page.getByRole('alertdialog', {
+    const impact = page.getByRole('dialog', {
       name: '선택한 SmartBOM Case 5건을 확인합니다',
       exact: true,
     });
@@ -329,9 +329,9 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 10호 — 일괄 삭제 혼합 성
   test('J03. 결제 강제 선택·재확인 → 한 Case를 stale로 만든 뒤 일괄 실행', async (ctx) => {
     if (stale === null) return ctx.skip();
     const page = adminView.page;
-    const impact = page.getByRole('alertdialog', { name: '선택한 SmartBOM Case 5건을 확인합니다' });
+    const impact = page.getByRole('dialog', { name: '선택한 SmartBOM Case 5건을 확인합니다' });
     await impact.getByRole('button', { name: '삭제·강제 가능 4건 계속', exact: true }).click();
-    const confirm = page.getByRole('alertdialog', {
+    const confirm = page.getByRole('dialog', {
       name: '선택한 Case 4건의 최종 삭제 대상을 확인합니다',
       exact: true,
     });
@@ -434,7 +434,7 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 10호 — 일괄 삭제 혼합 성
     await staleRow.getByRole('checkbox').uncheck();
     const trigger = page.getByRole('button', { name: '선택 1건 영구 삭제', exact: true });
     await trigger.click();
-    const impact = page.getByRole('alertdialog', {
+    const impact = page.getByRole('dialog', {
       name: '선택한 SmartBOM Case 1건을 확인합니다',
       exact: true,
     });

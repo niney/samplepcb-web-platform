@@ -8,7 +8,7 @@
 // 대장: e2e/output/journey/trail-bom-md.html (칸별 한 일·볼 곳 링크·값·스크린샷)
 // 실행: pnpm -F e2e demo:bom-md-trail
 // 사전: nginx · API(3333) · 웹(5173) · Mailpit(8025). 고객은 데모 계정(e2e/.env.e2e 의 E2E_DEMO_CUSTOMER_ID/PW).
-// 정리(원할 때 수동): 관리자 Case 상세의 [Case 강제 영구 삭제] — 제목이 「[BOM 흔적」으로 시작한다.
+// 정리(원할 때 수동): 관리자 Case 상세의 [Case 삭제] — 제목이 「[BOM 흔적」으로 시작한다.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, test } from 'vitest';

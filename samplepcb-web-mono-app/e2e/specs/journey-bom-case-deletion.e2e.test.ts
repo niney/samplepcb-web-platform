@@ -211,12 +211,12 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 9호 — Case 영구 삭제·초�
     await page.goto(`${BASE_URL}/app/admin/smartbom/cases/${quote.quoteId}`, {
       waitUntil: 'domcontentloaded',
     });
-    const trigger = page.getByRole('button', { name: 'Case 강제 영구 삭제', exact: true });
+    const trigger = page.getByRole('button', { name: 'Case 삭제', exact: true });
     await trigger.waitFor({ state: 'visible', timeout: 30_000 });
     const previousOverflow = await page.evaluate(() => document.body.style.overflow);
     await trigger.click();
 
-    const impact = page.getByRole('alertdialog', {
+    const impact = page.getByRole('dialog', {
       name: 'SmartBOM Case를 영구 삭제합니다',
       exact: true,
     });
@@ -227,7 +227,7 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 9호 — Case 영구 삭제·초�
     await rp.shot(adminView, 'I01-audited-impact');
 
     await impact.getByRole('button', { name: '강제 삭제 계속', exact: true }).click();
-    const confirm = page.getByRole('alertdialog', {
+    const confirm = page.getByRole('dialog', {
       name: '되돌릴 수 없는 영구 삭제입니다',
       exact: true,
     });
@@ -294,11 +294,11 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 9호 — Case 영구 삭제·초�
     await page.goto(`${BASE_URL}/app/admin/smartbom/cases/${quote.quoteId}`, {
       waitUntil: 'domcontentloaded',
     });
-    await page.getByRole('button', { name: 'Case 강제 영구 삭제', exact: true }).click();
-    const impact = page.getByRole('alertdialog', { name: 'SmartBOM Case를 영구 삭제합니다' });
+    await page.getByRole('button', { name: 'Case 삭제', exact: true }).click();
+    const impact = page.getByRole('dialog', { name: 'SmartBOM Case를 영구 삭제합니다' });
     await impact.getByText('단독 미입금 주문과 연결 장바구니 행을 함께 삭제합니다.', { exact: true }).waitFor();
     await impact.getByRole('button', { name: '강제 삭제 계속', exact: true }).click();
-    const confirm = page.getByRole('alertdialog', { name: '되돌릴 수 없는 영구 삭제입니다' });
+    const confirm = page.getByRole('dialog', { name: '되돌릴 수 없는 영구 삭제입니다' });
     await confirm.getByRole('checkbox', { name: /삭제 감사기록도 남기지 않음/ }).check();
     await confirm.getByRole('checkbox', { name: /외부 이메일·공급사 작업은 회수되지 않으며/ }).check();
     await confirm.getByRole('button', { name: '기록 없이 관련 데이터 영구 삭제', exact: true }).click();
@@ -356,11 +356,11 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 9호 — Case 영구 삭제·초�
     await page.goto(`${BASE_URL}/app/admin/smartbom/cases/${quote.quoteId}`, {
       waitUntil: 'domcontentloaded',
     });
-    await page.getByRole('button', { name: 'Case 강제 영구 삭제', exact: true }).click();
-    const impact = page.getByRole('alertdialog', { name: 'SmartBOM Case를 영구 삭제합니다' });
+    await page.getByRole('button', { name: 'Case 삭제', exact: true }).click();
+    const impact = page.getByRole('dialog', { name: 'SmartBOM Case를 영구 삭제합니다' });
     await impact.getByText('결제 주문 강제 삭제 확인이 필요합니다', { exact: true }).waitFor();
     await impact.getByRole('button', { name: '결제 주문 강제 삭제 확인', exact: true }).click();
-    const confirm = page.getByRole('alertdialog', { name: '되돌릴 수 없는 영구 삭제입니다' });
+    const confirm = page.getByRole('dialog', { name: '되돌릴 수 없는 영구 삭제입니다' });
     const submit = confirm.getByRole('button', { name: 'Case 영구 삭제', exact: true });
     await confirm.locator('textarea').fill(`[BOM 여정 9호 ${RUN_KEY}] 결제 주문 로컬 정리`);
     const irreversible = confirm.getByRole('checkbox', { name: /외부 이메일·공급사 작업은 회수되지 않으며/ });
@@ -428,10 +428,10 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 9호 — Case 영구 삭제·초�
     await page.goto(`${BASE_URL}/app/admin/smartbom/cases/${quoteA.quoteId}`, {
       waitUntil: 'domcontentloaded',
     });
-    const trigger = page.getByRole('button', { name: 'Case 강제 영구 삭제', exact: true });
+    const trigger = page.getByRole('button', { name: 'Case 삭제', exact: true });
     const previousOverflow = await page.evaluate(() => document.body.style.overflow);
     await trigger.click();
-    const impact = page.getByRole('alertdialog', { name: 'SmartBOM Case를 영구 삭제합니다' });
+    const impact = page.getByRole('dialog', { name: 'SmartBOM Case를 영구 삭제합니다' });
     await impact.getByText('이 Case는 영구 삭제할 수 없습니다', { exact: true }).waitFor();
     expect(await impact.getByRole('button', { name: '강제 삭제 계속', exact: true }).isDisabled()).toBe(true);
     await page.keyboard.press('Escape');
@@ -516,9 +516,9 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 9호 — Case 영구 삭제·초�
     await page.goto(`${BASE_URL}/app/admin/smartbom/cases/${quote.quoteId}`, {
       waitUntil: 'domcontentloaded',
     });
-    const trigger = page.getByRole('button', { name: 'Case 강제 영구 삭제', exact: true });
+    const trigger = page.getByRole('button', { name: 'Case 삭제', exact: true });
     await trigger.click();
-    const impact = page.getByRole('alertdialog', { name: 'SmartBOM Case를 영구 삭제합니다' });
+    const impact = page.getByRole('dialog', { name: 'SmartBOM Case를 영구 삭제합니다' });
     await impact.getByRole('alert').waitFor({ timeout: 30_000 });
     const retry = impact.getByRole('button', { name: '삭제 영향 다시 확인', exact: true });
     await retry.waitFor({ state: 'visible' });
