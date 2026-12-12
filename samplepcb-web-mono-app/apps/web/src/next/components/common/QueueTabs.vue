@@ -10,6 +10,8 @@ import type { QueueTab } from './queue-tabs';
 //
 // variant="pill" — 피그마 Samplepcb_Admin 목록 탭(2026-12-06, PCB 진행현황부터): 밑줄 없이 테두리 알약이 늘어서고
 // 건수는 알약 대신 라벨 뒤에 '·건수'로 붙는다(예: 견적·67). 새 디자인으로 옮긴 화면만 켠다.
+// 다만 attention 탭에 건수가 있으면 '·건수' 대신 옅은 노랑 작은 알약으로 띄운다 — 시안은 한 모양뿐이지만 "지금 내가
+// 움직여야 하는 칸"을 옛 밑줄 탭(노란 건수 알약)처럼 갈라 보여야 한다(2026-12-06 사용자 결정). 선택된 파란 탭 위에서도 읽힌다.
 const props = withDefaults(defineProps<{ tabs: readonly QueueTab<T>[]; variant?: 'line' | 'pill' }>(), {
   variant: 'line',
 });
@@ -38,7 +40,10 @@ const select = (value: string | number): void => {
           :data-attention="tab.attention === true ? 'true' : undefined"
         >
           <template v-if="variant === 'pill'">
-            {{ tab.label }}<template v-if="tab.count !== null && tab.count !== undefined"><span class="font-normal" aria-hidden="true">·</span><span class="tabular-nums">{{ tab.count }}</span></template>
+            {{ tab.label }}<span
+              v-if="tab.attention === true && tab.count !== null && tab.count !== undefined && tab.count > 0"
+              class="bg-adm-chip-warning-soft text-adm-chip-warning ml-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-xs font-bold tabular-nums"
+            >{{ tab.count }}</span><template v-else-if="tab.count !== null && tab.count !== undefined"><span class="font-normal" aria-hidden="true">·</span><span class="tabular-nums">{{ tab.count }}</span></template>
           </template>
           <template v-else>
             {{ tab.label }}
