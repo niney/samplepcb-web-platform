@@ -424,11 +424,41 @@ function applyAddonChoice(line: Json, amount: number, fallback: SmartsmtAddonDef
 
 // ── 확정 금액을 견적서에 채우기 ───────────────────────────────────────────────────────────
 
+/**
+ * 담당자가 고른 부품 — 그 의뢰의 부품 파트(BOM 견적)의 지금 선택(docs/SMARTSMT_INTEGRATION.md §14.2).
+ * 견적서 부품 줄의 `row_idx`(= BOM 견적의 줄 차례, 견적서 버전 "15"~)로 잇는다.
+ */
+export interface SmartsmtPartSelection {
+  rowIdx: number;
+  /** 고른 부품의 품번. 고른 것이 없으면 빈 글자. */
+  mpn: string;
+  /** 제조사. 모르면 빈 글자. */
+  manufacturer: string;
+  /** 판매처. 고른 판매처가 없으면 null. */
+  supplier: string | null;
+  supplierSku: string | null;
+}
+
+/** 담당자가 직접 고친 칸 하나 — 확정 견적서 맨 위 `staff_edits` 의 한 줄(§14.1). */
+export interface SmartsmtStaffEdit {
+  /** 칸 경로 — 목록 안의 줄은 `[칸=값]` 으로 고른다(예: `quote.lines[code=POST-01].amount`). */
+  path: string;
+  /** 그 칸에 붙인 담당자 메모. 지금은 칸마다 메모를 받지 않는다 — 언제나 null(전체 안내 글은 customer_note). */
+  note: string | null;
+}
+
 export interface SmartsmtReviewToApply extends SmartsmtSheetEdits {
   customerNote: string;
   /** 확정한 시각(ISO 8601). */
   reviewedAt: string;
+  /** 담당자가 바꾼 부품(부품 파트의 지금 선택). 주지 않으면 부품 줄의 품번 · 제조사 · 판매처는 받은 값 그대로다. */
+  partSelections?: readonly SmartsmtPartSelection[];
 }
+
+const PARTS_LINES_PATH = `quote.integrated.blocks[block=${SMARTSMT_PARTS_BLOCK}].detail.lines`;
+/** 부품 줄의 품번 · 제조사는 빈 글자, 판매처는 null 이 "없음"이다 — 견적서(버전 "15")의 표기. */
+const textOf = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
+const optionalText = (value: unknown): string | null => (textOf(value) === '' ? null : textOf(value));
 
 /**
  * 받은 견적서에 담당자가 확정한 금액을 채운 **새 견적서**를 만든다(받은 견적서는 바꾸지 않는다). 순수 함수.
@@ -444,8 +474,14 @@ export interface SmartsmtReviewToApply extends SmartsmtSheetEdits {
  *   quote.direct_cost … total · known_subtotal                 다시 계산한 SMT 작업비
  *   quote.integrated.totals.supply_price · vat · total         다시 계산한 통합 합계
  *   quote.quote_status=CALCULATED, quote.unknown_lines=[], quote.integrated.blocked_by=[]
+ *   PARTS 블록의 detail.lines[] (담당자가 부품을 바꾼 줄만)     mpn · manufacturer · supplier · supplier_sku — review.partSelections 를 줬을 때
  *   맨 위 review_status=CONFIRMED · customer_note · reviewed_at
+ *   맨 위 staff_edits                                          담당자가 직접 고친 칸의 경로 목록(§14.1) — 고친 것이 없으면 빈 목록
  * 그 밖의 칸(header · estimated_* · 경고 · 가격 없는 부품 줄 …)은 받은 값 그대로다.
+ *
+ * staff_edits 에는 **받은 값과 달라진, 직접 고친 칸**만 싣는다: 줄 금액 · 블록 금액(트랙의 확정가로 채운 PCB · 부품 블록 포함) ·
+ * 부품 줄의 수량 · 단가 · 바꾼 부품의 네 칸. 거기서 따라 바뀐 값(소계 · 합계 · 부품 줄 금액)은 싣지 않는다.
+ * 부품 줄은 `row_idx` 로 고른다 — `row_idx` 가 없는 줄(버전 "14" 이하)은 값은 고치되 경로는 싣지 않는다.
  */
 export function applySmartsmtReview(envelope: unknown, review: SmartsmtReviewToApply): Record<string, unknown> {
   const copy: unknown = JSON.parse(JSON.stringify(envelope ?? {}));
@@ -453,6 +489,12 @@ export function applySmartsmtReview(envelope: unknown, review: SmartsmtReviewToA
   const input = readSmartsmtSheetInput(root);
   const totals = computeSmartsmtSheet(input, review);
   const parts = computeSmartsmtParts(input, review);
+
+  const staffEdits: SmartsmtStaffEdit[] = [];
+  const edited = (path: string): void => {
+    staffEdits.push({ path, note: null });
+  };
+  const selections = new Map((review.partSelections ?? []).map((pick) => [pick.rowIdx, pick]));
 
   const quote = isJson(root.quote) ? root.quote : {};
   root.quote = quote;
@@ -462,14 +504,15 @@ export function applySmartsmtReview(envelope: unknown, review: SmartsmtReviewToA
     for (const entry of quote.lines as unknown[]) {
       if (!isJson(entry) || typeof entry.code !== 'string') continue;
       const received = asAmount(entry.amount);
-      const edited = review.lineAmounts[entry.code];
-      const amount = edited ?? received ?? 0;
+      const lineEdit = review.lineAmounts[entry.code];
+      const amount = lineEdit ?? received ?? 0;
       // 추가 작업 줄을 금액으로 켜거나 껐으면(0 ↔ 금액), 또는 금액 없이 켜져 온 줄(세척 — 요율 미정)에 금액을 넣었으면 식도 맞춘다.
       // 기본 금액은 받은 견적서(바꾸기 전)로 낸다.
-      const switched = edited !== undefined && (received === null || (edited === 0) !== (received === 0));
+      const switched = lineEdit !== undefined && (received === null || (lineEdit === 0) !== (received === 0));
       if (switched && SMARTSMT_ADDON_LINE_CODES.includes(entry.code)) {
-        applyAddonChoice(entry, edited, smartsmtAddonDefault(envelope, entry.code), sets);
+        applyAddonChoice(entry, lineEdit, smartsmtAddonDefault(envelope, entry.code), sets);
       }
+      if (lineEdit !== undefined && lineEdit !== received) edited(`quote.lines[code=${entry.code}].amount`);
       entry.amount = amount;
       entry.status = '';
       amountOf.set(entry.code, amount);
@@ -506,7 +549,9 @@ export function applySmartsmtReview(envelope: unknown, review: SmartsmtReviewToA
       if (!isJson(entry) || entry.included !== true || typeof entry.block !== 'string') continue;
       const isParts = entry.block === SMARTSMT_PARTS_BLOCK;
       const received = asAmount(entry.amount);
-      const amount = review.blockAmounts[entry.block] ?? (isParts ? parts.blockAmount : received) ?? 0;
+      const blockEdit = review.blockAmounts[entry.block];
+      const amount = blockEdit ?? (isParts ? parts.blockAmount : received) ?? 0;
+      if (blockEdit !== undefined && blockEdit !== received) edited(`quote.integrated.blocks[block=${entry.block}].amount`);
       entry.amount = amount;
       entry.reason = null;
       entry.request_status = 'DONE';
@@ -517,17 +562,47 @@ export function applySmartsmtReview(envelope: unknown, review: SmartsmtReviewToA
       if (amount !== received && typeof entry.display_only_unit_price === 'number' && sourceQty !== null && sourceQty > 0) {
         entry.display_only_unit_price = Math.round((amount / sourceQty) * 100) / 100;
       }
-      if (isParts && parts.editedCount > 0 && isJson(entry.detail)) {
+      if (isParts && isJson(entry.detail) && (parts.editedCount > 0 || selections.size > 0)) {
         const detail = entry.detail;
         for (const [index, line] of asList(detail.lines).entries()) {
+          if (!isJson(line)) continue;
+          // 줄을 고르는 번호 — SmartSMT 가 정한 row_idx(버전 "15"~). 없는 줄은 경로를 만들 수 없다.
+          const rowIdx = typeof line.row_idx === 'number' && Number.isInteger(line.row_idx) ? line.row_idx : null;
+          const at = rowIdx === null ? null : `${PARTS_LINES_PATH}[row_idx=${String(rowIdx)}]`;
           const key = String(index);
           const edit = review.partLines[key];
-          if (!isJson(line) || !isPartLineEdited(edit)) continue;
-          if (edit.qty !== null) line.qty = edit.qty;
-          if (edit.unitPrice !== null) line.unit_price = edit.unitPrice;
-          line.amount = parts.amounts[key] ?? null;
+          if (isPartLineEdited(edit)) {
+            if (edit.qty !== null) {
+              if (at !== null && edit.qty !== asAmount(line.qty)) edited(`${at}.qty`);
+              line.qty = edit.qty;
+            }
+            if (edit.unitPrice !== null) {
+              if (at !== null && edit.unitPrice !== asAmount(line.unit_price)) edited(`${at}.unit_price`);
+              line.unit_price = edit.unitPrice;
+            }
+            line.amount = parts.amounts[key] ?? null;
+          }
+          // 담당자가 부품을 바꿨으면 그 줄의 품번 · 제조사 · 판매처를 지금 고른 부품으로 고친다(§14.2).
+          const pick = rowIdx === null ? undefined : selections.get(rowIdx);
+          if (pick === undefined || at === null) continue;
+          if (textOf(line.mpn) !== textOf(pick.mpn)) {
+            line.mpn = textOf(pick.mpn);
+            edited(`${at}.mpn`);
+          }
+          if (textOf(line.manufacturer) !== textOf(pick.manufacturer)) {
+            line.manufacturer = textOf(pick.manufacturer);
+            edited(`${at}.manufacturer`);
+          }
+          if (optionalText(line.supplier) !== optionalText(pick.supplier)) {
+            line.supplier = optionalText(pick.supplier);
+            edited(`${at}.supplier`);
+          }
+          if (optionalText(line.supplier_sku) !== optionalText(pick.supplierSku)) {
+            line.supplier_sku = optionalText(pick.supplierSku);
+            edited(`${at}.supplier_sku`);
+          }
         }
-        if (typeof detail.items_total_krw === 'number') {
+        if (parts.editedCount > 0 && typeof detail.items_total_krw === 'number') {
           detail.items_total_krw = Math.max(0, detail.items_total_krw + parts.sum - parts.originalSum);
         }
       }
@@ -544,6 +619,7 @@ export function applySmartsmtReview(envelope: unknown, review: SmartsmtReviewToA
   root.review_status = 'CONFIRMED';
   root.customer_note = review.customerNote;
   root.reviewed_at = review.reviewedAt;
+  root.staff_edits = staffEdits;
   return root;
 }
 

@@ -64,6 +64,8 @@ import { pullSmartsmtQuote, smartsmtBaseUrl, smartsmtTimeoutMs } from '../lib/sm
 import { fillSmartsmtPulledQuote } from '../lib/smartsmt-replay';
 import { countSmtQueue, loadSmtQueueItems } from '../lib/smartsmt-queue';
 import { SMT_ORDER_TAB_WHERE } from '../lib/smartsmt-order-tabs';
+import { liveSmtOrderRequest } from '../lib/smartsmt-orders';
+import type { SmtOrderRequestRef } from '../lib/smartsmt-orders';
 import { loadSmtBadgeCounts } from '../lib/smartsmt-badges';
 import { isSmtOrderedQuote, loadSmtShopOrders, releaseSmtCart, smtShopLinkOf } from '../lib/smartsmt-shop-order';
 import type { SmtOrderCartRef } from '../lib/smartsmt-shop-order';
@@ -94,7 +96,7 @@ const QUOTE_SUMMARY_SELECT = {
   smtEstimatedTotal: true,
   finalEstimatedTotal: true,
   blockedBy: true,
-  review: { select: { status: true, total: true } },
+  review: { select: { status: true, total: true, confirmedAt: true, updatedAt: true } },
 } satisfies Prisma.SpSmtQuoteSelect;
 type QuoteSummaryRow = Prisma.SpSmtQuoteGetPayload<{ select: typeof QUOTE_SUMMARY_SELECT }>;
 
@@ -102,7 +104,7 @@ const toNumber = (value: Prisma.Decimal | null): number | null => (value === nul
 const toStrings = (value: Prisma.JsonValue | null): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 
-const toQuoteSummary = (row: QuoteSummaryRow): AdminSmtQuoteSummaryType => ({
+const toQuoteSummary = (row: QuoteSummaryRow, order: SmtOrderRequestRef): AdminSmtQuoteSummaryType => ({
   id: Number(row.id),
   quoteId: row.quoteId,
   source: row.source,
@@ -119,6 +121,7 @@ const toQuoteSummary = (row: QuoteSummaryRow): AdminSmtQuoteSummaryType => ({
   blockedBy: toStrings(row.blockedBy),
   reviewStatus: row.review?.status ?? null,
   reviewTotal: row.review === null ? null : row.review.total.toNumber(),
+  orderRequestedAt: liveSmtOrderRequest(order, row)?.toISOString() ?? null,
 });
 
 const toAmounts = (value: Prisma.JsonValue): Record<string, number> =>
@@ -276,7 +279,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         data: {
           items: rows.map((row) => ({
             ...toOrder(row, members),
-            latest: row.latestQuote === null ? null : toQuoteSummary(row.latestQuote),
+            latest: row.latestQuote === null ? null : toQuoteSummary(row.latestQuote, row),
             shopOrder: shopOrders?.get(row.id) ?? null,
           })),
           total,
@@ -508,7 +511,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         data: {
           order: toOrder(quote.order, members),
           quote: {
-            ...toQuoteSummary(quote),
+            ...toQuoteSummary(quote, quote.order),
             envelopeVersion: quote.envelopeVersion,
             lang: quote.lang,
             finalSupplyPrice: toNumber(quote.finalSupplyPrice),
@@ -518,7 +521,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
           envelope,
           files: toQuoteFiles(quote.files, stored),
           review: toReview(quote.review),
-          history: history.map((row) => ({ ...toQuoteSummary(row), isLatest: latestId === row.id })),
+          history: history.map((row) => ({ ...toQuoteSummary(row, quote.order), isLatest: latestId === row.id })),
           recipient,
           supplier,
           partsBom,

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { SMT_SHOP_ORDER_STATES } from './smartsmt-shop-order';
+import type { SmtShopOrderState } from './smartsmt-shop-order';
 
 // SmartSMT 의뢰 읽기 — samplepcb 가 보관한 의뢰를 내주는 주소의 계약 (docs/SMARTSMT_INTEGRATION.md §10).
 //
@@ -14,6 +15,15 @@ import { SMT_SHOP_ORDER_STATES } from './smartsmt-shop-order';
 /** 담당자 처리 상태 — 임시 저장은 밖에 알리지 않는다(REVIEWING). */
 export const SMARTSMT_PUBLIC_REVIEW_STATUSES = ['REVIEWING', 'CONFIRMED'] as const;
 export type SmartsmtPublicReviewStatus = (typeof SMARTSMT_PUBLIC_REVIEW_STATUSES)[number];
+
+/**
+ * samplepcb 의 주문 상태(§13 의 영카트 주문) — SmartSMT 에 알리는 표기.
+ * NONE 담지 않음 · CART 장바구니에 담김 · ORDERED 주문됨(새 견적 · 주문 요청을 받지 않는다) · CANCELED 주문 취소.
+ */
+export const SMARTSMT_PUBLIC_ORDER_STATES = ['NONE', 'CART', 'ORDERED', 'CANCELED'] as const;
+export type SmartsmtPublicOrderState = (typeof SMARTSMT_PUBLIC_ORDER_STATES)[number];
+export const toSmartsmtPublicOrderState = (state: SmtShopOrderState): SmartsmtPublicOrderState =>
+  state === 'cart' ? 'CART' : state === 'ordered' ? 'ORDERED' : state === 'canceled' ? 'CANCELED' : 'NONE';
 
 /** 회원 아이디 — 로그인 인계 토큰의 sub. SmartSMT 가 세션에서 꺼내 넘긴다. */
 const Owner = z.string().trim().min(1).max(60);
@@ -40,6 +50,12 @@ export const SmartsmtOrderListItem = z.object({
   /** 담당자가 확정한 합계(부가세 포함). 확정 전에는 null. */
   confirmed_total: z.number().nullable(),
   currency: z.string().nullable(),
+  // 아래 두 칸은 2026-12-12 에 더했다. 이 계약으로 **읽는** 쪽도 있다(되받기 — lib/smartsmt-replay.ts 가 다른 환경의 읽기 주소를 읽는다).
+  // 그 환경이 아직 옛 판이면 칸이 오지 않으므로 기본값을 둔다.
+  /** 고객이 지금 확정을 보고 주문을 요청한 시각(§14.3). 요청이 없거나, 요청 뒤 확정이 바뀌었으면 null. */
+  order_requested_at: z.string().nullable().default(null),
+  /** samplepcb 의 주문 상태 — ORDERED 인 의뢰에는 새 견적을 받지 않는다(409 ORDER_LOCKED). */
+  order_state: z.enum(SMARTSMT_PUBLIC_ORDER_STATES).default('NONE'),
 });
 export type SmartsmtOrderListItemType = z.infer<typeof SmartsmtOrderListItem>;
 
@@ -71,14 +87,55 @@ export const SmartsmtOrderDetailResponse = z.object({
     customer_note: z.string(),
     /** 받은 견적서 그대로. */
     envelope: z.record(z.string(), z.unknown()),
-    /** 확정 금액을 채운 견적서(applySmartsmtReview). 확정 전에는 null. */
+    /**
+     * 확정 금액을 채운 견적서(applySmartsmtReview). 확정 전에는 null.
+     * 맨 위 `staff_edits` 에 담당자가 고친 칸의 경로가 실린다(§14.1). header.quote_id 는 확정한 견적의 번호 그대로다.
+     */
     confirmed_envelope: z.record(z.string(), z.unknown()).nullable(),
     /** 받은 작업 상태 그대로. 오지 않았으면 null. */
     state: z.unknown(),
     files: z.array(SmartsmtOrderFile),
+    /** 고객이 지금 확정을 보고 주문을 요청한 시각(§14.3). 요청이 없거나, 요청 뒤 확정이 바뀌었으면 null. 옛 판은 싣지 않는다(기본값). */
+    order_requested_at: z.string().nullable().default(null),
+    order_state: z.enum(SMARTSMT_PUBLIC_ORDER_STATES).default('NONE'),
   }),
 });
 export type SmartsmtOrderDetailResponseType = z.infer<typeof SmartsmtOrderDetailResponse>;
+
+// ── 주문 요청 — POST /api/smartsmt/orders/:orderId/order-request (docs/SMARTSMT_INTEGRATION.md §14.3) ──────
+// 고객이 SmartSMT 화면에서 담당자 확정 견적을 보고 "이대로 주문"을 누르면 SmartSMT 서버가 보낸다. 견적서 · 파일은 오지 않는다.
+// samplepcb 는 **고객이 그 확정을 확인했다는 기록**만 남긴다 — 결제는 지금처럼 samplepcb 견적관리에서 한다.
+// 요청은 그때의 확정(quote_id + confirmed_at)에 묶인다. 한 건 조회에서 받은 두 값을 그대로 돌려보내고, 그 사이 확정이 바뀌었으면 거절한다.
+
+export const SMARTSMT_ORDER_REQUEST_STAGE = 'ORDER_REQUESTED';
+
+export const SmartsmtOrderRequestBody = z.object({
+  order_id: z.string().trim().min(1).max(100),
+  /** 고객이 확인한 확정 견적서의 quote_id — 한 건 조회의 quote_id. */
+  quote_id: z.string().trim().min(1).max(100),
+  /** 고객이 확인한 확정 시각 — 한 건 조회의 confirmed_at(ISO 8601). */
+  confirmed_at: z.string().trim().min(1).max(40),
+  send_stage: z.literal(SMARTSMT_ORDER_REQUEST_STAGE),
+  customer_confirm: z.object({
+    /** 확인한 회원 아이디 — 의뢰의 주인이어야 한다. */
+    mb_id: Owner,
+    /** 고객이 확인한 시각(ISO 8601). */
+    at: z.string().trim().min(1).max(40),
+  }),
+});
+export type SmartsmtOrderRequestBodyType = z.infer<typeof SmartsmtOrderRequestBody>;
+
+/** 받았다. duplicate=true 는 같은 확정에 대한 요청을 이미 받아 둔 경우 — 처음 받은 시각을 그대로 돌려준다. */
+export const SmartsmtOrderRequestResponse = z.object({
+  result: z.literal(true),
+  data: z.object({
+    order_id: z.string(),
+    quote_id: z.string(),
+    order_requested_at: z.string(),
+    duplicate: z.boolean(),
+  }),
+});
+export type SmartsmtOrderRequestResponseType = z.infer<typeof SmartsmtOrderRequestResponse>;
 
 // ── 고객 화면 — GET /api/smt/orders (본인 의뢰만) ────────────────────────────────────────
 

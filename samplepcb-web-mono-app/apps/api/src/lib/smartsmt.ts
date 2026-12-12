@@ -43,6 +43,8 @@ export const SMARTSMT_REASON_MESSAGES: Record<SmartsmtInboundReason, string> = {
   FILE_MISMATCH: '동봉 파일이 견적서의 파일 목록과 다릅니다',
   FILE_STORE_FAILED: '동봉 파일을 저장하지 못했습니다. 다시 보내 주십시오',
   ORDER_LOCKED: '이미 주문된 의뢰라 새 견적을 받지 않습니다. 내용이 바뀌면 새 의뢰로 보내 주십시오',
+  NOT_CONFIRMED: '아직 담당자가 확정하지 않은 의뢰입니다',
+  CONFIRM_CHANGED: '확정 견적이 바뀌었습니다. 의뢰를 다시 읽어 주십시오',
 };
 const isFilePart = (name: string): boolean => !RESERVED_PARTS.includes(name) && SMARTSMT_FILE_PART_PATTERN.test(name);
 

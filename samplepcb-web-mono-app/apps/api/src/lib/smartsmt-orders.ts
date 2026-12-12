@@ -1,9 +1,11 @@
 import type { Prisma } from '@prisma/client';
 import { applySmartsmtReview, readSmartsmtPartLineEdits } from '@sp/api-contract';
+import type { SmartsmtPartSelection } from '@sp/api-contract';
 import { prisma } from './prisma';
 import { SMARTSMT_FILE_REF_TYPE } from './smartsmt';
+import { loadSmtPartSelections } from './smartsmt-part-selections';
 import { smartsmtBaseUrl } from './smartsmt-pull';
-import { smtOrderBlockReason } from './smartsmt-shop-order';
+import { smtOrderBlockReason, smtShopLinkOf } from './smartsmt-shop-order';
 import type { SmtOrderCartRef, SmtQuoteForCart } from './smartsmt-shop-order';
 
 // SmartSMT 의뢰 읽기 — 보관한 의뢰를 주인(회원 아이디)에게만 내준다 (docs/SMARTSMT_INTEGRATION.md §10).
@@ -24,9 +26,34 @@ const LATEST_SELECT = {
   files: true,
   finalTotal: true,
   finalEstimatedTotal: true,
-  review: { select: { status: true, total: true } },
+  review: { select: { status: true, total: true, confirmedAt: true, updatedAt: true } },
 } satisfies Prisma.SpSmtQuoteSelect;
 type LatestRow = Prisma.SpSmtQuoteGetPayload<{ select: typeof LATEST_SELECT }>;
+
+/** 의뢰 행에서 고객의 주문 요청을 읽는 칸(§14.3). */
+const ORDER_REQUEST_SELECT = {
+  orderRequestedAt: true,
+  orderRequestedQuoteId: true,
+  orderRequestedConfirmedAt: true,
+} satisfies Prisma.SpSmtOrderSelect;
+export type SmtOrderRequestRef = Prisma.SpSmtOrderGetPayload<{ select: typeof ORDER_REQUEST_SELECT }>;
+
+/** 확정의 시각 — 확정한 때(옛 행은 마지막으로 고친 때). 읽기 주소의 confirmed_at 이 이 값이다. */
+export const smtConfirmedAtOf = (review: { confirmedAt: Date | null; updatedAt: Date }): Date =>
+  review.confirmedAt ?? review.updatedAt;
+
+/**
+ * 고객의 주문 요청이 **지금 확정**에 대한 것인가(§14.3) — 그렇다면 받은 시각, 아니면 null.
+ * 요청은 그때의 견적 + 확정 시각에 묶인다. 그 뒤 담당자가 확정을 바꿨거나(시각이 달라진다) 풀었거나 새 견적이 왔으면 지난 요청이다.
+ */
+export function liveSmtOrderRequest(
+  order: SmtOrderRequestRef,
+  quote: { id: bigint; review: { status: string; confirmedAt: Date | null; updatedAt: Date } | null },
+): Date | null {
+  if (order.orderRequestedAt === null || order.orderRequestedQuoteId !== quote.id) return null;
+  if (quote.review?.status !== 'confirmed' || order.orderRequestedConfirmedAt === null) return null;
+  return order.orderRequestedConfirmedAt.getTime() === smtConfirmedAtOf(quote.review).getTime() ? order.orderRequestedAt : null;
+}
 
 export interface SmtOrderRow {
   /** sp_smt_order.id — 주문 전환(카트 옵션 번호)에 쓴다. 밖으로 내보내지 않는다. */
@@ -48,6 +75,8 @@ export interface SmtOrderRow {
   /** 담당자가 확정한 합계(부가세 포함). 확정 전에는 null. */
   confirmedTotal: number | null;
   currency: string | null;
+  /** 고객이 지금 확정을 보고 주문을 요청한 시각(§14.3). 없거나 지난 요청이면 null. */
+  orderRequestedAt: Date | null;
 }
 
 type JsonObject = Record<string, unknown>;
@@ -86,7 +115,7 @@ const toNumber = (value: Prisma.Decimal | null | undefined): number | null =>
   value === null || value === undefined ? null : value.toNumber();
 
 const toRow = (
-  order: { id: bigint; orderId: string; title: string | null; ctId: number | null },
+  order: { id: bigint; orderId: string; title: string | null; ctId: number | null } & SmtOrderRequestRef,
   latest: LatestRow,
 ): SmtOrderRow => {
   const confirmed = latest.review?.status === 'confirmed';
@@ -105,6 +134,7 @@ const toRow = (
     estimatedTotal: toNumber(latest.finalEstimatedTotal) ?? toNumber(latest.finalTotal),
     confirmedTotal: confirmed ? toNumber(latest.review?.total) : null,
     currency: latest.currency,
+    orderRequestedAt: liveSmtOrderRequest(order, latest),
   };
 };
 
@@ -118,7 +148,7 @@ export async function listSmtOrdersOf(
   const [rows, total] = await Promise.all([
     prisma.spSmtOrder.findMany({
       where,
-      select: { id: true, orderId: true, title: true, ctId: true, latestQuote: { select: LATEST_SELECT } },
+      select: { id: true, orderId: true, title: true, ctId: true, ...ORDER_REQUEST_SELECT, latestQuote: { select: LATEST_SELECT } },
       orderBy: [{ lastReceivedAt: 'desc' }, { id: 'desc' }],
       skip: (page - 1) * pageSize,
       take: pageSize,
@@ -231,6 +261,7 @@ export async function loadSmtOrderOf(owner: string, orderId: string): Promise<Sm
       orderId: true,
       title: true,
       ctId: true,
+      ...ORDER_REQUEST_SELECT,
       latestQuote: { select: { ...LATEST_SELECT, envelope: true, state: true, review: true } },
     },
   });
@@ -254,6 +285,12 @@ export async function loadSmtOrderOf(owner: string, orderId: string): Promise<Sm
   }
   const stateJson = stateText === null ? undefined : parseJson(stateText);
 
+  // 담당자가 바꾼 부품(§14.2) — 부품 파트의 지금 선택. 읽지 못해도 확정 견적서는 내준다(부품 줄은 받은 값 그대로).
+  let partSelections: SmartsmtPartSelection[] = [];
+  if (review !== null) {
+    partSelections = await loadSmtPartSelections(order.id, latest.id, envelope).catch(() => []);
+  }
+
   return {
     row: toRow(order, latest),
     envelope,
@@ -264,14 +301,73 @@ export async function loadSmtOrderOf(owner: string, orderId: string): Promise<Sm
             blockAmounts: toAmounts(review.blockAmounts),
             partLines: readSmartsmtPartLineEdits(review.partLines),
             customerNote: review.customerNote ?? '',
-            reviewedAt: (review.confirmedAt ?? review.updatedAt).toISOString(),
+            reviewedAt: smtConfirmedAtOf(review).toISOString(),
+            partSelections,
           })
         : null,
-    confirmedAt: review === null ? null : (review.confirmedAt ?? review.updatedAt),
+    confirmedAt: review === null ? null : smtConfirmedAtOf(review),
     customerNote: review?.customerNote ?? '',
     state: stateText === null ? null : stateJson === undefined ? stateText : stateJson,
     files: await storedFilesOf(order.id),
   };
+}
+
+// ── 주문 요청 — 고객이 SmartSMT 화면에서 확정 견적을 보고 "이대로 주문"을 눌렀다 (§14.3) ─────────────────────
+// samplepcb 는 그 확인을 적어 두기만 한다. 결제는 지금처럼 견적관리에서 고객이 직접 한다(카트 → 주문서).
+
+export interface SmtOrderRequestInput {
+  /** 고객이 본 확정 견적서의 번호(한 건 조회의 quote_id). */
+  quoteId: string;
+  /** 고객이 본 확정 시각(한 건 조회의 confirmed_at). */
+  confirmedAt: string;
+}
+
+export type SmtOrderRequestResult =
+  | { ok: true; orderId: string; quoteId: string; requestedAt: Date; duplicate: boolean }
+  | { ok: false; error: 'NOT_FOUND' | 'ORDER_LOCKED' | 'NOT_CONFIRMED' | 'CONFIRM_CHANGED' };
+
+/**
+ * 주문 요청을 적는다. 그 회원의 의뢰여야 하고(아니면 없는 의뢰), 고객이 본 확정이 지금 확정과 같아야 한다.
+ *   ORDER_LOCKED     이미 주문된 의뢰 — 더 요청할 것이 없다
+ *   NOT_CONFIRMED    담당자가 확정하지 않았다(임시 저장 포함)
+ *   CONFIRM_CHANGED  고객이 본 뒤에 새 견적이 왔거나 담당자가 다시 확정했다 — 다시 읽어 보여 준 뒤 보내야 한다
+ * 같은 확정에 대한 요청을 또 받으면 처음 받은 시각을 그대로 돌려준다(duplicate).
+ */
+export async function requestSmtOrder(
+  owner: string,
+  orderId: string,
+  input: SmtOrderRequestInput,
+  now: Date = new Date(),
+): Promise<SmtOrderRequestResult> {
+  const order = await prisma.spSmtOrder.findFirst({
+    where: { orderId, ownerMbId: owner },
+    select: { id: true, orderId: true, ctId: true, ...ORDER_REQUEST_SELECT, latestQuote: { select: LATEST_SELECT } },
+  });
+  const latest = order?.latestQuote ?? null;
+  if (order === null || latest === null) return { ok: false, error: 'NOT_FOUND' };
+  // 주문 상태는 카트 줄에서 읽는다. 영카트 DB 를 읽지 못하면 막지 않는다 — 요청은 기록일 뿐이고, 주문은 견적관리에서 다시 확인한다.
+  const link = await smtShopLinkOf(order).catch(() => null);
+  if (link?.state === 'ordered') return { ok: false, error: 'ORDER_LOCKED' };
+  if (latest.review?.status !== 'confirmed') return { ok: false, error: 'NOT_CONFIRMED' };
+
+  const confirmedAt = smtConfirmedAtOf(latest.review);
+  const seen = new Date(input.confirmedAt);
+  if (input.quoteId !== latest.quoteId || Number.isNaN(seen.getTime()) || seen.getTime() !== confirmedAt.getTime()) {
+    return { ok: false, error: 'CONFIRM_CHANGED' };
+  }
+  const already = liveSmtOrderRequest(order, latest);
+  if (already !== null) return { ok: true, orderId: order.orderId, quoteId: latest.quoteId, requestedAt: already, duplicate: true };
+
+  await prisma.spSmtOrder.update({
+    where: { id: order.id },
+    data: {
+      orderRequestedAt: now,
+      orderRequestedQuoteId: latest.id,
+      orderRequestedConfirmedAt: confirmedAt,
+      orderRequestedBy: owner,
+    },
+  });
+  return { ok: true, orderId: order.orderId, quoteId: latest.quoteId, requestedAt: now, duplicate: false };
 }
 
 /**

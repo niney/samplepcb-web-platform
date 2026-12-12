@@ -6,7 +6,7 @@ import auth from '../plugins/auth';
 import { downloadFromFileServer } from '../lib/file-server';
 import { selectCartRows } from '../lib/g5-db';
 import type * as G5Db from '../lib/g5-db';
-import { listSmtOrdersOf, loadSmtOrderForCart, loadSmtOrderOf } from '../lib/smartsmt-orders';
+import { listSmtOrdersOf, loadSmtOrderForCart, loadSmtOrderOf, requestSmtOrder } from '../lib/smartsmt-orders';
 import type * as SmartsmtOrders from '../lib/smartsmt-orders';
 import type { SmtOrderDetail, SmtOrderRow } from '../lib/smartsmt-orders';
 import { loadSmtShopLinks, orderSmtOrder } from '../lib/smartsmt-shop-order';
@@ -26,6 +26,7 @@ vi.mock('../lib/smartsmt-orders', async (original) => ({
   listSmtOrdersOf: vi.fn(),
   loadSmtOrderOf: vi.fn(),
   loadSmtOrderForCart: vi.fn(),
+  requestSmtOrder: vi.fn(),
 }));
 // 보낸 견적의 금액이 지금 트랙의 확정가와 같은가(docs §13.8) — 판정은 lib/smartsmt-pricing.test.ts 가 본다.
 vi.mock('../lib/smartsmt-pricing', () => ({ smtQuoteMatchesTracks: vi.fn() }));
@@ -38,6 +39,7 @@ vi.mock('../lib/smartsmt-shop-order', async (original) => ({
 const list = vi.mocked(listSmtOrdersOf);
 const load = vi.mocked(loadSmtOrderOf);
 const loadForCart = vi.mocked(loadSmtOrderForCart);
+const requestOrder = vi.mocked(requestSmtOrder);
 const shopLinks = vi.mocked(loadSmtShopLinks);
 const placeOrder = vi.mocked(orderSmtOrder);
 const matchesTracks = vi.mocked(smtQuoteMatchesTracks);
@@ -60,6 +62,7 @@ const row = (over: Partial<SmtOrderRow> = {}): SmtOrderRow => ({
   estimatedTotal: 2138950,
   confirmedTotal: null,
   currency: 'KRW',
+  orderRequestedAt: null,
   ...over,
 });
 const detail = (over: Partial<SmtOrderDetail> = {}): SmtOrderDetail => ({
@@ -92,6 +95,7 @@ beforeEach(() => {
   list.mockResolvedValue({ total: 0, items: [] });
   load.mockResolvedValue(null);
   loadForCart.mockResolvedValue(null);
+  requestOrder.mockResolvedValue({ ok: false, error: 'NOT_FOUND' });
   shopLinks.mockResolvedValue(new Map());
   selectRows.mockResolvedValue(undefined);
 });
@@ -104,6 +108,10 @@ afterAll(async () => {
 const peer = (url: string, token: string | null = signSmartsmtToken(SECRET, { iss: SMARTSMT_PEER, aud: SMARTSMT_SELF })) =>
   app.inject({ method: 'GET', url: `/api${url}`, headers: token === null ? {} : { authorization: `Bearer ${token}` } });
 const reasonOf = (res: { json: () => unknown }): unknown => (res.json() as { detail?: { reason?: unknown } }).detail?.reason;
+const shopLink = (ctId: number, state: SmtShopLink['state']): [number, SmtShopLink] => [
+  ctId,
+  { state, ctId, ctStatus: state === 'cart' ? '쇼핑' : state === 'ordered' ? '주문' : '취소', bucket: '2026120500000001', odId: state === 'cart' ? null : '2026120512345678' },
+];
 
 describe('SmartSMT 의뢰 읽기 — 인증', () => {
   const urls = ['/smartsmt/orders?owner=hong123', '/smartsmt/orders/o1?owner=hong123', '/smartsmt/orders/o1/files/bom?owner=hong123'];
@@ -173,12 +181,41 @@ describe('SmartSMT 의뢰 읽기 — 목록', () => {
             estimated_total: 2138950,
             confirmed_total: 2171950,
             currency: 'KRW',
+            order_requested_at: null,
+            order_state: 'NONE',
           },
           expect.objectContaining({ order_id: 'o2', review_status: 'REVIEWING', estimated_total: null, confirmed_total: null }),
         ],
       },
     });
     expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('주문 요청 시각과 주문 상태를 함께 준다 — 카트를 읽지 못해도 목록은 뜬다(NONE)', async () => {
+    const items = [
+      row({ orderId: 'asked', ctId: 11, confirmed: true, orderRequestedAt: new Date('2026-12-12T02:00:00.000Z') }),
+      row({ orderId: 'ordered', ctId: 12, confirmed: true }),
+      row({ orderId: 'canceled', ctId: 13, confirmed: true }),
+      row({ orderId: 'gone', ctId: 14 }),
+      row({ orderId: 'plain' }),
+    ].map((item, index) => ({ ...item, rowId: BigInt(index + 1) }));
+    list.mockResolvedValue({ total: 5, items });
+    shopLinks.mockResolvedValue(new Map([shopLink(11, 'cart'), shopLink(12, 'ordered'), shopLink(13, 'canceled')]));
+    const read = async () =>
+      (await peer('/smartsmt/orders?owner=hong123'))
+        .json<{ data: { items: { order_id: string; order_requested_at: string | null; order_state: string }[] } }>()
+        .data.items.map((item) => [item.order_id, item.order_requested_at, item.order_state]);
+    expect(await read()).toEqual([
+      ['asked', '2026-12-12T02:00:00.000Z', 'CART'],
+      ['ordered', null, 'ORDERED'],
+      ['canceled', null, 'CANCELED'],
+      ['gone', null, 'NONE'],
+      ['plain', null, 'NONE'],
+    ]);
+    expect(shopLinks).toHaveBeenCalledWith([11, 12, 13, 14]);
+
+    shopLinks.mockRejectedValue(new Error('g5 down'));
+    expect((await read()).map((item) => item[2])).toEqual(['NONE', 'NONE', 'NONE', 'NONE', 'NONE']);
   });
 
   it('쪽 · 쪽 크기를 주지 않으면 1쪽 · 20건', async () => {
@@ -214,6 +251,8 @@ describe('SmartSMT 의뢰 읽기 — 한 건 · 파일', () => {
         confirmed_envelope: null,
         state: { step: 'order' },
         files: [{ part: 'cpl', name: 'Pick Place 좌표.csv', bytes: 5, sha256: 'c'.repeat(64) }],
+        order_requested_at: null,
+        order_state: 'NONE',
       },
     });
     expect(res.body).not.toContain('secret-path-token');
@@ -235,7 +274,17 @@ describe('SmartSMT 의뢰 읽기 — 한 건 · 파일', () => {
       customer_note: '배송비를 반영했습니다.',
       confirmed_envelope: { review_status: 'CONFIRMED', quote: { integrated: { totals: { total: 314116 } } } },
       state: null,
+      order_requested_at: null,
+      order_state: 'NONE',
     });
+  });
+
+  it('주문 요청을 받은 의뢰 · 주문된 의뢰 — 요청 시각과 주문 상태를 준다', async () => {
+    load.mockResolvedValue(detail({ row: row({ ctId: 11, confirmed: true, orderRequestedAt: new Date('2026-12-12T02:00:00.000Z') }) }));
+    shopLinks.mockResolvedValue(new Map([shopLink(11, 'ordered')]));
+    const data = (await peer('/smartsmt/orders/a49af3b5fa9f?owner=hong123')).json<{ data: Record<string, unknown> }>().data;
+    expect(data).toMatchObject({ review_status: 'CONFIRMED', order_requested_at: '2026-12-12T02:00:00.000Z', order_state: 'ORDERED' });
+    expect(shopLinks).toHaveBeenCalledWith([11]);
   });
 
   it('원본 파일을 파일서버를 거쳐 그대로 준다', async () => {
@@ -260,6 +309,88 @@ describe('SmartSMT 의뢰 읽기 — 한 건 · 파일', () => {
     const gone = await peer('/smartsmt/orders/a49af3b5fa9f/files/cpl?owner=hong123');
     expect(gone.statusCode).toBe(404);
     expect(reasonOf(gone)).toBe('NOT_FOUND');
+  });
+});
+
+describe('SmartSMT 주문 요청 — POST /api/smartsmt/orders/:orderId/order-request (§14.3)', () => {
+  const CONFIRMED_AT = '2026-12-12T01:30:00.000Z';
+  const body = (over: Record<string, unknown> = {}) => ({
+    order_id: 'a49af3b5fa9f',
+    quote_id: 'Q-KEPT',
+    confirmed_at: CONFIRMED_AT,
+    send_stage: 'ORDER_REQUESTED',
+    customer_confirm: { mb_id: 'hong123', at: '2026-12-12T02:00:00.000Z' },
+    ...over,
+  });
+  const post = (
+    payload: unknown,
+    orderId = 'a49af3b5fa9f',
+    token: string | null = signSmartsmtToken(SECRET, { iss: SMARTSMT_PEER, aud: SMARTSMT_SELF }),
+  ) =>
+    app.inject({
+      method: 'POST',
+      url: `/api/smartsmt/orders/${orderId}/order-request`,
+      headers: token === null ? {} : { authorization: `Bearer ${token}` },
+      payload: payload as Record<string, unknown>,
+    });
+
+  it('토큰이 없거나 방향이 다르면 401 — 아무것도 적지 않는다', async () => {
+    const none = await post(body(), 'a49af3b5fa9f', null);
+    expect(none.statusCode).toBe(401);
+    expect(reasonOf(none)).toBe('NO_TOKEN');
+    const wrong = await post(body(), 'a49af3b5fa9f', signSmartsmtToken(SECRET, { iss: SMARTSMT_SELF, aud: SMARTSMT_PEER }));
+    expect(reasonOf(wrong)).toBe('WRONG_AUDIENCE');
+    expect(requestOrder).not.toHaveBeenCalled();
+  });
+
+  it('받았다 — 본문의 회원 · 견적번호 · 확정 시각으로 적고, 받은 시각을 돌려준다', async () => {
+    requestOrder.mockResolvedValue({ ok: true, orderId: 'a49af3b5fa9f', quoteId: 'Q-KEPT', requestedAt: new Date('2026-12-12T02:00:05.000Z'), duplicate: false });
+    const res = await post(body());
+    expect(res.statusCode).toBe(200);
+    expect(requestOrder).toHaveBeenCalledWith('hong123', 'a49af3b5fa9f', { quoteId: 'Q-KEPT', confirmedAt: CONFIRMED_AT });
+    expect(res.json()).toEqual({
+      result: true,
+      data: { order_id: 'a49af3b5fa9f', quote_id: 'Q-KEPT', order_requested_at: '2026-12-12T02:00:05.000Z', duplicate: false },
+    });
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('같은 확정에 대한 요청을 또 보내면 200 · duplicate — 처음 받은 시각', async () => {
+    requestOrder.mockResolvedValue({ ok: true, orderId: 'a49af3b5fa9f', quoteId: 'Q-KEPT', requestedAt: new Date('2026-12-12T02:00:05.000Z'), duplicate: true });
+    const res = await post(body({ customer_confirm: { mb_id: 'hong123', at: '2026-12-12T03:00:00.000Z' } }));
+    expect(res.statusCode).toBe(200);
+    expect(res.json<{ data: unknown }>().data).toMatchObject({ order_requested_at: '2026-12-12T02:00:05.000Z', duplicate: true });
+  });
+
+  it.each([
+    ['NOT_FOUND', 404],
+    ['NOT_CONFIRMED', 409],
+    ['CONFIRM_CHANGED', 409],
+    ['ORDER_LOCKED', 409],
+  ] as const)('거절 %s → %i, 견적서 전송과 같은 모양의 본문', async (error, status) => {
+    requestOrder.mockResolvedValue({ ok: false, error });
+    const res = await post(body());
+    expect(res.statusCode).toBe(status);
+    expect(res.json()).toEqual({ detail: { reason: error, message: expect.any(String) as unknown } });
+  });
+
+  it('형식이 틀린 요청은 400 — 적지 않는다', async () => {
+    const bad = [
+      {},
+      body({ send_stage: 'REQUESTED' }),
+      body({ quote_id: '' }),
+      body({ customer_confirm: { at: '2026-12-12T02:00:00.000Z' } }),
+      body({ confirmed_at: 'yesterday' }),
+      body({ customer_confirm: { mb_id: 'hong123', at: 'now' } }),
+      // 주소와 본문의 주문 번호가 다르다.
+      body({ order_id: 'another' }),
+    ];
+    for (const payload of bad) {
+      const res = await post(payload);
+      expect(res.statusCode).toBe(400);
+      expect(reasonOf(res)).toBe('INVALID_REQUEST');
+    }
+    expect(requestOrder).not.toHaveBeenCalled();
   });
 });
 

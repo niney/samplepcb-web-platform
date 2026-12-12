@@ -431,6 +431,15 @@ async function copyRaw(): Promise<void> {
           <RouterLink v-if="shopBadge !== null" :to="{ name: NEXT_SMT_ROUTES.orders }" :title="shopTitle" data-testid="smt-shop-order">
             <Badge :variant="shopBadge.variant">{{ shopBadge.label }}</Badge>
           </RouterLink>
+          <!-- 고객이 SmartSMT 화면에서 이 확정을 보고 주문을 요청했다(§14.3) — 확정을 다시 하면 사라진다. 결제는 견적관리에서 따로 한다. -->
+          <Badge
+            v-if="quote.orderRequestedAt"
+            variant="info"
+            :title="`고객이 확정 견적을 확인하고 주문을 요청했습니다 — ${smtDateTime(quote.orderRequestedAt)}`"
+            data-testid="smt-order-requested"
+          >
+            고객 주문 요청
+          </Badge>
         </template>
         <div v-if="detail !== null" class="ml-auto flex items-center gap-2">
           <!-- 보기 기준(§9.7) — 카드 · 창 · 머리 배지가 따른다. 견적 확정을 시작하지 않은 견적은 두 기준이 같다. -->

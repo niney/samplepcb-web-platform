@@ -2589,6 +2589,13 @@ model SpSmtOrder {
   // 단계는 관리자가 올리고 내린다. 누가 언제 바꿨는지는 assemblyHistory([{from,to,at,by,note,forced}])에 쌓는다.
   assemblyStatus  String?      @db.VarChar(16)
   assemblyHistory Json?
+  // 고객의 주문 요청(docs §14.3) — 고객이 SmartSMT 화면에서 확정 견적을 보고 "이대로 주문"을 눌렀다는 기록(SmartSMT 가 보낸다).
+  // 결제는 견적관리에서 한다(카트 줄은 ctId). 요청은 그때의 확정(견적 + 확정 시각)에 묶인다 —
+  // 그 뒤 확정이 바뀌거나 새 견적이 오면 지난 요청이다(지우지 않고 읽을 때 가린다, lib/smartsmt-orders.ts liveSmtOrderRequest).
+  orderRequestedAt          DateTime?
+  orderRequestedQuoteId     BigInt? // 요청한 견적(sp_smt_quote.id) — FK 없는 느슨한 참조
+  orderRequestedConfirmedAt DateTime? // 고객이 본 확정의 시각(sp_smt_review.confirmedAt)
+  orderRequestedBy          String?      @db.VarChar(60) // 확인한 회원 아이디(customer_confirm.mb_id)
   firstReceivedAt DateTime
   lastReceivedAt  DateTime
   createdAt       DateTime     @default(now())

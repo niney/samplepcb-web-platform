@@ -1,19 +1,26 @@
 import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSampleEnvelope } from './smartsmt-sample';
+import type * as SmartsmtShopOrder from './smartsmt-shop-order';
 
 // 의뢰 읽기 — 주인에게만, 마지막 견적 기준으로(docs/SMARTSMT_INTEGRATION.md §10). DB 는 붙이지 않는다.
 const { db } = vi.hoisted(() => ({
   db: {
-    spSmtOrder: { findMany: vi.fn(), count: vi.fn(), findFirst: vi.fn() },
+    spSmtOrder: { findMany: vi.fn(), count: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
     spSmtQuote: { findMany: vi.fn(), findFirst: vi.fn() },
     spFile: { findMany: vi.fn() },
+    spSmtPart: { findFirst: vi.fn() },
+    spBomQuoteItem: { findMany: vi.fn() },
   },
 }));
+const { shopLink } = vi.hoisted(() => ({ shopLink: vi.fn() }));
 vi.mock('./prisma', () => ({ prisma: db }));
 vi.mock('./file-server', () => ({ uploadToFileServer: vi.fn(), deleteFromFileServer: vi.fn() }));
+// 주문 상태는 카트 줄에서 읽는다 — 흉내로 바꾼다(판정은 smartsmt-shop-order.test.ts 가 본다).
+vi.mock('./smartsmt-shop-order', async (original) => ({ ...(await original<typeof SmartsmtShopOrder>()), smtShopLinkOf: shopLink }));
 
-const { listSmtOrdersOf, loadSmtOrderForCart, loadSmtOrderOf, smartsmtOpenUrl, smtOrderTitle } = await import('./smartsmt-orders');
+const { liveSmtOrderRequest, listSmtOrdersOf, loadSmtOrderForCart, loadSmtOrderOf, requestSmtOrder, smartsmtOpenUrl, smtOrderTitle } =
+  await import('./smartsmt-orders');
 
 const at = (iso: string): Date => new Date(iso);
 const checks = [
@@ -50,6 +57,10 @@ beforeEach(() => {
   db.spSmtQuote.findMany.mockResolvedValue([]);
   db.spSmtQuote.findFirst.mockResolvedValue(null);
   db.spFile.findMany.mockResolvedValue([]);
+  db.spSmtPart.findFirst.mockResolvedValue(null);
+  db.spBomQuoteItem.findMany.mockResolvedValue([]);
+  db.spSmtOrder.update.mockResolvedValue({});
+  shopLink.mockResolvedValue(null);
 });
 
 describe('SMT 의뢰 이름', () => {
@@ -216,6 +227,167 @@ describe('SMT 의뢰 한 건', () => {
     const detail = await loadSmtOrderOf('hong123', 'o1');
     expect(detail?.envelope).toEqual({});
     expect(detail?.files).toEqual([]);
+  });
+});
+
+describe('SMT 의뢰 — 바꾼 부품을 확정 견적서에 싣기 (§14.2)', () => {
+  const LINES = 'quote.integrated.blocks[block=PARTS].detail.lines';
+  /** 견본의 부품 줄에 버전 "15" 의 칸을 단다(줄 번호 0~4). */
+  const v15 = (): string => {
+    const envelope = buildSampleEnvelope({ review: true }) as { quote: { integrated: { blocks: { detail?: { lines: Record<string, unknown>[] } }[] } } };
+    envelope.quote.integrated.blocks[1]?.detail?.lines.forEach((line, index) => {
+      Object.assign(line, { row_idx: index, mpn: `MPN-${String(index)}`, manufacturer: 'Yageo', supplier: 'digikey', supplier_sku: `DK-${String(index)}` });
+    });
+    return JSON.stringify(envelope);
+  };
+  const REFS = [['R1'], ['C1'], ['U1'], ['J1'], ['R9', 'R10', 'R11', 'R12']];
+  const caseRows = (changed: Record<number, Record<string, unknown>> = {}) =>
+    REFS.map((refs, index) => ({
+      rowIdx: index,
+      mpn: `MPN-${String(index)}`,
+      manufacturerName: 'Yageo',
+      selectedOffer: { supplier: 'digikey', supplierSku: `DK-${String(index)}` },
+      sourceRow: { referenceDesignators: refs },
+      ...changed[index],
+    }));
+  const order = () => ({ id: 7n, orderId: 'o1', title: null, latestQuote: latest({ envelope: v15(), state: null, review: confirmedReview }) });
+  const editsOf = async (): Promise<string[]> => {
+    const detail = await loadSmtOrderOf('hong123', 'o1');
+    return ((detail?.confirmedEnvelope as { staff_edits?: { path: string }[] } | null)?.staff_edits ?? []).map((edit) => edit.path);
+  };
+  const AMOUNTS = ['quote.lines[code=SMT-P03].amount', 'quote.integrated.blocks[block=SHIPPING].amount'];
+
+  it('부품 파트에서 부품을 바꾼 줄만 고쳐서 준다 — 그대로인 줄은 받은 값', async () => {
+    db.spSmtOrder.findFirst.mockResolvedValue(order());
+    db.spSmtPart.findFirst.mockResolvedValue({ refId: 1900n, quoteRefId: 70n });
+    db.spBomQuoteItem.findMany.mockResolvedValue(
+      caseRows({ 2: { mpn: 'STM32G031F6P6', selectedOffer: { supplier: 'mouser', supplierSku: '511-STM32G031F6P6' } } }),
+    );
+    expect(await editsOf()).toEqual([...AMOUNTS.slice(0, 1), `${LINES}[row_idx=2].mpn`, `${LINES}[row_idx=2].supplier`, `${LINES}[row_idx=2].supplier_sku`, ...AMOUNTS.slice(1)]);
+    expect(db.spSmtPart.findFirst.mock.calls[0]?.[0]).toMatchObject({ where: { orderRefId: 7n, kind: 'parts' } });
+  });
+
+  it('부품 파트가 없거나 · 다른 견적의 것이거나 · 읽지 못해도 확정 견적서는 내준다 — 부품 줄은 받은 값 그대로', async () => {
+    db.spSmtOrder.findFirst.mockResolvedValue(order());
+    expect(await editsOf()).toEqual(AMOUNTS);
+    db.spSmtPart.findFirst.mockResolvedValue({ refId: 1900n, quoteRefId: 69n });
+    db.spBomQuoteItem.findMany.mockResolvedValue(caseRows({ 2: { mpn: 'OTHER' } }));
+    expect(await editsOf()).toEqual(AMOUNTS);
+    db.spSmtPart.findFirst.mockRejectedValue(new Error('db down'));
+    expect(await editsOf()).toEqual(AMOUNTS);
+  });
+
+  it('확정 전에는 부품 파트를 읽지 않는다', async () => {
+    db.spSmtOrder.findFirst.mockResolvedValue({ ...order(), latestQuote: latest({ envelope: v15(), state: null, review: null }) });
+    expect((await loadSmtOrderOf('hong123', 'o1'))?.confirmedEnvelope).toBeNull();
+    expect(db.spSmtPart.findFirst).not.toHaveBeenCalled();
+  });
+});
+
+describe('SMT 의뢰 — 고객의 주문 요청 (§14.3)', () => {
+  const CONFIRMED_AT = '2026-11-19T01:30:00.000Z';
+  const review = { status: 'confirmed', total: new Prisma.Decimal(314116), confirmedAt: at(CONFIRMED_AT), updatedAt: at(CONFIRMED_AT) };
+  const requested = { orderRequestedAt: at('2026-11-19T02:00:00Z'), orderRequestedQuoteId: 70n, orderRequestedConfirmedAt: at(CONFIRMED_AT) };
+  const none = { orderRequestedAt: null, orderRequestedQuoteId: null, orderRequestedConfirmedAt: null };
+  const order = (over: Record<string, unknown> = {}, quote: Record<string, unknown> = {}) => ({
+    id: 7n,
+    orderId: 'o1',
+    title: null,
+    ctId: null,
+    ...none,
+    latestQuote: latest({ review, ...quote }),
+    ...over,
+  });
+  const ask = (over: Partial<{ quoteId: string; confirmedAt: string }> = {}) =>
+    requestSmtOrder('hong123', 'o1', { quoteId: 'Q-KEPT', confirmedAt: CONFIRMED_AT, ...over }, at('2026-11-19T03:00:00Z'));
+
+  it('요청은 그때의 견적 + 확정 시각에 묶인다 — 확정이 바뀌면 지난 요청이다', () => {
+    const quote = { id: 70n, review };
+    expect(liveSmtOrderRequest(requested, quote)?.toISOString()).toBe('2026-11-19T02:00:00.000Z');
+    expect(liveSmtOrderRequest(none, quote)).toBeNull();
+    // 새 견적이 왔다 · 담당자가 다시 확정했다 · 확정을 풀었다(임시 저장) · 확정을 지웠다.
+    expect(liveSmtOrderRequest(requested, { id: 71n, review })).toBeNull();
+    expect(liveSmtOrderRequest(requested, { id: 70n, review: { ...review, confirmedAt: at('2026-11-20T00:00:00Z') } })).toBeNull();
+    expect(liveSmtOrderRequest(requested, { id: 70n, review: { ...review, status: 'draft' } })).toBeNull();
+    expect(liveSmtOrderRequest(requested, { id: 70n, review: null })).toBeNull();
+    // 확정 시각이 없는 옛 행은 마지막으로 고친 때로 견준다.
+    expect(liveSmtOrderRequest(requested, { id: 70n, review: { ...review, confirmedAt: null } })).not.toBeNull();
+  });
+
+  it('목록 — 지금 확정에 대한 요청만 알린다', async () => {
+    db.spSmtOrder.findMany.mockResolvedValue([
+      { ...order({ orderId: 'o-asked', ...requested }) },
+      { ...order({ orderId: 'o-stale', ...requested }, { id: 71n }) },
+      { ...order({ orderId: 'o-none' }) },
+    ]);
+    const { items } = await listSmtOrdersOf('hong123', 1, 20);
+    expect(items.map((item) => [item.orderId, item.orderRequestedAt?.toISOString() ?? null])).toEqual([
+      ['o-asked', '2026-11-19T02:00:00.000Z'],
+      ['o-stale', null],
+      ['o-none', null],
+    ]);
+  });
+
+  it('받는다 — 그 회원의 의뢰이고, 고객이 본 확정이 지금 확정과 같을 때. 그 확정을 함께 적는다', async () => {
+    db.spSmtOrder.findFirst.mockResolvedValue(order());
+    expect(await ask()).toEqual({ ok: true, orderId: 'o1', quoteId: 'Q-KEPT', requestedAt: at('2026-11-19T03:00:00Z'), duplicate: false });
+    expect(db.spSmtOrder.findFirst.mock.calls[0]?.[0]).toMatchObject({ where: { orderId: 'o1', ownerMbId: 'hong123' } });
+    expect(db.spSmtOrder.update).toHaveBeenCalledWith({
+      where: { id: 7n },
+      data: {
+        orderRequestedAt: at('2026-11-19T03:00:00Z'),
+        orderRequestedQuoteId: 70n,
+        orderRequestedConfirmedAt: at(CONFIRMED_AT),
+        orderRequestedBy: 'hong123',
+      },
+    });
+  });
+
+  it('같은 시각을 다른 표기(시간대)로 보내도 같은 확정이다', async () => {
+    db.spSmtOrder.findFirst.mockResolvedValue(order());
+    expect(await ask({ confirmedAt: '2026-11-19T10:30:00+09:00' })).toMatchObject({ ok: true, duplicate: false });
+  });
+
+  it('같은 확정에 대한 요청을 또 받으면 처음 받은 시각을 돌려주고 다시 적지 않는다', async () => {
+    db.spSmtOrder.findFirst.mockResolvedValue(order(requested));
+    expect(await ask()).toEqual({ ok: true, orderId: 'o1', quoteId: 'Q-KEPT', requestedAt: at('2026-11-19T02:00:00Z'), duplicate: true });
+    expect(db.spSmtOrder.update).not.toHaveBeenCalled();
+  });
+
+  it('지난 요청이 있어도 지금 확정에 대한 요청은 새로 받는다', async () => {
+    db.spSmtOrder.findFirst.mockResolvedValue(order({ ...requested, orderRequestedConfirmedAt: at('2026-11-18T00:00:00Z') }));
+    expect(await ask()).toMatchObject({ ok: true, duplicate: false });
+    expect(db.spSmtOrder.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('거절 — 없는(남의) 의뢰 · 확정 전 · 확정이 바뀜 · 이미 주문됨. 아무것도 적지 않는다', async () => {
+    expect(await ask()).toEqual({ ok: false, error: 'NOT_FOUND' });
+
+    db.spSmtOrder.findFirst.mockResolvedValue(order({}, { review: null }));
+    expect(await ask()).toEqual({ ok: false, error: 'NOT_CONFIRMED' });
+    db.spSmtOrder.findFirst.mockResolvedValue(order({}, { review: { ...review, status: 'draft' } }));
+    expect(await ask()).toEqual({ ok: false, error: 'NOT_CONFIRMED' });
+
+    db.spSmtOrder.findFirst.mockResolvedValue(order());
+    // 고객이 본 뒤에 새 견적이 왔다(번호가 다르다) · 담당자가 다시 확정했다(시각이 다르다) · 시각을 읽을 수 없다.
+    expect(await ask({ quoteId: 'Q-OLD' })).toEqual({ ok: false, error: 'CONFIRM_CHANGED' });
+    expect(await ask({ confirmedAt: '2026-11-19T01:29:59.000Z' })).toEqual({ ok: false, error: 'CONFIRM_CHANGED' });
+    expect(await ask({ confirmedAt: 'yesterday' })).toEqual({ ok: false, error: 'CONFIRM_CHANGED' });
+
+    db.spSmtOrder.findFirst.mockResolvedValue(order({ ctId: 501 }));
+    shopLink.mockResolvedValue({ state: 'ordered', ctId: 501, ctStatus: '주문', bucket: '2026120512345678', odId: '2026120512345678' });
+    expect(await ask()).toEqual({ ok: false, error: 'ORDER_LOCKED' });
+    expect(db.spSmtOrder.update).not.toHaveBeenCalled();
+  });
+
+  it('장바구니에 담겼거나 주문이 취소된 의뢰 · 카트를 읽지 못한 의뢰는 받는다', async () => {
+    db.spSmtOrder.findFirst.mockResolvedValue(order({ ctId: 501 }));
+    shopLink.mockResolvedValue({ state: 'cart', ctId: 501, ctStatus: '쇼핑', bucket: 'b', odId: null });
+    expect(await ask()).toMatchObject({ ok: true });
+    shopLink.mockResolvedValue({ state: 'canceled', ctId: 501, ctStatus: '취소', bucket: 'b', odId: '2026120411111111' });
+    expect(await ask()).toMatchObject({ ok: true });
+    shopLink.mockRejectedValue(new Error('g5 down'));
+    expect(await ask()).toMatchObject({ ok: true });
   });
 });
 

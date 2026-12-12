@@ -396,6 +396,15 @@ function openPulledQuote(): void {
                 >
                   {{ v.shop.label }}
                 </Badge>
+                <!-- 고객이 SmartSMT 화면에서 지금 확정을 보고 주문을 요청했다(§14.3) — 결제는 아직일 수 있다. -->
+                <Badge
+                  v-if="v.latest?.orderRequestedAt"
+                  variant="info"
+                  :title="`고객이 확정 견적을 확인하고 주문을 요청했습니다 — ${smtDateTime(v.latest.orderRequestedAt)}`"
+                  data-testid="smt-row-order-requested"
+                >
+                  주문 요청
+                </Badge>
               </span>
               <span v-else class="text-muted-foreground">견적 없음</span>
             </TableCell>

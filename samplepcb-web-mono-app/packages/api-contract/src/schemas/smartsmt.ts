@@ -65,8 +65,12 @@ export const SMARTSMT_INBOUND_REASONS = [
   'FILE_MISMATCH',
   /** 파일서버 저장 실패(502) — 다시 보내면 된다. */
   'FILE_STORE_FAILED',
-  /** 이미 주문된 의뢰(409) — 새 견적을 받지 않는다. 바꾸려면 주문을 취소하거나 새 의뢰로 보낸다(§13). */
+  /** 이미 주문된 의뢰(409) — 새 견적 · 주문 요청을 받지 않는다. 바꾸려면 주문을 취소하거나 새 의뢰로 보낸다(§13). */
   'ORDER_LOCKED',
+  /** 주문 요청 — 아직 담당자가 확정하지 않은 의뢰(409, §14.3). */
+  'NOT_CONFIRMED',
+  /** 주문 요청 — 고객이 본 확정(quote_id · confirmed_at)이 지금 확정과 다름(409). 의뢰를 다시 읽어 고객에게 보여 준 뒤 다시 보낸다. */
+  'CONFIRM_CHANGED',
 ] as const;
 export type SmartsmtInboundReason = (typeof SMARTSMT_INBOUND_REASONS)[number];
 
@@ -180,6 +184,11 @@ export const AdminSmtQuoteSummary = z.object({
   reviewTotal: z.number().nullable(),
   /** 합계를 막은 블록 이름. 비어 있지 않으면 합계 미확정. */
   blockedBy: z.array(z.string()),
+  /**
+   * 고객이 이 견적의 **지금 확정**을 SmartSMT 화면에서 보고 주문을 요청한 시각(§14.3). 없으면 null.
+   * 확정을 다시 하거나 풀면 지난 요청이 되어 null 로 돌아간다. 결제와는 별개다 — 주문 상태는 shopOrder 가 말한다.
+   */
+  orderRequestedAt: z.string().nullable().default(null),
 });
 export type AdminSmtQuoteSummaryType = z.infer<typeof AdminSmtQuoteSummary>;
 

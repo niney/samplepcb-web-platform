@@ -438,6 +438,132 @@ describe('SmartSMT 견적서에 확정 금액 채우기', () => {
   });
 });
 
+describe('SmartSMT 확정 견적서 — 담당자가 고친 칸(staff_edits)과 바꾼 부품 (§14)', () => {
+  const base = { lineAmounts: {}, blockAmounts: {}, partLines: {}, customerNote: '', reviewedAt: '2026-12-12T00:00:00.000Z' };
+  const LINES = 'quote.integrated.blocks[block=PARTS].detail.lines';
+  type PartLine = Record<string, unknown>;
+  interface WithParts {
+    staff_edits: { path: string; note: string | null }[];
+    quote: { integrated: { blocks: { detail?: { lines: PartLine[] } }[] } };
+  }
+  const partLinesOf = (envelope: unknown): PartLine[] => (envelope as WithParts).quote.integrated.blocks[1]?.detail?.lines ?? [];
+  const pathsOf = (envelope: unknown): string[] => (envelope as WithParts).staff_edits.map((edit) => edit.path);
+  /** 견본의 부품 줄에 버전 "15" 의 칸을 단다 — row_idx 는 줄 차례(0~4)와 일부러 다르게(10 · 20 · …). J1(40)은 판매처가 없다. */
+  const v15 = (): Record<string, unknown> => {
+    const envelope = buildSampleEnvelope({ review: true });
+    partLinesOf(envelope).forEach((line, index) => {
+      Object.assign(line, {
+        row_idx: (index + 1) * 10,
+        mpn: `MPN-${String(index)}`,
+        manufacturer: 'Yageo',
+        supplier: index === 3 ? null : 'digikey',
+        supplier_sku: index === 3 ? null : `DK-${String(index)}`,
+      });
+    });
+    return envelope;
+  };
+  const same = (index: number) => ({ rowIdx: (index + 1) * 10, mpn: `MPN-${String(index)}`, manufacturer: 'Yageo', supplier: 'digikey', supplierSku: `DK-${String(index)}` });
+
+  it('고친 것이 없으면 빈 목록 — 칸은 언제나 있다', () => {
+    expect(applySmartsmtReview(buildSampleEnvelope({ review: true }), base).staff_edits).toEqual([]);
+    expect(applySmartsmtReview(null, base).staff_edits).toEqual([]);
+  });
+
+  it('받은 값과 달라진 줄 금액 · 블록 금액만 싣는다 — 같은 값을 넣은 칸과 따라 바뀐 합계는 싣지 않는다', () => {
+    // STN-01 120,000 · PCB 87,000 은 받은 값 그대로, SMT-P03 · 배송은 미정이던 칸.
+    const filled = applySmartsmtReview(buildSampleEnvelope({ review: true }), {
+      ...base,
+      lineAmounts: { 'STN-01': 120000, 'SMT-P03': 30000 },
+      blockAmounts: { PCB: 87000, SHIPPING: 5000 },
+    });
+    expect(filled.staff_edits).toEqual([
+      { path: 'quote.lines[code=SMT-P03].amount', note: null },
+      { path: 'quote.integrated.blocks[block=SHIPPING].amount', note: null },
+    ]);
+  });
+
+  it('트랙의 확정가로 채운 PCB · 부품 블록도 받은 값과 다르면 싣는다', () => {
+    const filled = applySmartsmtReview(buildSampleEnvelope({ review: true }), { ...base, blockAmounts: { PCB: 91000, PARTS: 20000 } });
+    expect(pathsOf(filled)).toEqual(['quote.integrated.blocks[block=PCB].amount', 'quote.integrated.blocks[block=PARTS].amount']);
+  });
+
+  it('부품 줄의 수량 · 단가는 row_idx 로 가리킨다 — 줄 금액 · 부품 금액은 따라 바뀐 값이라 싣지 않는다', () => {
+    // 첫 줄(row_idx 10): 수량 50→60, 단가는 받은 값(12) 그대로. 넷째 줄(row_idx 40): 단가만 800.
+    const filled = applySmartsmtReview(v15(), { ...base, partLines: { 0: { qty: 60, unitPrice: 12 }, 3: { qty: null, unitPrice: 800 } } });
+    expect(pathsOf(filled)).toEqual([`${LINES}[row_idx=10].qty`, `${LINES}[row_idx=40].unit_price`]);
+    expect(partLinesOf(filled).map((line) => [line.row_idx, line.qty, line.unit_price, line.amount])).toEqual([
+      [10, 60, 12, 720],
+      [20, 100, 27.6, 2760],
+      [30, 5, 2400, 12000],
+      [40, 5, 800, 4000],
+      [50, 0, null, 0],
+    ]);
+  });
+
+  it('row_idx 가 없는 견적서(버전 "14" 이하)는 값은 고치되 부품 줄 경로는 싣지 않는다', () => {
+    const filled = applySmartsmtReview(buildSampleEnvelope({ review: true }), { ...base, partLines: { 0: { qty: 60, unitPrice: null } } });
+    expect(filled.staff_edits).toEqual([]);
+    expect(partLinesOf(filled)[0]).toMatchObject({ qty: 60, amount: 720 });
+    // 고른 부품을 줘도 이을 줄 번호가 없다 — 아무것도 바꾸지 않는다.
+    const picked = applySmartsmtReview(buildSampleEnvelope({ review: true }), { ...base, partSelections: [{ ...same(0), mpn: 'OTHER' }] });
+    expect(picked.staff_edits).toEqual([]);
+    expect(partLinesOf(picked)).toEqual(partLinesOf(buildSampleEnvelope({ review: true })));
+  });
+
+  it('담당자가 부품을 바꾼 줄만 네 칸을 고치고 싣는다 — 같은 부품은 그대로', () => {
+    const filled = applySmartsmtReview(v15(), {
+      ...base,
+      partSelections: [
+        same(0),
+        // 앞뒤 공백만 다른 값은 같은 값이다.
+        { ...same(1), mpn: ' MPN-1 ', supplier: 'digikey ' },
+        // 셋째 줄 — 다른 부품 · 다른 판매처.
+        { rowIdx: 30, mpn: 'STM32G031F6P6', manufacturer: 'STMicroelectronics', supplier: 'mouser', supplierSku: '511-STM32G031F6P6' },
+        // 넷째 줄 — 판매처가 없던 줄에 판매처가 생겼다(품번 · 제조사는 그대로).
+        { rowIdx: 40, mpn: 'MPN-3', manufacturer: 'Yageo', supplier: 'digikey', supplierSku: 'DK-NEW' },
+        // 다섯째 줄 — 판매처를 뺐다.
+        { rowIdx: 50, mpn: 'MPN-4', manufacturer: 'Yageo', supplier: null, supplierSku: null },
+        // 견적서에 없는 줄 차례는 버린다(줄을 더하지 않는다).
+        { rowIdx: 999, mpn: 'EXTRA', manufacturer: 'X', supplier: null, supplierSku: null },
+      ],
+    });
+    expect(pathsOf(filled)).toEqual([
+      `${LINES}[row_idx=30].mpn`,
+      `${LINES}[row_idx=30].manufacturer`,
+      `${LINES}[row_idx=30].supplier`,
+      `${LINES}[row_idx=30].supplier_sku`,
+      `${LINES}[row_idx=40].supplier`,
+      `${LINES}[row_idx=40].supplier_sku`,
+      `${LINES}[row_idx=50].supplier`,
+      `${LINES}[row_idx=50].supplier_sku`,
+    ]);
+    const lines = partLinesOf(filled);
+    expect(lines).toHaveLength(5);
+    expect(lines.map((line) => [line.mpn, line.manufacturer, line.supplier, line.supplier_sku])).toEqual([
+      ['MPN-0', 'Yageo', 'digikey', 'DK-0'],
+      ['MPN-1', 'Yageo', 'digikey', 'DK-1'],
+      ['STM32G031F6P6', 'STMicroelectronics', 'mouser', '511-STM32G031F6P6'],
+      ['MPN-3', 'Yageo', 'digikey', 'DK-NEW'],
+      ['MPN-4', 'Yageo', null, null],
+    ]);
+    // 부품을 바꾼 것만으로는 금액이 바뀌지 않는다 — 금액은 부품 블록 금액(트랙의 확정가)과 부품 줄 고침이 정한다.
+    expect(lines.map((line) => line.amount)).toEqual([600, 2760, 12000, null, 0]);
+  });
+
+  it('한 줄에서 수량과 부품을 함께 고치면 그 줄의 경로가 이어서 실린다 — 받은 견적서는 그대로', () => {
+    const original = v15();
+    const filled = applySmartsmtReview(original, {
+      ...base,
+      lineAmounts: { 'SMT-P03': 30000 },
+      partLines: { 2: { qty: 6, unitPrice: null } },
+      partSelections: [{ ...same(2), mpn: 'STM32G031F6P6' }],
+    });
+    expect(pathsOf(filled)).toEqual(['quote.lines[code=SMT-P03].amount', `${LINES}[row_idx=30].qty`, `${LINES}[row_idx=30].mpn`]);
+    expect(original).toEqual(v15());
+    expect(original).not.toHaveProperty('staff_edits');
+  });
+});
+
 describe('SmartSMT 반영본 — 관리자 화면이 고친 금액으로 그리는 견적서', () => {
   // 견본(판 9 모양): 줄 STN-01 120,000 · SMT-P03 미정(UNKNOWN_INPUT), 블록 PCB 87,000 · 부품 15,360 · 배송 미정, 요율 8 · 10 · 10.
   interface Applied {
