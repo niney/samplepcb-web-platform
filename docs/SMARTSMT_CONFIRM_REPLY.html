@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>「API 추가 사항 · 확인 요청」 회신 — samplepcb</title>
+<style>
+  :root {
+    --bg: #f4f5f7;
+    --surface: #ffffff;
+    --surface-2: #f0f2f6;
+    --ink: #15181e;
+    --ink-2: #454c59;
+    --ink-3: #6d7584;
+    --line: #dfe3ea;
+    --accent: #1e56d6;
+    --accent-soft: #e6eefd;
+    --back: #9a4a00;
+    --back-soft: #fdf1e2;
+    --ok: #0b6b4a;
+    --ok-soft: #e3f3ec;
+    --no: #a32222;
+    --no-soft: #fbe9e9;
+    --code-bg: #11151c;
+    --code-ink: #e3e8f0;
+    --code-mute: #8691a3;
+    --radius: 10px;
+    --mono: ui-monospace, "Cascadia Code", "D2Coding", Consolas, Menlo, monospace;
+    --sans: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e1116;
+      --surface: #161a21;
+      --surface-2: #1d222b;
+      --ink: #e8ebf1;
+      --ink-2: #b4bbc8;
+      --ink-3: #8891a0;
+      --line: #2a303b;
+      --accent: #7ea6ff;
+      --accent-soft: #18264a;
+      --back: #f0b877;
+      --back-soft: #2e2415;
+      --ok: #5fd0a4;
+      --ok-soft: #12302a;
+      --no: #ff8f8f;
+      --no-soft: #361a1a;
+      --code-bg: #0a0d12;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 20px; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.7;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page { max-width: 940px; margin: 0 auto; padding: 40px 24px 96px; }
+  a { color: var(--accent); }
+  p { margin: 0 0 12px; }
+  ul, ol { margin: 0 0 12px; padding-left: 22px; }
+  li { margin: 4px 0; }
+  code, pre, kbd { font-family: var(--mono); }
+  :not(pre) > code {
+    font-size: 0.88em;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 1px 5px;
+    overflow-wrap: anywhere;
+  }
+
+  /* 머리 */
+  .eyebrow { font-size: 13px; font-weight: 600; letter-spacing: 0.04em; color: var(--accent); margin: 0 0 8px; }
+  h1 { font-size: 34px; line-height: 1.25; letter-spacing: -0.02em; margin: 0 0 12px; text-wrap: balance; }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 0 0 20px; padding: 0; list-style: none; }
+  .meta li {
+    margin: 0; font-size: 13px; color: var(--ink-2);
+    background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 2px 12px;
+  }
+  .lead { font-size: 17px; color: var(--ink-2); max-width: 68ch; }
+
+  /* 차례 */
+  .toc {
+    margin: 28px 0 8px; padding: 16px 20px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  }
+  .toc h2 { font-size: 13px; color: var(--ink-3); margin: 0 0 8px; padding: 0; border: 0; letter-spacing: 0.04em; }
+  .toc ol { margin: 0; padding-left: 20px; columns: 2; column-gap: 32px; font-size: 15px; }
+  .toc li { break-inside: avoid; }
+  .toc a { text-decoration: none; }
+  .toc a:hover { text-decoration: underline; }
+
+  /* 본문 */
+  section { margin-top: 56px; }
+  h2 {
+    font-size: 24px; line-height: 1.35; letter-spacing: -0.01em;
+    margin: 0 0 16px; padding-bottom: 10px; border-bottom: 2px solid var(--ink);
+  }
+  h2 .num { color: var(--accent); margin-right: 8px; font-variant-numeric: tabular-nums; }
+  h3 { font-size: 18px; margin: 32px 0 10px; }
+  h3 .tag {
+    display: inline-block; vertical-align: 2px; margin-left: 8px;
+    font-size: 12px; font-weight: 600; border-radius: 999px; padding: 1px 10px;
+  }
+  .tag.sp { color: var(--accent); background: var(--accent-soft); }
+  .tag.smt { color: var(--back); background: var(--back-soft); }
+
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; }
+  .card .k { font-size: 12px; font-weight: 700; color: var(--accent); letter-spacing: 0.04em; }
+  .card h4 { font-size: 16px; margin: 4px 0 6px; }
+  .card p { font-size: 14.5px; color: var(--ink-2); margin: 0; }
+
+  .note, .warn {
+    border-radius: var(--radius); padding: 14px 18px; margin: 16px 0;
+    border: 1px solid var(--line); background: var(--surface);
+    border-left: 4px solid var(--accent);
+  }
+  .warn { background: var(--no-soft); border-color: transparent; border-left-color: var(--no); }
+  .note > :last-child, .warn > :last-child { margin-bottom: 0; }
+  .note strong:first-child, .warn strong:first-child { display: block; margin-bottom: 4px; }
+
+  .tablewrap { overflow-x: auto; margin: 12px 0 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+  th, td { text-align: left; vertical-align: top; padding: 9px 14px; border-bottom: 1px solid var(--line); }
+  th { font-size: 13px; color: var(--ink-3); font-weight: 600; background: var(--surface-2); white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  td.nowrap { white-space: nowrap; }
+  .req { color: var(--no); font-weight: 600; white-space: nowrap; }
+  .opt { color: var(--ink-3); white-space: nowrap; }
+
+  pre {
+    margin: 12px 0 16px; padding: 16px 18px;
+    background: var(--code-bg); color: var(--code-ink);
+    border-radius: var(--radius); font-size: 13.5px; line-height: 1.6;
+    overflow-x: auto; tab-size: 2;
+  }
+  pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; }
+  pre .c { color: var(--code-mute); }
+  .cap { font-size: 13px; color: var(--ink-3); margin: -8px 0 16px; }
+
+  /* 순서 그림 */
+  .figure { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin: 16px 0; overflow-x: auto; }
+  .figure svg { display: block; width: 100%; min-width: 720px; height: auto; font-family: var(--sans); }
+  .seq .lane { fill: var(--surface-2); stroke: var(--line); }
+  .seq .lane-t { fill: var(--ink); font-size: 15px; font-weight: 700; text-anchor: middle; }
+  .seq .lane-s { fill: var(--ink-3); font-size: 12px; text-anchor: middle; }
+  .seq .life { stroke: var(--line); stroke-width: 2; stroke-dasharray: 2 6; stroke-linecap: round; }
+  .seq .msg { stroke: var(--ink-2); stroke-width: 1.6; fill: none; }
+  .seq .lbl { fill: var(--ink); font-size: 13.5px; text-anchor: middle; paint-order: stroke; stroke: var(--surface); stroke-width: 7px; stroke-linejoin: round; }
+  .seq .box { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; }
+  .seq .box.smt { fill: var(--back-soft); stroke: var(--back); }
+  .seq .box-t { fill: var(--ink); font-size: 13px; text-anchor: middle; }
+  .seq #ah path { fill: var(--ink-2); }
+
+  .steps { counter-reset: s; list-style: none; padding: 0; }
+  .steps > li { counter-increment: s; position: relative; padding-left: 40px; margin: 10px 0; }
+  .steps > li::before {
+    content: counter(s); position: absolute; left: 0; top: 1px;
+    width: 26px; height: 26px; border-radius: 50%;
+    background: var(--ink); color: var(--bg); font-size: 13px; font-weight: 700;
+    display: grid; place-items: center; font-variant-numeric: tabular-nums;
+  }
+  .steps .why { display: block; font-size: 14px; color: var(--ink-3); }
+
+  .check { list-style: none; padding: 0; }
+  .check li { position: relative; padding-left: 30px; margin: 8px 0; }
+  .check li::before {
+    content: ""; position: absolute; left: 0; top: 5px; width: 16px; height: 16px;
+    border: 2px solid var(--ink-3); border-radius: 4px;
+  }
+  /* 이미 마친 일 — 채운 상자에 체크. 인쇄할 때도 색이 빠지지 않게 한다. */
+  .check.done li::before {
+    background: var(--ok); border-color: var(--ok);
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .check.done li::after {
+    content: ""; position: absolute; left: 5px; top: 7px; width: 6px; height: 10px;
+    border: solid var(--surface); border-width: 0 2px 2px 0; transform: rotate(45deg);
+  }
+
+  footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-3); }
+
+  @media (max-width: 720px) {
+    .page { padding: 28px 16px 72px; }
+    h1 { font-size: 27px; }
+    .cards { grid-template-columns: 1fr; }
+    .toc ol { columns: 1; }
+  }
+  @media print {
+    body { background: #fff; font-size: 11pt; }
+    .page { max-width: none; padding: 0; }
+    section { margin-top: 28pt; }
+    pre, .tablewrap, .figure, .card, .note, .warn { break-inside: avoid; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    h2, h3 { break-after: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+<header>
+  <p class="eyebrow">samplepcb → SmartSMT</p>
+  <h1>「API 추가 사항 · 확인 요청」 회신</h1>
+  <ul class="meta">
+    <li>판 0.1</li>
+    <li>2026-12-12</li>
+    <li>「smartSMT API 추가 사항 0.1 · 확인 요청 0.1」(2026-12-11)에 대한 답</li>
+    <li>대상: SmartSMT 서버 · 화면 개발 담당</li>
+  </ul>
+  <p class="lead">
+    견적서 버전 "15" 는 잘 받았습니다 — 받는 쪽은 고칠 것이 없었습니다.
+    확인 요청 다섯 가지는 모두 반영했고, 그 규격을 아래에 적었습니다.
+    SmartSMT 에서 해 주실 일은 <a href="#summary">1장</a>에 모았습니다.
+  </p>
+</header>
+
+<nav class="toc" aria-label="차례">
+  <h2>차례</h2>
+  <ol>
+    <li><a href="#summary">한눈에</a></li>
+    <li><a href="#v15">버전 "15" 수신 확인</a></li>
+    <li><a href="#confirmed">확정 견적 조회</a></li>
+    <li><a href="#edits">담당자가 고친 칸 — <code>staff_edits</code></a></li>
+    <li><a href="#parts">바꾼 부품 — 부품 줄 네 칸</a></li>
+    <li><a href="#order">주문 요청</a></li>
+    <li><a href="#reply">회신 부탁</a></li>
+  </ol>
+</nav>
+
+<!-- ───────────────────────── 1 ───────────────────────── -->
+<section id="summary">
+  <h2><span class="num">1</span>한눈에</h2>
+
+  <h3>확인 요청에 대한 답</h3>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>확인 요청</th><th>답</th><th>자세히</th></tr></thead>
+      <tbody>
+        <tr><td>1. 확정 견적 조회</td><td><code>review_status</code> 는 <code>REVIEWING</code> · <code>CONFIRMED</code> 둘. 다시 견적 요청하면 <code>REVIEWING</code> 으로 돌아갑니다</td><td class="nowrap"><a href="#confirmed">3장</a></td></tr>
+        <tr><td>2. <code>staff_edits</code></td><td><strong>넣었습니다</strong> — 확정 견적서 맨 위, 제안하신 모양 그대로</td><td class="nowrap"><a href="#edits">4장</a></td></tr>
+        <tr><td>3. 부품 줄 네 칸</td><td><strong>넣었습니다</strong> — 담당자가 부품을 바꾼 줄만 고쳐서 드립니다</td><td class="nowrap"><a href="#parts">5장</a></td></tr>
+        <tr><td>4. 주문 요청</td><td><strong>받는 주소를 만들었습니다.</strong> 고객 확인을 기록하고, 결제는 samplepcb 에서 합니다</td><td class="nowrap"><a href="#order">6장</a></td></tr>
+        <tr><td>5. <code>quote_id</code> 31자</td><td>그대로 보관합니다 (100자까지). 실제 전송으로 확인했습니다</td><td class="nowrap"><a href="#v15">2장</a></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>SmartSMT 에서 해 주실 일</h3>
+  <div class="cards">
+    <div class="card">
+      <div class="k">①</div>
+      <h4>고친 칸 표시</h4>
+      <p>확정 견적서의 <code>staff_edits</code> 경로를 읽어 그 칸을 표시해 주십시오. 경로 모양은 <a href="#edits">4장</a>의 여섯 가지입니다.</p>
+    </div>
+    <div class="card">
+      <div class="k">②</div>
+      <h4>주문 요청 보내기</h4>
+      <p>고객이 확정 견적을 확인하면 <a href="#order">6장</a>의 주소로 보내 주십시오. 한 건 조회의 <code>quote_id</code> · <code>confirmed_at</code> 을 그대로 돌려보냅니다.</p>
+    </div>
+    <div class="card">
+      <div class="k">③</div>
+      <h4>결제 안내</h4>
+      <p>주문 요청 뒤 고객에게 samplepcb 견적관리에서 결제하도록 안내해 주십시오. 결제 여부는 <code>order_state</code> 로 알 수 있습니다.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ───────────────────────── 2 ───────────────────────── -->
+<section id="v15">
+  <h2><span class="num">2</span>버전 "15" 수신 확인</h2>
+  <p>2026-12-12 에 새 주문 한 건(<code>85ad48652b3e</code>)으로 가져오기와 전송을 모두 확인했습니다.</p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>본 것</th><th>결과</th></tr></thead>
+      <tbody>
+        <tr><td>가져오기 <code>GET /api/pricing/envelope</code></td><td>버전 "15", 임시 번호(22자), header 새 칸 4개 · 부품 줄 새 칸 6개(141줄 모두)</td></tr>
+        <tr><td>전송 <code>POST /api/smartsmt/quotes</code></td><td><code>Q-261212-221624-85ad48-5874c738</code>(31자)로 받았습니다. <code>send_stage</code> · 파일 3개 · <code>state</code>(<code>report_facts</code> 포함) 모두 보관</td></tr>
+        <tr><td>부품 줄 <code>row_idx</code></td><td>저희 BOM 견적의 줄 차례와 141줄 모두 같습니다. <code>mpn</code> · <code>manufacturer</code> · <code>supplier</code> · <code>supplier_sku</code> 도 모두 일치</td></tr>
+        <tr><td>합계</td><td>저희 계산과 같습니다 (2,923,039원)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="note">
+    <strong>하나 다른 점</strong> 문서에는 <code>header.selected</code> 의 열쇠가 "줄 코드"라고 되어 있는데, 실제로는 줄의 <code>rate_key</code>(<code>qa.visual</code> 등)로 왔습니다. 저희는 이 칸을 아직 쓰지 않아 문제는 없습니다. 어느 쪽이 맞는지만 알려 주십시오.
+  </div>
+</section>
+
+<!-- ───────────────────────── 3 ───────────────────────── -->
+<section id="confirmed">
+  <h2><span class="num">3</span>확정 견적 조회</h2>
+  <p><code>GET /api/smartsmt/orders/{order_id}?owner=</code> — 주소와 인증은 그대로입니다.</p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>물음</th><th>답</th></tr></thead>
+      <tbody>
+        <tr><td><code>review_status</code> 값</td><td><code>REVIEWING</code> · <code>CONFIRMED</code> 둘뿐입니다. 담당자가 임시 저장한 상태는 <code>REVIEWING</code> 입니다</td></tr>
+        <tr><td>고객이 다시 견적 요청하면</td><td>새 견적이 기준이 되어 <code>REVIEWING</code> · <code>confirmed_envelope: null</code> 로 돌아갑니다. 담당자가 다시 확정하면 <code>CONFIRMED</code></td></tr>
+        <tr><td><code>confirmed_envelope</code> 의 <code>quote_id</code></td><td>받은 견적서의 번호 그대로입니다 (= 응답의 <code>quote_id</code>)</td></tr>
+        <tr><td>주문 요청 뒤의 값</td><td><code>CONFIRMED</code> 그대로입니다. 값을 더하지 않고 칸 둘을 더했습니다 (<a href="#order">6장</a>)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="note">
+    이미 주문(결제 진행)된 의뢰에는 새 견적을 받지 않습니다 — 전송이 <code>409 ORDER_LOCKED</code> 로 거절됩니다. 한 건 조회의 <code>order_state</code> 가 <code>ORDERED</code> 이면 [견적 요청]을 막아 주시면 좋습니다.
+  </div>
+</section>
+
+<!-- ───────────────────────── 4 ───────────────────────── -->
+<section id="edits">
+  <h2><span class="num">4</span>담당자가 고친 칸 — <code>staff_edits</code></h2>
+  <p><code>confirmed_envelope</code> 맨 위에 실립니다. 제안하신 모양 그대로입니다.</p>
+<pre>"staff_edits": [
+  { "path": "quote.lines[code=POST-01].amount", "note": null },
+  { "path": "quote.integrated.blocks[block=PCB].amount", "note": null },
+  { "path": "quote.integrated.blocks[block=PARTS].detail.lines[row_idx=12].unit_price", "note": null },
+  { "path": "quote.integrated.blocks[block=PARTS].detail.lines[row_idx=30].mpn", "note": null }
+]</pre>
+
+  <h3>오는 경로 — 여섯 가지</h3>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>경로</th><th>뜻</th></tr></thead>
+      <tbody>
+        <tr><td><code>quote.lines[code=…].amount</code></td><td>견적 줄의 금액</td></tr>
+        <tr><td><code>quote.integrated.blocks[block=…].amount</code></td><td>블록 금액 (PCB · PARTS · SHIPPING …)</td></tr>
+        <tr><td><code>…blocks[block=PARTS].detail.lines[row_idx=…].qty</code></td><td>부품 줄의 수량</td></tr>
+        <tr><td><code>…lines[row_idx=…].unit_price</code></td><td>부품 줄의 단가</td></tr>
+        <tr><td><code>…lines[row_idx=…].mpn</code> · <code>.manufacturer</code></td><td>바꾼 부품 (<a href="#parts">5장</a>)</td></tr>
+        <tr><td><code>…lines[row_idx=…].supplier</code> · <code>.supplier_sku</code></td><td>바꾼 판매처 (<a href="#parts">5장</a>)</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>규칙</h3>
+  <ul>
+    <li><strong>받은 값과 달라진 칸만</strong> 싣습니다. 고친 것이 없으면 빈 목록 <code>[]</code> 입니다 (칸은 언제나 있습니다).</li>
+    <li>따라 바뀐 값은 싣지 않습니다 — 소계 · 합계 · 부품 줄의 <code>amount</code> · 블록의 단가.</li>
+    <li>저희는 <strong>금액</strong>을 고칩니다. 예시에 있던 수량 칸(<code>header.quantities.*</code> · 줄의 <code>count</code>)은 고치지 않으므로 그 경로는 오지 않습니다.</li>
+    <li>PCB · 부품 블록의 금액은 저희 PCB · 부품 견적의 확정가로 채워집니다. 받은 금액과 다르면 이것도 실립니다.</li>
+    <li><code>note</code> 는 지금은 언제나 <code>null</code> 입니다. 고객에게 전할 말은 <code>customer_note</code> 에 있습니다.</li>
+    <li>부품 줄은 <code>row_idx</code> 로 가리킵니다. 버전 "14" 이하 견적서(줄 번호 없음)에는 부품 줄 경로가 실리지 않습니다.</li>
+  </ul>
+</section>
+
+<!-- ───────────────────────── 5 ───────────────────────── -->
+<section id="parts">
+  <h2><span class="num">5</span>바꾼 부품 — 부품 줄 네 칸</h2>
+  <p>
+    담당자가 부품을 바꾸면 확정 견적서의 그 부품 줄 <code>mpn</code> · <code>manufacturer</code> · <code>supplier</code> · <code>supplier_sku</code> 가
+    바꾼 부품으로 고쳐지고, <code>staff_edits</code> 에 그 칸이 실립니다.
+  </p>
+  <ul>
+    <li>바꾸지 않은 줄은 받은 값 그대로입니다.</li>
+    <li>줄은 <code>row_idx</code> 로 잇습니다 — 줄을 더하거나 빼지 않습니다.</li>
+    <li>판매처가 정해지지 않은 부품은 <code>supplier</code> · <code>supplier_sku</code> 가 <code>null</code> 입니다.</li>
+    <li>부품만 바꿨을 때 그 줄의 <code>qty</code> · <code>unit_price</code> · <code>amount</code> 는 받은 값 그대로일 수 있습니다. 부품 금액은 블록 금액(<code>blocks[block=PARTS].amount</code>)을 기준으로 봐 주십시오.</li>
+  </ul>
+</section>
+
+<!-- ───────────────────────── 6 ───────────────────────── -->
+<section id="order">
+  <h2><span class="num">6</span>주문 요청</h2>
+  <p>
+    고객이 SmartSMT 화면에서 확정 견적을 확인하고 주문을 누르면 보내 주십시오.
+    samplepcb 는 <strong>고객이 그 확정을 확인했다는 기록</strong>을 남깁니다. <strong>결제는 고객이 samplepcb 견적관리에서</strong> 합니다.
+  </p>
+
+  <h3>6.1 보내기</h3>
+<pre>POST https://new.samplepcb.co.kr/api/smartsmt/orders/{order_id}/order-request
+Authorization: Bearer {토큰}          <span class="c"># 읽기 주소와 같은 토큰</span>
+Content-Type: application/json
+
+{
+  "order_id": "85ad48652b3e",
+  "quote_id": "Q-261212-221624-85ad48-5874c738",
+  "confirmed_at": "2026-12-12T13:30:00.000Z",
+  "send_stage": "ORDER_REQUESTED",
+  "customer_confirm": { "mb_id": "hong123", "at": "2026-12-12T14:00:00.000Z" }
+}</pre>
+  <ul>
+    <li><code>quote_id</code> · <code>confirmed_at</code> — 고객에게 보여 준 한 건 조회의 값을 <strong>그대로</strong> 돌려보냅니다. 고객이 무엇을 보고 눌렀는지 가리킵니다.</li>
+    <li><code>customer_confirm.mb_id</code> — 그 의뢰의 회원이어야 합니다.</li>
+    <li>견적서와 파일은 보내지 않습니다.</li>
+  </ul>
+
+  <h3>6.2 응답</h3>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>응답</th><th>언제</th><th>SmartSMT 에서</th></tr></thead>
+      <tbody>
+        <tr><td class="nowrap"><code>200</code> <code>duplicate: false</code></td><td>받았습니다</td><td>결제 안내</td></tr>
+        <tr><td class="nowrap"><code>200</code> <code>duplicate: true</code></td><td>같은 확정에 대한 요청을 이미 받았습니다. <code>order_requested_at</code> 은 처음 받은 시각</td><td>성공과 같게 처리</td></tr>
+        <tr><td class="nowrap"><code>409</code> <code>CONFIRM_CHANGED</code></td><td>고객이 본 뒤에 확정이 바뀌었습니다</td><td>한 건을 다시 읽어 보여 준 뒤 다시</td></tr>
+        <tr><td class="nowrap"><code>409</code> <code>NOT_CONFIRMED</code></td><td>담당자가 아직 확정하지 않았습니다</td><td>주문 단추를 막기</td></tr>
+        <tr><td class="nowrap"><code>409</code> <code>ORDER_LOCKED</code></td><td>이미 주문된 의뢰입니다</td><td>주문됨으로 표시</td></tr>
+        <tr><td class="nowrap"><code>404</code> <code>NOT_FOUND</code></td><td>없는 의뢰, 또는 그 회원의 의뢰가 아닙니다</td><td></td></tr>
+        <tr><td class="nowrap"><code>400</code> · <code>401</code> · <code>503</code></td><td>읽기 주소와 같습니다</td><td></td></tr>
+      </tbody>
+    </table>
+  </div>
+<pre><span class="c"># 받았을 때</span>
+{ "result": true,
+  "data": { "order_id": "85ad48652b3e", "quote_id": "Q-261212-221624-85ad48-5874c738",
+            "order_requested_at": "2026-12-12T14:00:05.000Z", "duplicate": false } }
+
+<span class="c"># 거절 — 견적서 전송과 같은 모양</span>
+{ "detail": { "reason": "CONFIRM_CHANGED", "message": "확정 견적이 바뀌었습니다. 의뢰를 다시 읽어 주십시오" } }</pre>
+
+  <h3>6.3 읽기 주소에 더한 칸</h3>
+  <p>목록과 한 건 조회에 칸 둘을 더했습니다.</p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>칸</th><th>값</th></tr></thead>
+      <tbody>
+        <tr><td><code>order_requested_at</code></td><td>주문 요청을 받은 시각. 요청이 없으면 <code>null</code>. <strong>요청 뒤에 확정이 바뀌어도 <code>null</code></strong> 로 돌아갑니다 (고객이 새 확정을 다시 확인해야 합니다)</td></tr>
+        <tr><td><code>order_state</code></td><td><code>NONE</code> 아직 · <code>CART</code> 장바구니에 담음 · <code>ORDERED</code> 주문됨 · <code>CANCELED</code> 주문 취소</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>6.4 결제</h3>
+  <ul>
+    <li>고객은 samplepcb 견적관리에서 그 의뢰를 골라 결제합니다: <code>https://new.samplepcb.co.kr/shop/quotes</code></li>
+    <li>주문 요청을 받은 뒤 이 주소로 가는 안내(단추)를 보여 주시면 좋습니다.</li>
+    <li>결제가 시작되면 <code>order_state</code> 가 <code>ORDERED</code> 가 됩니다. 그 뒤로는 새 견적 · 주문 요청을 받지 않습니다.</li>
+  </ul>
+</section>
+
+<!-- ───────────────────────── 7 ───────────────────────── -->
+<section id="reply">
+  <h2><span class="num">7</span>회신 부탁</h2>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>#</th><th>내용</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td><code>header.selected</code> 의 열쇠 — 줄 코드인지 <code>rate_key</code> 인지 (<a href="#v15">2장</a>)</td></tr>
+        <tr><td>2</td><td><code>staff_edits</code> 의 경로 여섯 가지로 표시가 되는지, 더 필요한 칸이 있는지 (<a href="#edits">4장</a>)</td></tr>
+        <tr><td>3</td><td>주문 요청을 붙이신 뒤 알려 주시면 한 건으로 같이 확인하겠습니다 (<a href="#order">6장</a>)</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<footer>
+  <p>samplepcb · 2026-12-12 · 판 0.1</p>
+</footer>
+
+</div>
+</body>
+</html>

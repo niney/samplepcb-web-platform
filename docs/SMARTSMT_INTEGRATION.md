@@ -1969,3 +1969,122 @@ pnpm --dir samplepcb-web-mono-app/apps/api smartsmt:replay --recent          # �
 - 단위: `lib/smartsmt-badges.test.ts`(SMT 건만 · 어느 칸 · 결제 큐 한 번 읽기) · `routes/admin-smt.test.ts`(권한 · `no-store` · 확정 제외 조건).
 - e2e `specs/smt-badges.e2e.test.ts` 13건(약 16초) — 지금 DB 그대로 배지 = 각 목록의 강조 칸, 의뢰 한 건이 수신 → 확정 → 주문 → 입금확인 → PCB · 부품 발주 · 선적 · 입고 → 메탈마스크 → 확인 요청 → 조립 · 배송 → 클레임을 지날 때마다 그 칸에 들고 나며 매번 배지 = 목록, 화면에서 메뉴 배지 = 바깥 탭 = 안쪽 강조 탭 합 · 처음 열린 탭이 강조 칸. 전후 차이(+1 · −1)는 다른 건이 움직일 수 있어 단언하지 않는다 — "이 건이 그 칸에 있다" + "배지 = 목록"으로 대신한다.
 - 화면 대조용 표식: 워크큐 탭(`QueueTabs`)의 `data-tab` · `data-count` · `data-attention`, 메뉴 링크의 `data-menu` · `data-badge`.
+
+## 14. SmartSMT 회신 「API 추가 사항 · 확인 요청」(견적서 버전 "15") — 확인 · 구현 (2026-12-12)
+
+SmartSMT 가 "담당자가 재전달하는 견적서 부분을 수정했다"며 `2026-12-11_smartSMT_API_추가사항_확인요청.xlsx`(`.tmp/smt-sync/`)를 보냈다. 시트 둘 — **「API 추가 사항」**(통보: 견적서 버전 "15")과 **「확인 요청」**(우리에게 묻는 것 다섯 절).
+
+### 14.0 통보 — 버전 "15" · 실물 확인
+
+| 바뀐 것 | 내용 | 받는 쪽 |
+|---|---|---|
+| `quote_id` 꼴 | `Q-yymmdd-HHMMSS-{주문 앞 6}-{8hex}`(31자). 가져오기(`/api/pricing/envelope`) 응답은 꼬리 없는 임시 번호(22자) | `quoteId` VARCHAR(100) · 계약 max 100, 꼴을 가정한 코드 없음 — **변경 없음** |
+| header 새 칸 | `selected`(고객이 켠 작업) · `inspection_qty` · `shipping_krw` · `legacy` | 모르는 칸은 그대로 보관 — 변경 없음 |
+| 부품 줄 새 칸 | `row_idx` · `mpn` · `manufacturer` · `supplier` · `supplier_sku` · `any_vendor_agreed` | 변경 없음(14.2 가 `row_idx` 를 쓴다) |
+| 가져오기 409 | `ORDER_CHANGING` — 주문을 고치는 중 | 일반 문구로 안내된다(따로 문구를 두지 않았다) |
+| state | `report_facts`(검토서의 사실 묶음) | state 한도 8MiB — 변경 없음 |
+
+**실물(2026-12-12, 주문 `85ad48652b3e` — 사용자가 올린 새 주문)**
+
+| 본 것 | 결과 |
+|---|---|
+| 가져오기(`.tmp/smteyes/check-v15.ts`, 저장 안 함) | 버전 "15" · 임시 번호 22자 · header 4칸 · 부품 줄 6칸(141줄 모두) |
+| 우리 수신 · 화면(`try-v15-shape.ts`) | 수신 검증 통과 · 합계 2,923,039 = 추정 합계 · 확정 견적서 · 카드 10종 모두 읽힌다 |
+| 부품 줄 ↔ 우리 BOM 견적(`cmp-v15-bom.cjs`, 견적 1845) | `row_idx` = `sp_bom_quote_item.rowIdx` 141/141, REF · `mpn` · `manufacturer` · `supplier` · `supplier_sku` 도 141/141 일치(판매처 = `selectedOffer.supplier` · `supplierSku`) |
+| 전송(사용자 승인 뒤 [견적 요청] 1회, 22:16) | new 가 받음 — `Q-261212-221624-85ad48-5874c738`(31자), `send_stage REQUESTED`, 파일 3, state 약 162KB(`report_facts` 약 95KB). 읽기 주소는 REVIEWING |
+
+- `header.selected` 의 열쇠는 줄 코드가 아니라 줄의 **`rate_key`**(`qa.visual` …)다 — 문서의 "줄 코드"와 다르다(회신에 적었다).
+- 못 본 것: 같은 번호 재전송(duplicate) · `ORDER_CHANGING`(일부러 만들 수 없다).
+- 시험 의뢰 `85ad48652b3e` 가 new 에 남아 있다(관리자 SMT 주문 삭제로 지울 수 있다).
+
+### 14.1 `staff_edits` — 담당자가 고친 칸 (확인 요청 2절 · 구현)
+
+확정 견적서(`confirmed_envelope`) 맨 위에 **담당자가 직접 고친 칸의 경로 목록**을 싣는다. SmartSMT 가 견적서 화면에서 그 칸을 표시한다.
+
+```json
+"staff_edits": [
+  { "path": "quote.lines[code=POST-01].amount", "note": null },
+  { "path": "quote.integrated.blocks[block=PCB].amount", "note": null },
+  { "path": "quote.integrated.blocks[block=PARTS].detail.lines[row_idx=12].unit_price", "note": null }
+]
+```
+
+| 규칙 | |
+|---|---|
+| 싣는 칸 | **받은 값과 달라진, 직접 고친 칸**만 — 줄 금액 `quote.lines[code=…].amount` · 블록 금액 `quote.integrated.blocks[block=…].amount` · 부품 줄 `…lines[row_idx=…].qty` / `.unit_price` · 바꾼 부품의 네 칸(14.2) |
+| 트랙 확정가 | PCB · 부품 트랙의 확정가로 채운 블록 금액(§13.8)도 받은 값과 다르면 싣는다 — 고객 눈에는 "samplepcb 가 정한 금액"이다(사용자 결정) |
+| 안 싣는 칸 | 따라 바뀐 값 — 소계 · 합계 · 부품 줄 금액 · 블록 단가. 같은 값을 다시 넣은 칸 |
+| 고친 것이 없으면 | 빈 목록(칸은 언제나 있다) |
+| `note` | 언제나 null — 칸마다 메모를 받지 않는다. 전체 안내 글은 `customer_note` |
+| 부품 줄 고르기 | `row_idx`. `row_idx` 가 없는 견적서(버전 "14" 이하)는 값은 고치되 부품 줄 경로는 싣지 않는다 |
+| SmartSMT 예시와 다른 점 | 우리는 금액을 고친다 — 수량 칸(`header.quantities.*` · 줄의 `count`)은 고치지 않으므로 그 경로는 오지 않는다 |
+
+구현 — 계약 `applySmartsmtReview`(`smartsmt-review.ts`)가 금액을 채우면서 함께 만든다. DB 변경 없음.
+
+### 14.2 부품 줄 네 칸 — 담당자가 부품을 바꾸면 (확인 요청 3절 · 구현)
+
+담당자가 그 의뢰의 **부품 파트**(BOM 견적의 복제본, §13.8)에서 하던 대로 부품을 바꾸면, 확정 견적서의 그 부품 줄 `mpn` · `manufacturer` · `supplier` · `supplier_sku` 가 지금 고른 부품으로 바뀌고 `staff_edits` 에 그 경로가 실린다.
+
+- 잇는 열쇠 = `row_idx`(= BOM 견적의 줄 차례). 복제본은 원본 줄을 그대로 옮기므로(`cloneBomPart`) 바꾸지 않은 줄은 받은 값과 같다 — 실견적 141줄로 확인(바꾸지 않으면 0건, 한 줄을 바꾸면 그 줄의 네 경로만).
+- 후보를 바꾸면 BOM 줄의 `mpn` · `manufacturerName` · `selectedOffer` 가 함께 바뀐다(`bom-quote.ts` 의 후보 선택) — 그 값을 읽는다(`lib/smartsmt-part-selections.ts`).
+- 가드 — 하나라도 어긋나면 아무것도 싣지 않는다(부품 줄은 받은 값 그대로): 부품 파트가 **이 견적**의 것이 아니다(`quoteRefId`) · 같은 줄 차례의 REF 가 견적서와 다르다 · 줄 차례가 겹친다. 읽기에 실패해도 확정 견적서는 내준다.
+- 부품을 바꾼 것만으로 견적서의 줄 금액은 바뀌지 않는다 — 금액은 부품 블록 금액(트랙 확정가)과 부품 줄 고침(§9.6)이 정한다.
+- 담당자가 더한 줄(견적서에 없는 줄 차례)은 싣지 않는다 — 견적서에 줄을 더하지 않는다.
+- 판매처가 없으면 `supplier` · `supplier_sku` 는 null, 품번 · 제조사가 없으면 빈 글자(버전 "15" 의 표기).
+
+### 14.3 주문 요청 — 고객이 SmartSMT 화면에서 "이대로 주문" (확인 요청 4절 · 구현)
+
+**결정(사용자, 2026-12-12 — 권장안)** — samplepcb 는 "고객이 그 확정을 확인했다"는 **기록만** 받는다. 결제는 지금처럼 고객이 samplepcb 견적관리(`/shop/quotes`)에서 한다(§13). 주문 요청이 카트에 담거나 주문을 만들지 않는다.
+
+`POST /api/smartsmt/orders/{order_id}/order-request` — 인증은 읽기 주소와 같은 토큰. JSON.
+
+```json
+{
+  "order_id": "85ad48652b3e",
+  "quote_id": "Q-261212-221624-85ad48-5874c738",
+  "confirmed_at": "2026-12-12T13:30:00.000Z",
+  "send_stage": "ORDER_REQUESTED",
+  "customer_confirm": { "mb_id": "…", "at": "2026-12-12T14:00:00.000Z" }
+}
+```
+
+- `quote_id` · `confirmed_at` 은 한 건 조회에서 받은 값을 **그대로** 돌려보낸다 — 고객이 본 확정이 무엇인지 가리킨다. 시각은 같은 순간이면 표기(시간대)가 달라도 된다.
+- `customer_confirm.mb_id` 는 그 의뢰의 주인이어야 한다(아니면 없는 의뢰와 같은 404).
+
+| 응답 | 언제 |
+|---|---|
+| 200 `{ result: true, data: { order_id, quote_id, order_requested_at, duplicate: false } }` | 받았다 |
+| 200 … `duplicate: true` | 같은 확정에 대한 요청을 이미 받았다 — `order_requested_at` 은 처음 받은 시각 |
+| 409 `NOT_CONFIRMED` | 담당자가 확정하지 않았다(임시 저장 포함) |
+| 409 `CONFIRM_CHANGED` | 고객이 본 뒤 확정이 바뀌었다(새 견적 · 다시 확정) — 다시 읽어 보여 준 뒤 보내야 한다 |
+| 409 `ORDER_LOCKED` | 이미 주문(결제 진행)된 의뢰 |
+| 404 `NOT_FOUND` · 400 `INVALID_REQUEST` · 401 · 503 | 읽기 주소와 같다 |
+
+거절 본문은 견적서 전송과 같은 모양(`{"detail":{"reason","message"}}`).
+
+**읽기 주소에 더한 칸**(목록 · 한 건)
+
+| 칸 | 값 |
+|---|---|
+| `order_requested_at` | 지금 확정에 대한 주문 요청을 받은 시각. 없거나 **요청 뒤 확정이 바뀌었으면 null** |
+| `order_state` | samplepcb 의 주문 상태 — `NONE` · `CART`(장바구니) · `ORDERED`(주문됨 — 새 견적 · 주문 요청을 받지 않는다) · `CANCELED` |
+
+- `review_status` 는 주문 요청 뒤에도 `CONFIRMED` 그대로다 — 값을 더하지 않았다(주문 요청은 `order_requested_at`, 결제는 `order_state` 가 말한다).
+- 요청은 **그때의 견적 + 확정 시각**에 묶인다(`sp_smt_order.orderRequestedAt` · `orderRequestedQuoteId` · `orderRequestedConfirmedAt` · `orderRequestedBy`). 담당자가 다시 확정하거나 풀거나 새 견적이 오면 지난 요청이 된다 — 지우지 않고, 읽을 때 견준다(`liveSmtOrderRequest`).
+- 관리자 화면 — SMT 받은 견적 목록의 「주문 요청」 배지, 상세 머리의 「고객 주문 요청」 배지(받은 시각은 툴팁). 요청이 있다고 관리자 흐름이 달라지지는 않는다.
+- 되받기(§13.11)는 이 계약으로 다른 환경의 읽기 주소를 읽는다 — 옛 판이 두 칸을 안 실어도 읽히게 기본값(null · `NONE`)을 뒀다.
+
+### 14.4 그 밖의 답 (확인 요청 1 · 5절) · 시험 · 운영
+
+| 물음 | 답 |
+|---|---|
+| 1절 `review_status` 값 | `REVIEWING` · `CONFIRMED` 둘. 임시 저장은 `REVIEWING` |
+| 1절 다시 견적 요청하면 | 새 견적이 마지막 견적이 된다 → `REVIEWING` · `confirmed_envelope` null(담당자가 다시 확정할 때까지). 주문된 의뢰는 전송이 409 `ORDER_LOCKED` |
+| 1절 `confirmed_envelope` 의 `quote_id` | 받은 견적서의 번호 그대로(= 한 건 조회의 `quote_id`) |
+| 5절 `quote_id` 31자 | 100자까지 그대로 보관. 실물로 확인(14.0) |
+
+**시험** — 단위: `lib/smartsmt-review.test.ts`(staff_edits · 바꾼 부품 8건) · `lib/smartsmt-part-selections.test.ts`(8건) · `lib/smartsmt-orders.test.ts`(주문 요청 판정 · 기록 · 부품 싣기) · `routes/smartsmt-orders.test.ts`(새 칸 · 주문 요청 주소). API 단위 전체 2,031건 통과. 실견적 141줄 — `.tmp/smteyes/try-v15-selections.ts`. e2e 는 아직 안 돌렸다(로컬 DB · API 꺼짐).
+
+**운영** — `prisma migrate deploy` 1본(`20261212230000_smartsmt_order_request` — `sp_smt_order` 에 열 4개, 모두 NULL 허용) + API · 웹 재배포. 배포 뒤 SmartSMT 에 회신 문서 `docs/SMARTSMT_CONFIRM_REPLY.html`(판 0.1 — 본문 `.tmp/smt-tools/confirm-reply-body.html`, 빌드 `build-confirm-reply.cjs`)을 전달한다.
+
+**남은 것** — ① SmartSMT 가 주문 요청 · `staff_edits` 를 붙인 뒤 왕복 확인 ② 가져오기 409 `ORDER_CHANGING` 의 안내 문구("잠시 뒤 다시") ③ `header.selected`(rate_key)를 관리자 화면에서 쓸지.
