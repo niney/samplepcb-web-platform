@@ -104,6 +104,13 @@ export async function gotoApp(page: Page, path: string): Promise<void> {
   await page.goto(`/app${path.startsWith('/') ? path : `/${path}`}`);
 }
 
+/** 그 표지(testid)의 윗변이 지금 화면 안에 있는가 — 배지 · 주소(#…)로 내려간 자리를 확인할 때. */
+export const isInView = (page: Page, testId: string): Promise<boolean> =>
+  page.evaluate((id) => {
+    const box = document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect();
+    return box !== undefined && box.top >= 0 && box.top < window.innerHeight;
+  }, testId);
+
 /** 디버그 스크린샷 — e2e/output/<name>.png (gitignore) */
 export async function snap(page: Page, name: string): Promise<string> {
   mkdirSync(outputDir, { recursive: true });

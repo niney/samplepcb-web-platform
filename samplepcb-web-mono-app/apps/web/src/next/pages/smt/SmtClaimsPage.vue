@@ -93,7 +93,7 @@ const nextText = (claim: SmtClaimViewType): string => {
 const viewItems = computed(() =>
   items.value.map((claim) => ({
     claim,
-    to: claim.quoteRowId === null ? null : smtQuoteTo(claim.quoteRowId, route.fullPath),
+    to: claim.quoteRowId === null ? null : smtQuoteTo(claim.quoteRowId, route.fullPath, { section: 'claims' }),
     statusLabel: SMT_CLAIM_STATUS_LABELS[claim.status],
     statusVariant: statusVariant(claim.status),
     qty: claim.orderedQty > 0 ? `${String(claim.affectedQty)} / ${String(claim.orderedQty)}` : String(claim.affectedQty),

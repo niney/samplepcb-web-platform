@@ -31,6 +31,7 @@ import {
   disconnectPrisma,
   getPrisma,
   gotoApp,
+  isInView,
   newPhpSession,
   newSession,
   priceSmtPcbPart,
@@ -357,6 +358,10 @@ describe.skipIf(!RUN)('SMT 클레임 · A/S — 접수 · 검토 · 처리 · �
     expect((await row.getByTestId('smt-claim-status').innerText()).trim()).toBe('접수됨');
     expect(await row.getByTestId('smt-claim-description').innerText()).toContain(SYMPTOM);
     expect(await row.getByTestId('smt-claim-file').count()).toBe(1);
+    // 목록에서 오면 화면 아래쪽의 그 카드에서 열리고(#claims, §17), 머리의 배지가 할 일을 알린다.
+    expect(new URL(page.url()).hash).toBe('#claims');
+    await expect.poll(() => isInView(page, 'smt-claims')).toBe(true);
+    expect((await page.getByTestId('smt-head-claims').innerText()).trim()).toBe('클레임 1건 처리 중');
     // 진행 중이라 대리 접수 단추는 없다.
     expect(await page.getByTestId('smt-claim-create').count()).toBe(0);
 

@@ -65,7 +65,7 @@ import { fillSmartsmtPulledQuote } from '../lib/smartsmt-replay';
 import { countSmtQueue, loadSmtQueueItems } from '../lib/smartsmt-queue';
 import { SMT_ORDER_TAB_WHERE } from '../lib/smartsmt-order-tabs';
 import { liveSmtOrderRequest, smtOrderTitle } from '../lib/smartsmt-orders';
-import { needsSuppliedPartLines, smtSupplyModes, suppliedPartLinesFor } from '../lib/smartsmt-supplied';
+import { needsSuppliedPartLines, smtSupplyModes, suppliedPartLinesFor, suppliedPartLinesOf } from '../lib/smartsmt-supplied';
 import type { SmtOrderRequestRef } from '../lib/smartsmt-orders';
 import { loadSmtBadgeCounts } from '../lib/smartsmt-badges';
 import { isSmtOrderedQuote, loadSmtShopOrders, releaseSmtCart, smtShopLinkOf } from '../lib/smartsmt-shop-order';
@@ -479,7 +479,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       const [history, stored, members, recipient, supplier, shopOrders, parts, assembly] = await Promise.all([
         prisma.spSmtQuote.findMany({
           where: { orderRefId: quote.orderRefId },
-          select: QUOTE_SUMMARY_SELECT,
+          select: { ...QUOTE_SUMMARY_SELECT, envelopeVersion: true },
           orderBy: { id: 'desc' },
         }),
         prisma.spFile.findMany({
@@ -545,7 +545,13 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
           envelope,
           files: toQuoteFiles(quote.files, stored),
           review: toReview(quote.review),
-          history: history.map((row) => ({ ...toQuoteSummary(row, quote.order), isLatest: latestId === row.id })),
+          history: history.map((row) => ({
+            ...toQuoteSummary(row, quote.order),
+            isLatest: latestId === row.id,
+            envelopeVersion: row.envelopeVersion,
+          })),
+          // 조달 방식(§17) — 목록(§15)과 같은 판정. 견적서 본문을 이미 읽었으니 사급 줄 수도 거기서 센다.
+          supply: smtSupplyModes(quote.processes, suppliedPartLinesOf(envelope)),
           recipient,
           supplier,
           partsBom,

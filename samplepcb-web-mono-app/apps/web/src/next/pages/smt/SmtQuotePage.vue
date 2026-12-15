@@ -19,12 +19,21 @@ import {
 import {
   SMARTSMT_FILE_PART_LABELS,
   isSmartsmtProtectedOrder,
+  isSmtClaimPending,
   smartsmtLabel,
   type AdminSmtQuoteFileType,
 } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
 import { confirmDialog } from '@/next/lib/dialog';
-import { NEXT_SMT_ROUTES, safeSmtReturnTo, smtQuoteTo, smtReturnLabel } from '@/next/smt-navigation';
+import {
+  NEXT_SMT_ROUTES,
+  isSmtDebugQuery,
+  safeSmtReturnTo,
+  smtQuoteSectionOf,
+  smtQuoteTo,
+  smtReturnLabel,
+  type SmtQuoteSection,
+} from '@/next/smt-navigation';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
 import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
@@ -48,6 +57,7 @@ import SmtClaimCard from '@/next/components/smt/SmtClaimCard.vue';
 import SmtEqCard from '@/next/components/smt/SmtEqCard.vue';
 import SmtFulfillmentCard from '@/next/components/smt/SmtFulfillmentCard.vue';
 import SmtReportDialog from '@/next/components/smt/SmtReportDialog.vue';
+import SmtRequestCard from '@/next/components/smt/SmtRequestCard.vue';
 import SmtPartsReview from './quote/SmtPartsReview.vue';
 import {
   smtBlockedBadge,
@@ -57,7 +67,7 @@ import {
   smtShopOrderBadge,
   smtSourceBadge,
 } from '@/next/components/smt/smt-badges';
-import { readSmtQuoteView, type SmtField } from '@/next/components/smt/smt-envelope';
+import { readSmtQuoteView } from '@/next/components/smt/smt-envelope';
 import { readSmtAddons } from '@/next/components/smt/smt-addons';
 import { readSmtAnalysis } from '@/next/components/smt/smt-analysis';
 import { readSmtAssembly } from '@/next/components/smt/smt-assembly';
@@ -79,15 +89,17 @@ import { smtAmount, smtBytes, smtDateTime, smtEstimate, smtPullReplayNote } from
 import {
   downloadAdminSmtFile,
   findSmtQuoteRowId,
+  useAdminSmtEqsOfOrder,
   useAdminSmtQuote,
   useDeleteSmtOrders,
   usePullSmtQuote,
 } from '@/next/components/smt/useAdminSmt';
+import { useAdminSmtClaimsOfOrder } from '@/next/components/smt/useAdminSmtClaims';
 
 // SMT 견적 상세 — docs/SMARTSMT_INTEGRATION.md §4.6 · §12.16. 받은 견적서 한 건을 smteyes Order 화면과 같은 짜임으로 보인다:
-// 머리(주문 번호 · 상태 · 단추 [PCBA Details][예상 견적][검토서]) → 왼쪽 「주요 내용」(예상 견적과 같은 네 묶음 — [상세보기]는 팝업, §16)
-// + 오른쪽 분석 결과 패널(주문 정보 · 확인 필요 · 합계) · 견적 확정 패널(스크롤을 따라온다) → 견적 확정 표 → 관리자 전용: 고객 요청 · 동봉 파일 · 견적 이력 →
-// 접힌 구획: 견적서 정보 · 통합 합계 블록 · 경고 · 요율 · 제어값 · 원문.
+// 머리(주문 번호 · 상태 · 단추 [PCBA Details][예상 견적][검토서]) → 「고객 요청」(§17) → 왼쪽 「이행」 · 「주요 내용」(예상 견적과 같은 네 묶음 —
+// [상세보기]는 팝업, §16) + 오른쪽 견적 확정 패널 · 분석 결과 패널(스크롤을 따라온다) → 견적 확정 표 → 고객 확인 요청 · 클레임 · A/S(주문된 의뢰) →
+// 동봉 파일 · 견적 이력 → 접힌 구획: 통합 합계 블록 · 경고. 주소에 ?debug=1 을 붙이면 점검용 구획(요율 · 제어값 · 원문)이 더 보인다.
 // 견적 확정(§9 · §12.21) — 항목별 금액을 고쳐 [임시 저장] · [확정]. 입력 상태 한 벌(useSmtReviewDraft)을 세 곳이 고친다:
 // 「견적 확정」 표, 「추가 작업 · 검사」 상세의 체크, 「부품 구매」 상세의 [BOM 단가 가져오기]. 「주요 내용」의 나머지는 받은 견적서를 보기만 한다.
 // 견적서(envelope)는 바깥 JSON 이라 칸이 없거나 모양이 달라도 죽지 않게 smt-envelope.ts 가 타입 가드로 읽는다.
@@ -213,6 +225,49 @@ const showEq = computed(() => {
   const state = shopOrder.value?.state;
   return state === 'ordered' || state === 'canceled';
 });
+// 확인 요청과 클레임은 화면 아래쪽에 있다(§17) — 할 일이 남은 건수를 머리에 띄우고, 누르면 그 자리로 내려간다.
+// 조회는 두 카드와 같은 키라 한 번만 나간다.
+const followRowId = computed(() => (showEq.value ? (detail.value?.order.id ?? null) : null));
+const eqsQuery = useAdminSmtEqsOfOrder(followRowId);
+const claimsQuery = useAdminSmtClaimsOfOrder(followRowId);
+const eqBadge = computed(() => {
+  const eqs = followRowId.value === null ? [] : (eqsQuery.data.value?.data.eqs ?? []);
+  const waiting = eqs.filter((eq) => eq.status === 'requested').length;
+  const answered = eqs.filter((eq) => eq.status === 'answered').length;
+  if (waiting + answered === 0) return null;
+  return {
+    label: `확인 요청 ${String(waiting + answered)}건${answered > 0 ? ' · 회신 옴' : ''}`,
+    title: `회신 대기 ${String(waiting)}건 · 회신 옴 ${String(answered)}건 — 누르면 「고객 확인 요청」으로 내려갑니다`,
+  };
+});
+const claimBadge = computed(() => {
+  const claims = followRowId.value === null ? [] : (claimsQuery.data.value?.claims ?? []);
+  const pending = claims.filter(isSmtClaimPending).length;
+  return pending === 0
+    ? null
+    : { label: `클레임 ${String(pending)}건 처리 중`, title: '누르면 「클레임 · A/S」로 내려갑니다' };
+});
+const eqEl = ref<HTMLElement | null>(null);
+const claimEl = ref<HTMLElement | null>(null);
+function showSection(section: SmtQuoteSection, behavior: ScrollBehavior = 'smooth'): void {
+  (section === 'eq' ? eqEl.value : claimEl.value)?.scrollIntoView({ behavior, block: 'start' });
+}
+// 목록 · 메일의 링크(#eq · #claims)로 들어오면 그 자리에서 연다 — 두 카드가 다 그려져야 자리가 정해진다. 한 번만 옮긴다.
+const landedOn = ref('');
+watch(
+  () => {
+    const section = smtQuoteSectionOf(route.hash);
+    const ready = !eqsQuery.isPending.value && !claimsQuery.isPending.value;
+    return section === null || followRowId.value === null || !ready ? null : { section, at: `${String(followRowId.value)}${route.hash}` };
+  },
+  async (target) => {
+    if (target === null || landedOn.value === target.at) return;
+    landedOn.value = target.at;
+    await nextTick();
+    showSection(target.section, 'auto');
+  },
+  { immediate: true },
+);
 const shopTitle = computed(() => {
   const shop = shopOrder.value;
   if (shop === null) return '';
@@ -267,27 +322,10 @@ const pcba = computed(() => (shownEnvelope.value === null ? null : readSmtPcba(s
 type SmtDialog = 'pcba' | 'estimate' | 'report';
 const dialog = ref<SmtDialog | null>(null);
 
-// 접힌 구획 — 견적서 정보 · 통합 합계 블록 · 경고(확인할 때만 편다).
-const infoOpen = ref(false);
+// 접힌 구획 — 통합 합계 블록 · 경고(확인할 때만 편다).
 const blocksOpen = ref(false);
 const warningsOpen = ref(false);
 const warningCount = computed(() => (view.value?.warnings ?? []).reduce((sum, group) => sum + group.items.length, 0));
-
-// ── 주문 정보 — 견적서 머리(header)에서 읽은 칸 + 서버가 대조한 주인(회원 여부) ──────────────────────
-const memberText = (isMember: boolean | null): string =>
-  isMember === null ? '확인 못 함' : isMember ? '회원' : '회원 아님';
-const customerFields = computed<SmtField[]>(() => {
-  const d = detail.value;
-  if (d === null) return [];
-  return [
-    { key: 'user_edits.owner_name', label: '고객 이름', value: d.order.ownerName ?? '—' },
-    { key: 'user_edits.owner_mb_id', label: '고객 아이디', value: d.order.ownerMbId ?? '—' },
-    { key: 'owner_is_member', label: '회원 여부', value: memberText(d.order.ownerIsMember) },
-    { key: 'header.made_at', label: '만든 시각', value: smtDateTime(d.quote.madeAt ?? view.value?.madeAt) },
-    { key: 'received_at', label: '받은 시각', value: smtDateTime(d.quote.receivedAt) },
-    { key: 'envelope_version', label: '견적서 판', value: d.quote.envelopeVersion },
-  ];
-});
 
 // ── 다시 가져오기 — 이 주문 번호로 SmartSMT 에서 다시 당겨 온다. 새 견적이면 그 견적으로 옮겨 간다. ─────────
 interface PullNotice {
@@ -318,7 +356,7 @@ async function repull(): Promise<void> {
   try {
     const { data } = await pull.mutateAsync(orderId);
     const rowId = data.duplicate ? null : await findSmtQuoteRowId(data.orderId, data.quoteId).catch(() => null);
-    if (rowId !== null && rowId !== quoteRowId.value) await router.push(smtQuoteTo(rowId, returnTo.value));
+    if (rowId !== null && rowId !== quoteRowId.value) await router.push(smtQuoteTo(rowId, returnTo.value, { debug: showDebug.value }));
     pullNotice.value = { duplicate: data.duplicate, quoteId: data.quoteId, fileNote: smtPullReplayNote(data.replay) };
   } catch (e) {
     pullError.value = e instanceof ApiRequestError && e.message !== '' ? e.message : '견적서를 가져오지 못했습니다.';
@@ -376,10 +414,11 @@ async function download(file: AdminSmtQuoteFileType): Promise<void> {
 
 function openQuote(id: number): void {
   if (id === quoteRowId.value) return;
-  void router.push(smtQuoteTo(id, returnTo.value));
+  void router.push(smtQuoteTo(id, returnTo.value, { debug: showDebug.value }));
 }
 
-// ── 요율 · 제어값 / 원문 — 접힌 채로 둔다(확인할 때만 편다) ─────────────────────────────────────
+// ── 요율 · 제어값 / 원문 — 평소에는 숨긴다(§17). SmartSMT 와 값이 다를 때 원인을 찾는 자리라, 주소에 ?debug=1 을 붙이면 접힌 채로 보인다. ──
+const showDebug = computed(() => isSmtDebugQuery(route.query.debug));
 const ratesOpen = ref(false);
 const rawOpen = ref(false);
 const settingTables = computed(() => [
@@ -440,6 +479,13 @@ async function copyRaw(): Promise<void> {
             data-testid="smt-order-requested"
           >
             고객 주문 요청
+          </Badge>
+          <!-- 아래쪽 카드의 할 일(§17) — 누르면 그 자리로 내려간다. -->
+          <Badge v-if="eqBadge !== null" as="button" type="button" variant="warning" :title="eqBadge.title" data-testid="smt-head-eq" @click="showSection('eq')">
+            {{ eqBadge.label }}
+          </Badge>
+          <Badge v-if="claimBadge !== null" as="button" type="button" variant="danger" :title="claimBadge.title" data-testid="smt-head-claims" @click="showSection('claims')">
+            {{ claimBadge.label }}
           </Badge>
         </template>
         <div v-if="detail !== null" class="ml-auto flex items-center gap-2">
@@ -596,6 +642,9 @@ async function copyRaw(): Promise<void> {
         SmartSMT 가 보낸 견적서 그대로입니다 — 담당자가 고친 금액 · PCB · BOM 확정가가 들어 있지 않고, 여기서는 고칠 수 없습니다.
         <Button variant="link" size="xs" @click="viewMode = 'applied'">반영 금액으로 보기</Button>
       </NoticeBand>
+      <!-- 고객 요청(§17) — 누가 · 얼마나 · 언제까지 · 무엇을 시켰나. 검토는 여기서 시작한다. -->
+      <SmtRequestCard :detail="detail" />
+
       <!-- 본문 — smteyes Order 화면과 같은 두 칸: 왼쪽 주요 내용, 오른쪽 분석 결과 패널(좁은 화면에서는 패널이 위로). -->
       <div class="grid items-start gap-4 xl:grid-cols-3">
         <div class="order-last flex min-w-0 flex-col gap-3 xl:order-none xl:col-span-2" data-testid="smt-cards">
@@ -608,10 +657,6 @@ async function copyRaw(): Promise<void> {
             :customer-label="detail.order.ownerName ?? detail.order.ownerMbId ?? ''"
             :project-name="`SMT 의뢰 ${detail.order.orderId}`"
           />
-          <!-- 고객 확인 요청(§13.9) — 주문된 의뢰의 고객에게 조립에 대해 묻는다. 부품은 스마트 BOM 의 Case 에서 묻고 여기에도 보인다. -->
-          <SmtEqCard v-if="showEq" :order-row-id="detail.order.id" />
-          <!-- 클레임 · A/S(§13.14) — 배송한 뒤에만 그려진다(카드가 스스로 가른다). -->
-          <SmtClaimCard v-if="showEq" :order-row-id="detail.order.id" />
           <!-- 주요 내용(§16) — 예상 견적과 같은 네 묶음. 추가 작업 · 검사(체크) · 부품 구매([BOM 단가 가져오기])는 견적 확정의 금액을 고친다. -->
           <SmtOrderItems
             v-model:open="openItem"
@@ -662,15 +707,15 @@ async function copyRaw(): Promise<void> {
         <SmtQuoteSheet v-model:open="sheetOpen" :draft="draft" :currency="currency" :open-parts-signal="openPartsSignal" />
       </div>
 
-      <!-- 고객 요청 — 고객이 SmartSMT 에 쓴 것. 있을 때만. -->
-      <SectionCard v-if="view.request.length > 0" title="고객 요청">
-        <dl class="flex flex-col gap-3 text-sm">
-          <div v-for="field in view.request" :key="field.key" class="flex flex-col gap-0.5">
-            <dt class="text-muted-foreground text-xs" :title="field.key">{{ field.label }}</dt>
-            <dd class="break-words whitespace-pre-wrap">{{ field.value }}</dd>
-          </div>
-        </dl>
-      </SectionCard>
+      <!-- 고객 확인 요청(§13.9) — 주문된 의뢰의 고객에게 조립에 대해 묻는다. 부품은 스마트 BOM 의 Case 에서 묻고 여기에도 보인다.
+           끝나지 않은 건은 머리의 배지가 알린다(§17). -->
+      <div v-if="showEq" ref="eqEl" class="scroll-mt-20">
+        <SmtEqCard :order-row-id="detail.order.id" />
+      </div>
+      <!-- 클레임 · A/S(§13.14) — 배송한 뒤에만 그려진다(카드가 스스로 가른다). 그 전에는 빈 자리가 여백을 차지하지 않게 숨긴다. -->
+      <div v-if="showEq" ref="claimEl" class="scroll-mt-20 empty:hidden">
+        <SmtClaimCard :order-row-id="detail.order.id" />
+      </div>
 
       <!-- 동봉 파일 — 견적서의 파일 목록과 받은 파일을 맞춘 결과. 가져오기(pull) 견적은 파일이 오지 않는다. -->
       <SectionCard title="동봉 파일" flush>
@@ -727,6 +772,7 @@ async function copyRaw(): Promise<void> {
               <TableHead>출처</TableHead>
               <TableHead>만든 시각</TableHead>
               <TableHead>받은 시각</TableHead>
+              <TableHead>견적서 판</TableHead>
               <TableHead>상태</TableHead>
               <TableHead class="text-right">최종 금액</TableHead>
               <TableHead />
@@ -747,6 +793,7 @@ async function copyRaw(): Promise<void> {
               </TableCell>
               <TableCell class="text-muted-foreground tabular-nums">{{ smtDateTime(entry.madeAt) }}</TableCell>
               <TableCell class="text-muted-foreground tabular-nums">{{ smtDateTime(entry.receivedAt) }}</TableCell>
+              <TableCell class="text-muted-foreground tabular-nums">{{ entry.envelopeVersion }}</TableCell>
               <TableCell>
                 <span class="inline-flex flex-wrap items-center gap-1">
                   <Badge :variant="smtQuoteStatusBadge(entry.quoteStatus).variant">{{ smtQuoteStatusBadge(entry.quoteStatus).label }}</Badge>
@@ -776,15 +823,6 @@ async function copyRaw(): Promise<void> {
         </Table>
       </SectionCard>
 
-      <!-- 견적서 정보 — 견적서 머리에서 읽은 칸(고객 · 시각 · 요율 판 · 조건 · 수량). 확인할 때만 편다. -->
-      <SectionCard v-model:open="infoOpen" title="견적서 정보" collapsible>
-        <template #collapsed>견적서 정보 — 고객 · 시각 · 요율 판 · 조건 · 수량</template>
-        <SmtFieldGrid title="고객 · 시각" :fields="customerFields" />
-        <SmtFieldGrid title="요율 판" :fields="view.versions" />
-        <SmtFieldGrid title="조건" :fields="view.conditions" />
-        <SmtFieldGrid title="수량" :fields="view.quantities" />
-      </SectionCard>
-
       <SmtBlocksSection v-model:open="blocksOpen" :blocks="view.blocks" :known="view.known" :currency="currency" />
 
       <!-- 경고 — SmartSMT 가 계산하며 남긴 것. 있을 때만(「주요 내용」이 같은 것을 풀어 보인다). -->
@@ -803,9 +841,10 @@ async function copyRaw(): Promise<void> {
         </div>
       </SectionCard>
 
-      <!-- 요율 · 제어값 — 계산에 쓴 값 그대로(% 는 숫자 그대로 10 = 10%, 피치는 nm). 확인할 때만 편다. -->
-      <SectionCard v-model:open="ratesOpen" title="요율 · 제어값" collapsible>
+      <!-- 점검용(?debug=1) — 요율 · 제어값: 계산에 쓴 값 그대로(% 는 숫자 그대로 10 = 10%, 피치는 nm)와 그 판. -->
+      <SectionCard v-if="showDebug" v-model:open="ratesOpen" title="요율 · 제어값" collapsible>
         <template #collapsed>요율 · 제어값 — 제어값 {{ view.controls.length }}개 · 요율 {{ view.rates.length }}개</template>
+        <SmtFieldGrid title="요율 판" :fields="view.versions" />
         <div class="grid gap-4 lg:grid-cols-2">
           <div v-for="table in settingTables" :key="table.key" class="flex flex-col gap-1.5">
             <h3 class="text-muted-foreground text-xs font-medium">{{ table.title }}</h3>
@@ -832,8 +871,8 @@ async function copyRaw(): Promise<void> {
         </div>
       </SectionCard>
 
-      <!-- 원문 — 받은 견적서 JSON 그대로(관리자 전용 값 포함). 화면이 아직 모르는 칸도 여기서 본다. -->
-      <SectionCard v-model:open="rawOpen" title="원문 (견적서 JSON)" collapsible>
+      <!-- 점검용(?debug=1) — 원문: 받은 견적서 JSON 그대로(관리자 전용 값 포함). 화면이 아직 모르는 칸도 여기서 본다. -->
+      <SectionCard v-if="showDebug" v-model:open="rawOpen" title="원문 (견적서 JSON)" collapsible>
         <template #actions>
           <Button variant="outline" size="xs" @click="void copyRaw()">
             <CheckIcon v-if="copied" />

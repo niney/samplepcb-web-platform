@@ -72,6 +72,12 @@ const countText = computed(
         : '고객에게 확인할 것을 적어 보내고, 주문내역에서 회신을 받습니다'
     }`,
 );
+const emptyText = computed(() => (blockReason.value !== null ? blockText.value : '보낸 확인 요청이 없습니다.'));
+/**
+ * 머리 한 줄만 그리는가(SMT 상세, §17) — 보낸 요청이 없으면 본문 없이 글과 [확인 요청 쓰기]만 남긴다.
+ * SectionCard 는 슬롯이 있는지를 처음 한 번만 보므로 바뀌면 새로 붙인다(:key).
+ */
+const slim = computed(() => !adm.value && eqs.value.length === 0 && error.value === '');
 const sectionTitle = computed(() => `고객 확인 요청${props.topic === undefined ? '' : `·${SMT_EQ_TOPIC_LABELS[props.topic]}`}`);
 const viewEqs = computed(() =>
   eqs.value.map((eq) => ({
@@ -187,12 +193,15 @@ async function withdraw(eq: AdminSmtEqType): Promise<void> {
 
 <template>
   <!-- 두 모양이 슬롯 이름만 다르다(SectionCard #meta ↔ AdmSection #description) — 본문은 하나로 둔다. -->
-  <component :is="adm ? AdmSection : SectionCard" :title="adm ? sectionTitle : ''" data-testid="smt-eq-card">
+  <component :is="adm ? AdmSection : SectionCard" :key="slim ? 'slim' : 'full'" :title="adm ? sectionTitle : ''" data-testid="smt-eq-card">
     <template #title>
       <template v-if="adm">{{ sectionTitle }}</template>
       <template v-else>고객 확인 요청<template v-if="topic !== undefined"> · {{ SMT_EQ_TOPIC_LABELS[topic] }}</template></template>
     </template>
-    <template #meta><span data-testid="smt-eq-count">{{ countText }}</span></template>
+    <template #meta>
+      <span v-if="slim" data-testid="smt-eq-empty">{{ emptyText }}</span>
+      <span v-else data-testid="smt-eq-count">{{ countText }}</span>
+    </template>
     <template #description><span data-testid="smt-eq-count">{{ countText }}</span></template>
     <template #actions>
       <Button
@@ -208,88 +217,88 @@ async function withdraw(eq: AdminSmtEqType): Promise<void> {
         확인 요청 쓰기
       </Button>
     </template>
-    <!-- 띠 자리는 늘 둔다 — SectionCard 는 슬롯이 있는지를 처음 한 번만 본다. -->
-    <template #notice>
+    <!-- 띠 자리는 (한 줄 모양이 아니면) 늘 둔다 — SectionCard 는 슬롯이 있는지를 처음 한 번만 본다. -->
+    <template v-if="!slim" #notice>
       <NoticeBand v-if="error !== ''" tone="destructive" role="alert">{{ error }}</NoticeBand>
     </template>
 
-    <template v-if="viewEqs.length === 0">
-      <AdmEmpty v-if="adm" data-testid="smt-eq-empty">{{ blockReason !== null ? blockText : '보낸 확인 요청이 없습니다.' }}</AdmEmpty>
-      <p v-else class="text-muted-foreground text-sm" data-testid="smt-eq-empty">
-        {{ blockReason !== null ? blockText : '보낸 확인 요청이 없습니다.' }}
-      </p>
+    <template v-if="!slim" #default>
+      <template v-if="viewEqs.length === 0">
+        <AdmEmpty v-if="adm" data-testid="smt-eq-empty">{{ emptyText }}</AdmEmpty>
+        <p v-else class="text-muted-foreground text-sm" data-testid="smt-eq-empty">{{ emptyText }}</p>
+      </template>
+      <ul v-else class="flex flex-col divide-y text-sm" :class="adm ? 'divide-adm-line font-sans' : ''">
+        <li
+          v-for="v in viewEqs"
+          :key="v.eq.id"
+          class="flex flex-col gap-2"
+          :class="adm ? 'px-3.5 py-3.5' : 'py-3 first:pt-0 last:pb-0'"
+          :data-testid="`smt-eq-${v.eq.id}`"
+        >
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <template v-if="adm">
+              <StatusChip :variant="v.statusVariant" data-testid="smt-eq-status">{{ v.statusLabel }}</StatusChip>
+              <StatusChip v-if="topic === undefined" variant="secondary" outline>{{ v.topicLabel }}</StatusChip>
+            </template>
+            <template v-else>
+              <Badge :variant="v.statusVariant" data-testid="smt-eq-status">{{ v.statusLabel }}</Badge>
+              <Badge v-if="topic === undefined" variant="outline">{{ v.topicLabel }}</Badge>
+            </template>
+            <span class="min-w-0 flex-1 text-xs" :class="adm ? 'text-adm-ink-3' : 'text-muted-foreground'">
+              요청 {{ smtDateTime(v.eq.requestedAt) }} · {{ v.eq.requestedBy }}
+              <template v-if="v.eq.answeredAt !== null"> · 회신 {{ smtDateTime(v.eq.answeredAt) }}</template>
+              <template v-if="v.eq.closedAt !== null"> · {{ v.eq.status === 'canceled' ? '취소' : '마침' }} {{ smtDateTime(v.eq.closedAt) }} · {{ v.eq.closedBy }}</template>
+            </span>
+            <Button
+              v-if="v.eq.status === 'requested'"
+              :variant="adm ? 'adm-soft' : 'ghost'"
+              :size="adm ? 'adm-xs' : 'xs'"
+              :disabled="busy"
+              data-testid="smt-eq-cancel"
+              @click="void withdraw(v.eq)"
+            >
+              요청 취소
+            </Button>
+            <Button
+              v-if="v.eq.status === 'requested' || v.eq.status === 'answered'"
+              :size="adm ? 'adm-xs' : 'xs'"
+              :variant="v.eq.status === 'answered' ? (adm ? 'adm-primary' : 'default') : adm ? 'adm-outline' : 'outline'"
+              :disabled="busy"
+              data-testid="smt-eq-close"
+              @click="void finish(v.eq)"
+            >
+              {{ v.eq.status === 'answered' ? '확인 완료' : '회신 없이 마치기…' }}
+            </Button>
+          </div>
+          <p v-if="v.eq.message !== ''" class="whitespace-pre-wrap" :class="adm ? 'text-adm-ink-2' : 'text-muted-foreground'">{{ v.eq.message }}</p>
+          <ol class="flex flex-col gap-1.5">
+            <li v-for="(item, index) in v.eq.items" :key="index" class="flex gap-2" data-testid="smt-eq-item">
+              <span class="w-5 shrink-0 text-right tabular-nums" :class="adm ? 'text-adm-ink-3' : 'text-muted-foreground'">{{ index + 1 }}.</span>
+              <div class="min-w-0 flex-1">
+                <p class="whitespace-pre-wrap">{{ item.question }}</p>
+                <p
+                  class="mt-0.5 whitespace-pre-wrap"
+                  :class="
+                    item.answer === null
+                      ? adm
+                        ? 'text-adm-ink-3 text-xs'
+                        : 'text-muted-foreground text-xs'
+                      : adm
+                        ? 'text-adm-link font-medium'
+                        : 'text-primary font-medium'
+                  "
+                  data-testid="smt-eq-answer"
+                >
+                  {{ item.answer === null ? (v.eq.status === 'requested' ? '회신 대기' : '회신 없음') : `↳ ${item.answer}` }}
+                </p>
+              </div>
+            </li>
+          </ol>
+          <p v-if="v.eq.closeNote !== null" class="text-xs" :class="adm ? 'text-adm-ink-3' : 'text-muted-foreground'" data-testid="smt-eq-note">
+            확인 메모 — {{ v.eq.closeNote }}
+          </p>
+        </li>
+      </ul>
     </template>
-    <ul v-else class="flex flex-col divide-y text-sm" :class="adm ? 'divide-adm-line font-sans' : ''">
-      <li
-        v-for="v in viewEqs"
-        :key="v.eq.id"
-        class="flex flex-col gap-2"
-        :class="adm ? 'px-3.5 py-3.5' : 'py-3 first:pt-0 last:pb-0'"
-        :data-testid="`smt-eq-${v.eq.id}`"
-      >
-        <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <template v-if="adm">
-            <StatusChip :variant="v.statusVariant" data-testid="smt-eq-status">{{ v.statusLabel }}</StatusChip>
-            <StatusChip v-if="topic === undefined" variant="secondary" outline>{{ v.topicLabel }}</StatusChip>
-          </template>
-          <template v-else>
-            <Badge :variant="v.statusVariant" data-testid="smt-eq-status">{{ v.statusLabel }}</Badge>
-            <Badge v-if="topic === undefined" variant="outline">{{ v.topicLabel }}</Badge>
-          </template>
-          <span class="min-w-0 flex-1 text-xs" :class="adm ? 'text-adm-ink-3' : 'text-muted-foreground'">
-            요청 {{ smtDateTime(v.eq.requestedAt) }} · {{ v.eq.requestedBy }}
-            <template v-if="v.eq.answeredAt !== null"> · 회신 {{ smtDateTime(v.eq.answeredAt) }}</template>
-            <template v-if="v.eq.closedAt !== null"> · {{ v.eq.status === 'canceled' ? '취소' : '마침' }} {{ smtDateTime(v.eq.closedAt) }} · {{ v.eq.closedBy }}</template>
-          </span>
-          <Button
-            v-if="v.eq.status === 'requested'"
-            :variant="adm ? 'adm-soft' : 'ghost'"
-            :size="adm ? 'adm-xs' : 'xs'"
-            :disabled="busy"
-            data-testid="smt-eq-cancel"
-            @click="void withdraw(v.eq)"
-          >
-            요청 취소
-          </Button>
-          <Button
-            v-if="v.eq.status === 'requested' || v.eq.status === 'answered'"
-            :size="adm ? 'adm-xs' : 'xs'"
-            :variant="v.eq.status === 'answered' ? (adm ? 'adm-primary' : 'default') : adm ? 'adm-outline' : 'outline'"
-            :disabled="busy"
-            data-testid="smt-eq-close"
-            @click="void finish(v.eq)"
-          >
-            {{ v.eq.status === 'answered' ? '확인 완료' : '회신 없이 마치기…' }}
-          </Button>
-        </div>
-        <p v-if="v.eq.message !== ''" class="whitespace-pre-wrap" :class="adm ? 'text-adm-ink-2' : 'text-muted-foreground'">{{ v.eq.message }}</p>
-        <ol class="flex flex-col gap-1.5">
-          <li v-for="(item, index) in v.eq.items" :key="index" class="flex gap-2" data-testid="smt-eq-item">
-            <span class="w-5 shrink-0 text-right tabular-nums" :class="adm ? 'text-adm-ink-3' : 'text-muted-foreground'">{{ index + 1 }}.</span>
-            <div class="min-w-0 flex-1">
-              <p class="whitespace-pre-wrap">{{ item.question }}</p>
-              <p
-                class="mt-0.5 whitespace-pre-wrap"
-                :class="
-                  item.answer === null
-                    ? adm
-                      ? 'text-adm-ink-3 text-xs'
-                      : 'text-muted-foreground text-xs'
-                    : adm
-                      ? 'text-adm-link font-medium'
-                      : 'text-primary font-medium'
-                "
-                data-testid="smt-eq-answer"
-              >
-                {{ item.answer === null ? (v.eq.status === 'requested' ? '회신 대기' : '회신 없음') : `↳ ${item.answer}` }}
-              </p>
-            </div>
-          </li>
-        </ol>
-        <p v-if="v.eq.closeNote !== null" class="text-xs" :class="adm ? 'text-adm-ink-3' : 'text-muted-foreground'" data-testid="smt-eq-note">
-          확인 메모 — {{ v.eq.closeNote }}
-        </p>
-      </li>
-    </ul>
   </component>
 </template>

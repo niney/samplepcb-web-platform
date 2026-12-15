@@ -147,6 +147,7 @@ const quoteRow = (over: Record<string, unknown> = {}) => ({
   processes: ['pcb', 'parts', 'stencil', 'smt'],
   suppliedPartLines: 0,
   dueOn: null,
+  envelopeVersion: '14',
   ...over,
 });
 const orderRow = (over: Record<string, unknown> = {}) => ({
@@ -706,7 +707,7 @@ describe('SmartSMT 관리자 API — 견적 상세', () => {
 
   it('견적서 전체 · 파일 · 이력을 준다', async () => {
     db.spSmtQuote.findUnique.mockResolvedValue(detailRow());
-    db.spSmtQuote.findMany.mockResolvedValue([quoteRow(), quoteRow({ id: 60n, quoteId: 'Q-0' })]);
+    db.spSmtQuote.findMany.mockResolvedValue([quoteRow({ envelopeVersion: '3' }), quoteRow({ id: 60n, quoteId: 'Q-0', envelopeVersion: '2' })]);
     db.spFile.findMany.mockResolvedValue([{ id: 5n, slot: 'gerber_archive' }]);
     members.mockResolvedValue(new Map([['hong123', {} as never]]));
     const recipient = { source: 'applicant' as const, mbId: 'hong123', companyName: '홍 상사', name: '홍길동', email: 'hong@example.com', phone: '010-0000-0000' };
@@ -728,7 +729,10 @@ describe('SmartSMT 관리자 API — 견적 상세', () => {
       { part: 'bom', name: 'bom.csv', bytes: 33, sha256: 'b'.repeat(64), check: 'missing', fileId: null },
     ]);
     expect(res.body).not.toContain('pathToken');
-    expect(data.history).toMatchObject([{ id: 70, isLatest: true }, { id: 60, quoteId: 'Q-0', isLatest: false }]);
+    expect(data.history).toMatchObject([
+      { id: 70, isLatest: true, envelopeVersion: '3' },
+      { id: 60, quoteId: 'Q-0', isLatest: false, envelopeVersion: '2' },
+    ]);
     expect(db.spFile.findMany).toHaveBeenCalledWith({ where: { refType: 'sp_smt_quote', refId: 70n }, select: { id: true, slot: true } });
     // 통합 견적서의 수신(견적서 주인의 회원 정보) · 공급자(쇼핑몰 기본환경설정) — 견적서에 없는 칸.
     expect(data.recipient).toEqual(recipient);
@@ -737,6 +741,16 @@ describe('SmartSMT 관리자 API — 견적 상세', () => {
     // 부품 블록이 가리키는 BOM 견적 — 저장된 견적서로 찾는다(§12.17).
     expect(data.partsBom).toEqual(partsBom);
     expect(partsBomOf).toHaveBeenCalledWith(envelope, expect.anything());
+  });
+
+  it('조달 방식 — 목록과 같은 판정이고, 사급 줄 수는 견적서에서 센다(§17)', async () => {
+    const withLines = { ...envelope, quote: { integrated: { blocks: [{ block: 'PARTS', detail: { customer_line_count: 2 } }] } } };
+    db.spSmtQuote.findUnique.mockResolvedValue(detailRow({ processes: ['parts', 'smt'], envelope: JSON.stringify(withLines) }));
+    expect((await call('GET', '/smt/quotes/70')).json<Body>().data.supply).toEqual([
+      { kind: 'pcb', mode: 'customer', customerLines: null },
+      { kind: 'parts', mode: 'partial', customerLines: 2 },
+      { kind: 'stencil', mode: 'customer', customerLines: null },
+    ]);
   });
 
   it('없는 견적은 404, 번호가 숫자가 아니면 400', async () => {

@@ -41,13 +41,32 @@ export const isNextSmtRoute = (routeName: string): boolean =>
 // 목록 주소 상태는 모듈 공용 — PCB 화면과 같은 이름으로 다시 내보낸다.
 export { queryPage, queryString, queryTab, replaceListQuery as replaceSmtListQuery } from '@/next/lib/list-query';
 
+/** 상세에서 바로 내려갈 자리(§17) — 주소의 #eq(고객 확인 요청) · #claims(클레임·A/S). 둘 다 화면 아래쪽에 있다. */
+export type SmtQuoteSection = 'eq' | 'claims';
+const SMT_QUOTE_SECTIONS: readonly SmtQuoteSection[] = ['eq', 'claims'];
+export const smtQuoteSectionOf = (hash: string): SmtQuoteSection | null =>
+  SMT_QUOTE_SECTIONS.find((section) => hash === `#${section}`) ?? null;
+
+/** 상세가 점검용 구획(요율 · 제어값 · 원문)을 보이는가 — 주소의 ?debug=1(§17). */
+export const isSmtDebugQuery = (value: MaybeQueryValue): boolean => queryString(value) === '1';
+
 /**
  * 견적 상세로 가는 위치. id 는 sp_smt_quote 의 행 번호(견적 번호 quote_id 가 아니다).
  * returnTo 는 떠나온 목록 주소(검색·탭·쪽 포함) — 상세의 '견적관리로'가 그 자리로 돌아간다.
  */
-export const smtQuoteTo = (id: number, returnTo?: string | null): RouteLocationRaw => {
+export const smtQuoteTo = (
+  id: number,
+  returnTo?: string | null,
+  options: { section?: SmtQuoteSection; debug?: boolean } = {},
+): RouteLocationRaw => {
   const query: LocationQueryRaw = returnTo === undefined || returnTo === null ? {} : { returnTo };
-  return { name: NEXT_SMT_ROUTES.quote, params: { id: String(id) }, query };
+  if (options.debug === true) query.debug = '1';
+  return {
+    name: NEXT_SMT_ROUTES.quote,
+    params: { id: String(id) },
+    query,
+    ...(options.section === undefined ? {} : { hash: `#${options.section}` }),
+  };
 };
 
 /**

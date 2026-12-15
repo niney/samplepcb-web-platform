@@ -35,6 +35,7 @@ import {
   getPartner,
   getPrisma,
   gotoApp,
+  isInView,
   newPhpSession,
   newSession,
   priceSmtPcbPart,
@@ -243,6 +244,10 @@ describe.skipIf(!RUN)('SMT 고객 확인 요청 — 회신 · 조립 게이트 �
     const card = page.getByTestId('smt-eq-card');
     await card.waitFor();
     expect(await card.getByTestId('smt-eq-empty').count()).toBe(1);
+    // 보낸 요청이 없으면 한 줄과 단추만이고, 「주요 내용」 아래에 있다(§17). 머리의 배지는 할 일이 있을 때만.
+    expect((await card.boundingBox())?.height ?? 999).toBeLessThan(70);
+    expect((await card.boundingBox())?.y ?? 0).toBeGreaterThan((await page.getByTestId('smt-order-items').boundingBox())?.y ?? 0);
+    expect(await page.getByTestId('smt-head-eq').count()).toBe(0);
 
     await card.getByTestId('smt-eq-create').click();
     const dialog = page.getByRole('dialog');
@@ -268,6 +273,11 @@ describe.skipIf(!RUN)('SMT 고객 확인 요청 — 회신 · 조립 게이트 �
     // 「이행」 카드가 진행 중인 요청을 알린다.
     await page.getByTestId('smt-assembly-eq').waitFor();
     expect((await page.getByTestId('smt-assembly-eq').innerText()).trim()).toBe('확인 요청 1건 진행 중');
+    // 머리의 배지(§17) — 누르면 아래쪽 카드로 내려간다.
+    expect((await page.getByTestId('smt-head-eq').innerText()).trim()).toBe('확인 요청 1건');
+    await page.evaluate(() => { window.scrollTo(0, 0); });
+    await page.getByTestId('smt-head-eq').click();
+    await expect.poll(() => isInView(page, 'smt-eq-card')).toBe(true);
     await snap(page, 'smt-eq-admin-requested');
 
     expect(await mailKinds('smt_eq_customer_request')).toBe(1);
@@ -394,6 +404,10 @@ describe.skipIf(!RUN)('SMT 고객 확인 요청 — 회신 · 조립 게이트 �
     await row.waitFor();
     expect((await row.getByTestId('smt-eq-status').innerText()).trim()).toBe('회신 옴');
     expect((await row.getByTestId('smt-eq-answer').allInnerTexts()).map((text) => text.replace('↳', '').trim())).toEqual([A1, A2]);
+    // 목록에서 오면 그 카드 자리에서 열린다(#eq, §17).
+    expect(new URL(page.url()).hash).toBe('#eq');
+    await expect.poll(() => isInView(page, 'smt-eq-card')).toBe(true);
+    expect((await page.getByTestId('smt-head-eq').innerText()).trim()).toBe('확인 요청 1건 · 회신 옴');
     await snap(page, 'smt-eq-admin-answered');
 
     await row.getByTestId('smt-eq-close').click();
@@ -403,6 +417,7 @@ describe.skipIf(!RUN)('SMT 고객 확인 요청 — 회신 · 조립 게이트 �
     await dialog.getByRole('button', { name: '확인 완료', exact: true }).click();
     await dialog.waitFor({ state: 'detached', timeout: 30_000 });
     await page.getByTestId('smt-assembly-eq').waitFor({ state: 'detached', timeout: 30_000 });
+    await page.getByTestId('smt-head-eq').waitFor({ state: 'detached' });
     expect((await row.getByTestId('smt-eq-status').innerText()).trim()).toBe('확인 완료');
     expect((await row.getByTestId('smt-eq-note').innerText()).trim()).toContain('회신대로 진행');
     await snap(page, 'smt-eq-admin-closed');

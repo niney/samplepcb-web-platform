@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import {
+  SMARTSMT_PARTS_FORM_LABELS,
   SMARTSMT_PART_MATCH_LABELS,
   SMARTSMT_SUBSTITUTE_LABELS,
   SMARTSMT_VALUATION_LABELS,
@@ -58,7 +59,6 @@ const splitText = computed(() => {
   if (split.excluded.lines > 0) parts.push(`검색 제외 ${String(split.excluded.lines)}줄(EXCLUDED — 사지 않음)`);
   return `머리의 ${String(props.parts.total.lines)}종 · ${String(props.parts.total.refs)}개 = ${parts.join(' + ')} — REF 수는 PCBA 한 장분.`;
 });
-const formText = (form: string): string => (form === 'reel' ? '릴' : form);
 // 환율 — 기준 시각(fx_at)이 없으면 그렇다고 적는다(판 13 실견적은 null, §12.2).
 const fxText = computed(() => {
   const fx = props.parts.fx;
@@ -383,7 +383,7 @@ const unitWon = (value: number | null): string =>
       </div>
       <div v-if="parts.partsForm !== null" class="flex gap-1.5">
         <dt>부품 형태</dt>
-        <dd class="text-foreground">{{ formText(parts.partsForm) }}</dd>
+        <dd class="text-foreground">{{ smartsmtLabel(SMARTSMT_PARTS_FORM_LABELS, parts.partsForm) }}</dd>
       </div>
     </dl>
   </SmtItemDetail>

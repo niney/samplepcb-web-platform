@@ -72,7 +72,7 @@ const STATUS_VARIANTS: Readonly<Record<SmtEqStatus, 'warning' | 'info' | 'succes
 const viewItems = computed(() =>
   items.value.map((eq) => ({
     eq,
-    to: eq.quoteRowId === null ? null : smtQuoteTo(eq.quoteRowId, route.fullPath),
+    to: eq.quoteRowId === null ? null : smtQuoteTo(eq.quoteRowId, route.fullPath, { section: 'eq' }),
     statusLabel: SMT_EQ_STATUS_LABELS[eq.status],
     statusVariant: STATUS_VARIANTS[eq.status],
     topicLabel: SMT_EQ_TOPIC_LABELS[eq.topic],

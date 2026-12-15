@@ -373,8 +373,10 @@ export const AdminSmtQuoteDetailResponse = z.object({
     files: z.array(AdminSmtQuoteFile),
     /** 관리자가 항목 금액을 고쳐 저장한 것. 없으면 null. */
     review: AdminSmtReview.nullable(),
-    /** 같은 주문의 견적들(최근 것부터). */
-    history: z.array(AdminSmtQuoteSummary.extend({ isLatest: z.boolean() })),
+    /** 같은 주문의 견적들(최근 것부터). envelopeVersion 은 견적서 양식의 판이다. */
+    history: z.array(AdminSmtQuoteSummary.extend({ isLatest: z.boolean(), envelopeVersion: z.string() })),
+    /** 이 견적의 품목별 조달 방식(§17) — 견적관리 목록의 「요청 조달 방식」과 같은 판정. */
+    supply: z.array(AdminSmtSupplyMode),
     /**
      * 통합 견적서의 「수신」 — 견적서 주인(owner_mb_id)의 지금 회원 정보. SmartSMT 로그인 인계(spcb/sso/smartsmt.php)와 같은 규칙
      * (회사명 = 회원 프로필 → mb_2, 연락처 = 휴대폰 → 일반전화, 이메일이 아이디와 같으면 뺀다)이라 smteyes 의 수신 칸과 같은 값이다.
@@ -702,6 +704,8 @@ export const SMARTSMT_PART_MATCH_LABELS: Readonly<Record<string, string>> = {
   EXCLUDED: '제외',
 };
 export const SMARTSMT_PACKING_MODE_LABELS: Readonly<Record<string, string>> = { STANDARD: '기본 포장' };
+/** user_edits.preorder.parts_form — 부품을 어떤 모양으로 공급하나. 실제 견적서에서 본 값은 reel 뿐이다. */
+export const SMARTSMT_PARTS_FORM_LABELS: Readonly<Record<string, string>> = { reel: '릴', cut: '컷테이프', cut_tape: '컷테이프' };
 /** header.quantities 의 칸 이름 — 판 9 의 이름(…_set_qty)과 양식 0.3 의 이름을 함께 둔다. */
 export const SMARTSMT_QUANTITY_LABELS: Readonly<Record<string, string>> = {
   make_set_qty: '제작 수량 (SET)',

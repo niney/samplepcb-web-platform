@@ -177,6 +177,12 @@ export const SmtClaimView = z.object({
 });
 export type SmtClaimViewType = z.infer<typeof SmtClaimView>;
 
+/** 할 일이 남은 클레임인가 — 접수됨 · 검토 중, 그리고 재작업으로 종결했지만 아직 재발송 전(클레임 큐의 「할 일」 탭과 같은 뜻). */
+export const isSmtClaimPending = (claim: Pick<SmtClaimViewType, 'status' | 'resolutionKind' | 'reworkStatus'>): boolean =>
+  claim.status === 'open' ||
+  claim.status === 'reviewing' ||
+  (claim.status === 'resolved' && claim.resolutionKind === 'rework' && claim.reworkStatus !== null && claim.reworkStatus !== 'shipped');
+
 export const SmtClaimEligibility = z.object({
   canSubmit: z.boolean(),
   reason: z.enum(SMT_CLAIM_ELIGIBILITY_REASONS).nullable(),

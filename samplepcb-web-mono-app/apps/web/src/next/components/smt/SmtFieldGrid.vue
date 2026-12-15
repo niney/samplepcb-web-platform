@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { SmtField } from './smt-envelope';
 
-// 견적서 칸 몇 개를 이름 · 값 격자로 — 견적 상세의 '주문 정보'(요율 판·조건·수량)가 같은 모양으로 쓴다.
+// 견적서 칸 몇 개를 이름 · 값 격자로 — 견적 상세의 점검용 「요율 · 제어값」(요율 판)이 쓴다.
 // 이름 위에 마우스를 올리면 견적서의 칸 이름(key)이 보인다 — 원문과 맞춰 볼 때.
 defineProps<{ title: string; fields: readonly SmtField[] }>();
 </script>

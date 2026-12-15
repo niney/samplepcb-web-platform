@@ -1,22 +1,10 @@
-import {
-  SMARTSMT_ASSEMBLY_SIDES_LABELS,
-  SMARTSMT_BASIS_LABELS,
-  SMARTSMT_LINE_GROUP_LABELS,
-  SMARTSMT_ORDER_SCENARIO_LABELS,
-  SMARTSMT_PACKING_MODE_LABELS,
-  SMARTSMT_PROCESS_LABELS,
-  SMARTSMT_QUANTITY_LABELS,
-  SMARTSMT_REFLOW_LABELS,
-  SMARTSMT_STRATEGY_LABELS,
-  SMARTSMT_SUPPLY_LABELS,
-  smartsmtLabel,
-} from '@sp/api-contract';
+import { SMARTSMT_BASIS_LABELS, SMARTSMT_LINE_GROUP_LABELS, smartsmtLabel } from '@sp/api-contract';
 
 // SmartSMT 견적서(envelope)를 화면용 값으로 읽는다 — 견적 상세(SmtQuotePage)가 쓴다.
 //
 // 견적서는 바깥(SmartSMT)이 만든 JSON 이고 계약은 꼭 필요한 칸만 검사한다(나머지는 모르는 칸까지 그대로 온다).
 // 칸 구성은 「견적서 전송 양식 0.3」으로 짠 뒤 **실제 견적서(envelope_version 9, 2026-11-18 수신분)** 에 맞춰 고쳤다 —
-// 추정 금액(estimated_*) · 수량 칸 이름(…_set_qty) · 주문 공정(processes) · 고객 요청(quote_request.text · preorder).
+// 추정 금액(estimated_*) 등. 고객이 요청한 것(수량 · 납기 · 조건 · 요청 글)은 smt-request.ts 가 읽는다(§17).
 // 양식은 또 바뀔 수 있다. 그래서 모든 칸을 타입 가드로 읽고, 없거나 모양이 다르면 빈 값('—')으로 둔다 —
 // 화면이 죽지 않는 것이 먼저다. 아는 칸에 없는 값은 '원문' 섹션에서 그대로 볼 수 있다.
 // 코드 값은 계약의 라벨 사전으로 읽고, 사전에 없으면 코드 그대로(smartsmtLabel).
@@ -130,12 +118,6 @@ export interface SmtWarningGroup {
   items: string[];
 }
 
-export interface SmtRequestField {
-  key: string;
-  label: string;
-  value: string;
-}
-
 export interface SmtEntry {
   key: string;
   value: string;
@@ -148,8 +130,6 @@ export interface SmtQuoteView {
   /** 예시(기본) 요율로 계산된 견적인가 — 실제 요율이 아니라는 경고. */
   policyIsDefault: boolean;
   versions: SmtField[];
-  conditions: SmtField[];
-  quantities: SmtField[];
   lines: SmtLine[];
   subtotals: SmtSubtotal[];
   costs: SmtCost[];
@@ -159,7 +139,6 @@ export interface SmtQuoteView {
   /** 참고값 — 금액이 확인된 블록의 합(integrated.known). 합계가 아니다. */
   known: SmtKnown | null;
   warnings: SmtWarningGroup[];
-  request: SmtRequestField[];
   controls: SmtEntry[];
   rates: SmtEntry[];
 }
@@ -171,25 +150,6 @@ const VERSION_FIELDS: readonly (readonly [string, string])[] = [
   ['catalog_version', '항목 목록'],
   ['calculator_version', '계산 순서'],
 ];
-
-// 사람이 정한 조건 — 사전이 있는 코드는 라벨로.
-const CONDITION_FIELDS: readonly (readonly [string, string, Labels | null])[] = [
-  ['strategy', '구분', SMARTSMT_STRATEGY_LABELS],
-  ['order_scenario', '주문 유형', SMARTSMT_ORDER_SCENARIO_LABELS],
-  ['assembly_sides', '실장 면', SMARTSMT_ASSEMBLY_SIDES_LABELS],
-  ['reflow_atmosphere', '리플로우', SMARTSMT_REFLOW_LABELS],
-  ['parts_supply', '부품 조달', SMARTSMT_SUPPLY_LABELS],
-  ['metal_mask_supply', '메탈마스크 조달', SMARTSMT_SUPPLY_LABELS],
-  ['metal_mask_sets', '메탈마스크 SET 수', null],
-  ['feeder_slots', '피더 칸 수', null],
-  ['cut_tape_types', '컷테이프 종수', null],
-  ['fixture_quantity', '고정지그 수', null],
-  ['hand_solder_pins', '수삽 핀 수 (보드 1장분)', null],
-  ['packing_mode', '포장', SMARTSMT_PACKING_MODE_LABELS],
-];
-
-// 수량은 온 칸을 온 순서대로 보인다 — 칸 이름이 양식 0.3(set_qty …)과 판 9(make_set_qty …)에서 다르다.
-// 라벨은 계약의 SMARTSMT_QUANTITY_LABELS, 사전에 없는 칸은 이름 그대로.
 
 const ESTIMATED_FINAL_FIELDS: readonly (readonly [string, string])[] = [
   ['estimated_supply_price', '추정 공급가'],
@@ -223,22 +183,6 @@ const WARNING_FIELDS: readonly (readonly [string, string])[] = [
   ['input_warnings', '입력값끼리 어긋남'],
 ];
 
-// remark · remark_warn 은 견적서 바닥에 들어가는 글이다(고객이 쓴 요청사항은 quote_request).
-const REQUEST_FIELDS: readonly (readonly [string, string])[] = [
-  ['quote_request', '고객 요청사항'],
-  ['due_date', '희망 납품일'],
-  ['remark', '견적서 비고'],
-  ['remark_warn', '견적서 주의 문구'],
-];
-
-// 주문 전 단계에서 고객이 고른 값(user_edits.preorder). rush 는 참일 때만 보인다.
-const PREORDER_FIELDS: readonly (readonly [string, string])[] = [
-  ['extra_note', '추가 요청'],
-  ['extras', '추가 작업'],
-  ['parts_form', '부품 형태'],
-  ['region', '지역'],
-];
-
 /** 경고 한 건 — 글자는 그대로, 객체는 message(또는 code·reason)를 앞세우고 없으면 JSON. */
 const warningText = (value: unknown): string => {
   if (!isRecord(value)) return valueText(value);
@@ -246,19 +190,6 @@ const warningText = (value: unknown): string => {
   const code = asText(value.code) ?? asText(value.reason);
   if (message !== null && message !== '') return code === null ? message : `${code} — ${message}`;
   return JSON.stringify(value);
-};
-
-/**
- * 고객이 쓴 값 — 비었으면 null(섹션에서 뺀다). 객체는 들여쓴 JSON.
- * quote_request 는 판 9 에서 { text, mb_id, mb_name, updated_at } 객체로 온다 — 글(text)만 보인다(쓴 사람은 주문 정보에 있다).
- */
-const requestText = (value: unknown): string | null => {
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'string') return value.trim() === '' ? null : value;
-  if (isRecord(value) && typeof value.text === 'string') return value.text.trim() === '' ? null : value.text;
-  if (isRecord(value) && Object.keys(value).length === 0) return null;
-  if (Array.isArray(value) && value.length === 0) return null;
-  return typeof value === 'object' ? JSON.stringify(value, null, 2) : rawText(value);
 };
 
 const readLine = (value: unknown): SmtLine | null => {
@@ -320,12 +251,8 @@ const readEstimates = (
 export function readSmtQuoteView(envelope: Readonly<Record<string, unknown>>): SmtQuoteView {
   const header = asRecord(envelope.header);
   const quote = asRecord(envelope.quote);
-  const quantities = asRecord(header.quantities);
   const integrated = asRecord(quote.integrated);
   const known = isRecord(integrated.known) ? integrated.known : null;
-  const edits = asRecord(header.user_edits);
-  const preorder = asRecord(edits.preorder);
-  const processes = stringsOf(header.processes);
   // 문서 예시가 문자열 "false" 였다(docs §6-6) — 글자 'true' 도 참으로 읽는다. 머리에 없으면 quote 쪽 칸.
   const policyFlag = header.policy_is_default ?? quote.policy_is_default;
 
@@ -335,27 +262,6 @@ export function readSmtQuoteView(envelope: Readonly<Record<string, unknown>>): S
     lang: asText(header.lang),
     policyIsDefault: policyFlag === true || policyFlag === 'true',
     versions: VERSION_FIELDS.map(([key, label]) => ({ key, label, value: valueText(header[key]) })),
-    conditions: [
-      ...(processes.length === 0
-        ? []
-        : [
-            {
-              key: 'processes',
-              label: '주문 공정',
-              value: processes.map((code) => smartsmtLabel(SMARTSMT_PROCESS_LABELS, code)).join(' · '),
-            },
-          ]),
-      ...CONDITION_FIELDS.map(([key, label, labels]) => ({
-        key,
-        label,
-        value: labels === null ? valueText(header[key]) : labelText(header[key], labels),
-      })),
-    ],
-    quantities: Object.entries(quantities).map(([key, value]) => ({
-      key,
-      label: smartsmtLabel(SMARTSMT_QUANTITY_LABELS, key),
-      value: valueText(value),
-    })),
     lines: asArray(quote.lines).flatMap((entry) => readLine(entry) ?? []),
     subtotals: asArray(quote.subtotals).flatMap((entry) =>
       isRecord(entry) ? [{ label: valueText(entry.label), amount: asNumber(entry.amount) }] : [],
@@ -374,17 +280,6 @@ export function readSmtQuoteView(envelope: Readonly<Record<string, unknown>>): S
       const items = asArray(quote[key]).map(warningText);
       return items.length === 0 ? [] : [{ key, label, items }];
     }),
-    request: [
-      ...REQUEST_FIELDS.flatMap(([key, label]) => {
-        const value = requestText(header[key]);
-        return value === null ? [] : [{ key, label, value }];
-      }),
-      ...(preorder.rush === true ? [{ key: 'preorder.rush', label: '긴급 제작', value: '요청함' }] : []),
-      ...PREORDER_FIELDS.flatMap(([key, label]) => {
-        const value = requestText(preorder[key]);
-        return value === null ? [] : [{ key: 'preorder.' + key, label, value }];
-      }),
-    ],
     controls: entriesOf(header.controls),
     rates: entriesOf(header.rates),
   };

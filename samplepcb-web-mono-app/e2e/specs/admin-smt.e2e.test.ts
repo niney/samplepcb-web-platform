@@ -412,10 +412,16 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 견적관리 · 상세 · 연동
     expect((await page.getByTestId('smt-analysis-totals').innerText()).replace(/\s+/g, ' ')).toContain('최종합계 미정');
     expect((await page.getByTestId('smt-analysis-order').innerText()).replace(/\s+/g, ' ')).toContain('메탈마스크 120,000원');
 
-    // 견적서 정보(접힘) — 견적서 머리의 칸을 라벨 사전으로(양면·도급·샘플), 요율 판, 고객.
-    await page.getByRole('button', { name: /견적서 정보/ }).click();
-    const body = await page.locator('body').innerText();
-    for (const text of ['견적서 정보', 'PRICING_V1', '양면', '도급', '대기', 'E2E 고객', member]) expect(body).toContain(text);
+    // 고객 요청(§17) — 맨 위 카드. 옛 양식(0.3)이라 합계 칸이 없어 온 수량 칸을 이름과 함께 보인다. 공정 목록이 없으면 전부 도급이다.
+    // 고객사 · 담당자는 견적서에 적힌 이름(E2E 고객)이 아니라 그 회원의 지금 정보다.
+    const requestA2 = (await page.getByTestId('smt-request').innerText()).replace(/\s+/g, ' ');
+    for (const text of ['고객사', member, '고객 담당자', '조립 수량 20세트 · 샘플', '조립 보드 수 20', '희망 납기 미지정', '조립 조건 양면 · 일반 Air', '조달 방식 전체 · 도급', '피더 칸 수 96칸']) {
+      expect(requestA2).toContain(text);
+    }
+    // 값이 없는 칸(수삽 핀 0 · 지그 0)과 글 자리는 그리지 않는다. 「견적서 정보」는 없어졌다.
+    for (const text of ['E2E 고객', '수삽 핀 수', '고정지그', '긴급 제작']) expect(requestA2).not.toContain(text);
+    expect(await page.getByTestId('smt-request-notes').count()).toBe(0);
+    expect(await page.getByText('견적서 정보').count()).toBe(0);
 
     // 예상 견적 창 — 통합 견적서(보기만 한다, 입력칸 없음). 줄 120,000 · 간접비 63,840 · 기업이윤 86,184(받은 값 그대로).
     // 이 견적은 PCB 가 트랙에 이어져 있어 반영 금액(기본, §9.7)은 다시 계산한다 — 받은 값은 SmartSMT 원본으로 본다.
@@ -460,12 +466,18 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 견적관리 · 상세 · 연동
     expect(historyText).toContain(QUOTE_A1);
     expect(historyText).toContain(QUOTE_A2);
     expect(historyText).toContain('최신');
+    expect((await history.locator('thead').innerText()).replace(/\s+/g, ' ')).toContain('견적서 판');
 
-    // 처음 연 모양(요율·원문은 접힘) 그대로 한 장 — 그다음 접힌 섹션을 펴서 확인한다.
+    // 처음 연 모양 그대로 한 장 — 요율 · 원문은 점검용이라 평소에는 없고, 주소에 ?debug=1 을 붙이면 접힌 채로 나온다(§17).
     await snapTop(page, 'admin-smt-detail');
+    expect(await page.getByRole('button', { name: /요율 · 제어값|원문/ }).count()).toBe(0);
+    const debugUrl = new URL(page.url());
+    debugUrl.searchParams.set('debug', '1');
+    await page.goto(debugUrl.href);
+    await page.getByTestId('smt-analysis').waitFor();
     await page.getByRole('button', { name: /요율 · 제어값/ }).click();
     const settings = await page.locator('body').innerText();
-    for (const text of ['policy.vat_rate', 'stencil.fixed', '120000']) expect(settings).toContain(text);
+    for (const text of ['PRICING_V1', 'policy.vat_rate', 'stencil.fixed', '120000']) expect(settings).toContain(text);
     await page.getByRole('button', { name: /원문/ }).click();
     expect((await page.getByTestId('smt-raw').textContent()) ?? '').toContain(`"order_id": "${ORDER_A}"`);
     await snapTop(page, 'admin-smt-detail-expanded');
@@ -626,20 +638,23 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 견적관리 · 상세 · 연동
     expect(await page.getByTestId('smt-basic-work-open').count()).toBe(0); // 줄이 전부인 항목은 [상세보기]가 없다
     expect(await page.getByTestId('smt-pcb-spec').count()).toBe(0);
     expect((await page.getByTestId('smt-pcb-warn').textContent()) ?? '').toContain('확인');
-    await page.getByRole('button', { name: /견적서 정보/ }).click();
 
-    const body = await page.locator('body').innerText();
+    // 고객 요청(§17) — 「주요 내용」보다 위에 있다. 수량 · 납기 · 공급 형태 · 조립 조건과 고객이 쓴 글, 긴급 요청 표지.
+    const request = page.getByTestId('smt-request');
+    const requestText = (await request.innerText()).replace(/\s+/g, ' ');
     for (const text of [
-      '주문 공정',
-      'PCB · 부품 · 메탈마스크 · SMT',
-      '제작 수량 (SET)',
-      '가격 기준 수량 (SET)',
-      '기본 포장',
-      '긴급 제작',
-      '긴급 제작 테스트입니다',
+      '조립 수량 5세트 · 샘플 제작 5, 예비 없음 · PCB 가격 기준 5장',
+      '희망 납기 2026-11-20 긴급 제작',
+      '부품 공급 형태 릴',
+      '조립 조건 양면 · 일반 Air · 기본 포장',
+      '조달 방식 전체 · 도급',
+      '고객 요청사항 [긴급 제작 요청] 긴급 제작 테스트입니다',
     ]) {
-      expect(body).toContain(text);
+      expect(requestText).toContain(text);
     }
+    const [requestBox, itemsBox] = [await request.boundingBox(), await page.getByTestId('smt-order-items').boundingBox()];
+    expect(requestBox?.y ?? 0).toBeLessThan(itemsBox?.y ?? 0);
+    const body = await page.locator('body').innerText();
     // PCB 제작 카드(§12.3) — smteyes 카드와 같은 이름 · 순서 · 표시값(거버 키 → 이름, mm → mil, green → 녹색),
     // 금액 · 장당 · 조립 세트 → PCB 장 수, 사양 층수(4) ↔ 거버에서 잰 구리층(6) 경고. 거버 원키는 표에 나오지 않는다.
     const pcbRow = (await page.getByTestId('smt-pcb').textContent()) ?? '';

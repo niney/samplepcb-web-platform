@@ -27,7 +27,8 @@ export const smtEqCustomerUrl = (odId: string, eqId: number): string =>
   `${WEB_BASE_URL}/shop/orderinquiryview.php?od_id=${encodeURIComponent(odId)}#smt-eq-${String(eqId)}`;
 
 /** 관리자 SMT 상세 — 회신 알림이 그 의뢰로 보낸다. */
-export const smtAdminQuoteUrl = (quoteRowId: number): string => `${WEB_BASE_URL}/app/admin/smt/quotes/${String(quoteRowId)}`;
+// #eq — 상세가 「고객 확인 요청」 자리로 내려간다(§17).
+export const smtAdminQuoteUrl = (quoteRowId: number): string => `${WEB_BASE_URL}/app/admin/smt/quotes/${String(quoteRowId)}#eq`;
 
 const button = (href: string, label: string): string => `
       <div style="padding-top:20px;">
