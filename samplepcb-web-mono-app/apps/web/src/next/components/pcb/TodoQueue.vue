@@ -142,7 +142,7 @@ function openCase(specId: number): void {
             </span>
           </TableCell>
           <TableCell>
-            <CustomerCell :name="row.customerName" :mb-id="row.mbId" stacked />
+            <CustomerCell :name="row.customerName" :mb-id="row.mbId" :smt="row.smt" stacked />
           </TableCell>
           <TableCell>
             <span class="inline-flex items-center gap-1.5">

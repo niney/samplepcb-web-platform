@@ -8,6 +8,7 @@ import rowChevronWhite from '@/assets/admin/chevron-row-white.svg';
 import { useAdminBomOrders, type AdminBomOrderFilters } from '@/admin/useAdminBomOrders';
 import { useAdminBomPoCross, type AdminBomPoCrossFilters } from '@/admin/useAdminBomPos';
 import { smartbomFmtWon } from '@/admin/smartbom';
+import { useAdminOrigin } from '@/next/lib/admin-origin';
 import { queryPage, queryTab, replaceListQuery } from '@/next/lib/list-query';
 import { smartbomCaseTo } from '@/next/smartbom-navigation';
 import { smtQuoteTo } from '@/next/smt-navigation';
@@ -23,18 +24,20 @@ import TableEmptyRow from '@/next/components/common/TableEmptyRow.vue';
 import type { QueueTab } from '@/next/components/common/queue-tabs';
 import { bomPoShipmentBadge, bomPoStatusBadge, type BomBadge } from '@/next/components/smartbom/smartbom-badges';
 
-// 발주 워크큐 — 구매 담당의 화면. 큐 흐름: 발주 대기(결제 완료+미발주, 주문 축) → 확인 대기(issued) →
-// 진행 중(confirmed) → 마감. 발주서 발행·상세 조작은 Case 상세(발주 패널)가 전담 — 여기선 큐와 진입만.
+// 발주 워크큐 — 구매 담당의 화면. 큐 흐름: 발주 대기(결제 완료+미발주, 주문 축) → 구매 확인 대기(공급사 issued — 관리자가 구매
+// 완료 처리) · 확인 대기(협력사 issued — 협력사가 확인) → 진행 중(confirmed) → 마감. 발주서 발행·상세 조작은 Case 상세(발주 패널)가
+// 전담 — 여기선 큐와 진입만. issued 를 둘로 가른 까닭: 한 칸에 두면 관리자가 할 일이 협력사 차례에 섞여 배지에 잡히지 않는다(SMT §20).
 //
 // 모양은 피그마 Samplepcb_Admin 「02-4 BOM_발주」(324:1173, 2026-12-10): 제목+설명 한 줄 → 알약 탭 → 출처 고르기 → 1632px
 // 기준 표(행 66px). 시안은 발주 대기 표만 그렸다(주문번호 · 고객명 · Case([BOM]·[SMT] + 제목 + '발주 전') · 주문 금액 ·
-// [발주하기 >]). 발주서 축 세 탭(확인 대기 · 진행 중 · 마감)은 같은 틀에 기존 칸을 옮겨 담는다. 시안 탭의 '빌주 대기'는 오타.
+// [발주하기 >]). 발주서 축 탭(구매 확인 대기 · 확인 대기 · 진행 중 · 마감)은 같은 틀에 기존 칸을 옮겨 담는다. 시안 탭의 '빌주 대기'는 오타.
 
-type TabKey = 'awaiting' | 'issued' | 'confirmed' | 'closed';
-const TAB_KEYS: readonly TabKey[] = ['awaiting', 'issued', 'confirmed', 'closed'];
+type TabKey = 'awaiting' | 'purchase' | 'reply' | 'confirmed' | 'closed';
+const TAB_KEYS: readonly TabKey[] = ['awaiting', 'purchase', 'reply', 'confirmed', 'closed'];
 const TAB_LABELS: Record<TabKey, string> = {
   awaiting: '발주 대기',
-  issued: '확인 대기',
+  purchase: '구매 확인 대기',
+  reply: '확인 대기',
   confirmed: '진행 중',
   closed: '마감',
 };
@@ -54,11 +57,11 @@ const orderQuery = useAdminBomOrders(orderFilters);
 const awaitingItems = computed(() => orderQuery.data.value?.data.items ?? []);
 const awaitingTotal = computed(() => orderQuery.data.value?.data.total ?? 0);
 
-// 확인 대기/진행 중/마감 = 발주서 축(횡단 목록)
+// 구매 확인 대기/확인 대기/진행 중/마감 = 발주서 축(횡단 목록)
 const poFilters = ref<AdminBomPoCrossFilters>({
   page: tab.value === 'awaiting' ? 1 : initialPage,
   pageSize: 20,
-  tab: tab.value === 'awaiting' ? 'issued' : tab.value,
+  tab: tab.value === 'awaiting' ? 'purchase' : tab.value,
 });
 const poQuery = useAdminBomPoCross(poFilters);
 const poItems = computed(() => poQuery.data.value?.data.items ?? []);
@@ -72,9 +75,10 @@ const tabCount = (key: TabKey): number | null => {
   }
   return poCounts.value === null ? null : poCounts.value[key];
 };
-// 발주 대기가 구매 담당의 "지금 할 일" 칸이다.
+// 발주 대기와 구매 확인 대기가 구매 담당의 "지금 할 일" 칸이다.
+const ATTENTION: readonly TabKey[] = ['awaiting', 'purchase'];
 const tabs = computed<QueueTab<TabKey>[]>(() =>
-  TAB_KEYS.map((key) => ({ key, label: TAB_LABELS[key], count: tabCount(key), attention: key === 'awaiting' })),
+  TAB_KEYS.map((key) => ({ key, label: TAB_LABELS[key], count: tabCount(key), attention: ATTENTION.includes(key) })),
 );
 
 watch(tab, (key) => {
@@ -96,7 +100,9 @@ const onOriginChange = (): void => {
 };
 
 // 발행·조작은 Case 상세 발주 패널로 — from=pos 는 발주 섹션만 펼친다(§6.12).
-const poCaseTo = (quoteId: string) => smartbomCaseTo(quoteId, 'pos');
+// SMT 메뉴의 탭에서 열었으면 그 목록으로 돌아오게 지금 주소를 실어 보낸다.
+const embedded = useAdminOrigin();
+const poCaseTo = (quoteId: string) => smartbomCaseTo(quoteId, 'pos', undefined, embedded === 'smt' ? route.fullPath : null);
 const firstUnissued = (item: AdminBomOrderListItemType): string | null =>
   (item.cases.find((entry) => entry.poCount === 0) ?? item.cases[0])?.quoteId ?? null;
 // 선적 배지는 있을 수도 없을 수도 있어 0~1개 배열로 그린다(템플릿에서 null 분기 없이).
@@ -215,7 +221,7 @@ const bareTitle = (title: string): string => title.replace(/^\[SMT\]\s*/, '');
       />
     </template>
 
-    <!-- 확인 대기/진행 중/마감 — 발주서 축(횡단) -->
+    <!-- 구매 확인 대기/확인 대기/진행 중/마감 — 발주서 축(횡단) -->
     <template v-else>
       <Table variant="adm" font="sans" class="mt-5 min-w-[1400px] table-fixed">
         <colgroup>
@@ -262,6 +268,10 @@ const bareTitle = (title: string): string => title.replace(/^\[SMT\]\s*/, '');
                   >[SMT]</RouterLink><span v-else class="text-adm-primary font-bold" :title="smtTitle(item.smt)" data-testid="smt-tag">[SMT]</span>
                 </template>
                 <span v-else class="text-adm-primary font-bold">[BOM]</span> <span>{{ bareTitle(item.quoteTitle) }}</span>
+              </span>
+              <!-- SMT 의뢰의 부품은 이름이 같은 것이 여럿일 수 있다(같은 파일로 다시 낸 의뢰) — 의뢰 번호와 고객으로 가른다. -->
+              <span v-if="item.smt !== null" class="text-adm-ink-4 block truncate text-xs leading-4" data-testid="bom-po-smt-ref">
+                <span class="font-mono">{{ item.smt.orderId }}</span> · {{ item.smt.ownerName ?? item.smt.ownerMbId ?? '고객 모름' }}
               </span>
             </TableCell>
             <TableCell>

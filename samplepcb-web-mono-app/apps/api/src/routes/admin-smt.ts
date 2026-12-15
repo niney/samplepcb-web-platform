@@ -18,6 +18,8 @@ import {
   AdminSmtBadgeCountsResponse,
   AdminSmtPaymentListResponse,
   AdminSmtPullBody,
+  AdminSmtPoBoardQuery,
+  AdminSmtPoBoardResponse,
   AdminSmtQueueListQuery,
   AdminSmtQueueListResponse,
   AdminSmtPullResponse,
@@ -65,6 +67,7 @@ import { fillSmartsmtPulledQuote } from '../lib/smartsmt-replay';
 import { countSmtQueue, loadSmtQueueItems } from '../lib/smartsmt-queue';
 import { SMT_ORDER_TAB_WHERE } from '../lib/smartsmt-order-tabs';
 import { liveSmtOrderRequest, smtOrderTitle } from '../lib/smartsmt-orders';
+import { countSmtPoBoard, isSmtPoInTab, loadSmtPoBoard, matchesSmtPoSearch } from '../lib/smartsmt-po-board';
 import { needsSuppliedPartLines, smtSupplyModes, suppliedPartLinesFor, suppliedPartLinesOf } from '../lib/smartsmt-supplied';
 import type { SmtOrderRequestRef } from '../lib/smartsmt-orders';
 import { loadSmtBadgeCounts } from '../lib/smartsmt-badges';
@@ -431,6 +434,28 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
           page,
           pageSize,
           counts: countSmtQueue(all),
+        },
+      };
+    },
+  );
+
+  // 발주·EQ 「전체」(§20) — 결제된 의뢰마다 PCB · 부품 · 메탈마스크가 어디까지 왔는가. 건수는 검색어를 건 뒤에 센다.
+  fastify.get(
+    '/smt/po-board',
+    { schema: { querystring: AdminSmtPoBoardQuery, response: { 200: AdminSmtPoBoardResponse } } },
+    async (request, reply) => {
+      const { page, pageSize, tab, q } = request.query;
+      const found = (await loadSmtPoBoard()).filter((item) => matchesSmtPoSearch(item, q));
+      const filtered = found.filter((item) => isSmtPoInTab(item, tab));
+      reply.header('cache-control', 'no-store');
+      return {
+        result: true as const,
+        data: {
+          items: filtered.slice((page - 1) * pageSize, page * pageSize),
+          total: filtered.length,
+          page,
+          pageSize,
+          counts: countSmtPoBoard(found),
         },
       };
     },

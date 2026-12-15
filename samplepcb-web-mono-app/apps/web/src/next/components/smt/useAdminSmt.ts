@@ -13,6 +13,7 @@ import {
   AdminSmtOrderListResponse,
   AdminSmtPartCreateResponse,
   AdminSmtPaymentListResponse,
+  AdminSmtPoBoardResponse,
   AdminSmtPullResponse,
   AdminSmtQueueListResponse,
   AdminSmtQuoteDetailResponse,
@@ -27,6 +28,7 @@ import {
   type SmtEqTopic,
   type AdminSmtOrderTab,
   type AdminSmtPaymentTab,
+  type AdminSmtPoBoardTab,
   type AdminSmtReviewBodyType,
   type SmartsmtReceiveResult,
   type SmtPartKind,
@@ -206,6 +208,27 @@ export function useAdminSmtQueue(filters: Ref<AdminSmtQueueFilters>) {
         `${base}/assembly-queue?${new URLSearchParams({ page: String(filters.value.page), pageSize: String(filters.value.pageSize), tab: filters.value.tab }).toString()}`,
         AdminSmtQueueListResponse,
       ),
+    placeholderData: keepPreviousData,
+  });
+}
+
+// ── 발주·EQ 「전체」(docs §20) — 의뢰 하나를 PCB · 부품 · 메탈마스크 줄로 묶는다 ──────────────────
+
+export interface AdminSmtPoBoardFilters {
+  page: number;
+  pageSize: number;
+  tab: AdminSmtPoBoardTab;
+  q: string;
+}
+
+export function useAdminSmtPoBoard(filters: Ref<AdminSmtPoBoardFilters>) {
+  return useQuery({
+    queryKey: [...SMT_KEY, 'po-board', filters],
+    queryFn: () => {
+      const { page, pageSize, tab, q } = filters.value;
+      const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize), tab, ...(q === '' ? {} : { q }) });
+      return apiGet(`${base}/po-board?${params.toString()}`, AdminSmtPoBoardResponse);
+    },
     placeholderData: keepPreviousData,
   });
 }

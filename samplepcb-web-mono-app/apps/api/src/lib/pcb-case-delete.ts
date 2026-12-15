@@ -103,6 +103,11 @@ export interface PcbCaseDeleteJudgeInput {
   track: PcbTrackFacts;
   /** 같은 주문에 묶였는데 이번 선택에 없는 형제 견적 수. */
   unselectedSiblingCount: number;
+  /**
+   * 결제된 SMT 의뢰의 파트인가(docs/SMARTSMT_INTEGRATION.md §20) — 파트의 Case 는 자기 카트 줄이 없어 order 가 늘 null 이다.
+   * 고객이 낸 돈은 상위 SMT 주문에 있으므로 결제된 주문과 같이 막는다. 강제로 지워도 그 주문은 건드리지 않는다(deletesOrder 는 order 만 본다).
+   */
+  smtOrderPaid: boolean;
 }
 
 export interface PcbCaseDeleteJudgement {
@@ -122,7 +127,7 @@ export const judgePcbCaseDelete = (input: PcbCaseDeleteJudgeInput): PcbCaseDelet
   const blockReasons: AdminDeleteBlockReasonType[] = [];
   const warnings: AdminDeleteWarningType[] = [];
 
-  if (input.order?.isPaid === true) blockReasons.push('PAID_ORDER');
+  if (input.order?.isPaid === true || input.smtOrderPaid) blockReasons.push('PAID_ORDER');
   if (input.track.pos > 0) blockReasons.push('PO_ISSUED');
   if (input.track.shipments > 0) blockReasons.push('SHIPMENT_EXISTS');
   if (input.order !== null && input.unselectedSiblingCount > 0) blockReasons.push('SHARED_ORDER');

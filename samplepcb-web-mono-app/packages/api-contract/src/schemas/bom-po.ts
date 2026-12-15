@@ -852,7 +852,7 @@ export const AdminBomShortageRecoverBody = z.object({
 export type AdminBomShortageRecoverBodyType = z.infer<typeof AdminBomShortageRecoverBody>;
 
 // ── 발주 워크큐(/api/admin/bom-pos) — 전 Case 횡단 발주서 목록(관리자 메뉴 재편) ──
-// 발주 담당의 큐: 확인 대기(issued)→진행 중(confirmed)→마감(closed). "발주 대기"
+// 발주 담당의 큐: 구매 확인 대기(공급사 issued)·확인 대기(협력사 issued)→진행 중(confirmed)→마감(closed). "발주 대기"
 // (결제 완료+미발주)는 PO 가 없어 주문 축(/admin/bom-orders?tab=paid_unissued)이 담당.
 
 export const AdminBomPoCrossItem = z.object({
@@ -885,6 +885,10 @@ export type AdminBomPoCrossItemType = z.infer<typeof AdminBomPoCrossItem>;
 
 export const AdminBomPoCrossCounts = z.object({
   issued: z.number().int(),
+  /** issued 가운데 공급사 발주서 — 구매 완료 처리를 관리자가 한다(관리자 차례). */
+  purchase: z.number().int(),
+  /** issued 가운데 사람 협력사의 발주서 — 협력사가 포털에서 확인한다. */
+  reply: z.number().int(),
   confirmed: z.number().int(),
   closed: z.number().int(),
 });
@@ -893,7 +897,8 @@ export type AdminBomPoCrossCountsType = z.infer<typeof AdminBomPoCrossCounts>;
 export const AdminBomPoCrossListQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
-  tab: z.enum(['issued', 'confirmed', 'closed']).default('issued'),
+  /** issued 는 purchase(공급사 구매 확인 대기) + reply(협력사 확인 대기)다 — 새 화면은 둘을 갈라 보인다(옛 화면은 issued). */
+  tab: z.enum(['issued', 'purchase', 'reply', 'confirmed', 'closed']).default('issued'),
   /** 건의 출처 — all 전부 · direct 일반 건 · smt SMT 의뢰의 파트(docs/SMARTSMT_INTEGRATION.md §13.8). */
   origin: z.enum(ADMIN_CASE_ORIGINS).default('all'),
 });

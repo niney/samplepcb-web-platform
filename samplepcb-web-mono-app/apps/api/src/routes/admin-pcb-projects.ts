@@ -74,7 +74,7 @@ import {
   type PcbTrackFacts,
 } from '../lib/pcb-case-delete';
 import { purgeQuoteData, removeCartRow } from '../lib/quote-delete';
-import { loadSmtParent } from '../lib/smartsmt-part-gate';
+import { loadSmtPaidRefIds, loadSmtParent } from '../lib/smartsmt-part-gate';
 import { unconfirmSmtQuoteOfPart } from '../lib/smartsmt-pricing';
 import { signedThumbUrl } from '../lib/thumb-url';
 
@@ -1000,6 +1000,8 @@ export const adminPcbProjectRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
 
       // 협력 트랙 사실(RFQ·발주·선적·첨부) 배치 집계 — 차단·경고 판정의 입력.
       const trackFacts = await loadPcbTrackFacts(specs.map((s) => s.id));
+      // 결제된 SMT 의뢰의 파트 — 자기 카트 줄이 없어 위의 주문 조회에는 걸리지 않는다.
+      const smtPaid = await loadSmtPaidRefIds('pcb', specs.map((s) => s.id));
       const selectedQuoteIdSet = new Set(specs.map((s) => s.quoteId));
       const unselectedSiblingCountOf = (info: OrderInfo | null): number =>
         info === null
@@ -1017,6 +1019,7 @@ export const adminPcbProjectRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
           order: info,
           track,
           unselectedSiblingCount: unselectedSiblingCountOf(info),
+          smtOrderPaid: smtPaid.has(spec.id.toString()),
         });
         return {
           projectId: Number(spec.id),
@@ -1152,6 +1155,8 @@ export const adminPcbProjectRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
       // ⚠ 차단 판정은 프리뷰가 아니라 **여기서 다시** 한다 — 프리뷰 이후 발주·선적이
       //   생겼을 수 있고, 프리뷰를 거치지 않은 직접 호출도 막아야 한다.
       const trackFacts = await loadPcbTrackFacts(specs.map((s) => s.id));
+      // 결제된 SMT 의뢰의 파트 — 자기 카트 줄이 없어 위의 주문 조회에는 걸리지 않는다.
+      const smtPaid = await loadSmtPaidRefIds('pcb', specs.map((s) => s.id));
       const selectedQuoteIdSet = new Set(specs.map((s) => s.quoteId));
 
       const processedOrderIds = new Set<string>();
@@ -1172,6 +1177,7 @@ export const adminPcbProjectRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
             info === null
               ? 0
               : info.siblingCarts.filter((sib) => !selectedQuoteIdSet.has(sib.ioId)).length,
+          smtOrderPaid: smtPaid.has(spec.id.toString()),
         });
         const blockers = remainingBlockers(judgement.blockReasons, force);
         try {

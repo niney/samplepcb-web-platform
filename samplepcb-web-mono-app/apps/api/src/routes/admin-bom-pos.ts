@@ -29,7 +29,7 @@ import {
   bomShipmentStatusLabel,
 } from '@sp/api-contract';
 import { matchesOrigin } from '../lib/smartsmt-part-gate';
-import type { AdminBomPoCrossCountsType, AdminBomShipmentCrossCountsType } from '@sp/api-contract';
+import type { AdminBomPoCrossCountsType, AdminBomPoCrossItemType, AdminBomShipmentCrossCountsType } from '@sp/api-contract';
 import { prisma } from '../lib/prisma';
 import {
   EXTERNAL_AUTOMATED_SUPPLIERS,
@@ -42,6 +42,7 @@ import {
   executeExternalPo,
   fillBomShipmentCaseRef,
   getShipmentFileDownload,
+  isSupplierPurchasePending,
   loadAdminPoCrossList,
   loadAdminPos,
   loadAdminShipmentCrossList,
@@ -1114,12 +1115,21 @@ export const adminBomPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
       const { page, pageSize, tab } = request.query;
       // 출처(§13.8) — SMT 메뉴의 탭은 SMT 의뢰의 파트만 본다. counts 도 거른 뒤에 센다.
       const all = (await loadAdminPoCrossList()).filter((po) => matchesOrigin(request.query.origin, po.smt));
-      const counts: AdminBomPoCrossCountsType = {
-        issued: all.filter((po) => po.status === 'issued').length,
-        confirmed: all.filter((po) => po.status === 'confirmed').length,
-        closed: all.filter((po) => po.status === 'closed').length,
+      const inTab: Readonly<Record<typeof tab, (po: AdminBomPoCrossItemType) => boolean>> = {
+        issued: (po) => po.status === 'issued',
+        purchase: isSupplierPurchasePending,
+        reply: (po) => po.status === 'issued' && !isSupplierPurchasePending(po),
+        confirmed: (po) => po.status === 'confirmed',
+        closed: (po) => po.status === 'closed',
       };
-      const filtered = all.filter((po) => po.status === tab);
+      const counts: AdminBomPoCrossCountsType = {
+        issued: all.filter(inTab.issued).length,
+        purchase: all.filter(inTab.purchase).length,
+        reply: all.filter(inTab.reply).length,
+        confirmed: all.filter(inTab.confirmed).length,
+        closed: all.filter(inTab.closed).length,
+      };
+      const filtered = all.filter(inTab[tab]);
       const items = filtered.slice((page - 1) * pageSize, page * pageSize);
       return {
         result: true as const,

@@ -5,7 +5,7 @@ import { Prisma } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import auth from '../plugins/auth';
 import { deleteFromFileServer, downloadFromFileServer } from '../lib/file-server';
-import type { AdminSmtAssemblyType, AdminSmtOrderTrackType, AdminSmtShopOrderType } from '@sp/api-contract';
+import type { AdminSmtAssemblyType, AdminSmtOrderTrackType, AdminSmtPoBoardItemType, AdminSmtShopOrderType } from '@sp/api-contract';
 import { getMembersByIds } from '../lib/g5-db';
 import type * as G5Db from '../lib/g5-db';
 import { buildSampleEnvelope } from '../lib/smartsmt-sample';
@@ -22,6 +22,8 @@ import { fillSmartsmtPulledQuote } from '../lib/smartsmt-replay';
 import { getSmtBomBuild, startSmtBomBuild } from '../lib/smartsmt-bom-build';
 import { loadSmtQueueItems } from '../lib/smartsmt-queue';
 import { loadSmtBadgeCounts } from '../lib/smartsmt-badges';
+import { loadSmtPoBoard } from '../lib/smartsmt-po-board';
+import type * as SmartsmtPoBoard from '../lib/smartsmt-po-board';
 import type * as SmartsmtQueue from '../lib/smartsmt-queue';
 import type * as SmartsmtPull from '../lib/smartsmt-pull';
 import { loadSmtShopOrders, releaseSmtCart, smtShopLinkOf } from '../lib/smartsmt-shop-order';
@@ -79,6 +81,8 @@ vi.mock('../lib/smartsmt-assembly', () => ({ loadSmtAssembly: vi.fn(), moveSmtAs
 vi.mock('../lib/smartsmt-claim', () => ({ deleteSmtClaimFilesOfOrders: vi.fn() }));
 // 조립 · 배송 큐 — 줄을 만드는 일은 lib 시험이 본다. 칸 세기(countSmtQueue)는 진짜를 쓴다.
 vi.mock('../lib/smartsmt-queue', async (original) => ({ ...(await original<typeof SmartsmtQueue>()), loadSmtQueueItems: vi.fn() }));
+// 발주·EQ 「전체」(§20) — 묶음을 만드는 일은 lib/smartsmt-po-board.test.ts 가 본다. 거르기 · 세기는 진짜를 쓴다.
+vi.mock('../lib/smartsmt-po-board', async (original) => ({ ...(await original<typeof SmartsmtPoBoard>()), loadSmtPoBoard: vi.fn() }));
 // 메뉴 배지(§13.20) — 세는 규칙은 lib/smartsmt-badges.test.ts 가 본다. 여기서는 라우트의 연결만.
 vi.mock('../lib/smartsmt-badges', () => ({ loadSmtBadgeCounts: vi.fn() }));
 
@@ -97,6 +101,7 @@ const releaseCart = vi.mocked(releaseSmtCart);
 const paymentItems = vi.mocked(loadSmtPaymentItems);
 const queueItems = vi.mocked(loadSmtQueueItems);
 const badgeCounts = vi.mocked(loadSmtBadgeCounts);
+const poBoard = vi.mocked(loadSmtPoBoard);
 /** 카트 줄의 상태 흉내 — 줄 번호 501. */
 const cartLink = (state: SmtShopLink['state']): SmtShopLink => ({
   state,
@@ -488,11 +493,41 @@ describe('SmartSMT 관리자 API — 조립 · 배송 큐 (docs §13.9)', () => 
   });
 });
 
+describe('SmartSMT 관리자 API — 발주·EQ 「전체」 (docs §20)', () => {
+  const item = (orderRowId: number, bucket: AdminSmtPoBoardItemType['bucket'], customerName = '홍길동'): AdminSmtPoBoardItemType => ({
+    orderRowId,
+    orderId: `o${String(orderRowId)}`,
+    title: `의뢰 ${String(orderRowId)}`,
+    quoteRowId: 70,
+    odId: '2026120512345678',
+    odStatus: '입금',
+    orderedAt: '2026-12-05 10:00:00',
+    mbId: 'hong123',
+    customerName,
+    dueOn: null,
+    bucket,
+    rows: [],
+  });
+
+  it('처음은 할 일 — 칸으로 거르고 쪽을 나누며, 건수는 검색어를 건 뒤에 센다', async () => {
+    poBoard.mockResolvedValue([item(1, 'todo'), item(2, 'todo', '김고객'), item(3, 'doing'), item(4, 'closed')]);
+    const first = await call('GET', '/smt/po-board');
+    expect(first.statusCode).toBe(200);
+    expect(first.headers['cache-control']).toBe('no-store');
+    expect(first.json<Body>().data).toMatchObject({ total: 2, page: 1, pageSize: 10, counts: { todo: 2, doing: 1, ordered: 0, all: 4 } });
+    const second = await call('GET', '/smt/po-board?tab=all&pageSize=3&page=2');
+    expect(second.json<Body>().data.items).toEqual([expect.objectContaining({ orderRowId: 4 })]);
+    const found = await call('GET', `/smt/po-board?q=${encodeURIComponent('김고객')}`);
+    expect(found.json<Body>().data).toMatchObject({ total: 1, counts: { todo: 1, doing: 0, ordered: 0, all: 1 } });
+    expect((await call('GET', '/smt/po-board?tab=nope')).statusCode).toBe(400);
+  });
+});
+
 describe('SmartSMT 관리자 API — 메뉴 배지 (docs §13.20)', () => {
   it('세어 둔 수를 그대로 준다 — 저장하지 않는다(no-store)', async () => {
     const counts = {
       quotes: 3,
-      pos: { pcb: 2, stencil: 1, parts: 1, smt: 0 },
+      pos: { all: 2, pcb: 2, stencil: 1, parts: 1, smt: 0 },
       logistics: { pcb: 0, stencil: 0, parts: 1 },
       orders: 1,
       assembly: 2,

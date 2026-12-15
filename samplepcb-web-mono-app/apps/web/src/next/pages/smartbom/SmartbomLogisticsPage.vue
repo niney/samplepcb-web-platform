@@ -166,7 +166,8 @@ function openShipment(item: AdminBomShipmentCrossItemType): void {
 }
 
 // 배송 상세 = Case 상세(from=logistics — 선적 칸을 맨 위로, §6.12).
-const logisticsCaseTo = (quoteId: string) => smartbomCaseTo(quoteId, 'logistics');
+// SMT 메뉴의 탭에서 열었으면 그 목록으로 돌아오게 지금 주소를 실어 보낸다.
+const logisticsCaseTo = (quoteId: string) => smartbomCaseTo(quoteId, 'logistics', undefined, embedded ? route.fullPath : null);
 
 // [SMT] 표지 — 그 의뢰로 가는 링크(돌아올 주소를 실어 보낸다). 의뢰 행이 없으면 글자만. e2e 가 data-testid=smt-tag 로 찾는다.
 const smtTo = (smt: AdminSmtTagType) => (smt.quoteRowId === null ? null : smtQuoteTo(smt.quoteRowId, route.fullPath));

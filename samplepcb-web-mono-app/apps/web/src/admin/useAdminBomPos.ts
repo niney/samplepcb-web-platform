@@ -119,6 +119,17 @@ export function useAdminBomPoCross(filters: Ref<AdminBomPoCrossFilters>) {
   });
 }
 
+/** 메뉴 배지용 구매 확인 대기(공급사 발주서) 수 — 구매 완료 처리를 관리자가 한다. */
+export function useBomPosPurchaseCount(enabled: Ref<boolean>) {
+  return useQuery({
+    queryKey: ['admin', 'bom-pos', 'purchase-count'],
+    queryFn: () => apiGet(`${apiRoutes.adminBomPos}?page=1&pageSize=1&tab=purchase`, AdminBomPoCrossListResponse),
+    enabled,
+    select: (res) => res.data.counts.purchase,
+    refetchInterval: 60_000,
+  });
+}
+
 export interface AdminBomShipmentCrossFilters {
   page: number;
   pageSize: number;

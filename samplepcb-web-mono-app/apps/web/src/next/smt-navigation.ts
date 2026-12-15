@@ -75,11 +75,12 @@ export const smtQuoteTo = (
  */
 export const smtQuotesSearchTo = (q: string): RouteLocationRaw => ({ name: NEXT_SMT_ROUTES.quotes, query: { tab: 'all', q } });
 
-/** 상세가 돌아갈 수 있는 목록 — 견적관리 · 주문·결제 · 발주·EQ · 조립·배송 · 클레임·A/S. */
+/** 상세가 돌아갈 수 있는 목록 — 견적관리 · 주문·결제 · 발주·EQ · 선적·입고 · 조립·배송 · 클레임·A/S. */
 const SMT_RETURN_PATHS: readonly string[] = [
   `${NEXT_SMT_BASE_PATH}/quotes`,
   `${NEXT_SMT_BASE_PATH}/orders`,
   `${NEXT_SMT_BASE_PATH}/pos`,
+  `${NEXT_SMT_BASE_PATH}/logistics`,
   `${NEXT_SMT_BASE_PATH}/assembly`,
   `${NEXT_SMT_BASE_PATH}/claims`,
 ];
@@ -107,6 +108,7 @@ export const smtReturnLabel = (target: string | null): string => {
   const cross = CROSS_RETURN_PREFIXES.find((entry) => path.startsWith(entry.prefix));
   if (cross !== undefined) return cross.label;
   if (path === `${NEXT_SMT_BASE_PATH}/pos`) return '발주·EQ로';
+  if (path === `${NEXT_SMT_BASE_PATH}/logistics`) return '선적·입고로';
   if (path === `${NEXT_SMT_BASE_PATH}/assembly`) return '조립·배송으로';
   if (path === `${NEXT_SMT_BASE_PATH}/claims`) return '클레임·A/S로';
   return path === `${NEXT_SMT_BASE_PATH}/orders` ? '주문·결제로' : '견적관리로';
@@ -134,10 +136,12 @@ export const safeSmtCrossReturnTo = (value: MaybeQueryValue): string | null => {
   return pathOf(target).startsWith(`${NEXT_SMT_BASE_PATH}/`) ? target : null;
 };
 
-/** 다른 모듈의 Case 가 보이는 '돌아가기' 이름 — 의뢰 상세 · 견적관리 목록(§15) · 그 밖의 SMT 화면. */
+/** 다른 모듈의 Case 가 보이는 '돌아가기' 이름 — 의뢰 상세 · 견적관리 목록(§15) · 단계 화면(§20) · 그 밖의 SMT 화면. */
 export const smtCrossReturnLabel = (target: string): string => {
   const path = pathOf(target);
   if (path.startsWith(`${NEXT_SMT_BASE_PATH}/quotes/`)) return 'SMT 의뢰';
+  if (path === `${NEXT_SMT_BASE_PATH}/pos`) return `SMT ${SMT_TRACK_STAGES.pos}`;
+  if (path === `${NEXT_SMT_BASE_PATH}/logistics`) return `SMT ${SMT_TRACK_STAGES.logistics}`;
   return path === `${NEXT_SMT_BASE_PATH}/quotes` ? 'SMT 견적관리' : 'SMT 메뉴';
 };
 

@@ -629,15 +629,19 @@ export const AdminSmtPaymentListResponse = z.object({
 export type AdminSmtPaymentListResponseType = z.infer<typeof AdminSmtPaymentListResponse>;
 
 // ── 관리자 — GET /api/admin/smt/badge-counts (SMT 메뉴 배지 · 단계 화면의 탭 건수) ─────────────────
-// 「지금 관리자 차례」만 센다. 규칙: 단계 화면의 바깥 탭 [SMT | PCB | 부품] 건수 = 그 탭 안 화면의 강조 탭 건수(SMT 건만),
-// 메뉴 배지 = 바깥 탭 건수의 합. 숫자의 정의를 서버 한 곳에 둔다 — 메뉴와 탭이 따로 세면 어긋난다(docs/SMARTSMT_INTEGRATION.md §13.20).
+// 「지금 관리자 차례」만 센다. 규칙: 단계 화면의 바깥 탭 [PCB | 부품 | 메탈마스크 | SMT] 건수 = 그 탭 안 화면의 강조 탭 건수(SMT 건만).
+// 메뉴 배지 — 선적·입고는 바깥 탭 건수의 합, 발주·EQ 는 「전체」 탭의 할 일(의뢰 수, §20)이다: 탭은 저마다 발주서 · Case 를 세어 더하면
+// 한 의뢰가 여러 번 세어지고, Case 없는 자재는 빠진다. 숫자의 정의를 서버 한 곳에 둔다 — 메뉴와 탭이 따로 세면 어긋난다(docs/SMARTSMT_INTEGRATION.md §13.20).
 // 같은 일이 그 트랙의 메뉴(PCB · 스마트 BOM) 배지에도 든다 — 같은 건을 양쪽에서 보는 설계라 두 메뉴의 배지를 더하지 않는다.
 
 export const AdminSmtBadgeCounts = z.object({
   /** 견적관리 — 견적 보내기 전(§15). 부품 검토 대기는 더하지 않는다 — 같은 의뢰가 두 번 세어진다. */
   quotes: z.number(),
-  /** 발주·EQ — PCB · 메탈마스크: 발주 대기 + 확인 승인 대기 · 부품: 발주 대기 · SMT: 확인 요청 회신 옴. */
-  pos: z.object({ pcb: z.number(), stencil: z.number(), parts: z.number(), smt: z.number() }),
+  /**
+   * 발주·EQ — all: 할 일이 있는 **의뢰 수**(「전체」 탭 · 메뉴 배지, §20) · PCB · 메탈마스크: 발주 대기 + 확인 승인 대기 ·
+   * 부품: 발주 대기 + 공급사 구매 확인 대기 · SMT: 확인 요청 회신 옴.
+   */
+  pos: z.object({ all: z.number(), pcb: z.number(), stencil: z.number(), parts: z.number(), smt: z.number() }),
   /** 선적·입고 — PCB · 메탈마스크: 입고·처리 대기 · 부품: 내 차례. */
   logistics: z.object({ pcb: z.number(), stencil: z.number(), parts: z.number() }),
   /** 주문·결제 — 입금 대기. */

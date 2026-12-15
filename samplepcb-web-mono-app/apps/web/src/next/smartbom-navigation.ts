@@ -44,13 +44,16 @@ export const smartbomSectionOf = (value: MaybeQueryValue): SmartbomSection | nul
 /**
  * Case 상세로 가는 위치 — from 이 있으면 그 워크큐 메뉴가 켜지고 무관 섹션이 접힌다(옛 화면 §6.12 규약).
  * 진행현황·북마크(from 없음)는 전체 표시. hash 는 확인 요청 행 같은 패널 안 앵커.
+ * returnTo 는 SMT 메뉴에서 건너올 때만 싣는다 — 그 Case 의 '돌아가기'가 떠나온 SMT 목록으로 간다(smt-navigation safeSmtCrossReturnTo).
  */
 export const smartbomCaseTo = (
   quoteId: number | string,
   from?: SmartbomSection,
   hash?: string,
+  returnTo?: string | null,
 ): RouteLocationRaw => {
   const query: LocationQueryRaw = from === undefined ? {} : { from };
+  if (returnTo !== undefined && returnTo !== null) query.returnTo = returnTo;
   return {
     name: NEXT_SMARTBOM_ROUTES.case,
     params: { id: String(quoteId) },

@@ -10,6 +10,7 @@ import { useAdminPcbTodoCounts } from '@/admin/useAdminPcbCases';
 import { usePcbClaimsPendingCount } from '@/admin/useAdminPcbClaims';
 import { useBomQuotesRequestedCount, useBomShipmentPendingCount } from '@/admin/useAdminBomQuotes';
 import { useBomOrdersAwaitingCount, useBomPosAwaitingCount } from '@/admin/useAdminBomOrders';
+import { useBomPosPurchaseCount } from '@/admin/useAdminBomPos';
 import { useBomClaimsPendingCount } from '@/admin/useAdminBomClaims';
 import { useBomConfirmsNeedsActionCount } from '@/admin/useAdminBomConfirms';
 import { useSmtBadgeCounts } from '@/next/components/smt/useAdminSmt';
@@ -44,12 +45,14 @@ export function useNextMenuBadges(): ComputedRef<Record<NextMenuBadge, number>> 
   const { data: bomQuotesRequested } = useBomQuotesRequestedCount(isAdminUser);
   const { data: bomOrdersAwaiting } = useBomOrdersAwaitingCount(isAdminUser);
   const { data: bomPosAwaiting } = useBomPosAwaitingCount(isAdminUser);
+  // 공급사 발주서의 구매 확인 — 발주 화면이 발주 대기와 함께 강조하는 칸이라 배지에도 든다(docs/SMARTSMT_INTEGRATION.md §20).
+  const { data: bomPosPurchase } = useBomPosPurchaseCount(isAdminUser);
   const { data: bomConfirmsNeedsAction } = useBomConfirmsNeedsActionCount(isAdminUser);
   const { data: bomShipmentPending } = useBomShipmentPendingCount(isAdminUser);
   const { data: bomClaimsPending } = useBomClaimsPendingCount(isAdminUser);
 
-  // SMT — 메뉴마다 「지금 관리자 차례」 한 벌(docs/SMARTSMT_INTEGRATION.md §13.20). 단계 화면(발주·EQ · 선적·입고)의
-  // 배지는 그 화면 바깥 탭 [PCB | 메탈마스크 | 부품 | SMT] 건수의 합이다 — 같은 수가 그 트랙의 메뉴(PCB · 메탈마스크 · 스마트 BOM) 배지에도 든다.
+  // SMT — 메뉴마다 「지금 관리자 차례」 한 벌(docs/SMARTSMT_INTEGRATION.md §13.20). 발주·EQ 는 「전체」 탭의 할 일(의뢰 수, §20),
+  // 선적·입고는 그 화면 바깥 탭 [PCB | 부품 | 메탈마스크] 건수의 합이다 — 같은 일이 그 트랙의 메뉴(PCB · 메탈마스크 · 스마트 BOM) 배지에도 든다.
   // 메탈마스크 메뉴(§19)의 배지도 같은 응답에 실려 온다(mask) — PCB 배지와 같은 셈법을 서버가 메탈마스크에만 적용한 수다.
   const { data: smt } = useSmtBadgeCounts(isAdminUser);
   const sum = (values: Record<string, number> | undefined): number =>
@@ -75,13 +78,13 @@ export function useNextMenuBadges(): ComputedRef<Record<NextMenuBadge, number>> 
     maskShipments: smt.value?.mask.shipments ?? 0,
     bomQuotesRequested: bomQuotesRequested.value ?? 0,
     bomOrdersAwaiting: bomOrdersAwaiting.value ?? 0,
-    bomPosAwaiting: bomPosAwaiting.value ?? 0,
+    bomPosAwaiting: (bomPosAwaiting.value ?? 0) + (bomPosPurchase.value ?? 0),
     bomConfirmsNeedsAction: bomConfirmsNeedsAction.value ?? 0,
     bomShipmentPending: bomShipmentPending.value ?? 0,
     bomClaimsPending: bomClaimsPending.value ?? 0,
     smtQuotes: smt.value?.quotes ?? 0,
     smtOrdersAwaiting: smt.value?.orders ?? 0,
-    smtPos: sum(smt.value?.pos),
+    smtPos: smt.value?.pos.all ?? 0,
     smtLogistics: sum(smt.value?.logistics),
     smtAssembly: smt.value?.assembly ?? 0,
     smtClaimsPending: smt.value?.claims ?? 0,

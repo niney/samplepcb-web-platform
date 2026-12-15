@@ -193,6 +193,19 @@ export async function loadSmtPaidParts(track: SmtPartTrack): Promise<SmtPaidPart
   });
 }
 
+/** 그 스펙 · 견적들 가운데 상위 SMT 주문이 결제된 파트 — String(refId) 의 집합. 삭제 판정이 「결제된 주문」을 알아본다(§20). */
+export async function loadSmtPaidRefIds(track: SmtPartTrack, refIds: readonly bigint[]): Promise<Set<string>> {
+  const parents = await loadSmtParentCtIds(track, refIds);
+  if (parents.size === 0) return new Set();
+  const links = await getCartOrderLinks([...new Set(parents.values())]);
+  return new Set(
+    [...parents].flatMap(([refId, ctId]) => {
+      const link = links.get(ctId);
+      return link !== undefined && link.ordered && isPaidOrderLineStatus(link.ctStatus) ? [refId] : [];
+    }),
+  );
+}
+
 /** 발주 대기 줄이 그리는 부품 견적의 칸. */
 const SMT_BOM_AWAITING_QUOTE_SELECT = { id: true, title: true, requestedAt: true, createdAt: true, confirmedTotal: true } as const;
 

@@ -6,7 +6,7 @@ const { db, orderInfo, cartLinks } = vi.hoisted(() => ({ db: { spSmtPart: { find
 vi.mock('./prisma', () => ({ prisma: db }));
 vi.mock('./g5-db', async (original) => ({ ...(await original<typeof G5Db>()), getOrderInfoByCtId: orderInfo, getCartOrderLinks: cartLinks }));
 
-const { loadSmtPaidParts, loadSmtParent, loadSmtPartRefsOfOwner, loadSmtTags, matchesBundleOrigin, matchesOrigin, orderGateCtId, smtParentCtId, smtPartOwnerMbId, smtPartRefOf } =
+const { loadSmtPaidParts, loadSmtPaidRefIds, loadSmtParent, loadSmtPartRefsOfOwner, loadSmtTags, matchesBundleOrigin, matchesOrigin, orderGateCtId, smtParentCtId, smtPartOwnerMbId, smtPartRefOf } =
   await import('./smartsmt-part-gate');
 
 const part = (ctId: number | null, over: Record<string, unknown> = {}) => ({
@@ -147,6 +147,28 @@ describe('결제된 SMT 주문의 파트 — 트랙의 발주 대기 큐(§13.12
     ]);
     expect((db.spSmtPart.findMany.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['parts'] }, order: { ctId: { not: null } } });
     expect(cartLinks).toHaveBeenCalledWith([501, 502, 503, 504, 505]);
+  });
+});
+
+describe('결제된 SMT 의뢰의 파트 — 삭제 판정(§20)', () => {
+  it('상위 주문의 카트 줄이 입금 단계인 것만 — 장바구니 · 미입금 · 취소는 뺀다', async () => {
+    const parts = [501, 502, 503, 504, null].map((ctId, index) => ({ refId: BigInt(21 + index), order: { ctId } }));
+    db.spSmtPart.findMany.mockResolvedValue(parts);
+    cartLinks.mockResolvedValue(
+      new Map([
+        [501, { ctId: 501, odId: 'OD-1', ctStatus: '입금', ordered: true }],
+        [502, { ctId: 502, odId: 'OD-2', ctStatus: '주문', ordered: true }],
+        [503, { ctId: 503, odId: 'B-3', ctStatus: '쇼핑', ordered: false }],
+        [504, { ctId: 504, odId: 'OD-4', ctStatus: '취소', ordered: true }],
+      ]),
+    );
+    expect([...(await loadSmtPaidRefIds('pcb', [21n, 22n, 23n, 24n, 25n, 99n]))]).toEqual(['21']);
+  });
+
+  it('파트가 하나도 없으면 주문을 묻지 않는다', async () => {
+    db.spSmtPart.findMany.mockResolvedValue([]);
+    expect((await loadSmtPaidRefIds('pcb', [1n])).size).toBe(0);
+    expect(cartLinks).not.toHaveBeenCalled();
   });
 });
 

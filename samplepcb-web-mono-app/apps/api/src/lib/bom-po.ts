@@ -471,6 +471,10 @@ export const bomPoRemittanceSummary = (
 // 역할별 메뉴(발주/선적·배송)의 큐. 규모가 작아(월 수십 건) 전체 파생 후 라우트에서
 // 메모리 페이지네이션 — admin-bom-orders 관례 동일(커지면 커서 재설계).
 
+/** 구매 확인 대기 — 공급사 발주서는 로그인할 사람이 없어 구매 담당이 실제 주문 · 결제를 확인한다(관리자 차례). 사람 협력사의 issued 는 협력사 차례다. */
+export const isSupplierPurchasePending = (po: { status: string; supplierCode: string | null }): boolean =>
+  po.status === 'issued' && po.supplierCode !== null;
+
 export const loadAdminPoCrossList = async (): Promise<AdminBomPoCrossItemType[]> => {
   const pos = await prisma.spBomPo.findMany({
     include: {
