@@ -9,11 +9,11 @@ import { Button } from '@/next/components/ui/button';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
 import { smtAmount } from './smt-format';
-import type { SmtReviewDraft } from './smt-review-draft';
+import { smtDraftStateText, type SmtReviewDraft } from './smt-review-draft';
 import SmtReviewActions from './SmtReviewActions.vue';
 
 // 「견적 확정」 패널 — 분석 결과 아래에 붙어 스크롤을 따라온다(docs/SMARTSMT_INTEGRATION.md §12.21).
-// smteyes 오른쪽 패널처럼, 왼쪽 카드에서 추가 작업을 켜고 끄거나 금액을 고치면 여기 합계가 바로 바뀐다.
+// smteyes 오른쪽 패널처럼, 「주요 내용」 팝업에서 추가 작업을 켜고 끄거나 금액을 고치면 여기 합계가 바로 바뀐다.
 // 위 「분석 결과」의 금액은 SmartSMT 가 보낸 값 그대로이고, 이 패널이 담당자가 고친 금액으로 다시 계산한 값이다
 // (계약 computeSmartsmtSheet — 저장할 때 서버가 같은 계산을 한다). 항목을 하나씩 고치는 표는 [견적서 표]가 연다.
 const props = defineProps<{ draft: SmtReviewDraft; currency: string | null }>();
@@ -48,13 +48,7 @@ const rows = computed(() => {
     { key: 'total', label: '최종합계', before: base.total, after: totals.total },
   ];
 });
-const stateText = computed(() => {
-  if (props.draft.invalidCount > 0) return '숫자가 아닌 입력이 있습니다';
-  // 주문된 견적(§13) — 고쳐 볼 수는 있지만 저장되지 않는다.
-  if (props.draft.locked) return props.draft.dirty ? '주문된 견적 — 고친 값은 저장되지 않습니다' : '주문된 견적';
-  if (props.draft.dirty) return '저장하지 않은 변경이 있습니다';
-  return props.draft.editCount === 0 ? '고친 항목 없음' : `고친 항목 ${String(props.draft.editCount)}개`;
-});
+const stateText = computed(() => smtDraftStateText(props.draft));
 </script>
 
 <template>

@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router';
 import {
   ArrowLeftIcon,
   CheckIcon,
-  ChevronsDownUpIcon,
-  ChevronsUpDownIcon,
   CircleCheckIcon,
   CopyIcon,
   DownloadIcon,
@@ -40,19 +38,12 @@ import TableCard from '@/next/components/common/TableCard.vue';
 import TableEmptyRow from '@/next/components/common/TableEmptyRow.vue';
 import SmtBlocksSection from '@/next/components/smt/SmtBlocksSection.vue';
 import SmtFieldGrid from '@/next/components/smt/SmtFieldGrid.vue';
-import SmtAddonsCard from '@/next/components/smt/SmtAddonsCard.vue';
 import SmtAnalysisCard from '@/next/components/smt/SmtAnalysisCard.vue';
-import SmtAssemblyCard from '@/next/components/smt/SmtAssemblyCard.vue';
-import SmtBasicWorkCard from '@/next/components/smt/SmtBasicWorkCard.vue';
 import SmtEstimateDialog from '@/next/components/smt/SmtEstimateDialog.vue';
-import SmtHandSolderCard from '@/next/components/smt/SmtHandSolderCard.vue';
-import SmtNcCard from '@/next/components/smt/SmtNcCard.vue';
-import SmtPartsCard from '@/next/components/smt/SmtPartsCard.vue';
-import SmtPcbCard from '@/next/components/smt/SmtPcbCard.vue';
+import SmtOrderItems from '@/next/components/smt/SmtOrderItems.vue';
 import SmtPcbaDialog from '@/next/components/smt/SmtPcbaDialog.vue';
 import SmtQuoteSheet from '@/next/components/smt/SmtQuoteSheet.vue';
 import SmtReviewPanel from '@/next/components/smt/SmtReviewPanel.vue';
-import SmtStencilCard from '@/next/components/smt/SmtStencilCard.vue';
 import SmtClaimCard from '@/next/components/smt/SmtClaimCard.vue';
 import SmtEqCard from '@/next/components/smt/SmtEqCard.vue';
 import SmtFulfillmentCard from '@/next/components/smt/SmtFulfillmentCard.vue';
@@ -72,6 +63,7 @@ import { readSmtAnalysis } from '@/next/components/smt/smt-analysis';
 import { readSmtAssembly } from '@/next/components/smt/smt-assembly';
 import { readSmtHandSolder } from '@/next/components/smt/smt-handsolder';
 import { readSmtNc } from '@/next/components/smt/smt-nc';
+import type { SmtOrderItemKey } from '@/next/components/smt/smt-order-items';
 import {
   readSmtBomPriceImports,
   readSmtPartsBom,
@@ -93,11 +85,11 @@ import {
 } from '@/next/components/smt/useAdminSmt';
 
 // SMT 견적 상세 — docs/SMARTSMT_INTEGRATION.md §4.6 · §12.16. 받은 견적서 한 건을 smteyes Order 화면과 같은 짜임으로 보인다:
-// 머리(주문 번호 · 상태 · 단추 [PCBA Details][예상 견적][검토서]) → 왼쪽 주문 내용 카드(smteyes 카드 순서 — 머리만 보이고 [상세보기]로 편다)
+// 머리(주문 번호 · 상태 · 단추 [PCBA Details][예상 견적][검토서]) → 왼쪽 「주요 내용」(예상 견적과 같은 네 묶음 — [상세보기]는 팝업, §16)
 // + 오른쪽 분석 결과 패널(주문 정보 · 확인 필요 · 합계) · 견적 확정 패널(스크롤을 따라온다) → 견적 확정 표 → 관리자 전용: 고객 요청 · 동봉 파일 · 견적 이력 →
 // 접힌 구획: 견적서 정보 · 통합 합계 블록 · 경고 · 요율 · 제어값 · 원문.
 // 견적 확정(§9 · §12.21) — 항목별 금액을 고쳐 [임시 저장] · [확정]. 입력 상태 한 벌(useSmtReviewDraft)을 세 곳이 고친다:
-// 「견적 확정」 표, 「추가 작업 · 검사」 카드의 체크, 「부품 구매」 카드의 [BOM 단가 가져오기]. 주문 내용 카드의 나머지는 받은 견적서를 보기만 한다.
+// 「견적 확정」 표, 「추가 작업 · 검사」 상세의 체크, 「부품 구매」 상세의 [BOM 단가 가져오기]. 「주요 내용」의 나머지는 받은 견적서를 보기만 한다.
 // 견적서(envelope)는 바깥 JSON 이라 칸이 없거나 모양이 달라도 죽지 않게 smt-envelope.ts 가 타입 가드로 읽는다.
 // 견적서의 글자는 글자로만 넣는다(v-html 없음). 이 화면은 관리자 전용 값(labor_charge·user_edits)을 담은
 // 원문까지 보인다 — 고객 화면에 재사용하지 않는다.
@@ -140,14 +132,16 @@ const sendStageTitle = computed(() =>
     ? 'CPL 이 없는 주문을 SmartSMT 가 자동으로 넘긴 견적서입니다 — 고객이 견적을 요청하기 전이고 금액이 확정되지 않았습니다'
     : '고객이 smteyes 에서 견적 요청을 누른 견적서입니다',
 );
-// 주문 내용 — smteyes Order 화면의 카드(docs/SMARTSMT_INTEGRATION.md §12.1). 지금은 PCB 제작 · NC · 부품 구매 · SMT 조립 · 메탈마스크 · 수삽 · 추가 작업 · 검사 · 기본 제공 작업.
+// 주요 내용 — smteyes Order 화면의 카드(docs/SMARTSMT_INTEGRATION.md §12.1)를 예상 견적과 같은 네 묶음(PCB · PARTS · 메탈마스크 · PCBA)으로 보인다(§16).
+// 자세한 것은 묶음의 팝업이 보인다. 열린 항목은 여기서 쥔다 — 다른 자리로 옮겨 가거나 다른 견적으로 가면 닫는다.
+const openItem = ref<SmtOrderItemKey | null>(null);
 const pcb = computed(() => (shownEnvelope.value === null ? null : readSmtPcb(shownEnvelope.value)));
 const nc = computed(() => (shownEnvelope.value === null ? null : readSmtNc(shownEnvelope.value)));
 const partsCard = computed(() => (shownEnvelope.value === null ? null : readSmtPartsCard(shownEnvelope.value)));
 // 부품 블록이 가리키는 우리 BOM 견적(§12.17) — 가격 없는 줄에 BOM 쪽의 검토 상태 · 후보 수를 붙인다.
 const partsBom = computed(() => (detail.value === null ? null : readSmtPartsBom(detail.value.envelope, detail.value.partsBom)));
 // 「부품 품목 확인」(§12.18) — 그 BOM 견적을 관리자 BOM 상세와 같은 표 · 후보 서랍으로 본다. 열 때만 마운트한다(BOM 견적 전체를 읽는다).
-// 부품 구매 카드의 [품목 확인 열기]는 구획을 펴 그리로 옮기고, [후보·근거]는 구획을 펴면서 그 행의 후보 서랍을 바로 띄운다.
+// 부품 구매 상세의 [품목 확인 열기]는 팝업을 닫고 구획을 펴 그리로 옮기고, [후보·근거]는 팝업을 둔 채 그 행의 후보 서랍을 위에 띄운다.
 const partsReviewOpen = ref(false);
 const partsReviewFocus = ref<string | null>(null);
 const partsReviewEl = ref<HTMLElement | null>(null);
@@ -156,11 +150,21 @@ async function openPartsReview(line: SmtPartsBomLine | null): Promise<void> {
   partsReviewFocus.value = line?.bom?.itemId ?? null;
   partsReviewOpen.value = true;
   if (line !== null) return;
+  await showPartsReview();
+}
+async function showPartsReview(): Promise<void> {
+  openItem.value = null;
   await nextTick();
   partsReviewEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
+// 후보 서랍을 띄우려 했는데 BOM 견적을 읽지 못했다 — 오류와 [다시 시도]가 있는 구획으로 옮긴다.
+function onPartsReviewFailed(): void {
+  partsReviewFocus.value = null;
+  void showPartsReview();
+}
 // 다른 견적으로 옮겨 가면(이력) 닫는다.
 watch(quoteRowId, () => {
+  openItem.value = null;
   partsReviewOpen.value = false;
   partsReviewFocus.value = null;
   sheetOpen.value = false;
@@ -168,7 +172,7 @@ watch(quoteRowId, () => {
 const assembly = computed(() => (shownEnvelope.value === null ? null : readSmtAssembly(shownEnvelope.value)));
 const stencil = computed(() => (shownEnvelope.value === null ? null : readSmtStencil(shownEnvelope.value)));
 const handSolder = computed(() => (shownEnvelope.value === null ? null : readSmtHandSolder(shownEnvelope.value)));
-// ── 견적 확정 — 담당자가 고치는 항목 금액 한 벌(§9 · §12.21). 표 · 추가 작업 카드 · BOM 단가 가져오기가 같은 값을 고친다. ──
+// ── 견적 확정 — 담당자가 고치는 항목 금액 한 벌(§9 · §12.21). 표 · 추가 작업 상세 · BOM 단가 가져오기가 같은 값을 고친다. ──
 const draft = useSmtReviewDraft({
   quoteRowId: () => quoteRowId.value,
   envelope: () => detail.value?.envelope ?? null,
@@ -217,11 +221,11 @@ const shopTitle = computed(() => {
   if (shop.quoteRowId !== null && shop.quoteRowId !== quoteRowId.value) parts.push('이 의뢰의 다른 견적으로 주문했습니다');
   return parts.filter((part) => part !== '').join(' · ');
 });
-// 추가 작업 · 검사 — 담당자가 넣은 줄 금액을 겹쳐 읽는다(체크를 켜고 끈 것이 카드에 바로 보인다).
+// 추가 작업 · 검사 — 담당자가 넣은 줄 금액을 겹쳐 읽는다(체크를 켜고 끈 것이 줄과 팝업에 바로 보인다).
 const addons = computed(() =>
   detail.value === null ? null : readSmtAddons(detail.value.envelope, viewMode.value === 'source' ? {} : draft.edits.lineAmounts),
 );
-// 「견적 확정」 표 — 머리(상태 · 확정 합계)만 보이고 [상세보기]로 편다. 패널의 [견적서 표] · 부품 구매 카드가 펴고 그리로 옮긴다.
+// 「견적 확정」 표 — 머리(상태 · 확정 합계)만 보이고 [상세보기]로 편다. 패널의 [견적서 표] · 부품 구매 상세의 [부품 줄 열기]가 펴고 그리로 옮긴다.
 const sheetOpen = ref(false);
 const sheetEl = ref<HTMLElement | null>(null);
 const openPartsSignal = ref(0);
@@ -244,8 +248,13 @@ const partsImport = computed(() => {
     pending: list.filter((entry) => !draft.hasPartPatch(entry)).length,
   };
 });
+// 팝업은 그대로 둔다 — 가져온 줄 수와 바뀐 확정 합계가 팝업에 바로 보인다. 줄별 값은 [부품 줄 열기]로 본다.
 function importBomPrices(): void {
   draft.patchParts(bomImports.value);
+}
+async function openPartLines(): Promise<void> {
+  openItem.value = null;
+  await nextTick();
   openPartsSignal.value += 1;
 }
 // 분석 결과 — smteyes 오른쪽 패널(주문 정보 · 확인 필요 · 합계). 화면 오른쪽에 붙어 스크롤을 따라온다.
@@ -257,14 +266,6 @@ const pcba = computed(() => (shownEnvelope.value === null ? null : readSmtPcba(s
 // 창 — smteyes 의 진입점과 같은 세 단추. 열 때만 마운트한다(인쇄 규칙의 수명 = 창의 수명).
 type SmtDialog = 'pcba' | 'estimate' | 'report';
 const dialog = ref<SmtDialog | null>(null);
-
-// 주문 내용 카드 — 머리(요약 · 금액)만 보이고 [상세보기]로 편다(smteyes 와 같은 모양). [모두 펼치기]가 한꺼번에 편다.
-const cardOpen = reactive({ pcb: false, nc: false, parts: false, assembly: false, stencil: false, handSolder: false, addons: false });
-const allCardsOpen = computed(() => Object.values(cardOpen).every((open) => open));
-function toggleAllCards(): void {
-  const next = !allCardsOpen.value;
-  for (const key of Object.keys(cardOpen) as (keyof typeof cardOpen)[]) cardOpen[key] = next;
-}
 
 // 접힌 구획 — 견적서 정보 · 통합 합계 블록 · 경고(확인할 때만 편다).
 const infoOpen = ref(false);
@@ -595,7 +596,7 @@ async function copyRaw(): Promise<void> {
         SmartSMT 가 보낸 견적서 그대로입니다 — 담당자가 고친 금액 · PCB · BOM 확정가가 들어 있지 않고, 여기서는 고칠 수 없습니다.
         <Button variant="link" size="xs" @click="viewMode = 'applied'">반영 금액으로 보기</Button>
       </NoticeBand>
-      <!-- 본문 — smteyes Order 화면과 같은 두 칸: 왼쪽 주문 내용 카드, 오른쪽 분석 결과 패널(좁은 화면에서는 패널이 위로). -->
+      <!-- 본문 — smteyes Order 화면과 같은 두 칸: 왼쪽 주요 내용, 오른쪽 분석 결과 패널(좁은 화면에서는 패널이 위로). -->
       <div class="grid items-start gap-4 xl:grid-cols-3">
         <div class="order-last flex min-w-0 flex-col gap-3 xl:order-none xl:col-span-2" data-testid="smt-cards">
           <!-- 이행(§13.6) — 주문된 의뢰의 PCB · 메탈마스크 · 부품을 기존 트랙의 Case 로 맡긴다. 주문 전에는 보이지 않는다. -->
@@ -611,45 +612,31 @@ async function copyRaw(): Promise<void> {
           <SmtEqCard v-if="showEq" :order-row-id="detail.order.id" />
           <!-- 클레임 · A/S(§13.14) — 배송한 뒤에만 그려진다(카드가 스스로 가른다). -->
           <SmtClaimCard v-if="showEq" :order-row-id="detail.order.id" />
-          <div class="flex items-center justify-between gap-2">
-            <h2 class="text-sm font-semibold">주문 내용</h2>
-            <Button variant="ghost" size="xs" data-testid="smt-cards-toggle" @click="toggleAllCards()">
-              <ChevronsDownUpIcon v-if="allCardsOpen" />
-              <ChevronsUpDownIcon v-else />
-              {{ allCardsOpen ? '모두 접기' : '모두 펼치기' }}
-            </Button>
-          </div>
-          <!-- smteyes 카드 순서(§12.1). 추가 작업 · 검사(체크) · 부품 구매([BOM 단가 가져오기])는 견적 확정의 금액을 고친다. -->
-          <SmtPcbCard v-if="pcb !== null" v-model:open="cardOpen.pcb" :pcb="pcb" />
-          <SmtNcCard v-if="nc !== null" v-model:open="cardOpen.nc" :nc="nc" />
-          <SmtPartsCard
-            v-if="partsCard !== null && partsBom !== null"
-            v-model:open="cardOpen.parts"
+          <!-- 주요 내용(§16) — 예상 견적과 같은 네 묶음. 추가 작업 · 검사(체크) · 부품 구매([BOM 단가 가져오기])는 견적 확정의 금액을 고친다. -->
+          <SmtOrderItems
+            v-model:open="openItem"
+            :pcb="pcb"
             :parts="partsCard"
             :bom="partsBom"
-            :price-import="partsImport"
-            @candidates="(line) => void openPartsReview(line)"
-            @review="void openPartsReview(null)"
-            @import="importBomPrices()"
-            @lines="openPartsSignal += 1"
-          />
-          <SmtAssemblyCard v-if="assembly !== null" v-model:open="cardOpen.assembly" :assembly="assembly" :currency="currency" />
-          <SmtStencilCard v-if="stencil !== null" v-model:open="cardOpen.stencil" :stencil="stencil" :currency="currency" />
-          <SmtHandSolderCard v-if="handSolder !== null" v-model:open="cardOpen.handSolder" :solder="handSolder" :currency="currency" />
-          <SmtAddonsCard
-            v-if="addons !== null"
-            v-model:open="cardOpen.addons"
+            :nc="nc"
+            :stencil="stencil"
+            :assembly="assembly"
+            :hand-solder="handSolder"
             :addons="addons"
+            :price-import="partsImport"
             :currency="currency"
             :draft="draft"
             :reset-key="quoteRowId"
             :readonly="viewMode === 'source'"
+            :candidate-pending="partsReviewFocus"
+            @candidates="(line) => void openPartsReview(line)"
+            @review="void openPartsReview(null)"
+            @import="importBomPrices()"
+            @lines="void openPartLines()"
           />
-          <!-- 기본 제공 작업 — smteyes 도 고정 문구(견적서에 칸 없음). SMT 를 시킨 주문에만. -->
-          <SmtBasicWorkCard v-if="assembly !== null" />
         </div>
         <!-- 견적 확정 · 분석 결과 — 큰 화면에서는 머리 띠(h-14) 아래에 붙어 따라온다. 화면보다 길면 패널 안에서 스크롤한다.
-             견적 확정을 위에 둔다 — 왼쪽 카드에서 고칠 때 합계와 [임시 저장] · [확정]이 늘 보이게.
+             견적 확정을 위에 둔다 — 왼쪽에서 고칠 때 합계와 [임시 저장] · [확정]이 늘 보이게.
              카드는 줄어들지 않게 한다(shrink-0) — 높이가 모자라면 카드가 잘리는 대신 패널이 스크롤된다. -->
         <aside class="flex min-w-0 flex-col gap-3 *:shrink-0 xl:sticky xl:top-18 xl:max-h-svh xl:overflow-y-auto xl:pb-18">
           <SmtReviewPanel v-if="draft.allRows.length > 0" :draft="draft" :currency="currency" @sheet="void openSheet()" />
@@ -657,13 +644,14 @@ async function copyRaw(): Promise<void> {
         </aside>
       </div>
 
-      <!-- 부품 품목 확인 — 부품 블록이 가리키는 BOM 견적을 BOM 상세와 같은 표 · 후보 서랍으로(§12.18). 부품 구매 카드가 연다. -->
+      <!-- 부품 품목 확인 — 부품 블록이 가리키는 BOM 견적을 BOM 상세와 같은 표 · 후보 서랍으로(§12.18). 부품 구매 상세가 연다. -->
       <div v-if="partsReviewOpen && partsReviewBomId !== null" ref="partsReviewEl" class="scroll-mt-20">
         <SmtPartsReview
           :bom-id="partsReviewBomId"
           :focus-item-id="partsReviewFocus"
           :synced-at="partsBom?.link?.updatedAt ?? null"
           @focused="partsReviewFocus = null"
+          @failed="onPartsReviewFailed()"
           @changed="void detailQuery.refetch()"
           @close="partsReviewOpen = false"
         />
@@ -799,7 +787,7 @@ async function copyRaw(): Promise<void> {
 
       <SmtBlocksSection v-model:open="blocksOpen" :blocks="view.blocks" :known="view.known" :currency="currency" />
 
-      <!-- 경고 — SmartSMT 가 계산하며 남긴 것. 있을 때만(주문 내용 카드가 같은 것을 풀어 보인다). -->
+      <!-- 경고 — SmartSMT 가 계산하며 남긴 것. 있을 때만(「주요 내용」이 같은 것을 풀어 보인다). -->
       <SectionCard v-if="view.warnings.length > 0" v-model:open="warningsOpen" title="경고" collapsible>
         <template #collapsed>경고 — SmartSMT 가 계산하며 남긴 것 {{ warningCount }}건</template>
         <template #notice>

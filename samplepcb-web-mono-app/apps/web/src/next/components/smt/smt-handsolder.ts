@@ -64,6 +64,10 @@ export interface SmtHandSolderView {
   sumMismatch: boolean;
 }
 
+/** 확인할 것의 수 — 표면 실장 표기 부품 + 핀 수 합이 다름 + 핀 수 모르는 부품. 「주요 내용」 줄의 배지. */
+export const smtHandSolderWarnCount = (solder: SmtHandSolderView): number =>
+  solder.rows.filter((row) => row.surfaceMount).length + (solder.sumMismatch ? 1 : 0) + (solder.unknownRefs.length > 0 ? 1 : 0);
+
 const refsOf = (value: unknown): string[] =>
   asArray(value).flatMap((ref) => (typeof ref === 'string' && ref !== '' ? [ref] : []));
 

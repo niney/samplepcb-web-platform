@@ -8,7 +8,7 @@ import { Button } from '@/next/components/ui/button';
 //   · collapsible 이면 v-model:open 으로 접고 편다. 접힌 모양은 점선 한 줄(#collapsed 로 문구 교체).
 //     closable=false 면 펼친 뒤 '접기'를 두지 않는다(펼치기 전용 — 조회용 기본 접힘 섹션).
 //   · foldable 이면 머리(제목 · 부가 정보 · 우측 동작)는 늘 보이고 안내 띠 · 본문만 v-model:open 으로 접고 편다 —
-//     머리의 요약 · 금액을 보고 [상세보기]로 펴는 카드(SMT 주문 내용 카드, smteyes Order 화면과 같은 모양).
+//     머리의 요약 · 금액을 보고 [상세보기]로 펴는 카드(SMT 「견적 확정」 표).
 //     띠도 본문도 없는 카드는 단추를 두지 않는다.
 //   · #notice 는 머리 아래 전폭 안내 띠 자리 — NoticeBand 를 넣는다.
 //   · 본문 슬롯이 없으면 본문 칸을 그리지 않는다(머리만 있는 섹션: "접수 없음" 같은 한 줄 상태).

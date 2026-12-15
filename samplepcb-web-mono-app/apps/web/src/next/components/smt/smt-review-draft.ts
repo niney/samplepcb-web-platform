@@ -336,6 +336,15 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
 
 export type SmtReviewDraft = ReturnType<typeof useSmtReviewDraft>;
 
+/** 입력 상태 한 줄 — 「견적 확정」 패널과 「주요 내용」 팝업 아래에 같은 말로 보인다. */
+export const smtDraftStateText = (draft: SmtReviewDraft): string => {
+  if (draft.invalidCount > 0) return '숫자가 아닌 입력이 있습니다';
+  // 주문된 견적(§13) — 고쳐 볼 수는 있지만 저장되지 않는다.
+  if (draft.locked) return draft.dirty ? '주문된 견적 — 고친 값은 저장되지 않습니다' : '주문된 견적';
+  if (draft.dirty) return '저장하지 않은 변경이 있습니다';
+  return draft.editCount === 0 ? '고친 항목 없음' : `고친 항목 ${String(draft.editCount)}개`;
+};
+
 /** 표의 줄(견적 줄 · 블록)의 입력칸 이름. */
 export const smtSheetRowKey = rowKey;
 /** 견적 줄의 입력칸 이름 — 코드로. */

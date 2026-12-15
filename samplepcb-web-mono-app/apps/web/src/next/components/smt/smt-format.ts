@@ -30,6 +30,10 @@ export const smtAmount = (value: number | null, currency?: string | null): strin
   return `${FOREIGN.format(value)} ${currency}`;
 };
 
+/** 여러 줄의 합 — 미정 줄이 있으면 smteyes 처럼 '확인 필요 N건 + 금액'. */
+export const smtSumText = (sum: { known: number; unknown: number }, currency?: string | null): string =>
+  sum.unknown > 0 ? `확인 필요 ${String(sum.unknown)}건 + ${smtAmount(sum.known, currency)}` : smtAmount(sum.known, currency);
+
 /**
  * 확정 금액이 미정인데 추정 금액이 있으면 '추정 1,234원' — 확정처럼 읽히지 않게 이름을 앞에 붙인다.
  * 추정은 SmartSMT 가 고객 화면에 가견적으로 보이는 값(estimated_total)이다.

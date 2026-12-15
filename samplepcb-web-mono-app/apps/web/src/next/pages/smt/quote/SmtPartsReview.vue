@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { ExternalLinkIcon, RotateCwIcon, TriangleAlertIcon, XIcon } from '@lucide/vue';
 import { smartbomCaseTo } from '@/next/smartbom-navigation';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
@@ -19,30 +19,45 @@ import { provideSmartbomCase } from '@/next/pages/smartbom/case/useSmartbomCase'
 const props = defineProps<{
   /** BOM 견적 번호(sp_bom_quote). */
   bomId: string;
-  /** 열자마자 후보 서랍을 띄울 행(부품 구매 카드의 [후보·근거]) — 띄운 뒤 focused 를 알린다. */
+  /** 열자마자 후보 서랍을 띄울 행(부품 구매 상세의 [후보·근거]) — 띄운 뒤 focused, BOM 견적을 읽지 못하면 failed 를 알린다. */
   focusItemId: string | null;
   /** SMT 상세가 알고 있는 BOM 견적의 판(updatedAt) — 이 화면이 본 것과 다르면 changed 를 알려 SMT 상세가 다시 읽게 한다. */
   syncedAt: string | null;
 }>();
-const emit = defineEmits<{ close: []; changed: []; focused: [] }>();
+const emit = defineEmits<{ close: []; changed: []; focused: []; failed: [] }>();
 
 const { detail, detailQuery, detailNotFound, detailErrorMessage, retryDetail, openPartSelection } = provideSmartbomCase({
   quoteId: computed<string | null>(() => props.bomId),
 });
 
-// 카드의 [후보·근거] — 견적을 다 읽은 뒤 그 행의 후보 서랍을 연다.
+// 서랍 · 확인 창의 층 — 창은 body 에 붙은 순서대로 쌓인다(모두 z-50). 이 구획이 「주요 내용」 팝업보다 먼저 떠 있었으면 서랍이
+// 팝업 아래에 깔리므로, 팝업에서 부를 때마다 새로 붙여 맨 위로 올린다(상태는 Case 컨텍스트에 있어 잃는 것이 없다).
+const layerKey = ref(0);
+// 부품 구매 상세의 [후보·근거] — 견적을 다 읽은 뒤 그 행의 후보 서랍을 연다.
 watch(
   () => [props.focusItemId, detail.value] as const,
   ([itemId, quote]) => {
     if (itemId === null || quote === null) return;
     const item = quote.items.find((entry) => entry.id === itemId);
-    if (item !== undefined) openPartSelection(item, 'candidates');
+    if (item !== undefined) {
+      layerKey.value += 1;
+      openPartSelection(item, 'candidates');
+    }
     emit('focused');
   },
   { immediate: true },
 );
 
-// BOM 견적이 바뀌면(부품 변경 · 확인 기록, 또는 그사이 SmartSMT 가 고침) SMT 상세의 요약(부품 구매 카드)도 다시 읽게 한다.
+// 읽지 못했으면 서랍이 뜨지 않는다 — 팝업을 닫고 이 구획의 오류를 보이게 한다.
+watch(
+  () => props.focusItemId !== null && detail.value === null && detailQuery.isError.value,
+  (failed) => {
+    if (failed) emit('failed');
+  },
+  { immediate: true },
+);
+
+// BOM 견적이 바뀌면(부품 변경 · 확인 기록, 또는 그사이 SmartSMT 가 고침) SMT 상세의 요약(부품 구매)도 다시 읽게 한다.
 watch(
   () => detail.value?.updatedAt,
   (updatedAt) => {
@@ -98,8 +113,8 @@ watch(
       <ItemsSection parts-only title="품목 확인 · 부품 변경" />
     </template>
 
-    <CaseCandidateDrawer />
+    <CaseCandidateDrawer :key="`drawer-${String(layerKey)}`" />
     <!-- 후보 서랍 위에 떠야 하므로 서랍보다 뒤에 둔다. -->
-    <PartSelectionConfirmDialog />
+    <PartSelectionConfirmDialog :key="`confirm-${String(layerKey)}`" />
   </section>
 </template>
