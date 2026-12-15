@@ -52,7 +52,7 @@ async function run(): Promise<void> {
   <template v-if="build !== null && build.state !== 'linked' && (build.state !== 'unavailable' || build.message !== null)">
     <span
       v-if="error !== '' || note !== ''"
-      class="basis-full text-xs"
+      class="order-last basis-full"
       :class="error !== '' || build.state === 'failed' ? 'text-destructive' : 'text-muted-foreground'"
       :role="error !== '' || build.state === 'failed' ? 'alert' : 'status'"
       data-testid="smt-bom-build-note"

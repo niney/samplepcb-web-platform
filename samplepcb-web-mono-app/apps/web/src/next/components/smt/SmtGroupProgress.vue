@@ -1,0 +1,163 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, Undo2Icon } from '@lucide/vue';
+import { SMT_ASSEMBLY_STAGE_LABELS } from '@sp/api-contract';
+import { Badge } from '@/next/components/ui/badge';
+import { Button } from '@/next/components/ui/button';
+import { Spinner } from '@/next/components/ui/spinner';
+import SmtBomBuild from './SmtBomBuild.vue';
+import SmtSuppliedRow from './SmtSuppliedRow.vue';
+import { smtDateTime } from './smt-format';
+import type { SmtFulfillment } from './smt-fulfillment';
+import type { SmtOrderGroupKey } from './smt-order-items';
+
+// 「주요 내용」 묶음의 진행 줄 — 그 묶음의 일이 지금 어디까지 왔고 다음에 무엇을 하는가(docs/SMARTSMT_INTEGRATION.md §18).
+//   · PCB · PARTS  그 트랙의 Case(번호 · 입고 · 진행 한 줄)와 [Case 열기]. 시키지 않았으면 고객이 보내는 자재의 입고.
+//                  부품을 시켰지만 일부가 사급이면 줄이 하나 더 선다.
+//   · 메탈마스크   직접 주문(또는 고객이 보냄) — 입고를 여기서 적는다.
+//   · PCBA         조립 단계 → 고객 배송. 지난 이력은 접어 둔다.
+// 보일 것이 없는 묶음(주문 전의 시키지 않은 공정 · 주문 전의 조립)은 아무것도 그리지 않는다.
+const props = defineProps<{ group: SmtOrderGroupKey; progress: SmtFulfillment }>();
+
+const row = computed(() => props.progress.partOf(props.group));
+const extras = computed(() => props.progress.extraOf(props.group));
+const assembly = computed(() => (props.group === 'pcba' ? props.progress.assembly : null));
+const errorText = computed(() => (props.progress.error?.group === props.group ? props.progress.error.text : ''));
+const historyOpen = ref(false);
+</script>
+
+<template>
+  <ul v-if="row !== null || extras.length > 0 || assembly !== null" class="flex flex-col gap-1.5 text-xs" data-testid="smt-group-progress">
+    <li v-if="row !== null" class="flex flex-wrap items-center gap-x-2 gap-y-1" :data-testid="`smt-part-${row.part.kind}`">
+      <template v-if="row.to !== null">
+        <Badge variant="info">{{ row.caseName }}</Badge>
+        <Badge v-if="row.part.received" variant="success" data-testid="smt-part-received">입고 완료</Badge>
+        <!-- 새 견적이 와서 이 파트의 내용이 Case 를 만든 견적과 달라졌다(§13.8) — Case 에서 맞추거나 다시 만든다. -->
+        <Badge v-if="row.part.stale" variant="warning" data-testid="smt-part-stale">새 견적과 다름</Badge>
+        <span class="text-muted-foreground min-w-40 flex-1" data-testid="smt-part-summary">{{ row.part.summary ?? '' }}</span>
+        <Button
+          v-if="row.part.stale"
+          variant="ghost"
+          size="xs"
+          :disabled="progress.creating"
+          data-testid="smt-part-recreate"
+          @click="void progress.make(row.part.kind, true)"
+        >
+          <Spinner v-if="progress.pendingKind === row.part.kind" />
+          다시 만들기
+        </Button>
+        <Button variant="outline" size="xs" as-child>
+          <RouterLink :to="row.to" data-testid="smt-part-open">
+            Case 열기
+            <ArrowRightIcon />
+          </RouterLink>
+        </Button>
+      </template>
+      <!-- 시키지 않은 파트(사급, §13.13) · 직접 주문하는 메탈마스크(§13.16) — 입고를 여기서 적는다. -->
+      <SmtSuppliedRow
+        v-else-if="row.supplied !== null"
+        :item="row.supplied"
+        :editable="progress.suppliedEditable"
+        :busy="progress.supplying"
+        @record="(action) => void progress.recordSupplied(row?.supplied ?? null, action)"
+      />
+      <span v-else-if="row.inHouse" class="text-muted-foreground" data-testid="smt-part-in-house">
+        업체에 직접 주문합니다 — 주문된 뒤 여기서 입고를 적습니다
+      </span>
+      <template v-else>
+        <span class="text-muted-foreground min-w-40 flex-1" data-testid="smt-part-reason">
+          {{ row.part.creatable ? '아직 Case 가 없습니다' : row.reason }}
+        </span>
+        <!-- 다른 환경의 SmartSMT 에서 받은 견적 — 붙어 있는 BOM 파일로 이 환경의 견적을 만든다(로컬 개발 전용, §13.18). -->
+        <SmtBomBuild
+          v-if="row.part.kind === 'parts' && row.part.blockReason === 'NO_BOM_QUOTE' && progress.orderRowId !== null"
+          :order-row-id="progress.orderRowId"
+        />
+        <Button
+          size="xs"
+          :disabled="!row.part.creatable || progress.creating"
+          data-testid="smt-part-create"
+          @click="void progress.make(row.part.kind)"
+        >
+          <Spinner v-if="progress.pendingKind === row.part.kind" />
+          Case 만들기
+        </Button>
+      </template>
+    </li>
+
+    <!-- 부품을 시켰지만 일부 줄은 사급 — 시킨 부품(위의 Case)과 따로 들어온다. -->
+    <li v-for="item in extras" :key="item.kind" class="flex flex-wrap items-center gap-x-2 gap-y-1" :data-testid="`smt-supplied-${item.kind}`">
+      <SmtSuppliedRow
+        :item="item"
+        :editable="progress.suppliedEditable"
+        :busy="progress.supplying"
+        @record="(action) => void progress.recordSupplied(item, action)"
+      />
+    </li>
+
+    <!-- SMT 조립(§13.7) — 자재가 모이면 직접 조립하고, 끝나면 고객에게 보낸다. -->
+    <li v-if="assembly !== null" class="flex flex-col gap-1.5" data-testid="smt-assembly-track">
+      <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <Badge :variant="assembly.stageVariant" data-testid="smt-assembly-stage">{{ assembly.stageLabel }}</Badge>
+        <Badge v-if="assembly.a.odStatus === '배송'" variant="info">배송 중</Badge>
+        <Badge v-else-if="assembly.a.odStatus === '완료'" variant="success">배송 완료</Badge>
+        <Badge v-if="assembly.a.openEqs > 0" variant="warning" data-testid="smt-assembly-eq">확인 요청 {{ assembly.a.openEqs }}건 진행 중</Badge>
+        <span class="text-muted-foreground min-w-40 flex-1" data-testid="smt-assembly-note">{{ assembly.note }}</span>
+        <Button
+          v-if="assembly.history.length > 0"
+          variant="ghost"
+          size="xs"
+          :aria-expanded="historyOpen"
+          data-testid="smt-assembly-history-toggle"
+          @click="historyOpen = !historyOpen"
+        >
+          이력 {{ assembly.history.length }}건
+          <ChevronUpIcon v-if="historyOpen" />
+          <ChevronDownIcon v-else />
+        </Button>
+        <Button
+          v-if="assembly.a.prev !== null"
+          variant="ghost"
+          size="xs"
+          :disabled="progress.moving"
+          data-testid="smt-assembly-revert"
+          @click="void progress.revert()"
+        >
+          <Undo2Icon />
+          되돌리기
+        </Button>
+        <Button
+          v-if="assembly.a.next !== null"
+          size="xs"
+          :variant="assembly.needsForce ? 'outline' : 'default'"
+          :disabled="progress.moving"
+          data-testid="smt-assembly-next"
+          @click="void progress.advance()"
+        >
+          <Spinner v-if="progress.moving" />
+          {{ assembly.nextLabel }}
+        </Button>
+        <Button v-if="assembly.a.canShip" size="xs" data-testid="smt-assembly-ship" @click="progress.openShip()">배송 처리</Button>
+        <Button
+          v-if="assembly.a.canComplete"
+          variant="outline"
+          size="xs"
+          :disabled="progress.completing"
+          data-testid="smt-assembly-complete"
+          @click="void progress.finish()"
+        >
+          배송 완료 처리
+        </Button>
+      </div>
+      <ol v-if="historyOpen && assembly.history.length > 0" class="text-muted-foreground flex flex-col gap-0.5" data-testid="smt-assembly-history">
+        <li v-for="event in assembly.history" :key="event.at">
+          {{ smtDateTime(event.at) }} · {{ event.by }} · {{ SMT_ASSEMBLY_STAGE_LABELS[event.from] }} → {{ SMT_ASSEMBLY_STAGE_LABELS[event.to] }}
+          <template v-if="event.forced"> · {{ event.from === 'none' ? '자재 입고 · 고객 확인 전 시작' : '고객 확인 전 진행' }}</template>
+          <template v-if="event.note !== null"> — {{ event.note }}</template>
+        </li>
+      </ol>
+    </li>
+
+    <li v-if="errorText !== ''" class="text-destructive" role="alert" data-testid="smt-group-progress-error">{{ errorText }}</li>
+  </ul>
+</template>

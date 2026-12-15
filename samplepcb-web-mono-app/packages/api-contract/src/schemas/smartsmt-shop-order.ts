@@ -105,7 +105,7 @@ export type AdminSmtShopOrderType = z.infer<typeof AdminSmtShopOrder>;
 // SMT 의뢰의 PCB · 부품을 기존 트랙(PCB 협력 · 스마트 BOM)에 맡긴다. 파트마다 그 트랙의 Case 하나
 // (PCB = sp_order_spec, 부품 = sp_bom_quote 의 복제본)를 만들고, 그 Case 에서 하던 대로 협력사 견적 → 발주 → 입고를 한다.
 // 그 Case 는 자기 카트 줄이 없다 — 결제 · 취소는 상위 SMT 주문으로 읽고, 고객 화면에는 보이지 않는다.
-// 메탈마스크는 트랙에 맡기지 않는다(§13.16) — samplepcb 가 국내 업체에 직접 주문하고, 「이행」 카드에서 입고를 적는다
+// 메탈마스크는 트랙에 맡기지 않는다(§13.16) — samplepcb 가 국내 업체에 직접 주문하고, SMT 상세의 「주요 내용」에서 입고를 적는다
 // (사급과 같은 기록 — SMT_SUPPLIED_REASONS 의 in_house). 금액은 SMT 담당자가 견적 확정에서 정한다.
 
 export const SMT_PART_KINDS = ['pcb', 'stencil', 'parts'] as const;
@@ -328,7 +328,7 @@ export const SMT_ASSEMBLY_ERROR_LABELS: Readonly<Record<SmtAssemblyError, string
 /** 배송 · 완료 처리(통합 주문 force-status)를 막는 오류 코드 — 조립이 끝나지 않은 SMT 주문. */
 export const SMT_ASSEMBLY_INCOMPLETE = 'SMT_ASSEMBLY_INCOMPLETE';
 export const SMT_ASSEMBLY_INCOMPLETE_MESSAGE =
-  'SMT 조립이 끝나지 않았습니다 — SMT 견적의 「이행」 카드에서 조립 완료로 올린 뒤 배송 처리해 주세요';
+  'SMT 조립이 끝나지 않았습니다 — SMT 견적의 「주요 내용」 PCBA 묶음에서 조립 완료로 올린 뒤 배송 처리해 주세요';
 
 export const AdminSmtAssemblyEvent = z.object({
   from: z.enum(SMT_ASSEMBLY_STAGES),
@@ -473,7 +473,7 @@ export const AdminSmtAssemblyResponse = z.object({
 export type AdminSmtAssemblyResponseType = z.infer<typeof AdminSmtAssemblyResponse>;
 
 // ── 관리자 — GET /api/admin/smt/assembly-queue (조립 · 배송 큐, §13.9) ──────────────────────
-// 결제된 SMT 의뢰를 "지금 무엇을 할 차례인가"로 가른다. 단계를 바꾸고 배송 처리하는 일은 SMT 상세의 「이행」 카드에서 한다.
+// 결제된 SMT 의뢰를 "지금 무엇을 할 차례인가"로 가른다. 단계를 바꾸고 배송 처리하는 일은 SMT 상세의 「주요 내용」 PCBA 묶음에서 한다.
 //   materials 자재 대기 · ready 조립 대기(자재가 다 들어왔다) · working 조립 · 검사 중 · to_ship 배송 대기(조립 완료) · shipped 배송함
 
 export const ADMIN_SMT_QUEUE_TABS = ['materials', 'ready', 'working', 'to_ship', 'shipped', 'all'] as const;

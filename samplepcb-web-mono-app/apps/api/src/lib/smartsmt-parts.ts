@@ -26,7 +26,7 @@ import { smtShopLinkOf } from './smartsmt-shop-order';
 // 그 Case 는 **자기 카트 줄이 없고**(ctId null) 고객에게 보이지 않는다(스펙은 mbId null, BOM 은 내부 소유자).
 // 결제 · 취소는 상위 SMT 주문으로 읽는다(lib/smartsmt-part-gate.ts). 판매가는 SMT 확정 견적서 하나다 — 여기서는 원가만 다룬다.
 // 메탈마스크는 맡기지 않는다(§13.16) — 금액은 SMT 담당자가 견적 확정에서 정하고, samplepcb 가 국내 업체에 직접 주문해
-// 「이행」 카드에서 입고를 적는다(lib/smartsmt-supplied.ts 의 in_house). 파트 목록에는 Case 없는 줄로만 싣는다.
+// SMT 상세의 「주요 내용」에서 입고를 적는다(lib/smartsmt-supplied.ts 의 in_house). 파트 목록에는 Case 없는 줄로만 싣는다.
 // 예전에 만든 메탈마스크 파트(sp_smt_part kind stencil)는 읽지 않는다 — 의뢰를 지울 때만 함께 치운다.
 
 export { SMT_BOM_OWNER_MB_ID };

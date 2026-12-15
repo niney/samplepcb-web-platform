@@ -12,6 +12,7 @@ import type { SmtStencilView } from './smt-stencil';
 
 // SMT 견적 상세의 「주요 내용」 — 예상 견적(통합 견적서)과 같은 네 묶음 PCB · PARTS · 메탈마스크 · PCBA 로 나눈 항목들
 // (docs/SMARTSMT_INTEGRATION.md §16). 줄에는 요약 · 금액 · 확인 건수만 싣고, 자세한 것은 묶음의 팝업(SmtOrderItems)이 보인다.
+// 묶음의 일이 어디까지 왔는지(Case · 입고 · 조립 · 배송)는 견적서가 아니라 의뢰의 것이라 여기 없다 — smt-fulfillment.ts(§18).
 //
 //   · NC(미실장)는 견적서에 금액이 없는 것이라 PARTS 에 두되 합계에는 넣지 않는다 — 0원이 아니라 「금액 제외」.
 //   · 간접비 · 기업이윤 · 배송은 여기 없다 — 오른쪽 「분석 결과」에 있다. 그래서 네 묶음의 합은 공급가액이 아니다.
@@ -69,6 +70,8 @@ export interface SmtOrderSource {
   handSolder: SmtHandSolderView | null;
   addons: SmtAddonsView | null;
   currency: string | null;
+  /** 진행 줄이 서는 묶음(§18) — 항목이 없어도 남긴다. */
+  progressGroups: readonly SmtOrderGroupKey[];
 }
 
 const NOT_ORDERED = '—';
@@ -233,9 +236,12 @@ const groupOf = (
   return { key, label, items: shown, amountText: smtSumText(total, currency), tone: toneOf(total) };
 };
 
-/** 견적서에 온 항목만 묶음으로 — 항목이 하나도 없는 묶음은 뺀다. 순서는 예상 견적의 통합 견적서와 같다. */
+/**
+ * 견적서에 온 항목을 묶음으로 — 순서는 예상 견적의 통합 견적서와 같다. 항목도 진행 줄도 없는 묶음은 뺀다
+ * (시키지 않은 공정이라 항목이 없어도, 고객이 보내는 자재의 입고를 적을 진행 줄이 있으면 남는다).
+ */
 export function readSmtOrderGroups(source: SmtOrderSource): SmtOrderGroup[] {
-  const { pcb, parts, bom, nc, stencil, assembly, handSolder, addons, currency } = source;
+  const { pcb, parts, bom, nc, stencil, assembly, handSolder, addons, currency, progressGroups } = source;
   return [
     groupOf('pcb', 'PCB', [pcb === null ? null : pcbItem(pcb)], currency),
     groupOf(
@@ -256,5 +262,5 @@ export function readSmtOrderGroups(source: SmtOrderSource): SmtOrderGroup[] {
       ],
       currency,
     ),
-  ].filter((group) => group.items.length > 0);
+  ].filter((group) => group.items.length > 0 || progressGroups.includes(group.key));
 }

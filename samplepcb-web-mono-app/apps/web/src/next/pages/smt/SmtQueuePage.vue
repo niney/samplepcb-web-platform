@@ -27,7 +27,7 @@ import { useAdminSmtQueue, type AdminSmtQueueFilters } from '@/next/components/s
 
 // SMT 조립 · 배송 큐 — 결제된 SMT 의뢰가 지금 어느 칸에 있는가(docs/SMARTSMT_INTEGRATION.md §13.9).
 //   자재 대기 → 조립 대기(자재가 다 들어왔다) → 조립 · 검사 중 → 배송 대기(조립 완료) → 배송함
-// 여기는 찾는 곳이다: 단계를 올리고 배송 처리하는 일은 줄을 눌러 SMT 상세의 「이행」 카드에서 한다(조작 경로 하나).
+// 여기는 찾는 곳이다: 단계를 올리고 배송 처리하는 일은 줄을 눌러 SMT 상세의 「주요 내용」 PCBA 묶음에서 한다(조작 경로 하나).
 // 자재(PCB · 부품)의 발주 · 입고는 「발주·EQ」 · 「선적·입고」에서 그 트랙의 화면으로 한다.
 
 const TAB_LABELS: Readonly<Record<AdminSmtQueueTab, string>> = {
@@ -120,7 +120,7 @@ const fmtDate = (v: string | null): string =>
     <PageHeader title="조립·배송">
       <template #description>
         결제된 SMT 의뢰 — 자재가 모두 입고되면 <span class="text-foreground font-medium">조립 → 검사 → 조립 완료 → 고객 배송</span>으로
-        나아갑니다. 단계는 의뢰를 열어 「이행」 카드에서 바꿉니다.
+        나아갑니다. 단계는 의뢰를 열어 「주요 내용」의 PCBA 묶음에서 바꿉니다.
       </template>
     </PageHeader>
 

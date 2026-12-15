@@ -1714,6 +1714,8 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 견적관리 · 상세 · 연동
     await page.getByTestId('smt-view-source').click();
     expect((await page.getByTestId('smt-parts-card-amount').textContent()) ?? '').toContain('15,360원');
     expect(await page.getByTestId('smt-parts-card').getByTestId('smt-source-mark').count()).toBe(0);
+    // 진행 줄은 견적서가 아니라 의뢰의 것이라 원본으로 봐도 그대로다(§18).
+    expect(await page.getByTestId('smt-group-parts').getByTestId('smt-part-open').count()).toBe(1);
     await page.getByTestId('smt-view-applied').click();
     const after = await readPartsBom();
     expect(after.state).toBe('linked');
@@ -1721,10 +1723,12 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 견적관리 · 상세 · 연동
     expect(after.rows[2]?.review).toMatchObject({ required: true, completed: true });
     await snapTop(page, 'smt-parts-review-picked');
 
-    // 견적서를 받을 때 이 BOM 견적의 복제본이 BOM 견적관리에 올라갔다 — 오른쪽 패널의 부품 줄이 "확정 전"으로 그 Case 를 가리킨다.
+    // 견적서를 받을 때 이 BOM 견적의 복제본이 BOM 견적관리에 올라갔다 — 오른쪽 패널의 부품 줄이 "확정 전"이고,
+    // 그 Case 로 가는 길은 「주요 내용」 PARTS 묶음의 진행 줄에 하나만 있다(§18).
     const partsTrack = page.getByTestId('smt-track-parts');
     expect((await partsTrack.getByTestId('smt-track-state').innerText()).trim()).toBe('확정 전');
-    expect(await partsTrack.getByTestId('smt-track-open').count()).toBe(1);
+    expect(await partsTrack.getByRole('link').count()).toBe(0);
+    expect(await page.getByTestId('smt-group-parts').getByTestId('smt-part-open').count()).toBe(1);
     await snapTop(page, 'smt-parts-bom-track');
 
     // 구획의 닫기 — 구획이 사라진다.

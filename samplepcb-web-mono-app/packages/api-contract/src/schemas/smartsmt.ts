@@ -397,7 +397,7 @@ export const AdminSmtQuoteDetailResponse = z.object({
     shopOrder: AdminSmtShopOrder.nullable(),
     /**
      * 이 의뢰의 이행 파트(§13.6) — PCB · 메탈마스크 · 부품 순. 파트마다 그 트랙의 Case 가 있는지, 지금 만들 수 있는지, 진행 한 줄.
-     * 읽지 못하면 빈 목록(화면은 「이행」 카드를 그리지 않는다).
+     * 읽지 못하면 빈 목록(화면은 「주요 내용」에 진행 줄을 그리지 않는다).
      */
     parts: z.array(AdminSmtPart),
     /** SMT 조립(§13.7) — 주문되지 않은 의뢰 · 읽지 못했으면 null. */

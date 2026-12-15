@@ -30,7 +30,7 @@ import { useAdminSmtEqsOfOrder, useCancelSmtEq, useCloseSmtEq, useCreateSmtEq } 
 //   · SMT 상세에서는 조립에 대해 묻고(이 의뢰의 요청을 주제와 상관없이 모두 보인다),
 //   · 스마트 BOM 의 Case 에서는 부품에 대해 묻는다(topic="parts" — 부품 요청만 보인다). 스마트 BOM 의 「결제 후 부품 확인」은
 //     SMT 건에 쓰지 않는다: 고객이 결제한 것은 SMT 주문 한 줄이고, 결제 뒤에는 금액을 바꾸지 않는다.
-// 끝나지 않은 요청이 있으면 조립 단계를 올릴 때 사유를 묻는다(「이행」 카드).
+// 끝나지 않은 요청이 있으면 조립 단계를 올릴 때 사유를 묻는다(「주요 내용」 PCBA 묶음의 진행 줄).
 const props = defineProps<{
   /** 의뢰 행 번호(sp_smt_order.id). */
   orderRowId: number;

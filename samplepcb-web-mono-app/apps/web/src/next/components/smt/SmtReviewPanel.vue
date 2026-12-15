@@ -1,9 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useRoute } from 'vue-router';
-import type { RouteLocationRaw } from 'vue-router';
-import { SMT_PART_KIND_LABELS, isSmtTrackedPartKind, type AdminSmtTrackPriceType } from '@sp/api-contract';
-import { smtTrackCaseTo } from '@/next/smt-navigation';
+import { SMT_PART_KIND_LABELS } from '@sp/api-contract';
 import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
@@ -21,15 +18,12 @@ const emit = defineEmits<{ sheet: [] }>();
 
 const money = (value: number): string => smtAmount(value, props.currency);
 
-// 트랙의 금액(§13.8) — PCB · 부품은 그 Case 에서 확정한 값이 여기로 온다. 확정 전이면 그 Case 로 가서 정한다.
-const route = useRoute();
-const caseTo = (track: AdminSmtTrackPriceType): RouteLocationRaw | null =>
-  track.refId === null || !isSmtTrackedPartKind(track.kind) ? null : smtTrackCaseTo(track.kind, track.refId, route.fullPath);
+// 트랙의 금액(§13.8) — PCB · 부품은 그 Case 에서 확정한 값이 여기로 온다. 확정 전이면 그 Case 로 가서 정한다 —
+// 가는 길([Case 열기])은 「주요 내용」의 진행 줄에 하나만 둔다(§18).
 const trackRows = computed(() =>
   props.draft.tracks.map((track) => ({
     track,
     label: SMT_PART_KIND_LABELS[track.kind],
-    to: caseTo(track),
     text:
       track.state === 'confirmed'
         ? track.kind === 'pcb'
@@ -82,7 +76,6 @@ const stateText = computed(() => smtDraftStateText(props.draft));
         >
           {{ row.track.state === 'confirmed' ? '확정' : row.track.state === 'pending' ? '확정 전' : '연결 없음' }}
         </Badge>
-        <RouterLink v-if="row.to !== null" :to="row.to" class="text-primary text-xs font-medium hover:underline" data-testid="smt-track-open">Case 열기</RouterLink>
         <span class="text-muted-foreground w-full text-xs" data-testid="smt-track-text">{{ row.text }}</span>
       </li>
     </ul>

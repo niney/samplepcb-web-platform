@@ -49,7 +49,7 @@ const SUPPLY_ORDER: readonly SmtPartKind[] = ['pcb', 'parts', 'stencil'];
 
 /**
  * 순수 — 견적서의 공정 목록과 사급 부품 줄 수 → 품목별 조달 방식(견적관리 목록, §15).
- * 무엇이 사급인가는 입고를 적는 규칙(expectedSmtSupplied)과 같은 판정을 쓴다 — 목록의 "사급"이 이행 카드의 입고 대기와 어긋나지 않게.
+ * 무엇이 사급인가는 입고를 적는 규칙(expectedSmtSupplied)과 같은 판정을 쓴다 — 목록의 "사급"이 SMT 상세의 입고 대기와 어긋나지 않게.
  */
 export function smtSupplyModes(
   processes: Prisma.JsonValue | null | undefined,

@@ -9,7 +9,7 @@
 //   ③ 조립 단계는 한 칸씩 올리고 내린다(조립 전 → 조립 중 → 검사 중 → 조립 완료) · 기록이 쌓인다
 //   ④ 고객 배송 게이트 — 조립이 끝나지 않은 SMT 주문은 통합 주문의 force-status 로도 배송 · 완료할 수 없다
 //   ⑤ 고객 주문내역(PHP) — 목록 · 줄 배지, 진행 카드, SMT 스텝퍼가 같은 단계를 보인다
-//   ⑥ 관리자 화면 — 「이행」 카드에서 조립 완료 → 배송 처리 → 배송 완료. 주문 · 결제 큐가 이행 진행을 보인다.
+//   ⑥ 관리자 화면 — 「주요 내용」의 PCBA 묶음에서 조립 완료 → 배송 처리 → 배송 완료. 주문 · 결제 큐가 이행 진행을 보인다.
 //      배송한 뒤에는 조립 단계를 바꿀 수 없다
 //
 // 준비: PCB + SMT 만 시킨 견적서 1건을 SmartSMT 처럼 보내고 확정 · 카트에 담는다. 결제는 시험용 주문 헤더(입금)에 SMT 카트 줄을 옮겨 만든다.
@@ -309,12 +309,16 @@ describe.skipIf(!RUN)('SMT 조립 — 자재 입고 게이트 · 고객 진행 �
     // 받지 않기로 한 자재는 고객에게 말하지 않는다.
     expect((await progressOf())[0]?.label).toBe('자재 준비 중 — PCB 입고 완료 · 보내 주실 자재(부품) 입고 대기');
 
-    // 부품 — 관리자 화면의 「이행」 카드에서 입고 확인을 적는다.
+    // 부품 — 관리자 화면 「주요 내용」의 PARTS 묶음에서 입고 확인을 적는다.
     const page = session.page;
     await gotoApp(page, `/admin/smt/quotes/${String(quoteRowId)}`);
     const partsRow = page.getByTestId('smt-part-parts');
     await partsRow.waitFor();
     expect((await page.getByTestId('smt-fulfillment-count').innerText()).trim()).toContain('사급 1 / 2');
+    // 묶음마다 자기 진행 줄을 가진다(§18).
+    for (const kind of ['pcb', 'parts', 'stencil']) {
+      expect(await page.getByTestId(`smt-group-${kind}`).getByTestId(`smt-part-${kind}`).count(), kind).toBe(1);
+    }
     expect((await page.getByTestId('smt-part-stencil').getByTestId('smt-supplied-status').innerText()).trim()).toBe('받지 않음');
     expect((await page.getByTestId('smt-part-stencil').getByTestId('smt-supplied-text').innerText()).trim()).toContain('보유 메탈마스크 재사용');
     expect((await partsRow.getByTestId('smt-supplied-status').innerText()).trim()).toBe('입고 대기');
@@ -332,6 +336,22 @@ describe.skipIf(!RUN)('SMT 조립 — 자재 입고 게이트 · 고객 진행 �
     expect((await page.getByTestId('smt-fulfillment-count').innerText()).trim()).toContain('사급 2 / 2');
     expect((await page.getByTestId('smt-assembly-note').innerText()).trim()).toBe('자재가 모두 입고됐습니다 — 조립을 시작할 수 있습니다');
     await snap(page, 'smt-supplied-received');
+
+    // 견적서에 메탈마스크가 아예 없어도(줄 · 조달 칸 없음) 고객이 보내는 자재의 입고를 적는 자리라 묶음이 남는다 — 금액은 없다.
+    const isDetail = (url: URL): boolean => url.pathname === `/api/admin/smt/quotes/${String(quoteRowId)}`;
+    await page.route(isDetail, async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { data: { envelope: { header: Record<string, unknown>; quote: { lines: { code?: string }[] } } } };
+      const { header, quote } = body.data.envelope;
+      delete header.metal_mask_supply;
+      quote.lines = quote.lines.filter((line) => line.code?.startsWith('STN-') !== true);
+      await route.fulfill({ response, json: body });
+    });
+    await page.reload();
+    await page.getByTestId('smt-group-stencil').getByTestId('smt-part-stencil').waitFor();
+    expect(await page.getByTestId('smt-group-stencil').getByTestId('smt-stencil').count()).toBe(0);
+    expect((await page.getByTestId('smt-group-stencil-amount').innerText()).trim()).toBe('—');
+    await page.unroute(isDetail);
 
     const ready = await assemblyOf();
     expect(ready).toMatchObject({ stage: 'none', materialsReady: true, waiting: [], waitingSupplied: [], next: 'assembling' });
@@ -452,7 +472,12 @@ describe.skipIf(!RUN)('SMT 조립 — 자재 입고 게이트 · 고객 진행 �
     expect(await page.getByTestId('smt-part-pcb').getByTestId('smt-part-received').count()).toBe(1);
     expect((await row.getByTestId('smt-assembly-stage').innerText()).trim()).toBe('검사 중');
     expect(await row.getByTestId('smt-assembly-ship').count()).toBe(0);
-    expect(await row.getByTestId('smt-assembly-history').locator('li').count()).toBe(4);
+    // 조립은 PCBA 묶음의 진행 줄이다(§18). 지난 이력은 접혀 있다 — 눌러야 보인다.
+    expect(await page.getByTestId('smt-group-pcba').getByTestId('smt-assembly-track').count()).toBe(1);
+    expect(await row.getByTestId('smt-assembly-history').count()).toBe(0);
+    expect((await row.getByTestId('smt-assembly-history-toggle').innerText()).trim()).toBe('이력 4건');
+    await row.getByTestId('smt-assembly-history-toggle').click();
+    expect(await row.getByTestId('smt-assembly-history').locator('> li').count()).toBe(4);
     await snap(page, 'smt-assembly-admin-inspecting');
 
     // 조립 완료 → 배송 처리가 열린다.

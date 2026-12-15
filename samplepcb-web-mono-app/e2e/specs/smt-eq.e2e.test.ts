@@ -270,7 +270,7 @@ describe.skipIf(!RUN)('SMT 고객 확인 요청 — 회신 · 조립 게이트 �
     await row.waitFor();
     expect((await row.getByTestId('smt-eq-status').innerText()).trim()).toBe('회신 대기');
     expect(await row.getByTestId('smt-eq-item').count()).toBe(2);
-    // 「이행」 카드가 진행 중인 요청을 알린다.
+    // 「주요 내용」의 PCBA 진행 줄이 진행 중인 요청을 알린다.
     await page.getByTestId('smt-assembly-eq').waitFor();
     expect((await page.getByTestId('smt-assembly-eq').innerText()).trim()).toBe('확인 요청 1건 진행 중');
     // 머리의 배지(§17) — 누르면 아래쪽 카드로 내려간다.

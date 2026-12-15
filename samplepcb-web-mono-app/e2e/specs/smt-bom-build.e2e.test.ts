@@ -1,6 +1,6 @@
 // 부품 견적(BOM) 만들기 — 로컬 개발 전용 (docs/SMARTSMT_INTEGRATION.md §13.18)
 //
-// 다른 환경의 SmartSMT 에서 받은 견적서는 부품 견적 번호(quote_ref)가 그 환경의 것이라 이 환경에 없다 — 「이행」 카드의 부품 줄이
+// 다른 환경의 SmartSMT 에서 받은 견적서는 부품 견적 번호(quote_ref)가 그 환경의 것이라 이 환경에 없다 — 「주요 내용」의 부품 줄이
 // "견적서의 부품 견적(BOM)을 찾을 수 없습니다"로 남는다. [BOM 견적 만들기]가 붙어 있는 BOM 파일로 이 환경의 BOM 견적을 만들어 잇는다.
 //
 // ⚠ **고른 사람만 돈다**(SMT_BOM_BUILD_E2E=1) — 부품 엔진(8400)이 떠 있어야 하고, 실제 공급사 API 조회가 BOM 줄 수(2줄)만큼 나간다.
@@ -174,7 +174,7 @@ describe.skipIf(!OPTED_IN)('SMT 부품 견적(BOM) 만들기 — 로컬 개발 �
     expect(state.message).toContain('새로 만듭니다');
   });
 
-  test('화면 — 「이행」 카드의 [BOM 견적 만들기]를 누르면 만들어 잇고, 그 줄이 BOM Case 로 바뀐다', async () => {
+  test('화면 — 「주요 내용」의 [BOM 견적 만들기]를 누르면 만들어 잇고, 그 줄이 BOM Case 로 바뀐다', async () => {
     const { page } = session;
     await gotoApp(page, `/admin/smt/quotes/${String((await rowIds(ORDER)).quote)}`);
     const row = page.getByTestId('smt-part-parts');

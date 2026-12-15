@@ -4,7 +4,7 @@
 // 무엇을 지키는가:
 //   ① 견적서를 받으면(결제 전) PCB · 부품의 Case 가 자동으로 생긴다 — PCB 는 고객 없는 견적 대기 프로젝트 + 제조 파일 사본,
 //      부품은 서비스 계정 BOM 견적의 복제본(요청 상태 · 고른 시트의 줄만). 고객의 PCB 견적관리에는 보이지 않는다.
-//      메탈마스크는 Case 를 만들지 않는다(§13.16 — 직접 주문, 「이행」 카드에서 입고를 적는다)
+//      메탈마스크는 Case 를 만들지 않는다(§13.16 — 직접 주문, 「주요 내용」에서 입고를 적는다)
 //   ② PCB · BOM 목록이 그 건에 [SMT] 표지(의뢰 · 의뢰한 고객)를 싣고, 출처(origin)로 거른다. Case 상세가 상위 의뢰를 싣는다
 //   ③ SMT 견적의 PCB · 부품 금액은 그 트랙의 확정가다 — 확정 전에는 견적을 보낼 수 없고(TRACK_PRICE_PENDING),
 //      PCB 확정가(부가세 포함)의 공급가 · BOM 회신 확정의 확정 합계가 그대로 들어간다. 화면이 보낸 값은 버린다
@@ -392,8 +392,9 @@ describe.skipIf(!RUN)('SMT 의뢰와 PCB · 스마트 BOM 프로세스의 연계
     expect((await page.getByTestId('smt-track-parts').getByTestId('smt-track-state').innerText()).trim()).toBe('확정');
     await snap(page, 'smt-linked-smt-detail');
 
-    // 트랙 줄에서 PCB Case 로 — 안내가 상위 의뢰를 말하고, 돌아가기가 SMT 의뢰로 온다.
-    await pcbTrack.getByTestId('smt-track-open').click();
+    // 「주요 내용」 PCB 묶음의 진행 줄에서 PCB Case 로(§18) — 안내가 상위 의뢰를 말하고, 돌아가기가 SMT 의뢰로 온다.
+    expect(await page.getByTestId('smt-review-panel').getByRole('link').count()).toBe(0);
+    await page.getByTestId('smt-group-pcb').getByTestId('smt-part-open').click();
     const notice = page.getByTestId('smt-parent-notice');
     await notice.waitFor();
     expect((await notice.innerText()).replace(/\s+/g, ' ')).toContain(`SMT 의뢰 ${ORDER}`);

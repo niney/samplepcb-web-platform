@@ -3,8 +3,10 @@ import { computed } from 'vue';
 import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import SectionCard from '@/next/components/common/SectionCard.vue';
+import CustomerShipDialog from '@/next/components/pcb/CustomerShipDialog.vue';
 import SmtAddonsDetail from './SmtAddonsDetail.vue';
 import SmtAssemblyDetail from './SmtAssemblyDetail.vue';
+import SmtGroupProgress from './SmtGroupProgress.vue';
 import SmtHandSolderDetail from './SmtHandSolderDetail.vue';
 import SmtNcDetail from './SmtNcDetail.vue';
 import SmtOrderItemDialog from './SmtOrderItemDialog.vue';
@@ -15,6 +17,7 @@ import SmtStencilDetail from './SmtStencilDetail.vue';
 import { useSmtAddonPicks } from './smt-addon-picks';
 import type { SmtAddonsView } from './smt-addons';
 import type { SmtAssemblyView } from './smt-assembly';
+import { useSmtFulfillment, type SmtFulfillmentSource } from './smt-fulfillment';
 import type { SmtHandSolderView } from './smt-handsolder';
 import type { SmtNcView } from './smt-nc';
 import { readSmtOrderGroups, type SmtAmountTone, type SmtOrderItemKey } from './smt-order-items';
@@ -25,6 +28,8 @@ import type { SmtStencilView } from './smt-stencil';
 
 // 「주요 내용」 — 받은 견적서를 예상 견적과 같은 네 묶음(PCB · PARTS · 메탈마스크 · PCBA)의 표로 보인다(docs/SMARTSMT_INTEGRATION.md §16).
 // 줄에는 요약 · 금액 · 확인 건수 — 팝업을 열지 않아도 볼 것이 있는지 안다. [상세보기]는 그 묶음의 팝업을 그 항목의 탭으로 연다.
+// 묶음 머리에는 진행 줄(SmtGroupProgress, §18)이 함께 선다 — 금액 · 내용은 항목 줄이, 어디까지 왔고 무엇을 할 차례인지는 진행 줄이 말한다.
+// [Case 열기]는 묶음에 하나(진행 줄), [상세보기]는 항목마다 하나다.
 // 팝업 안에서 고치는 것(추가 작업의 체크 · 금액, BOM 단가 가져오기)은 견적 확정의 입력(draft)이라 닫아도 남는다.
 const props = defineProps<{
   pcb: SmtPcbView | null;
@@ -38,9 +43,11 @@ const props = defineProps<{
   priceImport: SmtPartsPriceImport | null;
   currency: string | null;
   draft: SmtReviewDraft;
+  /** 진행 줄의 바탕 — 의뢰의 파트 · 조립. 보일 것이 없으면 null(진행 줄을 그리지 않는다). */
+  progress: SmtFulfillmentSource | null;
   /** 바뀌면(다른 견적으로 옮김) 추가 작업의 임시 표시를 지운다. */
   resetKey: number | null;
-  /** SmartSMT 원본으로 볼 때 — 고치지 못한다. */
+  /** SmartSMT 원본으로 볼 때 — 금액을 고치지 못한다(진행 줄은 의뢰의 것이라 그대로 움직인다). */
   readonly: boolean;
   /** [후보·근거]를 눌러 후보 서랍을 여는 중인 BOM 행. */
   candidatePending: string | null;
@@ -49,6 +56,7 @@ const emit = defineEmits<{ candidates: [line: SmtPartsBomLine]; review: []; impo
 /** 열린 팝업의 항목 — 화면이 쥔다(다른 자리로 옮겨 갈 때 닫는다). */
 const open = defineModel<SmtOrderItemKey | null>('open', { default: null });
 
+const fulfillment = useSmtFulfillment(() => props.progress);
 const groups = computed(() =>
   readSmtOrderGroups({
     pcb: props.pcb,
@@ -60,6 +68,7 @@ const groups = computed(() =>
     handSolder: props.handSolder,
     addons: props.addons,
     currency: props.currency,
+    progressGroups: fulfillment.groups,
   }),
 );
 const picks = useSmtAddonPicks(() => props.resetKey);
@@ -82,7 +91,10 @@ const TONE: Readonly<Record<SmtAmountTone, string>> = { normal: '', warning: 'te
 
 <template>
   <SectionCard title="주요 내용" flush data-testid="smt-order-items">
-    <template #meta>간접비 · 기업이윤 · 배송은 「분석 결과」에 있습니다</template>
+    <template #meta>
+      <span v-if="fulfillment.countText !== ''" class="text-foreground" data-testid="smt-fulfillment-count">{{ fulfillment.countText }}</span>
+      <template v-if="fulfillment.countText !== ''"> — </template>간접비 · 기업이윤 · 배송은 「분석 결과」에 있습니다
+    </template>
     <section
       v-for="group in groups"
       :key="group.key"
@@ -90,16 +102,19 @@ const TONE: Readonly<Record<SmtAmountTone, string>> = { normal: '', warning: 'te
       :aria-label="group.label"
       :data-testid="`smt-group-${group.key}`"
     >
-      <header class="bg-muted/50 flex items-center gap-3 px-4 py-2">
-        <h3 class="min-w-0 flex-1 text-sm font-semibold">{{ group.label }}</h3>
-        <span
-          class="text-right text-base font-semibold whitespace-nowrap tabular-nums"
-          :class="TONE[group.tone]"
-          :data-testid="`smt-group-${group.key}-amount`"
-        >{{ group.amountText }}</span>
-        <span class="w-18 shrink-0" aria-hidden="true" />
+      <header class="bg-muted/50 flex flex-col gap-1.5 px-4 py-2">
+        <div class="flex items-center gap-3">
+          <h3 class="min-w-0 flex-1 text-sm font-semibold">{{ group.label }}</h3>
+          <span
+            class="text-right text-base font-semibold whitespace-nowrap tabular-nums"
+            :class="TONE[group.tone]"
+            :data-testid="`smt-group-${group.key}-amount`"
+          >{{ group.amountText }}</span>
+          <span class="w-18 shrink-0" aria-hidden="true" />
+        </div>
+        <SmtGroupProgress :group="group.key" :progress="fulfillment" />
       </header>
-      <ul class="divide-y">
+      <ul v-if="group.items.length > 0" class="divide-y">
         <li v-for="item in group.items" :key="item.key" class="flex items-center gap-3 px-4 py-2.5" :data-testid="item.testId">
           <div class="flex min-w-0 flex-1 flex-col gap-0.5">
             <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -169,5 +184,13 @@ const TONE: Readonly<Record<SmtAmountTone, string>> = { normal: '', warning: 'te
         :readonly="readonly"
       />
     </SmtOrderItemDialog>
+
+    <CustomerShipDialog
+      :od-id="fulfillment.shipOdId"
+      :incomplete-receipt="false"
+      :customer-label="fulfillment.customerLabel"
+      :project-name="fulfillment.projectName"
+      @close="fulfillment.closeShip()"
+    />
   </SectionCard>
 </template>

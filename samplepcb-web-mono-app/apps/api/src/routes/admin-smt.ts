@@ -490,7 +490,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         readSmtRecipient(quote.order.ownerMbId, request.log),
         readSmtSupplier(request.log),
         shopOrdersOf([quote.order], request.log),
-        // 이행 파트(§13.6) — 읽지 못해도 화면은 뜬다(빈 목록이면 「이행」 카드를 그리지 않는다).
+        // 이행 파트(§13.6) — 읽지 못해도 화면은 뜬다(빈 목록이면 「주요 내용」에 진행 줄을 그리지 않는다).
         loadSmtParts(quote.order.id).catch((err: unknown) => {
           request.log.warn({ err }, 'smartsmt: 이행 파트를 읽지 못했습니다');
           return [];

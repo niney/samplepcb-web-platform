@@ -55,7 +55,6 @@ import SmtQuoteSheet from '@/next/components/smt/SmtQuoteSheet.vue';
 import SmtReviewPanel from '@/next/components/smt/SmtReviewPanel.vue';
 import SmtClaimCard from '@/next/components/smt/SmtClaimCard.vue';
 import SmtEqCard from '@/next/components/smt/SmtEqCard.vue';
-import SmtFulfillmentCard from '@/next/components/smt/SmtFulfillmentCard.vue';
 import SmtReportDialog from '@/next/components/smt/SmtReportDialog.vue';
 import SmtRequestCard from '@/next/components/smt/SmtRequestCard.vue';
 import SmtPartsReview from './quote/SmtPartsReview.vue';
@@ -86,6 +85,7 @@ import { useSmtReviewDraft } from '@/next/components/smt/smt-review-draft';
 import { readSmtStencil } from '@/next/components/smt/smt-stencil';
 import { smtDeleteConfirmMessage, smtDeleteOutcome } from '@/next/components/smt/smt-delete';
 import { smtAmount, smtBytes, smtDateTime, smtEstimate, smtPullReplayNote } from '@/next/components/smt/smt-format';
+import type { SmtFulfillmentSource } from '@/next/components/smt/smt-fulfillment';
 import {
   downloadAdminSmtFile,
   findSmtQuoteRowId,
@@ -97,8 +97,8 @@ import {
 import { useAdminSmtClaimsOfOrder } from '@/next/components/smt/useAdminSmtClaims';
 
 // SMT 견적 상세 — docs/SMARTSMT_INTEGRATION.md §4.6 · §12.16. 받은 견적서 한 건을 smteyes Order 화면과 같은 짜임으로 보인다:
-// 머리(주문 번호 · 상태 · 단추 [PCBA Details][예상 견적][검토서]) → 「고객 요청」(§17) → 왼쪽 「이행」 · 「주요 내용」(예상 견적과 같은 네 묶음 —
-// [상세보기]는 팝업, §16) + 오른쪽 견적 확정 패널 · 분석 결과 패널(스크롤을 따라온다) → 견적 확정 표 → 고객 확인 요청 · 클레임 · A/S(주문된 의뢰) →
+// 머리(주문 번호 · 상태 · 단추 [PCBA Details][예상 견적][검토서]) → 「고객 요청」(§17) → 왼쪽 「주요 내용」(예상 견적과 같은 네 묶음 —
+// 묶음마다 진행 줄(Case · 입고 · 조립 · 배송, §18)과 항목 줄([상세보기]는 팝업, §16)) + 오른쪽 견적 확정 패널 · 분석 결과 패널(스크롤을 따라온다) → 견적 확정 표 → 고객 확인 요청 · 클레임 · A/S(주문된 의뢰) →
 // 동봉 파일 · 견적 이력 → 접힌 구획: 통합 합계 블록 · 경고. 주소에 ?debug=1 을 붙이면 점검용 구획(요율 · 제어값 · 원문)이 더 보인다.
 // 견적 확정(§9 · §12.21) — 항목별 금액을 고쳐 [임시 저장] · [확정]. 입력 상태 한 벌(useSmtReviewDraft)을 세 곳이 고친다:
 // 「견적 확정」 표, 「추가 작업 · 검사」 상세의 체크, 「부품 구매」 상세의 [BOM 단가 가져오기]. 「주요 내용」의 나머지는 받은 견적서를 보기만 한다.
@@ -213,12 +213,21 @@ const reviewBadge = computed<{ label: string; variant: 'secondary' | 'success' |
 // 영카트 주문 상태(§13) — 장바구니 · 주문됨(입금 대기 / 결제 완료) · 주문 취소. 담지 않았으면 배지가 없다.
 const shopOrder = computed(() => detail.value?.shopOrder ?? null);
 const shopBadge = computed(() => smtShopOrderBadge(shopOrder.value));
-// 「이행」 카드(§13.6 · §13.7) — 주문된 의뢰이거나 이미 만든 파트가 있을 때(주문이 취소된 뒤에도 만든 Case 로 가는 길은 남긴다).
+// 「주요 내용」의 진행 줄(§13.6 · §13.7 · §18) — 시킨 파트가 있거나 이미 만든 파트가 있을 때(주문이 취소된 뒤에도 만든 Case 로 가는 길은 남긴다).
 // 조립 단계는 파트를 읽지 못했어도 보인다(조립만 시킨 의뢰 · 파트 읽기 실패).
 // 파트는 견적서를 받을 때 만든다(§13.8) — 주문 전에도 시킨 공정이 있으면 보인다.
-const showFulfillment = computed(() => {
-  const parts = detail.value?.parts ?? [];
-  return parts.some((part) => part.requested || part.refId !== null) || detail.value?.assembly != null;
+const progress = computed<SmtFulfillmentSource | null>(() => {
+  const found = detail.value;
+  if (found === null) return null;
+  const { order, parts, assembly: track } = found;
+  if (track === null && !parts.some((part) => part.requested || part.refId !== null)) return null;
+  return {
+    orderRowId: order.id,
+    parts,
+    assembly: track,
+    customerLabel: order.ownerName ?? order.ownerMbId ?? '',
+    projectName: `SMT 의뢰 ${order.orderId}`,
+  };
 });
 // 고객 확인 요청(§13.9) — 고객이 회신하는 자리가 주문내역이라 주문된(또는 주문했다 취소된) 의뢰에만 보인다.
 const showEq = computed(() => {
@@ -648,16 +657,7 @@ async function copyRaw(): Promise<void> {
       <!-- 본문 — smteyes Order 화면과 같은 두 칸: 왼쪽 주요 내용, 오른쪽 분석 결과 패널(좁은 화면에서는 패널이 위로). -->
       <div class="grid items-start gap-4 xl:grid-cols-3">
         <div class="order-last flex min-w-0 flex-col gap-3 xl:order-none xl:col-span-2" data-testid="smt-cards">
-          <!-- 이행(§13.6) — 주문된 의뢰의 PCB · 메탈마스크 · 부품을 기존 트랙의 Case 로 맡긴다. 주문 전에는 보이지 않는다. -->
-          <SmtFulfillmentCard
-            v-if="showFulfillment"
-            :order-row-id="detail.order.id"
-            :parts="detail.parts"
-            :assembly="detail.assembly"
-            :customer-label="detail.order.ownerName ?? detail.order.ownerMbId ?? ''"
-            :project-name="`SMT 의뢰 ${detail.order.orderId}`"
-          />
-          <!-- 주요 내용(§16) — 예상 견적과 같은 네 묶음. 추가 작업 · 검사(체크) · 부품 구매([BOM 단가 가져오기])는 견적 확정의 금액을 고친다. -->
+          <!-- 주요 내용(§16 · §18) — 예상 견적과 같은 네 묶음. 묶음 머리의 진행 줄에서 Case 로 건너가고 자재 입고 · 조립 · 배송을 적는다. 추가 작업 · 검사(체크) · 부품 구매([BOM 단가 가져오기])는 견적 확정의 금액을 고친다. -->
           <SmtOrderItems
             v-model:open="openItem"
             :pcb="pcb"
@@ -671,6 +671,7 @@ async function copyRaw(): Promise<void> {
             :price-import="partsImport"
             :currency="currency"
             :draft="draft"
+            :progress="progress"
             :reset-key="quoteRowId"
             :readonly="viewMode === 'source'"
             :candidate-pending="partsReviewFocus"

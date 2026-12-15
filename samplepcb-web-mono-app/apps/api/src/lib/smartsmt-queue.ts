@@ -5,7 +5,7 @@ import { loadSmtPaymentItems } from './smartsmt-payments';
 
 // SMT 조립 · 배송 큐 — 결제된 SMT 의뢰를 "지금 누가 무엇을 할 차례인가"로 가른 파생 목록 (docs/SMARTSMT_INTEGRATION.md §13.9).
 // 저장 없음: 주문 · 결제 큐(lib/smartsmt-payments.ts)의 결제된 줄에 조립 단계 · 자재 · 열린 확인 요청을 붙인다.
-// 단계를 바꾸고 배송 처리하는 일은 여기서 하지 않는다 — 줄을 눌러 SMT 상세의 「이행」 카드에서 한다(조작 경로 하나).
+// 단계를 바꾸고 배송 처리하는 일은 여기서 하지 않는다 — 줄을 눌러 SMT 상세의 「주요 내용」 PCBA 묶음에서 한다(조작 경로 하나).
 
 /** 고객에게 배송한 뒤. */
 const SHIPPED_OD = new Set(['배송', '완료']);
