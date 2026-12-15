@@ -58,6 +58,8 @@ export interface SmtOrderGroup {
   items: SmtOrderItem[];
   amountText: string;
   tone: SmtAmountTone;
+  /** 합계의 바탕 — 금액이 있는 항목이 없으면 null(시키지 않은 공정). */
+  sum: SmtAmountSum | null;
 }
 
 export interface SmtOrderSource {
@@ -228,13 +230,13 @@ const groupOf = (
   const shown = items.filter((item): item is SmtOrderItem => item !== null);
   const counted = shown.flatMap((item) => (item.sum === null ? [] : [{ item, sum: item.sum }]));
   const first = counted[0];
-  if (first === undefined) return { key, label, items: shown, amountText: NOT_ORDERED, tone: 'muted' };
-  if (counted.length === 1) return { key, label, items: shown, amountText: first.item.amountText, tone: first.item.tone };
+  if (first === undefined) return { key, label, items: shown, amountText: NOT_ORDERED, tone: 'muted', sum: null };
+  if (counted.length === 1) return { key, label, items: shown, amountText: first.item.amountText, tone: first.item.tone, sum: first.sum };
   const total = counted.reduce<SmtAmountSum>(
     (acc, { sum }) => ({ known: acc.known + sum.known, unknown: acc.unknown + sum.unknown }),
     { known: 0, unknown: 0 },
   );
-  return { key, label, items: shown, amountText: smtSumText(total, currency), tone: toneOf(total) };
+  return { key, label, items: shown, amountText: smtSumText(total, currency), tone: toneOf(total), sum: total };
 };
 
 /**

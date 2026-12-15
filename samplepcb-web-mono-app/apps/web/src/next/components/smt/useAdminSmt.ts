@@ -14,6 +14,7 @@ import {
   AdminSmtPartCreateResponse,
   AdminSmtPaymentListResponse,
   AdminSmtPoBoardResponse,
+  AdminSmtPoDetailResponse,
   AdminSmtPullResponse,
   AdminSmtQueueListResponse,
   AdminSmtQuoteDetailResponse,
@@ -230,6 +231,16 @@ export function useAdminSmtPoBoard(filters: Ref<AdminSmtPoBoardFilters>) {
       return apiGet(`${base}/po-board?${params.toString()}`, AdminSmtPoBoardResponse);
     },
     placeholderData: keepPreviousData,
+  });
+}
+
+/** SMT 상세의 「발주·EQ」 탭(docs §21) — 의뢰 하나의 묶음 · 발주서 · EQ 의 질문과 회신. 결제된 의뢰만(아니면 null 을 준다). */
+export function useAdminSmtPoDetail(orderRowId: Ref<number | null>) {
+  return useQuery({
+    queryKey: [...SMT_KEY, 'po-detail', orderRowId],
+    queryFn: () => apiGet(`${base}/orders/${String(orderRowId.value)}/po-detail`, AdminSmtPoDetailResponse),
+    enabled: computed(() => orderRowId.value !== null),
+    select: (res) => res.data,
   });
 }
 

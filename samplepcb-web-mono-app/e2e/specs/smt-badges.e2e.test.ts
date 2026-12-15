@@ -7,6 +7,7 @@
 //   B01 지금 DB 그대로        배지 = 각 목록 API 의 강조 칸 건수(origin=smt, 메탈마스크는 origin=stencil — 메탈마스크 메뉴의 배지도 함께, §19)
 //   B02~B13 의뢰 한 건       단계를 지날 때마다 그 칸에 들고 나며, 그때마다 배지 = 목록이 맞는다
 //   B06 화면                바깥 탭 숫자 = 안쪽 강조 탭 숫자, 메뉴 배지 = 서버의 수, 메뉴를 열면 강조 탭이 먼저 열린다
+// SMT 상세의 「발주·EQ」 탭(§21)도 이 여정에서 본다 — 목록과 같은 줄 · 같은 차례를 말하고, 왼쪽 메뉴가 보는 탭을 따라 켜지는지.
 // 견적관리는 바깥 탭이 없다(§15) — 배지는 「견적 보내기 전」 하나고, PCB · 부품이 어디까지 왔는지는 그 줄의 트랙 표지가 말한다.
 //
 // 다른 건이 동시에 움직일 수 있으므로 전후 차이(+1 · −1)는 단언하지 않는다 — 대신 "이 건이 그 칸에 있는가"와
@@ -51,6 +52,7 @@ import {
   shipSmtOrder,
   smtQueueBucket,
   smtResidueTotal,
+  snap,
   SMT_JOURNEY_ADMIN,
   type E2eSession,
   type SmtJourney,
@@ -166,6 +168,21 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     const now = await board();
     expect(now === null ? null : { bucket: now.bucket, rows: now.rows }, `「전체」 — ${when}`).toEqual({ bucket, rows });
   };
+
+  /** SMT 상세를 「발주·EQ」에서 들어온 주소로 연다 — 발주·EQ 탭이 먼저 보인다(§21). */
+  const openPoTab = async (): Promise<void> => {
+    await gotoApp(admin.page, `/admin/smt/quotes/${String(j.quoteRowId)}?returnTo=${encodeURIComponent('/admin/smt/pos')}&_t=${String(Date.now())}`);
+    await admin.page.getByTestId('smt-po-table').waitFor();
+  };
+  const poLine = (kind: string) => admin.page.getByTestId(`smt-po-line-${kind}`);
+  const stepStates = async (): Promise<Record<string, string | null>> => {
+    const out: Record<string, string | null> = {};
+    for (const key of ['order', 'po', 'receive', 'assembly', 'ship']) out[key] = await admin.page.getByTestId(`smt-po-step-${key}`).getAttribute('data-state');
+    return out;
+  };
+  /** 켜진 왼쪽 메뉴. */
+  const activeMenu = (): Promise<string | null> => admin.page.locator('a[data-menu][data-active="true"]').first().getAttribute('data-menu');
+  const activeView = (): Promise<string | null> => admin.page.locator('[data-testid="smt-view-tabs"] [role="tab"][data-state="active"]').getAttribute('data-tab');
 
   const inUnsent = (): Promise<boolean> => has(`/api/admin/smt/orders?tab=unsent&pageSize=100&search=${encodeURIComponent(j.orderId)}`, (row) => row.orderId === j.orderId);
   /** 견적관리 줄의 트랙 표지(§15) — 트랙마다 어디까지 왔는가. */
@@ -386,6 +403,54 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     expect(admin.pageErrors).toEqual([]);
   });
 
+  step('B06b 상세의 「발주·EQ」 탭 — 들어온 자리에 맞는 탭이 열리고, 메뉴가 따라 켜지며, Case 에 갔다 와도 그 탭이다(§21)', async () => {
+    const { page } = admin;
+    // 앞 걸음에서 「발주·EQ」의 의뢰 이름을 눌러 들어왔다.
+    await page.getByTestId('smt-po-table').waitFor();
+    expect(await activeView()).toBe('po');
+    expect(await activeMenu()).toBe('smt-pos');
+    expect(await page.getByTestId('smt-po-title').innerText()).toContain(TITLE);
+    expect(await page.locator('[data-testid="smt-view-tabs"] [data-tab="po"]').getAttribute('data-count'), '할 일이 있는 줄 수').toBe('3');
+    expect(await stepStates()).toEqual({ order: 'done', po: 'now', receive: 'todo', assembly: 'todo', ship: 'todo' });
+    for (const kind of ['pcb', 'parts', 'stencil']) {
+      expect(await poLine(kind).getByTestId('smt-po-line-state').innerText(), kind).toBe('발주 전');
+      expect((await poLine(kind).getByTestId('smt-po-line-open').innerText()).trim(), kind).toBe('발주하기');
+    }
+    expect((await page.getByTestId('smt-po-count').innerText()).trim()).toBe('발주 0 / 3 · 입고 0 / 3');
+    expect(await page.getByTestId('smt-po-totals-amount').innerText()).toBe('—');
+    // 견적을 고치는 단추는 견적 탭에만 있다.
+    expect(await page.getByTestId('smt-delete-order').count()).toBe(0);
+
+    const { pathname, search } = new URL(page.url());
+    await poLine('pcb').getByTestId('smt-po-line-open').click();
+    await page.waitForURL((url) => url.pathname.endsWith(`/admin/pcb/cases/${String(j.specId)}`));
+    await page.getByRole('link', { name: 'SMT 의뢰' }).first().click();
+    await page.waitForURL((url) => url.pathname === pathname);
+    expect(new URL(page.url()).search, '떠난 주소 그대로').toBe(search);
+    await page.getByTestId('smt-po-table').waitFor();
+
+    // 견적 탭 — 지금까지의 화면 그대로이고 메뉴는 견적관리다. 탭은 주소에 남는다.
+    await page.locator('[data-testid="smt-view-tabs"] [data-tab="quote"]').click();
+    await page.getByTestId('smt-order-items').waitFor();
+    await expect.poll(activeMenu).toBe('smt-quotes');
+    expect(new URL(page.url()).searchParams.get('view')).toBe('quote');
+    expect(await page.getByTestId('smt-delete-order').count()).toBe(1);
+    await page.reload();
+    await page.getByTestId('smt-order-items').waitFor();
+    expect(await activeView(), '새로 불러와도 그 탭').toBe('quote');
+    // 판매가는 견적 탭의 묶음 합계와 같다.
+    const sale = async (group: string): Promise<string> => (await page.getByTestId(`smt-group-${group}-amount`).innerText()).trim();
+    const sales = { pcb: await sale('pcb'), parts: await sale('parts'), stencil: await sale('stencil') };
+    await page.locator('[data-testid="smt-view-tabs"] [data-tab="po"]').click();
+    for (const [kind, amount] of Object.entries(sales)) expect((await poLine(kind).getByTestId('smt-po-line-sale').innerText()).trim(), `${kind} 판매가`).toBe(amount);
+    await expect.poll(activeMenu).toBe('smt-pos');
+    // 견적관리에서 들어오면 견적 탭이 먼저다.
+    await gotoApp(page, `/admin/smt/quotes/${String(j.quoteRowId)}?returnTo=${encodeURIComponent('/admin/smt/quotes')}`);
+    await page.getByTestId('smt-order-items').waitFor();
+    expect([await activeView(), await activeMenu()]).toEqual(['quote', 'smt-quotes']);
+    expect(admin.pageErrors).toEqual([]);
+  });
+
   step('B07 PCB 발주 — 발주 대기에서 빠지고, 협력사가 EQ 승인을 요청하면 「EQ 승인 대기」에 든다', async () => {
     await issuePcbPo(j);
     expect(await inPcbTodoPo(), '발주 뒤 발주 대기').toBe(false);
@@ -396,6 +461,42 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     expect(await inPcbEqPending(), 'EQ 승인 대기').toBe(true);
     expect((await board())?.rows.pcb, 'EQ 승인 차례').toBe('eq_approve');
     await consistent();
+    // 상세의 「발주·EQ」 탭(§21) — 발주서와 EQ 가 보이고, 고객에게 물은 회차가 있으면 질문과 회신까지 읽는다.
+    await openPoTab();
+    expect(await poLine('pcb').getByTestId('smt-po-line-state').innerText()).toBe('EQ 승인 대기');
+    expect(await poLine('pcb').getByTestId('smt-po-line-partner').innerText()).toContain(`PO #${String(j.pcbPoId)}`);
+    expect((await poLine('pcb').getByTestId('smt-po-line-open').innerText()).trim()).toBe('EQ 확인');
+    const eqEntry = admin.page.getByTestId('smt-po-eq-pcb');
+    expect(await eqEntry.getByTestId('smt-po-eq-note').innerText()).toContain('고객에게 물을 것이 있는지');
+    const prisma = getPrisma();
+    const review = await prisma.spPcbEqReview.create({
+      data: {
+        poId: BigInt(j.pcbPoId ?? 0),
+        specId: BigInt(j.specId ?? 0),
+        status: 'answered',
+        format: 'items',
+        message: '',
+        sharedFileIds: [],
+        requestedBy: 'e2e-admin',
+        requestedAt: new Date(Date.now() + 60_000),
+        decidedAt: new Date(Date.now() + 120_000),
+        items: {
+          create: [
+            { seq: 0, category: 'pad', question: `[E2E ${RUN_TAG}] U3 패드 간격을 0.1mm 로 넓혀도 될까요?`, options: [{ key: 'A', label: '넓혀 주세요', labelOrig: null, recommended: true, requiresComment: false }], figures: [], answerKey: 'A', answerComment: '0.1mm 만' },
+          ],
+        },
+      },
+    });
+    try {
+      await openPoTab();
+      const asked = eqEntry.getByTestId('smt-po-eq-item');
+      expect(await asked.innerText()).toContain('U3 패드 간격을 0.1mm 로 넓혀도 될까요?');
+      expect((await asked.getByTestId('smt-po-eq-answer').innerText()).trim()).toBe('↳ 넓혀 주세요 — 0.1mm 만');
+      expect(await eqEntry.getByTestId('smt-po-eq-badge').innerText()).toContain('회신');
+      await snap(admin.page, 'smt-po-detail-eq');
+    } finally {
+      await prisma.spPcbEqReview.delete({ where: { id: review.id } });
+    }
     await approvePcbEq(j);
     expect(await inPcbEqPending(), '승인 뒤 EQ 승인 대기').toBe(false);
     expect((await board())?.item.rows[0], '승인 뒤').toMatchObject({ state: 'producing', eqApproved: true });
@@ -458,6 +559,16 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     expect(await inMaskShipPending(), '입고 뒤').toBe(false);
     expect(await smtQueueBucket(j)).toBe('ready');
     await boardIs('ordered', { pcb: 'received', parts: 'received', stencil: 'received' }, '모두 입고');
+    await openPoTab();
+    expect(await stepStates(), '자재가 모이면 조립이 지금').toEqual({ order: 'done', po: 'done', receive: 'done', assembly: 'now', ship: 'todo' });
+    expect((await admin.page.getByTestId('smt-po-count').innerText()).trim()).toBe('발주 3 / 3 · 입고 3 / 3');
+    expect(await admin.page.locator('[data-testid="smt-view-tabs"] [data-tab="po"]').getAttribute('data-count'), '할 일이 없으면 숫자도 없다').toBeNull();
+    for (const kind of ['pcb', 'parts', 'stencil']) {
+      expect(await poLine(kind).getByTestId('smt-po-line-state').innerText(), kind).toBe('입고 완료');
+      expect(await poLine(kind).getByTestId('smt-po-line-received').innerText(), kind).toMatch(/^\d{2}-\d{2}$/);
+      expect((await poLine(kind).getByTestId('smt-po-line-open').innerText()).trim(), kind).toBe('Case 열기');
+    }
+    expect((await admin.page.getByTestId('smt-po-assembly-next').innerText()).trim()).toBe('조립 시작');
     await consistent();
   });
 
@@ -477,6 +588,14 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     expect(answered.status, JSON.stringify(answered.json).slice(0, 300)).toBe(200);
     expect(await inEqAnswered(eqId), '회신 옴').toBe(true);
     await boardIs('todo', { pcb: 'received', parts: 'received', stencil: 'received', smt: 'confirm_answered' }, '고객 회신');
+    // 상세의 「발주·EQ」 탭 — 조립 줄의 표지를 누르면 같은 화면의 확인 요청 카드로 내려가고, 거기서 회신을 읽는다.
+    await openPoTab();
+    expect((await admin.page.getByTestId('smt-po-assembly-confirm').innerText()).trim()).toBe('확인 회신 1건');
+    await admin.page.getByTestId('smt-po-assembly-confirm').click();
+    const request = admin.page.getByTestId(`smt-eq-${String(eqId)}`);
+    await request.waitFor();
+    expect(await request.getByTestId('smt-eq-answer').innerText()).toContain('네, 실크 기준으로 맞춰 주세요.');
+    expect(await admin.page.getByTestId('smt-po-eqs').count(), 'PCB EQ · 메탈마스크 확인과 한 카드에 있다').toBe(1);
     // 열린 확인 요청이 있어도 조립 대기 칸에는 남는다 — 배지는 탭 숫자와 같아야 한다(§13.20).
     expect(await smtQueueBucket(j)).toBe('ready');
     await consistent();
@@ -498,6 +617,8 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     expect(shipped.status, JSON.stringify(shipped.json).slice(0, 300)).toBe(200);
     expect(await smtQueueBucket(j)).toBe('shipped');
     expect((await board())?.bucket, '배송한 의뢰는 전체에만').toBe('closed');
+    await openPoTab();
+    expect(await stepStates(), '배송 중').toEqual({ order: 'done', po: 'done', receive: 'done', assembly: 'done', ship: 'now' });
     const done = await completeSmtOrder(j);
     expect(done.status, JSON.stringify(done.json).slice(0, 300)).toBe(200);
     await consistent();

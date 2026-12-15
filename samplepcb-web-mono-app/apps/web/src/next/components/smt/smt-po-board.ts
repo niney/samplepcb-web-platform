@@ -80,6 +80,8 @@ export interface SmtPoAction {
   /** 관리자 차례 — 파란 단추. */
   primary: boolean;
   to: RouteLocationRaw | null;
+  /** 트랙에는 할 일이 없고 고객 확인 요청의 회신만 남았다 — 갈 곳이 SMT 상세의 확인 요청 카드다. */
+  confirmOnly: boolean;
 }
 
 /**
@@ -98,7 +100,7 @@ export const smtPoAction = (item: AdminSmtPoBoardItemType, row: AdminSmtPoRowTyp
       : row.kind === 'parts'
         ? smartbomCaseTo(row.refId, 'pos', undefined, currentFullPath)
         : pcbCaseTo(row.refId, 'pos', currentFullPath, row.kind === 'stencil' ? 'mask' : 'pcb');
-  return { label: confirmOnly ? '회신 확인' : primary ? (view.action ?? '보기') : '보기', primary, to: trackTo ?? smtTo };
+  return { label: confirmOnly ? '회신 확인' : primary ? (view.action ?? '보기') : '보기', primary, to: trackTo ?? smtTo, confirmOnly };
 };
 
 const DAY_MS = 86_400_000;

@@ -24,6 +24,7 @@ import { loadSmtQueueItems } from '../lib/smartsmt-queue';
 import { loadSmtBadgeCounts } from '../lib/smartsmt-badges';
 import { loadSmtPoBoard } from '../lib/smartsmt-po-board';
 import type * as SmartsmtPoBoard from '../lib/smartsmt-po-board';
+import { loadSmtPoDetail } from '../lib/smartsmt-po-detail';
 import type * as SmartsmtQueue from '../lib/smartsmt-queue';
 import type * as SmartsmtPull from '../lib/smartsmt-pull';
 import { loadSmtShopOrders, releaseSmtCart, smtShopLinkOf } from '../lib/smartsmt-shop-order';
@@ -83,6 +84,7 @@ vi.mock('../lib/smartsmt-claim', () => ({ deleteSmtClaimFilesOfOrders: vi.fn() }
 vi.mock('../lib/smartsmt-queue', async (original) => ({ ...(await original<typeof SmartsmtQueue>()), loadSmtQueueItems: vi.fn() }));
 // 발주·EQ 「전체」(§20) — 묶음을 만드는 일은 lib/smartsmt-po-board.test.ts 가 본다. 거르기 · 세기는 진짜를 쓴다.
 vi.mock('../lib/smartsmt-po-board', async (original) => ({ ...(await original<typeof SmartsmtPoBoard>()), loadSmtPoBoard: vi.fn() }));
+vi.mock('../lib/smartsmt-po-detail', () => ({ loadSmtPoDetail: vi.fn() }));
 // 메뉴 배지(§13.20) — 세는 규칙은 lib/smartsmt-badges.test.ts 가 본다. 여기서는 라우트의 연결만.
 vi.mock('../lib/smartsmt-badges', () => ({ loadSmtBadgeCounts: vi.fn() }));
 
@@ -102,6 +104,7 @@ const paymentItems = vi.mocked(loadSmtPaymentItems);
 const queueItems = vi.mocked(loadSmtQueueItems);
 const badgeCounts = vi.mocked(loadSmtBadgeCounts);
 const poBoard = vi.mocked(loadSmtPoBoard);
+const poDetail = vi.mocked(loadSmtPoDetail);
 /** 카트 줄의 상태 흉내 — 줄 번호 501. */
 const cartLink = (state: SmtShopLink['state']): SmtShopLink => ({
   state,
@@ -520,6 +523,17 @@ describe('SmartSMT 관리자 API — 발주·EQ 「전체」 (docs §20)', () =>
     const found = await call('GET', `/smt/po-board?q=${encodeURIComponent('김고객')}`);
     expect(found.json<Body>().data).toMatchObject({ total: 1, counts: { todo: 1, doing: 0, ordered: 0, all: 1 } });
     expect((await call('GET', '/smt/po-board?tab=nope')).statusCode).toBe(400);
+  });
+
+  it('의뢰 하나의 발주 상세(§21) — 결제된 의뢰가 아니면 404', async () => {
+    poDetail.mockResolvedValue({ item: item(7, 'todo'), orders: [], eqs: [] });
+    const res = await call('GET', '/smt/orders/7/po-detail');
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.json<Body>().data).toMatchObject({ item: { orderRowId: 7 }, orders: [], eqs: [] });
+    expect(poDetail).toHaveBeenCalledWith(7);
+    poDetail.mockResolvedValue(null);
+    expect((await call('GET', '/smt/orders/7/po-detail')).statusCode).toBe(404);
   });
 });
 

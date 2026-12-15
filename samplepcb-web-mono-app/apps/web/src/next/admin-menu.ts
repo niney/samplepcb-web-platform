@@ -1,5 +1,5 @@
 import type { Component } from 'vue';
-import type { LocationQueryRaw, RouteLocationRaw, RouteParamsRawGeneric } from 'vue-router';
+import type { LocationQuery, LocationQueryRaw, RouteLocationRaw, RouteParamsRawGeneric } from 'vue-router';
 import {
   ClipboardList,
   Cpu,
@@ -56,7 +56,7 @@ import {
   type PcbAdminMemory,
 } from '@/next/pcb-navigation';
 import { legacySmartbomRouteName, NEXT_SMARTBOM_ROUTES, smartbomSectionOf } from '@/next/smartbom-navigation';
-import { isNextSmtRoute, NEXT_SMT_ROUTES } from '@/next/smt-navigation';
+import { isNextSmtRoute, NEXT_SMT_ROUTES, smtQuoteViewOf } from '@/next/smt-navigation';
 
 // 리뉴얼 셸(AdminNextLayout)의 모듈·메뉴 정의 — 옛 admin/menu.ts 의 짝. 모듈을 하나 더 리뉴얼할 때는
 // 여기 nextModules 에 항목을 더하고 배지 훅(useNextMenuBadges)에 합산식을 옮기면 사이드바·스위처·
@@ -407,7 +407,10 @@ export const nextModuleLinks = (ctx: NextMenuContext): NextModuleLink[] =>
   });
 
 /** Case 상세는 ?from= 의 워크큐 메뉴를 켠다(옛 셸 CASE_FROM_MENU 와 같은 규칙). */
-export const effectiveMenuRouteName = (routeName: string, from: unknown): string => {
+export const effectiveMenuRouteName = (routeName: string, query: LocationQuery): string => {
+  const { from } = query;
+  // SMT 상세는 보고 있는 탭의 메뉴를 켠다 — 견적이면 견적관리(activeRouteNames), 발주·EQ 면 발주·EQ(docs/SMARTSMT_INTEGRATION.md §21).
+  if (routeName === NEXT_SMT_ROUTES.quote) return smtQuoteViewOf(query) === 'po' ? NEXT_SMT_ROUTES.pos : routeName;
   if (routeName === NEXT_PCB_ROUTES.case) {
     const section = PCB_ADMIN_SECTIONS.find((entry) => entry === from);
     return section === undefined ? routeName : NEXT_PCB_ROUTES[section];

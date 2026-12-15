@@ -38,7 +38,7 @@ const { isMobile, setOpenMobile } = useSidebar();
 const badges = useNextMenuBadges();
 
 const effectiveRouteName = computed(() =>
-  effectiveMenuRouteName(typeof route.name === 'string' ? route.name : '', route.query.from),
+  effectiveMenuRouteName(typeof route.name === 'string' ? route.name : '', route.query),
 );
 const activeModule = computed(() => nextModuleOf(typeof route.name === 'string' ? route.name : ''));
 const mainItems = computed(() => activeModule.value.items.filter((item) => item.placement !== 'bottom'));

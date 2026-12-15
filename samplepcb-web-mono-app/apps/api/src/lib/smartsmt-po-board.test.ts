@@ -294,6 +294,13 @@ describe('묶음 만들기', () => {
     expect(kinds((await loadSmtPoBoard())[0])).toEqual([['pcb', 'eq_approve']]);
   });
 
+  it('의뢰 하나만 달라고 하면 그것만 만든다(SMT 상세, §21)', async () => {
+    payments.mockResolvedValue([payment(1), payment(2)]);
+    expect((await loadSmtPoBoard({ orderRowId: 1 })).map((item) => item.orderRowId)).toEqual([1]);
+    expect((db.spSmtOrder.findMany.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({ id: { in: [1n] } });
+    expect(await loadSmtPoBoard({ orderRowId: 9 })).toEqual([]);
+  });
+
   it('이미 읽은 것을 넘기면 다시 읽지 않는다', async () => {
     await loadSmtPoBoard({ payments: [payment(1)], pcbWork: [] });
     expect(payments).not.toHaveBeenCalled();

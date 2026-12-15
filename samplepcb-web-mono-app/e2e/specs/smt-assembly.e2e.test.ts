@@ -311,7 +311,23 @@ describe.skipIf(!RUN)('SMT 조립 — 자재 입고 게이트 · 고객 진행 �
 
     // 부품 — 관리자 화면 「주요 내용」의 PARTS 묶음에서 입고 확인을 적는다.
     const page = session.page;
-    await gotoApp(page, `/admin/smt/quotes/${String(quoteRowId)}`);
+    // 「발주·EQ」 탭(§21)에도 같은 자재가 선다 — 협력사에 맡기지 않은 줄은 여기서 입고를 적는다(대화상자만 열어 보고 닫는다).
+    await gotoApp(page, `/admin/smt/quotes/${String(quoteRowId)}?view=po`);
+    const line = (kind: string) => page.getByTestId(`smt-po-line-${kind}`);
+    await line('parts').waitFor();
+    expect(await line('parts').getByTestId('smt-po-line-state').innerText()).toBe('고객 제공 · 입고 대기');
+    expect(await line('stencil').getByTestId('smt-po-line-state').innerText()).toBe('받지 않음');
+    expect(await line('stencil').getByTestId('smt-po-line-partner').innerText(), '적어 둔 사유').toContain('보유 메탈마스크 재사용');
+    await line('stencil').getByTestId('smt-po-line-undo').waitFor();
+    expect((await page.getByTestId('smt-po-assembly-note').innerText()).trim()).toBe('입고 대기: 부품(사급)');
+    expect((await page.getByTestId('smt-po-assembly-next').innerText()).trim()).toBe('자재 입고 전 시작…');
+    await snap(page, 'smt-po-detail-supplied');
+    await line('parts').getByTestId('smt-po-line-receive').click();
+    await page.getByRole('dialog').waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
+
+    await gotoApp(page, `/admin/smt/quotes/${String(quoteRowId)}?view=quote`);
     const partsRow = page.getByTestId('smt-part-parts');
     await partsRow.waitFor();
     expect((await page.getByTestId('smt-fulfillment-count').innerText()).trim()).toContain('사급 1 / 2');

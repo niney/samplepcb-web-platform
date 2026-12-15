@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import type { AdminSmtQuoteDetailResponseType } from '@sp/api-contract';
 import { Badge } from '@/next/components/ui/badge';
 import SectionCard from '@/next/components/common/SectionCard.vue';
@@ -9,7 +9,14 @@ import { readSmtRequest, type SmtRequestFact } from './smt-request';
 
 // 「고객 요청」 카드 — 견적 상세 맨 위에서 누가 · 얼마나 · 언제까지 · 무엇을 시켰는지 한눈에 보인다(docs/SMARTSMT_INTEGRATION.md §17).
 // 받은 견적서의 값이라 보기 기준([반영 금액] · [SmartSMT 원본])과 상관없이 같다. 이름 위에 마우스를 올리면 견적서의 칸 이름이 보인다.
-const props = defineProps<{ detail: AdminSmtQuoteDetailResponseType['data'] }>();
+// compact(「발주·EQ」 탭, §21) — 머리에 한 줄로 줄여 보이고 [상세보기]로 편다. 검토가 끝난 뒤라 수량 · 납기만 자주 찾는다.
+const props = defineProps<{
+  detail: AdminSmtQuoteDetailResponseType['data'];
+  compact?: boolean;
+  /** 희망 납기 옆에 붙이는 남은 날(D-16) — compact 에서만. */
+  dueNote?: string;
+}>();
+const open = ref(!props.compact);
 
 const request = computed(() => readSmtRequest(props.detail.envelope, props.detail.quote.quantity));
 const memberBadge = computed(() => smtMemberBadge(props.detail.order.ownerIsMember));
@@ -33,6 +40,13 @@ const contact = computed<SmtRequestFact>(() => {
     side: reach === '' ? null : reach,
   };
 });
+/** 한 줄 요약 — 고객 · 수량 · 희망 납기 · 조립 조건. 조달 방식은 자기 칸(SmtSupplyCell)이 따라 붙는다. */
+const brief = computed(() => [
+  { key: 'customer', label: '고객', value: [company.value.value, contact.value.value].filter((text, index, all) => text !== '—' && all.indexOf(text) === index).join(' · ') || '—' },
+  { key: 'quantity', label: '수량', value: request.value.quantity.value },
+  { key: 'due', label: '희망 납기', value: [request.value.due.value, props.dueNote ?? ''].filter((text) => text !== '').join(' ') },
+  { key: 'assembly', label: '조립', value: request.value.assembly.value },
+]);
 const facts = computed(() => [
   company.value,
   contact.value,
@@ -44,7 +58,13 @@ const facts = computed(() => [
 </script>
 
 <template>
-  <SectionCard title="고객 요청" data-testid="smt-request">
+  <SectionCard v-model:open="open" title="고객 요청" :foldable="compact" data-testid="smt-request">
+    <template #meta>
+      <span v-if="compact && !open" class="flex flex-wrap gap-x-5 gap-y-1 pl-2" data-testid="smt-request-brief">
+        <span v-for="entry in brief" :key="entry.key">{{ entry.label }} <span class="text-foreground text-sm font-medium">{{ entry.value }}</span></span>
+        <span>조달 <span class="text-foreground text-sm"><SmtSupplyCell :supply="detail.supply" /></span></span>
+      </span>
+    </template>
     <dl class="grid grid-cols-2 gap-x-6 gap-y-4 text-sm lg:grid-cols-4">
       <div v-for="field in facts" :key="field.key" class="min-w-0" :data-testid="`smt-request-${field.key}`">
         <dt class="text-muted-foreground text-xs" :title="field.key">{{ field.label }}</dt>

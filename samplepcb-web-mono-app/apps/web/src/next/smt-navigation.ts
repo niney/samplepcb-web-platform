@@ -47,6 +47,19 @@ const SMT_QUOTE_SECTIONS: readonly SmtQuoteSection[] = ['eq', 'claims'];
 export const smtQuoteSectionOf = (hash: string): SmtQuoteSection | null =>
   SMT_QUOTE_SECTIONS.find((section) => hash === `#${section}`) ?? null;
 
+/**
+ * 상세의 보기(§21) — quote 견적(검토 · 확정) · po 발주·EQ(결제된 의뢰의 발주 · EQ · 입고 · 조립).
+ * 주소의 view 가 먼저고, 없으면 떠나온 곳이 정한다: 「발주·EQ」에서 들어왔으면 po. 탭을 누르면 view 가 주소에 남아
+ * Case 로 건너갔다 돌아와도 보던 탭이다. 결제 전이면 po 를 고를 수 없다 — 화면이 견적을 보인다.
+ */
+export type SmtQuoteView = 'quote' | 'po';
+export const smtQuoteViewOf = (query: { view?: MaybeQueryValue; returnTo?: MaybeQueryValue }): SmtQuoteView => {
+  const view = queryString(query.view);
+  if (view === 'po' || view === 'quote') return view;
+  const from = safeSmtReturnTo(query.returnTo);
+  return from !== null && pathOf(from) === `${NEXT_SMT_BASE_PATH}/pos` ? 'po' : 'quote';
+};
+
 /** 상세가 점검용 구획(요율 · 제어값 · 원문)을 보이는가 — 주소의 ?debug=1(§17). */
 export const isSmtDebugQuery = (value: MaybeQueryValue): boolean => queryString(value) === '1';
 
@@ -57,10 +70,11 @@ export const isSmtDebugQuery = (value: MaybeQueryValue): boolean => queryString(
 export const smtQuoteTo = (
   id: number,
   returnTo?: string | null,
-  options: { section?: SmtQuoteSection; debug?: boolean } = {},
+  options: { section?: SmtQuoteSection; debug?: boolean; view?: SmtQuoteView } = {},
 ): RouteLocationRaw => {
   const query: LocationQueryRaw = returnTo === undefined || returnTo === null ? {} : { returnTo };
   if (options.debug === true) query.debug = '1';
+  if (options.view !== undefined) query.view = options.view;
   return {
     name: NEXT_SMT_ROUTES.quote,
     params: { id: String(id) },

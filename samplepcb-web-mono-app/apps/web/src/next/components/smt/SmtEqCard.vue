@@ -41,6 +41,11 @@ const props = defineProps<{
    * 스마트 BOM Case 가 쓴다. 기본(card)은 SMT 상세의 SectionCard 그대로다.
    */
   variant?: 'card' | 'adm';
+  /**
+   * SMT 상세의 「발주·EQ」 탭(§21) — #lead 자리에 PCB EQ · 메탈마스크 확인을 함께 세우고 이름을 「EQ · 확인 요청」으로 부른다.
+   * 그때는 보낸 확인 요청이 없어도 본문을 그린다.
+   */
+  lead?: boolean;
 }>();
 const adm = computed(() => props.variant === 'adm');
 
@@ -72,12 +77,16 @@ const countText = computed(
         : '고객에게 확인할 것을 적어 보내고, 주문내역에서 회신을 받습니다'
     }`,
 );
+/** 앞자리가 있는 카드의 머리 글 — 아래에 EQ 도 있으므로 무엇을 세는지 이름을 붙인다. */
+const leadText = computed(() =>
+  openCount.value > 0 ? `고객 확인 요청 ${String(openCount.value)}건 진행 중` : blockReason.value !== null ? blockText.value : '고객에게 보낸 확인 요청 없음',
+);
 const emptyText = computed(() => (blockReason.value !== null ? blockText.value : '보낸 확인 요청이 없습니다.'));
 /**
  * 머리 한 줄만 그리는가(SMT 상세, §17) — 보낸 요청이 없으면 본문 없이 글과 [확인 요청 쓰기]만 남긴다.
  * SectionCard 는 슬롯이 있는지를 처음 한 번만 보므로 바뀌면 새로 붙인다(:key).
  */
-const slim = computed(() => !adm.value && eqs.value.length === 0 && error.value === '');
+const slim = computed(() => !adm.value && !props.lead && eqs.value.length === 0 && error.value === '');
 const sectionTitle = computed(() => `고객 확인 요청${props.topic === undefined ? '' : `·${SMT_EQ_TOPIC_LABELS[props.topic]}`}`);
 const viewEqs = computed(() =>
   eqs.value.map((eq) => ({
@@ -196,11 +205,12 @@ async function withdraw(eq: AdminSmtEqType): Promise<void> {
   <component :is="adm ? AdmSection : SectionCard" :key="slim ? 'slim' : 'full'" :title="adm ? sectionTitle : ''" data-testid="smt-eq-card">
     <template #title>
       <template v-if="adm">{{ sectionTitle }}</template>
+      <template v-else-if="lead">EQ · 확인 요청</template>
       <template v-else>고객 확인 요청<template v-if="topic !== undefined"> · {{ SMT_EQ_TOPIC_LABELS[topic] }}</template></template>
     </template>
     <template #meta>
       <span v-if="slim" data-testid="smt-eq-empty">{{ emptyText }}</span>
-      <span v-else data-testid="smt-eq-count">{{ countText }}</span>
+      <span v-else data-testid="smt-eq-count">{{ lead ? leadText : countText }}</span>
     </template>
     <template #description><span data-testid="smt-eq-count">{{ countText }}</span></template>
     <template #actions>
@@ -223,11 +233,12 @@ async function withdraw(eq: AdminSmtEqType): Promise<void> {
     </template>
 
     <template v-if="!slim" #default>
-      <template v-if="viewEqs.length === 0">
+      <slot name="lead" />
+      <template v-if="viewEqs.length === 0 && !lead">
         <AdmEmpty v-if="adm" data-testid="smt-eq-empty">{{ emptyText }}</AdmEmpty>
         <p v-else class="text-muted-foreground text-sm" data-testid="smt-eq-empty">{{ emptyText }}</p>
       </template>
-      <ul v-else class="flex flex-col divide-y text-sm" :class="adm ? 'divide-adm-line font-sans' : ''">
+      <ul v-else-if="viewEqs.length > 0" class="flex flex-col divide-y text-sm" :class="adm ? 'divide-adm-line font-sans' : lead ? 'border-t pt-3' : ''">
         <li
           v-for="v in viewEqs"
           :key="v.eq.id"

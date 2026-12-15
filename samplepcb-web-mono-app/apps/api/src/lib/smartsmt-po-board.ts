@@ -285,14 +285,18 @@ async function loadBomFacts(quoteIds: readonly bigint[]): Promise<Map<string, Sm
 /**
  * 결제된 SMT 의뢰 전부의 발주 묶음 — 보이는 순서대로. 규모가 작아 전체를 파생한 뒤 라우트가 거르고 쪽을 나눈다.
  * 주문 · 결제 큐와 PCB 발주 워크큐를 이미 읽었으면 넘긴다(메뉴 배지가 함께 셀 때 한 번만 읽게).
+ * orderRowId 를 주면 그 의뢰만 만든다(SMT 상세의 「발주·EQ」 탭, §21).
  */
 export async function loadSmtPoBoard(
   loaded: {
     payments?: readonly AdminSmtPaymentItemType[];
     pcbWork?: readonly { item: AdminPcbPoWorkItemType }[];
+    orderRowId?: number;
   } = {},
 ): Promise<AdminSmtPoBoardItemType[]> {
-  const lines = paidSmtLines(loaded.payments ?? (await loadSmtPaymentItems()));
+  const lines = paidSmtLines(loaded.payments ?? (await loadSmtPaymentItems())).filter(
+    ({ line }) => loaded.orderRowId === undefined || line.orderRowId === loaded.orderRowId,
+  );
   if (lines.length === 0) return [];
   const orderIds = [...new Set(lines.map(({ line }) => BigInt(line.orderRowId)))];
   const [orders, events, confirms, pcbWork] = await Promise.all([

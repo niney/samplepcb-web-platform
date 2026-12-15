@@ -21,6 +21,7 @@ import {
   isSmartsmtProtectedOrder,
   isSmtClaimPending,
   smartsmtLabel,
+  smtPoRowTurn,
   type AdminSmtQuoteFileType,
 } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
@@ -31,8 +32,10 @@ import {
   safeSmtReturnTo,
   smtQuoteSectionOf,
   smtQuoteTo,
+  smtQuoteViewOf,
   smtReturnLabel,
   type SmtQuoteSection,
+  type SmtQuoteView,
 } from '@/next/smt-navigation';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
 import { Badge } from '@/next/components/ui/badge';
@@ -42,15 +45,21 @@ import { Spinner } from '@/next/components/ui/spinner';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import Panel from '@/next/components/common/Panel.vue';
+import QueueTabs from '@/next/components/common/QueueTabs.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
 import TableCard from '@/next/components/common/TableCard.vue';
 import TableEmptyRow from '@/next/components/common/TableEmptyRow.vue';
+import type { QueueTab } from '@/next/components/common/queue-tabs';
 import SmtBlocksSection from '@/next/components/smt/SmtBlocksSection.vue';
 import SmtFieldGrid from '@/next/components/smt/SmtFieldGrid.vue';
 import SmtAnalysisCard from '@/next/components/smt/SmtAnalysisCard.vue';
 import SmtEstimateDialog from '@/next/components/smt/SmtEstimateDialog.vue';
 import SmtOrderItems from '@/next/components/smt/SmtOrderItems.vue';
 import SmtPcbaDialog from '@/next/components/smt/SmtPcbaDialog.vue';
+import SmtPoEqList from '@/next/components/smt/SmtPoEqList.vue';
+import SmtPoFiles from '@/next/components/smt/SmtPoFiles.vue';
+import SmtPoSteps from '@/next/components/smt/SmtPoSteps.vue';
+import SmtPoTable from '@/next/components/smt/SmtPoTable.vue';
 import SmtQuoteSheet from '@/next/components/smt/SmtQuoteSheet.vue';
 import SmtReviewPanel from '@/next/components/smt/SmtReviewPanel.vue';
 import SmtClaimCard from '@/next/components/smt/SmtClaimCard.vue';
@@ -72,7 +81,7 @@ import { readSmtAnalysis } from '@/next/components/smt/smt-analysis';
 import { readSmtAssembly } from '@/next/components/smt/smt-assembly';
 import { readSmtHandSolder } from '@/next/components/smt/smt-handsolder';
 import { readSmtNc } from '@/next/components/smt/smt-nc';
-import type { SmtOrderItemKey } from '@/next/components/smt/smt-order-items';
+import { readSmtOrderGroups, type SmtOrderItemKey } from '@/next/components/smt/smt-order-items';
 import {
   readSmtBomPriceImports,
   readSmtPartsBom,
@@ -83,6 +92,7 @@ import { readSmtPcb } from '@/next/components/smt/smt-pcb';
 import { readSmtPcba } from '@/next/components/smt/smt-pcba';
 import { useSmtReviewDraft } from '@/next/components/smt/smt-review-draft';
 import { readSmtStencil } from '@/next/components/smt/smt-stencil';
+import { smtPoDue } from '@/next/components/smt/smt-po-board';
 import { smtDeleteConfirmMessage, smtDeleteOutcome } from '@/next/components/smt/smt-delete';
 import { smtAmount, smtBytes, smtDateTime, smtEstimate, smtPullReplayNote } from '@/next/components/smt/smt-format';
 import type { SmtFulfillmentSource } from '@/next/components/smt/smt-fulfillment';
@@ -90,6 +100,7 @@ import {
   downloadAdminSmtFile,
   findSmtQuoteRowId,
   useAdminSmtEqsOfOrder,
+  useAdminSmtPoDetail,
   useAdminSmtQuote,
   useDeleteSmtOrders,
   usePullSmtQuote,
@@ -103,6 +114,7 @@ import { useAdminSmtClaimsOfOrder } from '@/next/components/smt/useAdminSmtClaim
 // 견적 확정(§9 · §12.21) — 항목별 금액을 고쳐 [임시 저장] · [확정]. 입력 상태 한 벌(useSmtReviewDraft)을 세 곳이 고친다:
 // 「견적 확정」 표, 「추가 작업 · 검사」 상세의 체크, 「부품 구매」 상세의 [BOM 단가 가져오기]. 「주요 내용」의 나머지는 받은 견적서를 보기만 한다.
 // 견적서(envelope)는 바깥 JSON 이라 칸이 없거나 모양이 달라도 죽지 않게 smt-envelope.ts 가 타입 가드로 읽는다.
+// 결제된 의뢰에는 보기가 둘이다(§21): [견적] 위의 화면 그대로 · [발주·EQ] 단계 줄 → 고객 요청 한 줄 → 발주 현황 표 → EQ · 확인 요청 → 발주 자료.
 // 견적서의 글자는 글자로만 넣는다(v-html 없음). 이 화면은 관리자 전용 값(labor_charge·user_edits)을 담은
 // 원문까지 보인다 — 고객 화면에 재사용하지 않는다.
 
@@ -134,6 +146,39 @@ const returnTo = computed(() => safeSmtReturnTo(route.query.returnTo));
 const backTo = computed<RouteLocationRaw>(() => returnTo.value ?? { name: NEXT_SMT_ROUTES.quotes });
 
 const quote = computed(() => detail.value?.quote ?? null);
+// ── 보기(§21) — 결제된 의뢰는 [견적 | 발주·EQ] 탭으로 나눈다. 발주는 의뢰의 것이라 주문한 견적의 화면에만 선다 — 이력의 다른 견적을
+// 보다가 「발주·EQ」를 누르면 주문한 견적으로 옮겨 간다(판매가가 그 견적의 것이다).
+const paidQuoteRowId = computed(() => {
+  const shop = detail.value?.shopOrder ?? null;
+  return shop?.state === 'ordered' && shop.isPaid ? (shop.quoteRowId ?? quoteRowId.value) : null;
+});
+const poView = computed(() => paidQuoteRowId.value !== null && paidQuoteRowId.value === quoteRowId.value && smtQuoteViewOf(route.query) === 'po');
+const poQuery = useAdminSmtPoDetail(computed(() => (paidQuoteRowId.value === null ? null : (detail.value?.order.id ?? null))));
+const poDetail = computed(() => poQuery.data.value ?? null);
+const viewTabs = computed<QueueTab<SmtQuoteView>[]>(() => {
+  const item = poDetail.value?.item ?? null;
+  const mine = item === null ? null : item.bucket === 'closed' ? 0 : item.rows.filter((row) => smtPoRowTurn(row) === 'admin').length;
+  return [
+    { key: 'quote', label: '견적' },
+    // 할 일이 있는 줄 수 — 없으면 숫자를 두지 않는다.
+    { key: 'po', label: '발주·EQ', count: mine === 0 ? null : mine, attention: true },
+  ];
+});
+const viewTab = computed<SmtQuoteView>({
+  get: () => (poView.value ? 'po' : 'quote'),
+  set: (view) => {
+    void showView(view);
+  },
+});
+/** 탭은 주소에 남긴다 — Case 로 건너갔다 돌아와도 보던 탭이고, 왼쪽 메뉴도 주소를 보고 켜진다. */
+async function showView(view: SmtQuoteView, section?: SmtQuoteSection): Promise<void> {
+  const target = view === 'po' ? paidQuoteRowId.value : quoteRowId.value;
+  if (target === null) return;
+  const to = smtQuoteTo(target, returnTo.value, { view, debug: showDebug.value, ...(section === undefined ? {} : { section }) });
+  await (target === quoteRowId.value ? router.replace(to) : router.push(to));
+}
+/** 이 화면의 다른 견적으로 — 「발주·EQ」에서 들어온 주소라도 견적을 보던 자리다. */
+const siblingOptions = computed(() => ({ debug: showDebug.value, ...(paidQuoteRowId.value === null ? {} : { view: 'quote' as const }) }));
 const currency = computed(() => quote.value?.currency ?? view.value?.currency ?? null);
 const blockedBadge = computed(() => (quote.value === null ? null : smtBlockedBadge(quote.value.blockedBy)));
 // 견적 단계(견적서 맨 위 send_stage — 버전 "13"~, §12.22): 고객이 요청한 견적인가, CPL 없는 주문을 SmartSMT 가 자동으로 넘긴 것(담당자 확인용)인가.
@@ -198,8 +243,10 @@ const draft = useSmtReviewDraft({
 // [SmartSMT 원본]: SmartSMT 가 보낸 값 · 상태 그대로(고치지 못한다). 견적 확정 표 · 패널은 두 기준을 늘 나란히 보인다.
 type SmtViewMode = 'applied' | 'source';
 const viewMode = ref<SmtViewMode>('applied');
+/** 「발주·EQ」 탭의 판매가는 늘 반영 금액이다 — 보기 기준은 「견적」 탭의 것이다. */
+const sourceView = computed(() => viewMode.value === 'source' && !poView.value);
 const shownEnvelope = computed<Readonly<Record<string, unknown>> | null>(() =>
-  detail.value === null ? null : viewMode.value === 'source' ? detail.value.envelope : draft.appliedEnvelope,
+  detail.value === null ? null : sourceView.value ? detail.value.envelope : draft.appliedEnvelope,
 );
 /** 머리의 확정 배지 — 반영 금액으로 볼 때 SmartSMT 의 견적 상태 · 합계 막힘 대신 보인다. */
 const reviewBadge = computed<{ label: string; variant: 'secondary' | 'success' | 'warning' } | null>(() => {
@@ -259,6 +306,11 @@ const claimBadge = computed(() => {
 const eqEl = ref<HTMLElement | null>(null);
 const claimEl = ref<HTMLElement | null>(null);
 function showSection(section: SmtQuoteSection, behavior: ScrollBehavior = 'smooth'): void {
+  // 클레임 카드는 「견적」 탭에 있다 — 탭을 바꾸면 주소의 #claims 가 그 자리로 옮긴다(아래 watch).
+  if (section === 'claims' && poView.value) {
+    void showView('quote', 'claims');
+    return;
+  }
   (section === 'eq' ? eqEl.value : claimEl.value)?.scrollIntoView({ behavior, block: 'start' });
 }
 // 목록 · 메일의 링크(#eq · #claims)로 들어오면 그 자리에서 연다 — 두 카드가 다 그려져야 자리가 정해진다. 한 번만 옮긴다.
@@ -266,8 +318,8 @@ const landedOn = ref('');
 watch(
   () => {
     const section = smtQuoteSectionOf(route.hash);
-    const ready = !eqsQuery.isPending.value && !claimsQuery.isPending.value;
-    return section === null || followRowId.value === null || !ready ? null : { section, at: `${String(followRowId.value)}${route.hash}` };
+    const ready = !eqsQuery.isPending.value && !claimsQuery.isPending.value && (!poView.value || !poQuery.isPending.value);
+    return section === null || followRowId.value === null || !ready ? null : { section, at: `${String(followRowId.value)}${viewTab.value}${route.hash}` };
   },
   async (target) => {
     if (target === null || landedOn.value === target.at) return;
@@ -287,7 +339,7 @@ const shopTitle = computed(() => {
 });
 // 추가 작업 · 검사 — 담당자가 넣은 줄 금액을 겹쳐 읽는다(체크를 켜고 끈 것이 줄과 팝업에 바로 보인다).
 const addons = computed(() =>
-  detail.value === null ? null : readSmtAddons(detail.value.envelope, viewMode.value === 'source' ? {} : draft.edits.lineAmounts),
+  detail.value === null ? null : readSmtAddons(detail.value.envelope, sourceView.value ? {} : draft.edits.lineAmounts),
 );
 // 「견적 확정」 표 — 머리(상태 · 확정 합계)만 보이고 [상세보기]로 편다. 패널의 [견적서 표] · 부품 구매 상세의 [부품 줄 열기]가 펴고 그리로 옮긴다.
 const sheetOpen = ref(false);
@@ -324,6 +376,32 @@ async function openPartLines(): Promise<void> {
 // 분석 결과 — smteyes 오른쪽 패널(주문 정보 · 확인 필요 · 합계). 화면 오른쪽에 붙어 스크롤을 따라온다.
 // 반영 금액으로 보면 금액을 넣은 SMT 줄은 "금액 없는 줄" 경고에서 빠진다(입력하는 대로).
 const analysis = computed(() => (shownEnvelope.value === null ? null : readSmtAnalysis(shownEnvelope.value)));
+// 「발주·EQ」 탭의 판매가 — 「주요 내용」의 묶음 합계와 같은 계산(공급가).
+const poSales = computed(() =>
+  poView.value
+    ? readSmtOrderGroups({
+        pcb: pcb.value,
+        parts: partsCard.value,
+        bom: partsBom.value,
+        nc: null,
+        stencil: stencil.value,
+        assembly: assembly.value,
+        handSolder: handSolder.value,
+        addons: addons.value,
+        currency: currency.value,
+        progressGroups: [],
+      })
+    : [],
+);
+/** Case 가 없는 메탈마스크 줄에 적을 제작 사양 — 'TOP/BOTTOM 2개'. */
+const stencilNote = computed(() => {
+  const spec = [stencil.value?.sidesText ?? null, stencil.value?.sets == null ? null : `${String(stencil.value.sets)}개`].filter((text) => text !== null).join(' ');
+  return spec === '' ? '' : `제작 사양 ${spec}`;
+});
+const poDueNote = computed(() => {
+  const due = poDetail.value === null ? null : smtPoDue(poDetail.value.item);
+  return due === null ? '' : `(${due.label})`;
+});
 // PCBA Details — smteyes [PCBA Details] 창.
 const pcba = computed(() => (shownEnvelope.value === null ? null : readSmtPcba(shownEnvelope.value)));
 
@@ -365,7 +443,7 @@ async function repull(): Promise<void> {
   try {
     const { data } = await pull.mutateAsync(orderId);
     const rowId = data.duplicate ? null : await findSmtQuoteRowId(data.orderId, data.quoteId).catch(() => null);
-    if (rowId !== null && rowId !== quoteRowId.value) await router.push(smtQuoteTo(rowId, returnTo.value, { debug: showDebug.value }));
+    if (rowId !== null && rowId !== quoteRowId.value) await router.push(smtQuoteTo(rowId, returnTo.value, siblingOptions.value));
     pullNotice.value = { duplicate: data.duplicate, quoteId: data.quoteId, fileNote: smtPullReplayNote(data.replay) };
   } catch (e) {
     pullError.value = e instanceof ApiRequestError && e.message !== '' ? e.message : '견적서를 가져오지 못했습니다.';
@@ -423,7 +501,7 @@ async function download(file: AdminSmtQuoteFileType): Promise<void> {
 
 function openQuote(id: number): void {
   if (id === quoteRowId.value) return;
-  void router.push(smtQuoteTo(id, returnTo.value, { debug: showDebug.value }));
+  void router.push(smtQuoteTo(id, returnTo.value, siblingOptions.value));
 }
 
 // ── 요율 · 제어값 / 원문 — 평소에는 숨긴다(§17). SmartSMT 와 값이 다를 때 원인을 찾는 자리라, 주소에 ?debug=1 을 붙이면 접힌 채로 보인다. ──
@@ -458,12 +536,19 @@ async function copyRaw(): Promise<void> {
         {{ smtReturnLabel(returnTo) }}
       </RouterLink>
       <div class="flex flex-wrap items-center gap-2">
-        <h1 class="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xl font-semibold tracking-tight">
+        <!-- 발주·EQ 는 의뢰 이름으로 찾는다 — 이름을 앞에, 번호를 뒤에. -->
+        <h1 v-if="poView" class="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xl font-semibold tracking-tight" data-testid="smt-po-title">
+          <span class="min-w-0 break-words">{{ poDetail?.item.title ?? detail?.order.orderId }}</span>
+          <span class="text-muted-foreground font-mono text-sm font-medium">{{ detail?.order.orderId }}</span>
+        </h1>
+        <h1 v-else class="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xl font-semibold tracking-tight">
           <span class="font-mono">{{ detail?.order.orderId ?? '견적' }}</span>
           <span v-if="quote !== null" class="text-muted-foreground font-mono text-sm font-medium">{{ quote.quoteId }}</span>
         </h1>
         <template v-if="quote !== null">
-          <template v-if="viewMode === 'applied' && reviewBadge !== null">
+          <!-- 견적의 상태 · 출처는 「견적」 탭에서만 — 발주·EQ 에서는 주문과 남은 할 일만 말한다. -->
+          <template v-if="poView" />
+          <template v-else-if="viewMode === 'applied' && reviewBadge !== null">
             <Badge :variant="reviewBadge.variant" data-testid="smt-review-badge">{{ reviewBadge.label }}</Badge>
             <Badge v-if="draft.emptyItems.length > 0" variant="warning" :title="draft.emptyItems.join(', ')" data-testid="smt-empty-badge">
               미정 {{ draft.emptyItems.length }}건
@@ -473,8 +558,8 @@ async function copyRaw(): Promise<void> {
             <Badge :variant="smtQuoteStatusBadge(quote.quoteStatus).variant">{{ smtQuoteStatusBadge(quote.quoteStatus).label }}</Badge>
             <Badge v-if="blockedBadge !== null" :variant="blockedBadge.variant">{{ blockedBadge.label }}</Badge>
           </template>
-          <Badge v-if="sendStage !== null" :variant="sendStage.variant" :title="sendStageTitle" data-testid="smt-send-stage">{{ sendStage.label }}</Badge>
-          <Badge :variant="smtSourceBadge(quote.source).variant">{{ smtSourceBadge(quote.source).label }}</Badge>
+          <Badge v-if="sendStage !== null && !poView" :variant="sendStage.variant" :title="sendStageTitle" data-testid="smt-send-stage">{{ sendStage.label }}</Badge>
+          <Badge v-if="!poView" :variant="smtSourceBadge(quote.source).variant">{{ smtSourceBadge(quote.source).label }}</Badge>
           <Badge v-if="!quote.isLatest" variant="warning" title="같은 주문에 더 나중에 받은 견적이 있습니다">최신 견적 아님</Badge>
           <!-- 영카트 주문 상태(§13) — 주문 · 결제 큐로 간다. -->
           <RouterLink v-if="shopBadge !== null" :to="{ name: NEXT_SMT_ROUTES.orders }" :title="shopTitle" data-testid="smt-shop-order">
@@ -482,7 +567,7 @@ async function copyRaw(): Promise<void> {
           </RouterLink>
           <!-- 고객이 SmartSMT 화면에서 이 확정을 보고 주문을 요청했다(§14.3) — 확정을 다시 하면 사라진다. 결제는 견적관리에서 따로 한다. -->
           <Badge
-            v-if="quote.orderRequestedAt"
+            v-if="quote.orderRequestedAt && !poView"
             variant="info"
             :title="`고객이 확정 견적을 확인하고 주문을 요청했습니다 — ${smtDateTime(quote.orderRequestedAt)}`"
             data-testid="smt-order-requested"
@@ -499,7 +584,7 @@ async function copyRaw(): Promise<void> {
         </template>
         <div v-if="detail !== null" class="ml-auto flex items-center gap-2">
           <!-- 보기 기준(§9.7) — 카드 · 창 · 머리 배지가 따른다. 견적 확정을 시작하지 않은 견적은 두 기준이 같다. -->
-          <ButtonGroup v-if="draft.allRows.length > 0" aria-label="금액 보기 기준" data-testid="smt-view-mode">
+          <ButtonGroup v-if="draft.allRows.length > 0 && !poView" aria-label="금액 보기 기준" data-testid="smt-view-mode">
             <Button
               type="button"
               size="sm"
@@ -555,7 +640,9 @@ async function copyRaw(): Promise<void> {
             <FileTextIcon />
             검토서
           </Button>
+          <!-- 견적을 고치는 일(다시 가져오기 · 삭제)은 「견적」 탭에만 둔다. -->
           <Button
+            v-if="!poView"
             variant="outline"
             size="sm"
             :disabled="pull.isPending.value"
@@ -567,6 +654,7 @@ async function copyRaw(): Promise<void> {
             다시 가져오기
           </Button>
           <Button
+            v-if="!poView"
             variant="outline"
             size="sm"
             :disabled="del.isPending.value || orderLocked"
@@ -581,6 +669,7 @@ async function copyRaw(): Promise<void> {
         </div>
       </div>
     </header>
+    <QueueTabs v-if="paidQuoteRowId !== null" v-model="viewTab" :tabs="viewTabs" data-testid="smt-view-tabs" />
 
     <template v-if="detail !== null">
       <SmtPcbaDialog v-if="dialog === 'pcba' && pcba !== null" :pcba="pcba" :currency="currency" @close="dialog = null" />
@@ -645,6 +734,39 @@ async function copyRaw(): Promise<void> {
         </div>
       </AlertDescription>
     </Alert>
+
+    <!-- 「발주·EQ」 탭(§21) — 결제된 의뢰의 자재가 어디까지 왔고 무엇을 할 차례인가. -->
+    <template v-else-if="detail !== null && poView">
+      <p v-if="poQuery.isPending.value" class="text-muted-foreground flex items-center gap-2 text-sm">
+        <Spinner />
+        발주 현황을 불러오는 중…
+      </p>
+      <Alert v-else-if="poDetail === null" variant="destructive">
+        <TriangleAlertIcon />
+        <AlertDescription>
+          <div class="flex flex-wrap items-center gap-3">
+            <span>발주 현황을 불러오지 못했습니다.</span>
+            <Button variant="outline" size="sm" :disabled="poQuery.isFetching.value" @click="void poQuery.refetch()">
+              <RotateCwIcon />
+              다시 시도
+            </Button>
+          </div>
+        </AlertDescription>
+      </Alert>
+      <template v-else>
+        <SmtPoSteps :item="poDetail.item" :assembly="detail.assembly" />
+        <SmtRequestCard :key="detail.order.id" :detail="detail" compact :due-note="poDueNote" />
+        <SmtPoTable :detail="poDetail" :sales="poSales" :currency="currency" :stencil-note="stencilNote" :progress="progress" @eq="showSection('eq')" />
+        <div ref="eqEl" class="scroll-mt-20">
+          <SmtEqCard :order-row-id="detail.order.id" :lead="poDetail.eqs.length > 0">
+            <template #lead>
+              <SmtPoEqList v-if="poDetail.eqs.length > 0" :detail="poDetail" />
+            </template>
+          </SmtEqCard>
+        </div>
+        <SmtPoFiles :files="detail.files" :error="fileError" @download="(file) => void download(file)" />
+      </template>
+    </template>
 
     <template v-else-if="detail !== null && quote !== null && view !== null">
       <NoticeBand v-if="viewMode === 'source'" tone="muted" data-testid="smt-view-source-notice">

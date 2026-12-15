@@ -20,6 +20,7 @@ import {
   AdminSmtPullBody,
   AdminSmtPoBoardQuery,
   AdminSmtPoBoardResponse,
+  AdminSmtPoDetailResponse,
   AdminSmtQueueListQuery,
   AdminSmtQueueListResponse,
   AdminSmtPullResponse,
@@ -68,6 +69,7 @@ import { countSmtQueue, loadSmtQueueItems } from '../lib/smartsmt-queue';
 import { SMT_ORDER_TAB_WHERE } from '../lib/smartsmt-order-tabs';
 import { liveSmtOrderRequest, smtOrderTitle } from '../lib/smartsmt-orders';
 import { countSmtPoBoard, isSmtPoInTab, loadSmtPoBoard, matchesSmtPoSearch } from '../lib/smartsmt-po-board';
+import { loadSmtPoDetail } from '../lib/smartsmt-po-detail';
 import { needsSuppliedPartLines, smtSupplyModes, suppliedPartLinesFor, suppliedPartLinesOf } from '../lib/smartsmt-supplied';
 import type { SmtOrderRequestRef } from '../lib/smartsmt-orders';
 import { loadSmtBadgeCounts } from '../lib/smartsmt-badges';
@@ -458,6 +460,18 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
           counts: countSmtPoBoard(found),
         },
       };
+    },
+  );
+
+  // SMT 상세의 「발주·EQ」 탭(§21) — 그 묶음 하나와 발주서 · EQ 의 질문과 회신. 결제된 의뢰에만 있다.
+  fastify.get(
+    '/smt/orders/:id/po-detail',
+    { schema: { params: IdParams, response: { 200: AdminSmtPoDetailResponse, 404: ApiError } } },
+    async (request, reply) => {
+      reply.header('cache-control', 'no-store');
+      const data = await loadSmtPoDetail(Number(request.params.id));
+      if (data === null) return reply.notFound('결제된 의뢰가 아닙니다');
+      return { result: true as const, data };
     },
   );
 

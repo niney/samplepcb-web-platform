@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PcbPoEqAiSummary, PcbPoEqReviewSummary } from './pcb-eq-review';
+import { PcbEqReviewStatus, PcbPoEqAiSummary, PcbPoEqReviewSummary } from './pcb-eq-review';
 
 // ── 관리자 — GET /api/admin/smt/po-board (SMT 「발주·EQ」의 「전체」 탭, docs/SMARTSMT_INTEGRATION.md §20) ──────────
 // 결제된 SMT 의뢰 하나를 한 묶음으로, 그 안의 PCB · 부품 · 메탈마스크를 한 줄씩 보인다. 저장하지 않고 각 트랙을 읽는다.
@@ -175,3 +175,71 @@ export const AdminSmtPoBoardResponse = z.object({
   }),
 });
 export type AdminSmtPoBoardResponseType = z.infer<typeof AdminSmtPoBoardResponse>;
+
+// ── 관리자 — GET /api/admin/smt/orders/:id/po-detail (SMT 상세의 「발주·EQ」 탭, docs §21) ─────────────────────────
+// 목록의 묶음 하나(item — 같은 함수가 만든다)에, 목록이 줄여 보인 것을 편다: 발주서 한 장씩과 제조 확인(EQ)의 질문 · 회신.
+// :id 는 의뢰 행 번호(sp_smt_order.id). 결제되지 않은 의뢰에는 발주가 없어 404 다.
+
+/** 줄의 발주서 한 장 — PCB · 메탈마스크는 하나, 부품은 업체마다 하나. */
+export const AdminSmtPoOrder = z.object({
+  kind: z.enum(['pcb', 'parts', 'stencil']),
+  poId: z.number(),
+  partnerName: z.string(),
+  /** 이 발주서만 놓고 본 지금. */
+  state: z.enum(SMT_PO_ROW_STATES),
+  /** 품목 수 — 부품만. */
+  itemCount: z.number().int().nullable(),
+  issuedAt: z.string(),
+  /** 발주가(원) — 원화 환산값이 없으면 null. */
+  amount: z.number().nullable(),
+  receivedAt: z.string().nullable(),
+  /** 운송사 — 선적을 만들었고 적었을 때만. */
+  carrier: z.string().nullable(),
+});
+export type AdminSmtPoOrderType = z.infer<typeof AdminSmtPoOrder>;
+
+/** 고객에게 물은 회차 — 가장 최근 것 하나(취소한 회차는 빼고). 문구형(옛 방식)은 질문 하나로 편다. */
+export const AdminSmtPoEqReview = z.object({
+  status: PcbEqReviewStatus,
+  /** 문항형의 몇 번째 회차인가. 문구형은 null. */
+  roundNo: z.number().int().nullable(),
+  requestedAt: z.string(),
+  answeredAt: z.string().nullable(),
+  /** 회신을 협력사에 전달한 시각. */
+  forwardedAt: z.string().nullable(),
+  items: z.array(
+    z.object({
+      question: z.string(),
+      /** 고객이 고른 답(선택지의 글). 아직이면 null. */
+      answer: z.string().nullable(),
+      /** 고객이 덧붙인 글. */
+      comment: z.string().nullable(),
+    }),
+  ),
+});
+export type AdminSmtPoEqReviewType = z.infer<typeof AdminSmtPoEqReview>;
+
+/** 협력사의 제조 확인 — PCB 는 EQ, 메탈마스크는 확인. 발주한 줄마다 하나. 읽기만 한다(승인 · 전달은 그 Case 에서). */
+export const AdminSmtPoEq = z.object({
+  kind: z.enum(['pcb', 'stencil']),
+  /** 그 트랙의 Case(스펙) 번호. */
+  refId: z.number(),
+  /** 협력사가 승인을 요청한 시각(마지막 회차). */
+  requestedAt: z.string().nullable(),
+  /** 관리자가 승인한 시각 — 지금 승인된 상태일 때만. */
+  approvedAt: z.string().nullable(),
+  /** 협력사가 올린 첨부 수. */
+  fileCount: z.number().int(),
+  review: AdminSmtPoEqReview.nullable(),
+});
+export type AdminSmtPoEqType = z.infer<typeof AdminSmtPoEq>;
+
+export const AdminSmtPoDetail = z.object({
+  item: AdminSmtPoBoardItem,
+  orders: z.array(AdminSmtPoOrder),
+  eqs: z.array(AdminSmtPoEq),
+});
+export type AdminSmtPoDetailType = z.infer<typeof AdminSmtPoDetail>;
+
+export const AdminSmtPoDetailResponse = z.object({ result: z.literal(true), data: AdminSmtPoDetail });
+export type AdminSmtPoDetailResponseType = z.infer<typeof AdminSmtPoDetailResponse>;
