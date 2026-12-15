@@ -21,6 +21,7 @@ import {
   isSmartsmtProtectedOrder,
   isSmtClaimPending,
   smartsmtLabel,
+  smtLogiRowTurn,
   smtPoRowTurn,
   type AdminSmtQuoteFileType,
 } from '@sp/api-contract';
@@ -54,6 +55,7 @@ import SmtBlocksSection from '@/next/components/smt/SmtBlocksSection.vue';
 import SmtFieldGrid from '@/next/components/smt/SmtFieldGrid.vue';
 import SmtAnalysisCard from '@/next/components/smt/SmtAnalysisCard.vue';
 import SmtEstimateDialog from '@/next/components/smt/SmtEstimateDialog.vue';
+import SmtLogisticsTable from '@/next/components/smt/SmtLogisticsTable.vue';
 import SmtOrderItems from '@/next/components/smt/SmtOrderItems.vue';
 import SmtPcbaDialog from '@/next/components/smt/SmtPcbaDialog.vue';
 import SmtPoEqList from '@/next/components/smt/SmtPoEqList.vue';
@@ -100,6 +102,7 @@ import {
   downloadAdminSmtFile,
   findSmtQuoteRowId,
   useAdminSmtEqsOfOrder,
+  useAdminSmtLogiDetail,
   useAdminSmtPoDetail,
   useAdminSmtQuote,
   useDeleteSmtOrders,
@@ -114,7 +117,8 @@ import { useAdminSmtClaimsOfOrder } from '@/next/components/smt/useAdminSmtClaim
 // 견적 확정(§9 · §12.21) — 항목별 금액을 고쳐 [임시 저장] · [확정]. 입력 상태 한 벌(useSmtReviewDraft)을 세 곳이 고친다:
 // 「견적 확정」 표, 「추가 작업 · 검사」 상세의 체크, 「부품 구매」 상세의 [BOM 단가 가져오기]. 「주요 내용」의 나머지는 받은 견적서를 보기만 한다.
 // 견적서(envelope)는 바깥 JSON 이라 칸이 없거나 모양이 달라도 죽지 않게 smt-envelope.ts 가 타입 가드로 읽는다.
-// 결제된 의뢰에는 보기가 둘이다(§21): [견적] 위의 화면 그대로 · [발주·EQ] 단계 줄 → 고객 요청 한 줄 → 발주 현황 표 → EQ · 확인 요청 → 발주 자료.
+// 결제된 의뢰에는 보기가 셋이다: [견적] 위의 화면 그대로 · [발주·EQ](§21) 단계 줄 → 고객 요청 한 줄 → 발주 현황 표 → EQ · 확인 요청 → 발주 자료 ·
+// [선적·입고](§22) 단계 줄 → 고객 요청 한 줄 → 입고 현황 표(조립 · 배송까지).
 // 견적서의 글자는 글자로만 넣는다(v-html 없음). 이 화면은 관리자 전용 값(labor_charge·user_edits)을 담은
 // 원문까지 보인다 — 고객 화면에 재사용하지 않는다.
 
@@ -146,38 +150,50 @@ const returnTo = computed(() => safeSmtReturnTo(route.query.returnTo));
 const backTo = computed<RouteLocationRaw>(() => returnTo.value ?? { name: NEXT_SMT_ROUTES.quotes });
 
 const quote = computed(() => detail.value?.quote ?? null);
-// ── 보기(§21) — 결제된 의뢰는 [견적 | 발주·EQ] 탭으로 나눈다. 발주는 의뢰의 것이라 주문한 견적의 화면에만 선다 — 이력의 다른 견적을
-// 보다가 「발주·EQ」를 누르면 주문한 견적으로 옮겨 간다(판매가가 그 견적의 것이다).
+// ── 보기(§21 · §22) — 결제된 의뢰는 [견적 | 발주·EQ | 선적·입고] 탭으로 나눈다. 발주와 입고는 의뢰의 것이라 주문한 견적의 화면에만 선다 —
+// 이력의 다른 견적을 보다가 누르면 주문한 견적으로 옮겨 간다(판매가가 그 견적의 것이다).
 const paidQuoteRowId = computed(() => {
   const shop = detail.value?.shopOrder ?? null;
   return shop?.state === 'ordered' && shop.isPaid ? (shop.quoteRowId ?? quoteRowId.value) : null;
 });
-const poView = computed(() => paidQuoteRowId.value !== null && paidQuoteRowId.value === quoteRowId.value && smtQuoteViewOf(route.query) === 'po');
-const poQuery = useAdminSmtPoDetail(computed(() => (paidQuoteRowId.value === null ? null : (detail.value?.order.id ?? null))));
+const openView = computed<SmtQuoteView>(() =>
+  paidQuoteRowId.value !== null && paidQuoteRowId.value === quoteRowId.value ? smtQuoteViewOf(route.query) : 'quote',
+);
+/** 견적을 보는 자리가 아니다 — 결제 뒤의 일(발주 · 입고)을 하는 탭. 견적의 상태와 견적을 고치는 단추를 숨긴다. */
+const workView = computed(() => openView.value !== 'quote');
+const poView = computed(() => openView.value === 'po');
+const logiView = computed(() => openView.value === 'logistics');
+const paidOrderRowId = computed(() => (paidQuoteRowId.value === null ? null : (detail.value?.order.id ?? null)));
+const poQuery = useAdminSmtPoDetail(paidOrderRowId);
 const poDetail = computed(() => poQuery.data.value ?? null);
+const logiQuery = useAdminSmtLogiDetail(paidOrderRowId);
+const logiDetail = computed(() => logiQuery.data.value ?? null);
 const viewTabs = computed<QueueTab<SmtQuoteView>[]>(() => {
-  const item = poDetail.value?.item ?? null;
-  const mine = item === null ? null : item.bucket === 'closed' ? 0 : item.rows.filter((row) => smtPoRowTurn(row) === 'admin').length;
+  const po = poDetail.value?.item ?? null;
+  const logi = logiDetail.value;
+  // 할 일이 있는 줄 수 — 없거나 배송을 마쳤으면 숫자를 두지 않는다.
+  const poMine = po === null || po.bucket === 'closed' ? 0 : po.rows.filter((row) => smtPoRowTurn(row) === 'admin').length;
+  const logiMine = logi === null || logi.bucket === 'closed' ? 0 : logi.rows.filter((row) => smtLogiRowTurn(row) === 'admin').length;
   return [
     { key: 'quote', label: '견적' },
-    // 할 일이 있는 줄 수 — 없으면 숫자를 두지 않는다.
-    { key: 'po', label: '발주·EQ', count: mine === 0 ? null : mine, attention: true },
+    { key: 'po', label: '발주·EQ', count: poMine === 0 ? null : poMine, attention: true },
+    { key: 'logistics', label: '선적·입고', count: logiMine === 0 ? null : logiMine, attention: true },
   ];
 });
 const viewTab = computed<SmtQuoteView>({
-  get: () => (poView.value ? 'po' : 'quote'),
+  get: () => openView.value,
   set: (view) => {
     void showView(view);
   },
 });
 /** 탭은 주소에 남긴다 — Case 로 건너갔다 돌아와도 보던 탭이고, 왼쪽 메뉴도 주소를 보고 켜진다. */
 async function showView(view: SmtQuoteView, section?: SmtQuoteSection): Promise<void> {
-  const target = view === 'po' ? paidQuoteRowId.value : quoteRowId.value;
+  const target = view === 'quote' ? quoteRowId.value : paidQuoteRowId.value;
   if (target === null) return;
   const to = smtQuoteTo(target, returnTo.value, { view, debug: showDebug.value, ...(section === undefined ? {} : { section }) });
   await (target === quoteRowId.value ? router.replace(to) : router.push(to));
 }
-/** 이 화면의 다른 견적으로 — 「발주·EQ」에서 들어온 주소라도 견적을 보던 자리다. */
+/** 이 화면의 다른 견적으로 — 「발주·EQ」 · 「선적·입고」에서 들어온 주소라도 견적을 보던 자리다. */
 const siblingOptions = computed(() => ({ debug: showDebug.value, ...(paidQuoteRowId.value === null ? {} : { view: 'quote' as const }) }));
 const currency = computed(() => quote.value?.currency ?? view.value?.currency ?? null);
 const blockedBadge = computed(() => (quote.value === null ? null : smtBlockedBadge(quote.value.blockedBy)));
@@ -243,8 +259,8 @@ const draft = useSmtReviewDraft({
 // [SmartSMT 원본]: SmartSMT 가 보낸 값 · 상태 그대로(고치지 못한다). 견적 확정 표 · 패널은 두 기준을 늘 나란히 보인다.
 type SmtViewMode = 'applied' | 'source';
 const viewMode = ref<SmtViewMode>('applied');
-/** 「발주·EQ」 탭의 판매가는 늘 반영 금액이다 — 보기 기준은 「견적」 탭의 것이다. */
-const sourceView = computed(() => viewMode.value === 'source' && !poView.value);
+/** 발주 · 입고 탭의 금액은 늘 반영 금액이다 — 보기 기준은 「견적」 탭의 것이다. */
+const sourceView = computed(() => viewMode.value === 'source' && !workView.value);
 const shownEnvelope = computed<Readonly<Record<string, unknown>> | null>(() =>
   detail.value === null ? null : sourceView.value ? detail.value.envelope : draft.appliedEnvelope,
 );
@@ -306,9 +322,9 @@ const claimBadge = computed(() => {
 const eqEl = ref<HTMLElement | null>(null);
 const claimEl = ref<HTMLElement | null>(null);
 function showSection(section: SmtQuoteSection, behavior: ScrollBehavior = 'smooth'): void {
-  // 클레임 카드는 「견적」 탭에 있다 — 탭을 바꾸면 주소의 #claims 가 그 자리로 옮긴다(아래 watch).
-  if (section === 'claims' && poView.value) {
-    void showView('quote', 'claims');
+  // 카드가 없는 탭이면 있는 탭으로 바꾼다 — 클레임은 「견적」, 확인 요청은 「발주·EQ」. 주소의 # 이 그 자리로 옮긴다(아래 watch).
+  if (section === 'claims' ? workView.value : logiView.value) {
+    void showView(section === 'claims' ? 'quote' : 'po', section);
     return;
   }
   (section === 'eq' ? eqEl.value : claimEl.value)?.scrollIntoView({ behavior, block: 'start' });
@@ -398,8 +414,10 @@ const stencilNote = computed(() => {
   const spec = [stencil.value?.sidesText ?? null, stencil.value?.sets == null ? null : `${String(stencil.value.sets)}개`].filter((text) => text !== null).join(' ');
   return spec === '' ? '' : `제작 사양 ${spec}`;
 });
+/** 희망 납기 옆에 붙이는 남은 날 — 발주 · 입고 탭의 고객 요청 한 줄. */
 const poDueNote = computed(() => {
-  const due = poDetail.value === null ? null : smtPoDue(poDetail.value.item);
+  const item = poDetail.value?.item ?? logiDetail.value;
+  const due = item === null ? null : smtPoDue(item);
   return due === null ? '' : `(${due.label})`;
 });
 // PCBA Details — smteyes [PCBA Details] 창.
@@ -536,8 +554,8 @@ async function copyRaw(): Promise<void> {
         {{ smtReturnLabel(returnTo) }}
       </RouterLink>
       <div class="flex flex-wrap items-center gap-2">
-        <!-- 발주·EQ 는 의뢰 이름으로 찾는다 — 이름을 앞에, 번호를 뒤에. -->
-        <h1 v-if="poView" class="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xl font-semibold tracking-tight" data-testid="smt-po-title">
+        <!-- 결제 뒤에는 의뢰 이름으로 찾는다 — 이름을 앞에, 번호를 뒤에. -->
+        <h1 v-if="workView" class="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xl font-semibold tracking-tight" data-testid="smt-po-title">
           <span class="min-w-0 break-words">{{ poDetail?.item.title ?? detail?.order.orderId }}</span>
           <span class="text-muted-foreground font-mono text-sm font-medium">{{ detail?.order.orderId }}</span>
         </h1>
@@ -546,8 +564,8 @@ async function copyRaw(): Promise<void> {
           <span v-if="quote !== null" class="text-muted-foreground font-mono text-sm font-medium">{{ quote.quoteId }}</span>
         </h1>
         <template v-if="quote !== null">
-          <!-- 견적의 상태 · 출처는 「견적」 탭에서만 — 발주·EQ 에서는 주문과 남은 할 일만 말한다. -->
-          <template v-if="poView" />
+          <!-- 견적의 상태 · 출처는 「견적」 탭에서만 — 발주 · 입고 탭에서는 주문과 남은 할 일만 말한다. -->
+          <template v-if="workView" />
           <template v-else-if="viewMode === 'applied' && reviewBadge !== null">
             <Badge :variant="reviewBadge.variant" data-testid="smt-review-badge">{{ reviewBadge.label }}</Badge>
             <Badge v-if="draft.emptyItems.length > 0" variant="warning" :title="draft.emptyItems.join(', ')" data-testid="smt-empty-badge">
@@ -558,8 +576,8 @@ async function copyRaw(): Promise<void> {
             <Badge :variant="smtQuoteStatusBadge(quote.quoteStatus).variant">{{ smtQuoteStatusBadge(quote.quoteStatus).label }}</Badge>
             <Badge v-if="blockedBadge !== null" :variant="blockedBadge.variant">{{ blockedBadge.label }}</Badge>
           </template>
-          <Badge v-if="sendStage !== null && !poView" :variant="sendStage.variant" :title="sendStageTitle" data-testid="smt-send-stage">{{ sendStage.label }}</Badge>
-          <Badge v-if="!poView" :variant="smtSourceBadge(quote.source).variant">{{ smtSourceBadge(quote.source).label }}</Badge>
+          <Badge v-if="sendStage !== null && !workView" :variant="sendStage.variant" :title="sendStageTitle" data-testid="smt-send-stage">{{ sendStage.label }}</Badge>
+          <Badge v-if="!workView" :variant="smtSourceBadge(quote.source).variant">{{ smtSourceBadge(quote.source).label }}</Badge>
           <Badge v-if="!quote.isLatest" variant="warning" title="같은 주문에 더 나중에 받은 견적이 있습니다">최신 견적 아님</Badge>
           <!-- 영카트 주문 상태(§13) — 주문 · 결제 큐로 간다. -->
           <RouterLink v-if="shopBadge !== null" :to="{ name: NEXT_SMT_ROUTES.orders }" :title="shopTitle" data-testid="smt-shop-order">
@@ -567,7 +585,7 @@ async function copyRaw(): Promise<void> {
           </RouterLink>
           <!-- 고객이 SmartSMT 화면에서 이 확정을 보고 주문을 요청했다(§14.3) — 확정을 다시 하면 사라진다. 결제는 견적관리에서 따로 한다. -->
           <Badge
-            v-if="quote.orderRequestedAt && !poView"
+            v-if="quote.orderRequestedAt && !workView"
             variant="info"
             :title="`고객이 확정 견적을 확인하고 주문을 요청했습니다 — ${smtDateTime(quote.orderRequestedAt)}`"
             data-testid="smt-order-requested"
@@ -584,7 +602,7 @@ async function copyRaw(): Promise<void> {
         </template>
         <div v-if="detail !== null" class="ml-auto flex items-center gap-2">
           <!-- 보기 기준(§9.7) — 카드 · 창 · 머리 배지가 따른다. 견적 확정을 시작하지 않은 견적은 두 기준이 같다. -->
-          <ButtonGroup v-if="draft.allRows.length > 0 && !poView" aria-label="금액 보기 기준" data-testid="smt-view-mode">
+          <ButtonGroup v-if="draft.allRows.length > 0 && !workView" aria-label="금액 보기 기준" data-testid="smt-view-mode">
             <Button
               type="button"
               size="sm"
@@ -642,7 +660,7 @@ async function copyRaw(): Promise<void> {
           </Button>
           <!-- 견적을 고치는 일(다시 가져오기 · 삭제)은 「견적」 탭에만 둔다. -->
           <Button
-            v-if="!poView"
+            v-if="!workView"
             variant="outline"
             size="sm"
             :disabled="pull.isPending.value"
@@ -654,7 +672,7 @@ async function copyRaw(): Promise<void> {
             다시 가져오기
           </Button>
           <Button
-            v-if="!poView"
+            v-if="!workView"
             variant="outline"
             size="sm"
             :disabled="del.isPending.value || orderLocked"
@@ -756,7 +774,7 @@ async function copyRaw(): Promise<void> {
       <template v-else>
         <SmtPoSteps :item="poDetail.item" :assembly="detail.assembly" />
         <SmtRequestCard :key="detail.order.id" :detail="detail" compact :due-note="poDueNote" />
-        <SmtPoTable :detail="poDetail" :sales="poSales" :currency="currency" :stencil-note="stencilNote" :progress="progress" @eq="showSection('eq')" />
+        <SmtPoTable :detail="poDetail" :sales="poSales" :currency="currency" :stencil-note="stencilNote" :progress="progress" @eq="showSection('eq')" @logistics="void showView('logistics')" />
         <div ref="eqEl" class="scroll-mt-20">
           <SmtEqCard :order-row-id="detail.order.id" :lead="poDetail.eqs.length > 0">
             <template #lead>
@@ -765,6 +783,31 @@ async function copyRaw(): Promise<void> {
           </SmtEqCard>
         </div>
         <SmtPoFiles :files="detail.files" :error="fileError" @download="(file) => void download(file)" />
+      </template>
+    </template>
+
+    <!-- 「선적·입고」 탭(§22) — 자재가 들어왔는가, 모이면 조립하고 고객에게 보낸다. -->
+    <template v-else-if="detail !== null && logiView">
+      <p v-if="logiQuery.isPending.value" class="text-muted-foreground flex items-center gap-2 text-sm">
+        <Spinner />
+        입고 현황을 불러오는 중…
+      </p>
+      <Alert v-else-if="logiDetail === null" variant="destructive">
+        <TriangleAlertIcon />
+        <AlertDescription>
+          <div class="flex flex-wrap items-center gap-3">
+            <span>입고 현황을 불러오지 못했습니다.</span>
+            <Button variant="outline" size="sm" :disabled="logiQuery.isFetching.value" @click="void logiQuery.refetch()">
+              <RotateCwIcon />
+              다시 시도
+            </Button>
+          </div>
+        </AlertDescription>
+      </Alert>
+      <template v-else>
+        <SmtPoSteps v-if="poDetail !== null" :item="poDetail.item" :assembly="detail.assembly" />
+        <SmtRequestCard :key="detail.order.id" :detail="detail" compact :due-note="poDueNote" />
+        <SmtLogisticsTable :item="logiDetail" :progress="progress" @eq="showSection('eq')" @po="void showView('po')" />
       </template>
     </template>
 

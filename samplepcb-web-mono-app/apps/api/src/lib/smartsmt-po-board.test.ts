@@ -24,7 +24,8 @@ vi.mock('./pcb-po', () => ({ loadAdminPcbPoWorkItems: pcbWork }));
 vi.mock('./smartsmt-payments', () => ({ loadSmtPaymentItems: payments }));
 vi.mock('./smartsmt-assembly', () => ({ loadSmtQueueStates: vi.fn() }));
 
-const { compareSmtPoItems, countSmtPoBoard, isSmtPoInTab, loadSmtPoBoard, matchesSmtPoSearch, partsRowOf, pcbRowOf, smtPoBucketOf } =
+const { compareSmtBoardItems: compareSmtPoItems } = await import('./smartsmt-board-base');
+const { countSmtPoBoard, isSmtPoInTab, loadSmtPoBoard, matchesSmtPoSearch, partsRowOf, pcbRowOf, smtPoBucketOf } =
   await import('./smartsmt-po-board');
 
 const TODAY = '2026-12-15';

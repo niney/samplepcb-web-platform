@@ -2351,8 +2351,8 @@ export const loadPartnerShipments = async (partnerId: bigint) => {
 };
 
 // ── 관리자 차례 선적(D22 인지 장치) — 메뉴 배지·목록 칩 파생 ─────────────────
-// "다음 단계 진입 주체 = ADMIN"이고 아직 검수(receivedAt) 전인 선적. 협력사 차례·
-// 최종 단계·검수 완료 건은 대기 아님.
+// "다음 단계 진입 주체 = ADMIN"이고 아직 검수(receivedAt) 전인 선적. 협력사 차례·검수 완료 건은 대기 아님.
+// 최종 단계(완료)까지 올렸는데 입고 확인을 안 한 선적도 관리자 차례다 — PCB 트랙(pcbShipmentReceiverTurn)과 같은 판정.
 
 export const isShipmentAdminPending = (row: {
   mode: string;
@@ -2365,7 +2365,7 @@ export const isShipmentAdminPending = (row: {
   if (shipmentCaseRefPending(row)) return true;
   const mode = asShipmentMode(row.mode);
   const next = bomShipmentNextStatus(mode, asShipmentStatus(mode, row.status));
-  return next !== null && bomShipmentActorOf(mode, next) === 'ADMIN';
+  return next === null || bomShipmentActorOf(mode, next) === 'ADMIN';
 };
 
 const shipmentCaseRefPending = (row: {

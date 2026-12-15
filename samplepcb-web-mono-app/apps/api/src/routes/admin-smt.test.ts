@@ -5,7 +5,7 @@ import { Prisma } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import auth from '../plugins/auth';
 import { deleteFromFileServer, downloadFromFileServer } from '../lib/file-server';
-import type { AdminSmtAssemblyType, AdminSmtOrderTrackType, AdminSmtPoBoardItemType, AdminSmtShopOrderType } from '@sp/api-contract';
+import type { AdminSmtAssemblyType, AdminSmtLogiItemType, AdminSmtOrderTrackType, AdminSmtPoBoardItemType, AdminSmtShopOrderType } from '@sp/api-contract';
 import { getMembersByIds } from '../lib/g5-db';
 import type * as G5Db from '../lib/g5-db';
 import { buildSampleEnvelope } from '../lib/smartsmt-sample';
@@ -22,6 +22,8 @@ import { fillSmartsmtPulledQuote } from '../lib/smartsmt-replay';
 import { getSmtBomBuild, startSmtBomBuild } from '../lib/smartsmt-bom-build';
 import { loadSmtQueueItems } from '../lib/smartsmt-queue';
 import { loadSmtBadgeCounts } from '../lib/smartsmt-badges';
+import { loadSmtLogiBoard } from '../lib/smartsmt-logistics-board';
+import type * as SmartsmtLogiBoard from '../lib/smartsmt-logistics-board';
 import { loadSmtPoBoard } from '../lib/smartsmt-po-board';
 import type * as SmartsmtPoBoard from '../lib/smartsmt-po-board';
 import { loadSmtPoDetail } from '../lib/smartsmt-po-detail';
@@ -85,6 +87,8 @@ vi.mock('../lib/smartsmt-queue', async (original) => ({ ...(await original<typeo
 // 발주·EQ 「전체」(§20) — 묶음을 만드는 일은 lib/smartsmt-po-board.test.ts 가 본다. 거르기 · 세기는 진짜를 쓴다.
 vi.mock('../lib/smartsmt-po-board', async (original) => ({ ...(await original<typeof SmartsmtPoBoard>()), loadSmtPoBoard: vi.fn() }));
 vi.mock('../lib/smartsmt-po-detail', () => ({ loadSmtPoDetail: vi.fn() }));
+// 선적·입고 「전체」(§22) — 같은 방식. 묶음은 lib/smartsmt-logistics-board.test.ts 가 본다.
+vi.mock('../lib/smartsmt-logistics-board', async (original) => ({ ...(await original<typeof SmartsmtLogiBoard>()), loadSmtLogiBoard: vi.fn() }));
 // 메뉴 배지(§13.20) — 세는 규칙은 lib/smartsmt-badges.test.ts 가 본다. 여기서는 라우트의 연결만.
 vi.mock('../lib/smartsmt-badges', () => ({ loadSmtBadgeCounts: vi.fn() }));
 
@@ -105,6 +109,7 @@ const queueItems = vi.mocked(loadSmtQueueItems);
 const badgeCounts = vi.mocked(loadSmtBadgeCounts);
 const poBoard = vi.mocked(loadSmtPoBoard);
 const poDetail = vi.mocked(loadSmtPoDetail);
+const logiBoard = vi.mocked(loadSmtLogiBoard);
 /** 카트 줄의 상태 흉내 — 줄 번호 501. */
 const cartLink = (state: SmtShopLink['state']): SmtShopLink => ({
   state,
@@ -537,12 +542,50 @@ describe('SmartSMT 관리자 API — 발주·EQ 「전체」 (docs §20)', () =>
   });
 });
 
+describe('SmartSMT 관리자 API — 선적·입고 「전체」 (docs §22)', () => {
+  const item = (orderRowId: number, bucket: AdminSmtLogiItemType['bucket']): AdminSmtLogiItemType => ({
+    orderRowId,
+    orderId: `o${String(orderRowId)}`,
+    title: `의뢰 ${String(orderRowId)}`,
+    quoteRowId: 70,
+    odId: '2026120512345678',
+    odStatus: '입금',
+    orderedAt: '2026-12-05 10:00:00',
+    mbId: 'hong123',
+    customerName: '홍길동',
+    dueOn: null,
+    bucket,
+    rows: [],
+  });
+
+  it('처음은 할 일 — 아직 발주하지 않은 의뢰는 전체에만 있다', async () => {
+    logiBoard.mockResolvedValue([item(1, 'todo'), item(2, 'doing'), item(3, 'before'), item(4, 'arrived')]);
+    const first = await call('GET', '/smt/logistics-board');
+    expect(first.statusCode).toBe(200);
+    expect(first.headers['cache-control']).toBe('no-store');
+    expect(first.json<Body>().data).toMatchObject({ total: 1, page: 1, pageSize: 10, counts: { todo: 1, doing: 1, arrived: 1, all: 4 } });
+    const second = await call('GET', '/smt/logistics-board?tab=all&pageSize=3&page=2');
+    expect(second.json<Body>().data.items).toEqual([expect.objectContaining({ orderRowId: 4 })]);
+    expect((await call('GET', '/smt/logistics-board?tab=nope')).statusCode).toBe(400);
+  });
+
+  it('의뢰 하나 — 결제된 의뢰가 아니면 404', async () => {
+    logiBoard.mockResolvedValue([item(7, 'todo')]);
+    const res = await call('GET', '/smt/orders/7/logistics');
+    expect(res.statusCode).toBe(200);
+    expect(res.json<Body>().data).toMatchObject({ orderRowId: 7, bucket: 'todo' });
+    expect(logiBoard).toHaveBeenCalledWith({ orderRowId: 7 });
+    logiBoard.mockResolvedValue([]);
+    expect((await call('GET', '/smt/orders/7/logistics')).statusCode).toBe(404);
+  });
+});
+
 describe('SmartSMT 관리자 API — 메뉴 배지 (docs §13.20)', () => {
   it('세어 둔 수를 그대로 준다 — 저장하지 않는다(no-store)', async () => {
     const counts = {
       quotes: 3,
       pos: { all: 2, pcb: 2, stencil: 1, parts: 1, smt: 0 },
-      logistics: { pcb: 0, stencil: 0, parts: 1 },
+      logistics: { all: 1, pcb: 0, stencil: 0, parts: 1 },
       orders: 1,
       assembly: 2,
       claims: 0,

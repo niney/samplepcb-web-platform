@@ -105,7 +105,7 @@ export const smtPoAction = (item: AdminSmtPoBoardItemType, row: AdminSmtPoRowTyp
 
 const DAY_MS = 86_400_000;
 /** 희망 납기까지 남은 날 — 'D-2' · '오늘' · '3일 지남'. 배송한 의뢰 · 납기 없는 의뢰는 null. urgent 는 사흘 안이거나 지났을 때. */
-export const smtPoDue = (item: Pick<AdminSmtPoBoardItemType, 'dueOn' | 'bucket'>, today = kstToday()): { label: string; urgent: boolean } | null => {
+export const smtPoDue = (item: { dueOn: string | null; bucket: string }, today = kstToday()): { label: string; urgent: boolean } | null => {
   if (item.dueOn === null || item.bucket === 'closed') return null;
   const days = Math.round((Date.parse(item.dueOn) - Date.parse(today)) / DAY_MS);
   if (Number.isNaN(days)) return null;

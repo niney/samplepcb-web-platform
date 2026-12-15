@@ -9,19 +9,17 @@ import { Spinner } from '@/next/components/ui/spinner';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
-import CustomerShipDialog from '@/next/components/pcb/CustomerShipDialog.vue';
 import { smtAmount } from './smt-format';
 import { useSmtFulfillment, type SmtFulfillmentSource } from './smt-fulfillment';
 import type { SmtOrderGroup } from './smt-order-items';
 import SmtPoSale from './SmtPoSale.vue';
-import { smtPoConfirmBadge } from './smt-po-board';
 import { readSmtPoTableRows, smtPoCountText, smtPoDueTitle, smtPoTotals, type SmtPoMaterialKind, type SmtPoTableRow } from './smt-po-detail';
 
-// 발주 현황 — 의뢰 하나의 자재(PCB · 부품 · 메탈마스크)와 조립을 한 표로(docs/SMARTSMT_INTEGRATION.md §21).
-// 업체 · 발주일 · 납기 · EQ · 입고 · 발주가와 판매가가 한 줄에 선다. 부품은 업체별 발주서를 펴 보인다.
+// 발주 현황 — 의뢰 하나의 자재(PCB · 부품 · 메탈마스크)를 한 표로(docs/SMARTSMT_INTEGRATION.md §21).
+// 업체 · 발주일 · 납기 · EQ · 입고일 · 발주가와 판매가가 한 줄에 선다. 부품은 업체별 발주서를 펴 보인다.
 //
-// 단추는 두 가지다: 트랙에 맡긴 자재는 그 Case 로 건너가고(발주 · EQ 승인 · 구매 확인은 거기서 한다), 말해 줄 Case 가 없는 자재
-// (사급 · Case 없는 메탈마스크)의 입고와 조립 · 배송은 여기서 적는다 — 「견적」 탭의 진행 줄과 같은 함수(useSmtFulfillment)다.
+// 발주 · EQ 승인 · 구매 확인은 그 Case 에서 한다. 여기서 하는 것은 Case 만들기와, 시킨 메탈마스크를 만들지 않기로 하는 [받지 않음…]
+// (발주 대신 하는 결정)뿐이다. 자재의 입고와 조립 · 배송은 「선적·입고」 탭(SmtLogisticsTable, §22)에서 적는다 — 같은 단추를 두 탭에 두지 않는다.
 const props = defineProps<{
   detail: AdminSmtPoDetailType;
   /** 묶음마다의 판매가(공급가) — 「주요 내용」과 같은 합. */
@@ -33,7 +31,7 @@ const props = defineProps<{
   /** 파트 · 조립의 진행 — 읽지 못했으면 null(Case 로 가는 단추만 남는다). */
   progress: SmtFulfillmentSource | null;
 }>();
-const emit = defineEmits<{ eq: [] }>();
+const emit = defineEmits<{ eq: []; logistics: [] }>();
 
 const route = useRoute();
 const fulfillment = useSmtFulfillment(() => props.progress);
@@ -56,17 +54,17 @@ const totals = computed(() => smtPoTotals(rows.value));
 const countText = computed(() => smtPoCountText(rows.value));
 const closed = computed(() => props.detail.item.bucket === 'closed');
 
-/** 그 줄에서 할 수 있는 일 — 줄이 트랙에 맡겨졌는지(Case) · 직접 적는 자재인지로 갈린다. */
+/** 그 줄에서 할 수 있는 일 — 시킨 메탈마스크만 여기서 적는다(만들지 않기로 했을 때). 사급과 입고는 「선적·입고」 탭이다. */
 const controlsOf = (entry: SmtPoTableRow) => {
   const part = fulfillment.partOf(entry.kind);
   const supplied = part?.supplied ?? null;
-  const editable = fulfillment.suppliedEditable && supplied !== null;
-  const waiting = supplied?.status === 'waiting';
+  const editable = fulfillment.suppliedEditable && supplied?.reason === 'in_house';
   return {
     supplied,
-    waive: editable && waiting && supplied.waivable,
-    receive: editable && waiting && !supplied.tracked,
-    undo: editable && !waiting,
+    waive: editable && supplied.status === 'waiting' && supplied.waivable,
+    undo: editable && supplied.status === 'waived',
+    /** Case 없이 직접 산 메탈마스크 — 들어오면 「선적·입고」에서 적는다. */
+    toReceive: editable && supplied.status === 'waiting' && !supplied.tracked,
     create: part !== null && part.part.refId === null && part.part.creatable,
     // 기록이 Case 보다 앞서는 메탈마스크(받지 않음)도 Case 가 남아 있으면 그리로 간다.
     caseTo: entry.row.refId === null ? (part?.to ?? null) : entry.action.confirmOnly ? (part?.to ?? null) : entry.action.to,
@@ -75,13 +73,6 @@ const controlsOf = (entry: SmtPoTableRow) => {
 const tableRows = computed(() => rows.value.map((entry) => ({ ...entry, controls: controlsOf(entry) })));
 /** 부품을 시켰지만 일부는 고객이 보낸다 — 부품 줄 아래에 따로 선다. */
 const extras = computed(() => fulfillment.extraOf('parts'));
-
-const assembly = computed(() => fulfillment.assembly);
-const assemblySale = computed(() => props.sales.find((group) => group.key === 'pcba') ?? null);
-const assemblyConfirm = computed(() => {
-  const row = props.detail.item.rows.find((entry) => entry.kind === 'smt');
-  return row === undefined ? null : smtPoConfirmBadge(row);
-});
 
 const linesOpen = ref(true);
 const won = (value: number | null): string => (value === null ? '—' : smtAmount(value, 'KRW'));
@@ -170,7 +161,7 @@ const won = (value: number | null): string => (value === null ? '—' : smtAmoun
                   되돌리기
                 </Button>
                 <Button v-if="entry.controls.waive" variant="ghost" size="xs" :disabled="fulfillment.supplying" data-testid="smt-po-line-waive" @click="void fulfillment.recordSupplied(entry.controls.supplied, 'waived')">받지 않음…</Button>
-                <Button v-if="entry.controls.receive" variant="outline" size="xs" :disabled="fulfillment.supplying" data-testid="smt-po-line-receive" @click="void fulfillment.recordSupplied(entry.controls.supplied, 'received')">입고 확인…</Button>
+                <Button v-if="entry.controls.toReceive" variant="ghost" size="xs" title="직접 산 메탈마스크의 입고는 「선적·입고」 탭에서 적습니다" data-testid="smt-po-line-to-receive" @click="emit('logistics')">입고 적기</Button>
                 <Button v-if="entry.controls.create" size="xs" :variant="entry.row.state === 'no_case' ? 'default' : 'outline'" :disabled="fulfillment.creating" data-testid="smt-po-line-create" @click="void fulfillment.make(entry.kind)">
                   <Spinner v-if="fulfillment.pendingKind === entry.kind" />
                   Case 만들기
@@ -213,19 +204,7 @@ const won = (value: number | null): string => (value === null ? '—' : smtAmoun
               <TableCell>
                 <Badge :variant="item.status === 'received' ? 'success' : item.status === 'waived' ? 'secondary' : 'warning'">{{ SMT_SUPPLIED_STATUS_LABELS[item.status] }}</Badge>
               </TableCell>
-              <TableCell :colspan="7"><span class="text-muted-foreground text-xs">사급 부품 {{ item.lines ?? 0 }}종 — 고객이 보냅니다</span></TableCell>
-              <TableCell>
-                <span v-if="fulfillment.suppliedEditable" class="flex flex-wrap items-center justify-end gap-x-1.5 gap-y-1">
-                  <template v-if="item.status === 'waiting'">
-                    <Button v-if="item.waivable" variant="ghost" size="xs" :disabled="fulfillment.supplying" @click="void fulfillment.recordSupplied(item, 'waived')">받지 않음…</Button>
-                    <Button variant="outline" size="xs" :disabled="fulfillment.supplying" data-testid="smt-po-extra-receive" @click="void fulfillment.recordSupplied(item, 'received')">입고 확인…</Button>
-                  </template>
-                  <Button v-else variant="ghost" size="xs" :disabled="fulfillment.supplying" @click="void fulfillment.recordSupplied(item, 'undone')">
-                    <Undo2Icon />
-                    되돌리기
-                  </Button>
-                </span>
-              </TableCell>
+              <TableCell :colspan="8"><span class="text-muted-foreground text-xs">사급 부품 {{ item.lines ?? 0 }}종 — 고객이 보냅니다</span></TableCell>
             </TableRow>
           </template>
         </template>
@@ -239,49 +218,7 @@ const won = (value: number | null): string => (value === null ? '—' : smtAmoun
           </TableCell>
           <TableCell />
         </TableRow>
-
-        <!-- SMT 조립 — 직접 한다. 자재가 모이면 시작하고, 끝나면 고객에게 보낸다(§13.7). -->
-        <TableRow v-if="assembly !== null" data-testid="smt-po-assembly">
-          <TableCell><span class="font-medium">SMT 조립</span></TableCell>
-          <TableCell>
-            <span class="flex flex-wrap items-center gap-1">
-              <Badge v-if="assembly.a.odStatus === '배송'" variant="info">배송 중</Badge>
-              <Badge v-else-if="assembly.a.odStatus === '완료'" variant="success">배송 완료</Badge>
-              <Badge v-else :variant="assembly.stageVariant" data-testid="smt-po-assembly-stage">{{ assembly.stageLabel }}</Badge>
-            </span>
-          </TableCell>
-          <TableCell :colspan="3"><span class="text-muted-foreground block truncate" :title="assembly.note" data-testid="smt-po-assembly-note">{{ assembly.note === '' ? '사내' : assembly.note }}</span></TableCell>
-          <TableCell>
-            <Badge v-if="assemblyConfirm !== null" as="button" type="button" :variant="assemblyConfirm.variant" data-testid="smt-po-assembly-confirm" @click="emit('eq')">{{ assemblyConfirm.label }}</Badge>
-            <span v-else class="text-muted-foreground">—</span>
-          </TableCell>
-          <TableCell />
-          <TableCell />
-          <TableCell class="text-right"><SmtPoSale :sale="assemblySale" :currency="currency" data-testid="smt-po-assembly-sale" /></TableCell>
-          <TableCell>
-            <span class="flex flex-wrap items-center justify-end gap-x-1.5 gap-y-1">
-              <Button v-if="assembly.a.prev !== null" variant="ghost" size="xs" :disabled="fulfillment.moving" data-testid="smt-po-assembly-revert" @click="void fulfillment.revert()">
-                <Undo2Icon />
-                되돌리기
-              </Button>
-              <Button v-if="assembly.a.next !== null" size="xs" :variant="assembly.needsForce ? 'outline' : 'default'" :disabled="fulfillment.moving" data-testid="smt-po-assembly-next" @click="void fulfillment.advance()">
-                <Spinner v-if="fulfillment.moving" />
-                {{ assembly.nextLabel }}
-              </Button>
-              <Button v-if="assembly.a.canShip" size="xs" data-testid="smt-po-assembly-ship" @click="fulfillment.openShip()">배송 처리</Button>
-              <Button v-if="assembly.a.canComplete" variant="outline" size="xs" :disabled="fulfillment.completing" data-testid="smt-po-assembly-complete" @click="void fulfillment.finish()">배송 완료 처리</Button>
-            </span>
-          </TableCell>
-        </TableRow>
       </TableBody>
     </Table>
-
-    <CustomerShipDialog
-      :od-id="fulfillment.shipOdId"
-      :incomplete-receipt="false"
-      :customer-label="fulfillment.customerLabel"
-      :project-name="fulfillment.projectName"
-      @close="fulfillment.closeShip()"
-    />
   </SectionCard>
 </template>

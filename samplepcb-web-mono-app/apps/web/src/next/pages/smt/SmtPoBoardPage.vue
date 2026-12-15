@@ -9,7 +9,6 @@ import { queryPage, queryString, queryTab, replaceListQuery } from '@/next/lib/l
 import { smtQuoteTo } from '@/next/smt-navigation';
 import { Button } from '@/next/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
-import CustomerCell from '@/next/components/common/CustomerCell.vue';
 import ListPagination from '@/next/components/common/ListPagination.vue';
 import PageHeader from '@/next/components/common/PageHeader.vue';
 import QueueTabs from '@/next/components/common/QueueTabs.vue';
@@ -17,11 +16,11 @@ import SearchInput from '@/next/components/common/SearchInput.vue';
 import StatusChip from '@/next/components/common/StatusChip.vue';
 import TableEmptyRow from '@/next/components/common/TableEmptyRow.vue';
 import type { QueueTab } from '@/next/components/common/queue-tabs';
+import SmtBoardOrderCells from '@/next/components/smt/SmtBoardOrderCells.vue';
 import {
   SMT_PO_KIND_LABELS,
   smtPoAction,
   smtPoConfirmBadge,
-  smtPoDue,
   smtPoDueAtText,
   smtPoEqBadge,
   smtPoPartnerText,
@@ -85,7 +84,6 @@ const groups = computed(() =>
     closed: item.bucket === 'closed',
     to: item.quoteRowId === null ? null : smtQuoteTo(item.quoteRowId, route.fullPath),
     confirmTo: item.quoteRowId === null ? null : smtQuoteTo(item.quoteRowId, route.fullPath, { section: 'eq' }),
-    due: smtPoDue(item),
     rows: item.rows.map((row) => ({
       row,
       kind: SMT_PO_KIND_LABELS[row.kind],
@@ -160,33 +158,7 @@ const groups = computed(() =>
             :data-testid="`smt-po-row-${String(group.item.orderRowId)}-${entry.row.kind}`"
             :data-state-code="entry.row.state"
           >
-            <!-- 의뢰 단위 칸 — 묶음의 위쪽에 맞춘다(줄이 셋이라 가운데면 어느 줄의 것인지 헷갈린다). -->
-            <template v-if="index === 0">
-              <TableCell :rowspan="group.rows.length" class="align-top" :data-testid="`smt-po-group-${String(group.item.orderRowId)}`">
-                <span class="font-noto flex min-w-0 flex-col items-start gap-0.5 pt-3" :title="`${group.item.title} · 주문 ${group.item.odId}`">
-                  <RouterLink
-                    v-if="group.to !== null"
-                    :to="group.to"
-                    class="text-adm-primary max-w-full truncate text-sm leading-5 font-bold hover:underline"
-                    data-testid="smt-po-open"
-                  >
-                    {{ group.item.title }}
-                  </RouterLink>
-                  <span v-else class="text-adm-ink max-w-full truncate text-sm leading-5 font-bold">{{ group.item.title }}</span>
-                  <span class="text-adm-ink-4 font-mono text-xs leading-4">{{ group.item.orderId }}</span>
-                  <StatusChip v-if="group.closed" variant="secondary" class="mt-1">{{ group.item.odStatus === '완료' ? '배송 완료' : '배송 중' }}</StatusChip>
-                </span>
-              </TableCell>
-              <TableCell :rowspan="group.rows.length" class="align-top">
-                <CustomerCell class="mt-3" :name="group.item.customerName" :mb-id="group.item.mbId === '' ? null : group.item.mbId" stacked />
-              </TableCell>
-              <TableCell :rowspan="group.rows.length" class="align-top">
-                <span class="font-noto flex flex-col gap-0.5 pt-3" :class="group.due?.urgent === true ? 'text-adm-chip-danger' : ''">
-                  <span class="text-sm leading-5 tabular-nums" :class="group.due?.urgent === true ? 'font-bold' : ''">{{ group.item.dueOn ?? '미지정' }}</span>
-                  <span v-if="group.due !== null" class="text-xs leading-4" :class="group.due.urgent ? '' : 'text-adm-ink-4'" data-testid="smt-po-due">{{ group.due.label }}</span>
-                </span>
-              </TableCell>
-            </template>
+            <SmtBoardOrderCells v-if="index === 0" :item="group.item" :rowspan="group.rows.length" :to="group.to" test-prefix="smt-po" />
             <TableCell>
               <span class="font-noto flex flex-col">
                 <span class="text-sm leading-5 font-medium">{{ entry.kind }}</span>

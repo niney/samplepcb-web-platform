@@ -18,6 +18,9 @@ import {
   AdminSmtBadgeCountsResponse,
   AdminSmtPaymentListResponse,
   AdminSmtPullBody,
+  AdminSmtLogiBoardQuery,
+  AdminSmtLogiBoardResponse,
+  AdminSmtLogiDetailResponse,
   AdminSmtPoBoardQuery,
   AdminSmtPoBoardResponse,
   AdminSmtPoDetailResponse,
@@ -68,6 +71,7 @@ import { fillSmartsmtPulledQuote } from '../lib/smartsmt-replay';
 import { countSmtQueue, loadSmtQueueItems } from '../lib/smartsmt-queue';
 import { SMT_ORDER_TAB_WHERE } from '../lib/smartsmt-order-tabs';
 import { liveSmtOrderRequest, smtOrderTitle } from '../lib/smartsmt-orders';
+import { countSmtLogiBoard, isSmtLogiInTab, loadSmtLogiBoard, matchesSmtLogiSearch } from '../lib/smartsmt-logistics-board';
 import { countSmtPoBoard, isSmtPoInTab, loadSmtPoBoard, matchesSmtPoSearch } from '../lib/smartsmt-po-board';
 import { loadSmtPoDetail } from '../lib/smartsmt-po-detail';
 import { needsSuppliedPartLines, smtSupplyModes, suppliedPartLinesFor, suppliedPartLinesOf } from '../lib/smartsmt-supplied';
@@ -471,6 +475,40 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       reply.header('cache-control', 'no-store');
       const data = await loadSmtPoDetail(Number(request.params.id));
       if (data === null) return reply.notFound('결제된 의뢰가 아닙니다');
+      return { result: true as const, data };
+    },
+  );
+
+  // 선적·입고 「전체」(§22) — 결제된 의뢰마다 자재가 들어왔는가. 건수는 검색어를 건 뒤에 센다.
+  fastify.get(
+    '/smt/logistics-board',
+    { schema: { querystring: AdminSmtLogiBoardQuery, response: { 200: AdminSmtLogiBoardResponse } } },
+    async (request, reply) => {
+      const { page, pageSize, tab, q } = request.query;
+      const found = (await loadSmtLogiBoard()).filter((item) => matchesSmtLogiSearch(item, q));
+      const filtered = found.filter((item) => isSmtLogiInTab(item, tab));
+      reply.header('cache-control', 'no-store');
+      return {
+        result: true as const,
+        data: {
+          items: filtered.slice((page - 1) * pageSize, page * pageSize),
+          total: filtered.length,
+          page,
+          pageSize,
+          counts: countSmtLogiBoard(found),
+        },
+      };
+    },
+  );
+
+  // SMT 상세의 「선적·입고」 탭(§22) — 목록의 묶음 하나 그대로. 결제된 의뢰에만 있다.
+  fastify.get(
+    '/smt/orders/:id/logistics',
+    { schema: { params: IdParams, response: { 200: AdminSmtLogiDetailResponse, 404: ApiError } } },
+    async (request, reply) => {
+      reply.header('cache-control', 'no-store');
+      const data = (await loadSmtLogiBoard({ orderRowId: Number(request.params.id) })).at(0);
+      if (data === undefined) return reply.notFound('결제된 의뢰가 아닙니다');
       return { result: true as const, data };
     },
   );

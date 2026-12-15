@@ -429,7 +429,8 @@ describe.skipIf(!RUN)('SMT 의뢰와 PCB · 스마트 BOM 프로세스의 연계
     for (const stage of ['pos', 'logistics']) {
       await gotoApp(page, `/admin/smt/${stage}`);
       await page.getByTestId('smt-track-page').waitFor();
-      expect(await firstTabText()).toContain('PCB');
+      // 두 화면 모두 의뢰를 묶은 「전체」로 열린다(§20 · §22).
+      expect(await firstTabText()).toMatch(/^전체 .*PCB/);
     }
   });
 

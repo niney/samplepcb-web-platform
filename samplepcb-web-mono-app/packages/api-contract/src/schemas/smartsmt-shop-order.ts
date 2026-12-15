@@ -642,8 +642,8 @@ export const AdminSmtBadgeCounts = z.object({
    * 부품: 발주 대기 + 공급사 구매 확인 대기 · SMT: 확인 요청 회신 옴.
    */
   pos: z.object({ all: z.number(), pcb: z.number(), stencil: z.number(), parts: z.number(), smt: z.number() }),
-  /** 선적·입고 — PCB · 메탈마스크: 입고·처리 대기 · 부품: 내 차례. */
-  logistics: z.object({ pcb: z.number(), stencil: z.number(), parts: z.number() }),
+  /** 선적·입고 — all: 할 일이 있는 **의뢰 수**(「전체」 탭 · 메뉴 배지, §22) · PCB · 메탈마스크: 입고·처리 대기 · 부품: 내 차례. */
+  logistics: z.object({ all: z.number(), pcb: z.number(), stencil: z.number(), parts: z.number() }),
   /** 주문·결제 — 입금 대기. */
   orders: z.number(),
   /** 조립·배송 — 조립 대기 + 배송 대기. */

@@ -311,18 +311,29 @@ describe.skipIf(!RUN)('SMT 조립 — 자재 입고 게이트 · 고객 진행 �
 
     // 부품 — 관리자 화면 「주요 내용」의 PARTS 묶음에서 입고 확인을 적는다.
     const page = session.page;
-    // 「발주·EQ」 탭(§21)에도 같은 자재가 선다 — 협력사에 맡기지 않은 줄은 여기서 입고를 적는다(대화상자만 열어 보고 닫는다).
+    // 「발주·EQ」 탭(§21)에도 같은 자재가 선다 — 보기만 한다. 사급의 입고와 조립은 「선적·입고」 탭의 일이다(§22).
     await gotoApp(page, `/admin/smt/quotes/${String(quoteRowId)}?view=po`);
     const line = (kind: string) => page.getByTestId(`smt-po-line-${kind}`);
     await line('parts').waitFor();
     expect(await line('parts').getByTestId('smt-po-line-state').innerText()).toBe('고객 제공 · 입고 대기');
     expect(await line('stencil').getByTestId('smt-po-line-state').innerText()).toBe('받지 않음');
     expect(await line('stencil').getByTestId('smt-po-line-partner').innerText(), '적어 둔 사유').toContain('보유 메탈마스크 재사용');
-    await line('stencil').getByTestId('smt-po-line-undo').waitFor();
-    expect((await page.getByTestId('smt-po-assembly-note').innerText()).trim()).toBe('입고 대기: 부품(사급)');
-    expect((await page.getByTestId('smt-po-assembly-next').innerText()).trim()).toBe('자재 입고 전 시작…');
+    for (const testId of ['smt-po-line-receive', 'smt-po-line-undo', 'smt-po-line-waive', 'smt-po-assembly']) expect(await page.getByTestId(testId).count(), testId).toBe(0);
     await snap(page, 'smt-po-detail-supplied');
-    await line('parts').getByTestId('smt-po-line-receive').click();
+    // 「선적·입고」 탭(§22) — 사급은 여기서 입고를 적는다(대화상자만 열어 보고 닫는다). 조립 줄도 여기 있다.
+    await page.locator('[data-testid="smt-view-tabs"] [data-tab="logistics"]').click();
+    const logi = (key: string) => page.getByTestId(`smt-logi-line-${key}`);
+    await logi('parts-customer').waitFor();
+    expect((await page.getByTestId('smt-logi-count').innerText()).trim()).toBe('입고 2 / 3');
+    expect(await logi('parts-customer').getByTestId('smt-logi-line-supply').innerText()).toBe('사급');
+    expect(await logi('parts-customer').getByTestId('smt-logi-line-state').innerText()).toBe('입고 대기');
+    expect(await logi('stencil-customer').getByTestId('smt-logi-line-state').innerText()).toBe('받지 않음');
+    expect(await logi('stencil-customer').getByTestId('smt-logi-line-note').innerText(), '적어 둔 사유').toBe('보유 메탈마스크 재사용');
+    await logi('stencil-customer').getByTestId('smt-logi-line-undo').waitFor();
+    expect((await page.getByTestId('smt-logi-assembly-note').innerText()).trim()).toBe('입고 대기: 부품(사급)');
+    expect((await page.getByTestId('smt-logi-assembly-next').innerText()).trim()).toBe('자재 입고 전 시작…');
+    await snap(page, 'smt-logi-detail-supplied');
+    await logi('parts-customer').getByTestId('smt-logi-line-receive').click();
     await page.getByRole('dialog').waitFor();
     await page.keyboard.press('Escape');
     await page.getByRole('dialog').waitFor({ state: 'detached' });

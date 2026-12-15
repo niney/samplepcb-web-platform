@@ -13,6 +13,8 @@ import {
   AdminSmtOrderListResponse,
   AdminSmtPartCreateResponse,
   AdminSmtPaymentListResponse,
+  AdminSmtLogiBoardResponse,
+  AdminSmtLogiDetailResponse,
   AdminSmtPoBoardResponse,
   AdminSmtPoDetailResponse,
   AdminSmtPullResponse,
@@ -29,6 +31,7 @@ import {
   type SmtEqTopic,
   type AdminSmtOrderTab,
   type AdminSmtPaymentTab,
+  type AdminSmtLogiTab,
   type AdminSmtPoBoardTab,
   type AdminSmtReviewBodyType,
   type SmartsmtReceiveResult,
@@ -239,6 +242,37 @@ export function useAdminSmtPoDetail(orderRowId: Ref<number | null>) {
   return useQuery({
     queryKey: [...SMT_KEY, 'po-detail', orderRowId],
     queryFn: () => apiGet(`${base}/orders/${String(orderRowId.value)}/po-detail`, AdminSmtPoDetailResponse),
+    enabled: computed(() => orderRowId.value !== null),
+    select: (res) => res.data,
+  });
+}
+
+// ── 선적·입고 「전체」(docs §22) — 의뢰 하나의 자재가 들어왔는가 ──────────────────────────────────
+
+export interface AdminSmtLogiBoardFilters {
+  page: number;
+  pageSize: number;
+  tab: AdminSmtLogiTab;
+  q: string;
+}
+
+export function useAdminSmtLogiBoard(filters: Ref<AdminSmtLogiBoardFilters>) {
+  return useQuery({
+    queryKey: [...SMT_KEY, 'logistics-board', filters],
+    queryFn: () => {
+      const { page, pageSize, tab, q } = filters.value;
+      const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize), tab, ...(q === '' ? {} : { q }) });
+      return apiGet(`${base}/logistics-board?${params.toString()}`, AdminSmtLogiBoardResponse);
+    },
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** SMT 상세의 「선적·입고」 탭(docs §22) — 목록의 묶음 하나. 결제된 의뢰만(아니면 null 을 준다). */
+export function useAdminSmtLogiDetail(orderRowId: Ref<number | null>) {
+  return useQuery({
+    queryKey: [...SMT_KEY, 'logistics-detail', orderRowId],
+    queryFn: () => apiGet(`${base}/orders/${String(orderRowId.value)}/logistics`, AdminSmtLogiDetailResponse),
     enabled: computed(() => orderRowId.value !== null),
     select: (res) => res.data,
   });

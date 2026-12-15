@@ -1,13 +1,13 @@
 // SMT 메뉴 배지 = 탭 숫자 (docs/SMARTSMT_INTEGRATION.md §13.20)
 //
-// 규칙: 단계 화면의 바깥 탭 [PCB | 부품 | 메탈마스크 | SMT] 건수 = 그 탭 안 화면의 강조 칸 건수(SMT 건만). 왼쪽 메뉴 배지는 선적·입고가
-// 바깥 탭 건수의 합, 발주·EQ 가 「전체」 탭의 할 일(의뢰 수, §20)이다. 「전체」의 줄이 단계마다 맞게 바뀌는지도 같은 여정에서 본다.
+// 규칙: 단계 화면의 바깥 탭 [PCB | 부품 | 메탈마스크 | SMT] 건수 = 그 탭 안 화면의 강조 칸 건수(SMT 건만). 왼쪽 메뉴 배지는 두 화면 모두
+// 「전체」 탭의 할 일(의뢰 수, §20 · §22)이다. 두 「전체」의 줄이 단계마다 맞게 바뀌는지도 같은 여정에서 본다.
 // 숫자는 서버 한 곳(GET /api/admin/smt/badge-counts)이 센다. 여기서 보는 것:
 //
 //   B01 지금 DB 그대로        배지 = 각 목록 API 의 강조 칸 건수(origin=smt, 메탈마스크는 origin=stencil — 메탈마스크 메뉴의 배지도 함께, §19)
 //   B02~B13 의뢰 한 건       단계를 지날 때마다 그 칸에 들고 나며, 그때마다 배지 = 목록이 맞는다
 //   B06 화면                바깥 탭 숫자 = 안쪽 강조 탭 숫자, 메뉴 배지 = 서버의 수, 메뉴를 열면 강조 탭이 먼저 열린다
-// SMT 상세의 「발주·EQ」 탭(§21)도 이 여정에서 본다 — 목록과 같은 줄 · 같은 차례를 말하고, 왼쪽 메뉴가 보는 탭을 따라 켜지는지.
+// SMT 상세의 「발주·EQ」(§21) · 「선적·입고」(§22) 탭도 이 여정에서 본다 — 목록과 같은 줄 · 같은 차례를 말하고, 왼쪽 메뉴가 보는 탭을 따라 켜지는지.
 // 견적관리는 바깥 탭이 없다(§15) — 배지는 「견적 보내기 전」 하나고, PCB · 부품이 어디까지 왔는지는 그 줄의 트랙 표지가 말한다.
 //
 // 다른 건이 동시에 움직일 수 있으므로 전후 차이(+1 · −1)는 단언하지 않는다 — 대신 "이 건이 그 칸에 있는가"와
@@ -65,7 +65,7 @@ const BUYER = `E2E SMT BDG ${RUN_TAG}`;
 interface Badges {
   quotes: number;
   pos: { all: number; pcb: number; stencil: number; parts: number; smt: number };
-  logistics: { pcb: number; stencil: number; parts: number };
+  logistics: { all: number; pcb: number; stencil: number; parts: number };
   orders: number;
   assembly: number;
   claims: number;
@@ -73,7 +73,6 @@ interface Badges {
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-const total = (values: Record<string, number>): number => Object.values(values).reduce((sum, value) => sum + value, 0);
 
 describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
   let j: SmtJourney;
@@ -102,7 +101,7 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
 
   /** 각 목록 화면이 강조하는 칸의 건수 — 화면이 부르는 그 주소(SMT 건만). */
   const fromLists = async (): Promise<Badges> => {
-    const [orders, pcbCases, pcbPos, bomOrders, eqs, pcbShip, bomShip, payments, queue, claims, maskCases, maskRfqs, maskPos, maskRemits, maskShip, board, bomPos] = await Promise.all([
+    const [orders, pcbCases, pcbPos, bomOrders, eqs, pcbShip, bomShip, payments, queue, claims, maskCases, maskRfqs, maskPos, maskRemits, maskShip, board, bomPos, arrivals] = await Promise.all([
       counts('/api/admin/smt/orders?page=1&pageSize=1'),
       counts('/api/admin/pcb-cases?tab=all&origin=smt&page=1&pageSize=1'),
       counts('/api/admin/pcb-pos?tab=eq_pending&origin=smt&page=1&pageSize=1'),
@@ -120,6 +119,7 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
       counts('/api/admin/pcb-shipments?tab=pending&origin=stencil&page=1&pageSize=1'),
       counts('/api/admin/smt/po-board?tab=todo&page=1&pageSize=1'),
       counts('/api/admin/bom-pos?tab=purchase&origin=smt&page=1&pageSize=1'),
+      counts('/api/admin/smt/logistics-board?tab=todo&page=1&pageSize=1'),
     ]);
     return {
       quotes: orders.unsent,
@@ -130,7 +130,7 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
         parts: bomOrders.paidUnissued + bomPos.purchase,
         smt: eqs.answered,
       },
-      logistics: { pcb: pcbShip.pending, stencil: maskShip.pending, parts: bomShip.adminPending },
+      logistics: { all: arrivals.todo, pcb: pcbShip.pending, stencil: maskShip.pending, parts: bomShip.adminPending },
       orders: payments.awaitingPayment,
       assembly: queue.ready + queue.toShip,
       claims: claims.pending,
@@ -168,6 +168,23 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     const now = await board();
     expect(now === null ? null : { bucket: now.bucket, rows: now.rows }, `「전체」 — ${when}`).toEqual({ bucket, rows });
   };
+
+  /** 선적·입고의 「전체」 탭(§22)에서 이 의뢰 — 줄마다의 상태와 놓인 칸. */
+  const logi = async (): Promise<{ bucket: string; rows: Record<string, string>; item: any } | null> => {
+    const { items } = await data<{ items: any[] }>(`/api/admin/smt/logistics-board?tab=all&pageSize=50&q=${encodeURIComponent(j.orderId)}`);
+    const item = items.find((row) => row.orderId === j.orderId);
+    if (item === undefined) return null;
+    return { bucket: item.bucket as string, rows: Object.fromEntries((item.rows as { kind: string; state: string }[]).map((row) => [row.kind, row.state])), item };
+  };
+  const logiIs = async (bucket: string, rows: Record<string, string>, when: string): Promise<void> => {
+    const now = await logi();
+    expect(now === null ? null : { bucket: now.bucket, rows: now.rows }, `선적·입고 「전체」 — ${when}`).toEqual({ bucket, rows });
+  };
+  const openLogiTab = async (): Promise<void> => {
+    await gotoApp(admin.page, `/admin/smt/quotes/${String(j.quoteRowId)}?returnTo=${encodeURIComponent('/admin/smt/logistics')}&_t=${String(Date.now())}`);
+    await admin.page.getByTestId('smt-logi-table').waitFor();
+  };
+  const logiLine = (kind: string) => admin.page.getByTestId(`smt-logi-line-${kind}-order`);
 
   /** SMT 상세를 「발주·EQ」에서 들어온 주소로 연다 — 발주·EQ 탭이 먼저 보인다(§21). */
   const openPoTab = async (): Promise<void> => {
@@ -273,6 +290,7 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     expect(await inMaskTodo('todo_po'), '메탈마스크 발주 대기').toBe(true);
     expect(await inPartsAwaiting(), '부품 발주 대기').toBe(true);
     await boardIs('todo', { pcb: 'po_ready', parts: 'po_ready', stencil: 'po_ready' }, '입금 뒤');
+    await logiIs('before', { pcb: 'not_ordered', parts: 'not_ordered', stencil: 'not_ordered' }, '아직 발주하지 않았다 — 전체에만');
     await consistent();
   });
 
@@ -333,7 +351,7 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     // 단계 화면 — 탭마다: 바깥 숫자 = 서버 배지 = 안쪽 강조 칸 합. 처음 열면 강조 칸이 먼저 보인다.
     const stages: { path: string; menu: string; badge: number; tracks: Record<string, number> }[] = [
       { path: '/admin/smt/pos', menu: 'smt-pos', badge: expected.pos.all, tracks: { ...expected.pos } },
-      { path: '/admin/smt/logistics', menu: 'smt-logistics', badge: total(expected.logistics), tracks: { ...expected.logistics } },
+      { path: '/admin/smt/logistics', menu: 'smt-logistics', badge: expected.logistics.all, tracks: { ...expected.logistics } },
     ];
     for (const stage of stages) {
       for (const [track, want] of Object.entries(stage.tracks)) {
@@ -500,17 +518,74 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     await approvePcbEq(j);
     expect(await inPcbEqPending(), '승인 뒤 EQ 승인 대기').toBe(false);
     expect((await board())?.item.rows[0], '승인 뒤').toMatchObject({ state: 'producing', eqApproved: true });
+    await logiIs('doing', { pcb: 'making', parts: 'not_ordered', stencil: 'not_ordered' }, 'PCB 제조 중');
+  });
+
+  step('B07a 지연 — 업체 납기가 지났는데 안 들어왔으면 「할 일」이 되고, 목록과 상세가 같은 말을 한다(§22)', async () => {
+    const { page } = admin;
+    const prisma = getPrisma();
+    const poId = BigInt(j.pcbPoId ?? 0);
+    const before = await prisma.spPcbPo.findUnique({ where: { id: poId }, select: { deliveryDate: true } });
+    await prisma.spPcbPo.update({ where: { id: poId }, data: { deliveryDate: new Date(Date.now() - 3 * 86_400_000) } });
+    try {
+      const now = await logi();
+      expect(now?.bucket, '늦은 자재는 할 일').toBe('todo');
+      expect(now?.item.rows[0], '늦은 줄').toMatchObject({ kind: 'pcb', supply: 'order', state: 'making', late: true });
+      await consistent();
+      // 메뉴를 열면 「전체」의 할 일이 먼저고, 이 의뢰가 세 줄로 선다.
+      await gotoApp(page, '/admin/smt/logistics');
+      await page.getByTestId('smt-logi-board').waitFor();
+      expect(await page.locator('[data-testid="smt-track-tabs"] [role="tab"][data-state="active"]').getAttribute('data-tab')).toBe('all');
+      await page.getByPlaceholder('의뢰, 고객, 주문번호, 업체, 송장 검색').fill(j.orderId);
+      await page.getByRole('button', { name: 'Search' }).click();
+      const row = (kind: string) => page.getByTestId(`smt-logi-row-${String(j.orderRowId)}-${kind}-order`);
+      await row('pcb').waitFor();
+      await expect.poll(() => page.locator('[data-testid^="smt-logi-group-"]').count(), { timeout: 10_000, message: '찾은 의뢰만' }).toBe(1);
+      expect(await row('pcb').getByTestId('smt-logi-state').innerText()).toBe('제조 중');
+      expect(await row('pcb').getByTestId('smt-logi-late').innerText()).toBe('납기 지남');
+      expect((await row('pcb').getByTestId('smt-logi-action').innerText()).trim()).toBe('납기 확인');
+      expect(await row('parts').getByTestId('smt-logi-late').count()).toBe(0);
+      expect((await row('parts').getByTestId('smt-logi-action').innerText()).trim()).toBe('보기');
+      await snap(page, 'smt-logi-board-late');
+      // 단추는 그 Case 로 갔다가 찾던 목록으로 돌아온다.
+      await row('pcb').getByTestId('smt-logi-action').click();
+      await page.waitForURL((url) => url.pathname.endsWith(`/admin/pcb/cases/${String(j.specId)}`));
+      const back = page.getByRole('link', { name: 'SMT 선적·입고' });
+      await back.waitFor();
+      await back.click();
+      await row('pcb').waitFor();
+      expect(new URL(page.url()).searchParams.get('q'), '찾던 목록 그대로').toBe(j.orderId);
+      // 의뢰 이름은 SMT 상세의 「선적·입고」 탭으로 간다.
+      await page.getByTestId('smt-logi-open').click();
+      await page.getByTestId('smt-logi-table').waitFor();
+      expect([await activeView(), await activeMenu()]).toEqual(['logistics', 'smt-logistics']);
+      expect(await page.locator('[data-testid="smt-view-tabs"] [data-tab="logistics"]').getAttribute('data-count'), '할 일이 있는 줄 수').toBe('1');
+      expect((await page.getByTestId('smt-logi-count').innerText()).trim()).toBe('입고 0 / 3');
+      expect(await logiLine('pcb').getByTestId('smt-logi-line-late').innerText()).toBe('납기 지남');
+      expect(await logiLine('pcb').getByTestId('smt-logi-line-sender').innerText()).toContain(`PO #${String(j.pcbPoId)}`);
+      expect((await logiLine('pcb').getByTestId('smt-logi-line-open').innerText()).trim()).toBe('납기 확인');
+      // 트랙에 맡긴 자재의 입고는 Case 에서 한다 — 여기에는 적는 단추가 없다.
+      expect(await page.getByTestId('smt-logi-line-receive').count()).toBe(0);
+      expect(admin.pageErrors).toEqual([]);
+    } finally {
+      await prisma.spPcbPo.update({ where: { id: poId }, data: { deliveryDate: before?.deliveryDate ?? null } });
+    }
+    expect((await logi())?.bucket, '납기를 되돌리면 기다리는 일').toBe('doing');
   });
 
   step('B08 PCB 선적 — 협력사가 보내면 「입고·처리 대기」에 들고, 입고 확인하면 빠진다', async () => {
     await producePcb(j);
     expect((await board())?.rows.pcb, '생산 완료 — 발주 쪽 일은 끝').toBe('ordered');
+    expect((await logi())?.rows.pcb, '협력사가 보낼 차례').toBe('to_ship');
     await shipPcb(j);
     expect(await inPcbShipPending(), '입고·처리 대기').toBe(true);
+    await logiIs('todo', { pcb: 'in_transit', parts: 'not_ordered', stencil: 'not_ordered' }, 'PCB 가 오는 중');
+    expect((await logi())?.item.rows[0].legs[0], '운송사와 송장').toMatchObject({ mode: 'domestic', carrier: 'CJ대한통운', trackingNumber: `SMT-PCB-${j.tag}`, receivedAt: null });
     await consistent();
     await receivePcbShipment(j);
     expect(await inPcbShipPending(), '입고 뒤 입고·처리 대기').toBe(false);
     await boardIs('todo', { pcb: 'received', parts: 'po_ready', stencil: 'po_ready' }, 'PCB 입고 뒤');
+    await logiIs('doing', { pcb: 'received', parts: 'not_ordered', stencil: 'not_ordered' }, '하나가 들어왔다');
   });
 
   step('B09 부품 발주 · 선적 — 발주하면 발주 대기에서 빠지고, 보내면 「내 차례」에 들고, 입고하면 빠진다', async () => {
@@ -528,6 +603,10 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
       expect((await board())?.item.rows[1], '구매 확인 대기').toMatchObject({ kind: 'parts', state: 'purchase', purchase: { done: 0, total: 1 } });
       expect(await has('/api/admin/bom-pos?tab=purchase&origin=smt&pageSize=100', (row) => row.poId === j.bomPoId), '부품 탭의 구매 확인 대기').toBe(true);
       expect(await has('/api/admin/bom-pos?tab=reply&origin=smt&pageSize=100', (row) => row.poId === j.bomPoId), '협력사 확인 대기에는 없다').toBe(false);
+      expect((await logi())?.rows.parts, '구매 확인 전은 발주 쪽 일').toBe('not_ordered');
+      // 구매만 끝난 공급사 부품 — 선적 문서가 없어 부품 탭에는 없지만 여기에는 「진행 중」으로 선다.
+      await prisma.spBomPo.update({ where: { id: poId }, data: { status: 'confirmed', confirmedAt: new Date() } });
+      await logiIs('doing', { pcb: 'received', parts: 'purchased', stencil: 'not_ordered' }, '공급사에서 산 뒤');
       await consistent();
     } finally {
       await prisma.spBomPo.update({ where: { id: poId }, data: { partnerId: own?.partnerId, status: own?.status, confirmedAt: own?.confirmedAt } });
@@ -535,7 +614,19 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     await shipBom(j);
     expect((await board())?.rows.parts, '오는 중').toBe('shipping');
     expect(await inPartsShipPending(), '부품 선적 내 차례').toBe(true);
+    expect((await logi())?.rows.parts, '부품이 오는 중').toBe('in_transit');
     await consistent();
+    // 마지막 단계까지 올렸는데 입고 확인이 남은 선적 — 부품 탭의 「내 차례」와 「전체」의 할 일에 함께 남는다.
+    const shipmentId = BigInt(j.bomShipmentId ?? 0);
+    const held = await prisma.spBomShipment.findUnique({ where: { id: shipmentId }, select: { status: true, mode: true } });
+    await prisma.spBomShipment.update({ where: { id: shipmentId }, data: { status: held?.mode === 'domestic' ? 'delivered' : 'done' } });
+    try {
+      expect(await inPartsShipPending(), '입고 확인만 남은 것도 내 차례').toBe(true);
+      await logiIs('todo', { pcb: 'received', parts: 'receive', stencil: 'not_ordered' }, '입고 확인만 남았다');
+      await consistent();
+    } finally {
+      await prisma.spBomShipment.update({ where: { id: shipmentId }, data: { status: held?.status } });
+    }
     await receiveBomShipment(j);
     expect(await inPartsShipPending(), '입고 뒤 내 차례').toBe(false);
   });
@@ -559,6 +650,7 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     expect(await inMaskShipPending(), '입고 뒤').toBe(false);
     expect(await smtQueueBucket(j)).toBe('ready');
     await boardIs('ordered', { pcb: 'received', parts: 'received', stencil: 'received' }, '모두 입고');
+    await logiIs('arrived', { pcb: 'received', parts: 'received', stencil: 'received' }, '모두 입고');
     await openPoTab();
     expect(await stepStates(), '자재가 모이면 조립이 지금').toEqual({ order: 'done', po: 'done', receive: 'done', assembly: 'now', ship: 'todo' });
     expect((await admin.page.getByTestId('smt-po-count').innerText()).trim()).toBe('발주 3 / 3 · 입고 3 / 3');
@@ -568,7 +660,17 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
       expect(await poLine(kind).getByTestId('smt-po-line-received').innerText(), kind).toMatch(/^\d{2}-\d{2}$/);
       expect((await poLine(kind).getByTestId('smt-po-line-open').innerText()).trim(), kind).toBe('Case 열기');
     }
-    expect((await admin.page.getByTestId('smt-po-assembly-next').innerText()).trim()).toBe('조립 시작');
+    expect(await admin.page.getByTestId('smt-po-line-receive').count(), '입고는 선적·입고 탭에서').toBe(0);
+    // 「선적·입고」 탭 — 자재가 모이면 여기서 조립을 시작한다.
+    await openLogiTab();
+    expect((await admin.page.getByTestId('smt-logi-count').innerText()).trim()).toBe('입고 3 / 3');
+    for (const kind of ['pcb', 'parts', 'stencil']) {
+      expect(await logiLine(kind).getByTestId('smt-logi-line-state').innerText(), kind).toBe('입고 완료');
+      expect(await logiLine(kind).getByTestId('smt-logi-line-received').innerText(), kind).toMatch(/^\d{2}-\d{2}$/);
+    }
+    expect(await logiLine('pcb').getByTestId('smt-logi-line-carrier').innerText()).toContain(`CJ대한통운 SMT-PCB-${j.tag}`);
+    expect((await admin.page.getByTestId('smt-logi-assembly-next').innerText()).trim()).toBe('조립 시작');
+    await snap(admin.page, 'smt-logi-detail-arrived');
     await consistent();
   });
 
@@ -588,10 +690,12 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     expect(answered.status, JSON.stringify(answered.json).slice(0, 300)).toBe(200);
     expect(await inEqAnswered(eqId), '회신 옴').toBe(true);
     await boardIs('todo', { pcb: 'received', parts: 'received', stencil: 'received', smt: 'confirm_answered' }, '고객 회신');
-    // 상세의 「발주·EQ」 탭 — 조립 줄의 표지를 누르면 같은 화면의 확인 요청 카드로 내려가고, 거기서 회신을 읽는다.
-    await openPoTab();
-    expect((await admin.page.getByTestId('smt-po-assembly-confirm').innerText()).trim()).toBe('확인 회신 1건');
-    await admin.page.getByTestId('smt-po-assembly-confirm').click();
+    // 상세의 「선적·입고」 탭 — 조립 줄의 표지를 누르면 「발주·EQ」 탭의 확인 요청 카드로 옮겨 가고, 거기서 회신을 읽는다(§22).
+    await openLogiTab();
+    expect((await admin.page.getByTestId('smt-logi-assembly-eq').innerText()).trim()).toBe('확인 요청 1건');
+    await admin.page.getByTestId('smt-logi-assembly-eq').click();
+    await admin.page.getByTestId('smt-po-table').waitFor();
+    expect(await activeView()).toBe('po');
     const request = admin.page.getByTestId(`smt-eq-${String(eqId)}`);
     await request.waitFor();
     expect(await request.getByTestId('smt-eq-answer').innerText()).toContain('네, 실크 기준으로 맞춰 주세요.');
@@ -617,6 +721,7 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     expect(shipped.status, JSON.stringify(shipped.json).slice(0, 300)).toBe(200);
     expect(await smtQueueBucket(j)).toBe('shipped');
     expect((await board())?.bucket, '배송한 의뢰는 전체에만').toBe('closed');
+    expect((await logi())?.bucket, '선적·입고도 같다').toBe('closed');
     await openPoTab();
     expect(await stepStates(), '배송 중').toEqual({ order: 'done', po: 'done', receive: 'done', assembly: 'done', ship: 'now' });
     const done = await completeSmtOrder(j);

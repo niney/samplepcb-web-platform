@@ -10,6 +10,7 @@ import { countAdminSmtClaims } from './smartsmt-claim';
 import { SMT_EQ_TAB_WHERE } from './smartsmt-eq';
 import { SMT_ORDER_TAB_WHERE } from './smartsmt-order-tabs';
 import { loadSmtBomAwaiting, matchesBundleOrigin, matchesOrigin } from './smartsmt-part-gate';
+import { countSmtLogiBoard, loadSmtLogiBoard } from './smartsmt-logistics-board';
 import { countSmtPayments, loadSmtPaymentItems } from './smartsmt-payments';
 import { countSmtPoBoard, loadSmtPoBoard } from './smartsmt-po-board';
 import { countSmtQueue, loadSmtQueueItems } from './smartsmt-queue';
@@ -17,14 +18,14 @@ import { countSmtQueue, loadSmtQueueItems } from './smartsmt-queue';
 // SMT 메뉴 배지 · 단계 화면의 탭 건수 (docs/SMARTSMT_INTEGRATION.md §13.20)
 //
 // 「지금 관리자 차례」만 센다. 단계 화면(발주·EQ · 선적·입고)의 바깥 탭 [PCB | 부품 | 메탈마스크 | SMT] 건수는 그 탭 안 화면의
-// **강조 탭** 건수(SMT 건만)다. 메뉴 배지는 선적·입고가 바깥 탭 건수의 합, 발주·EQ 는 「전체」 탭의 할 일(의뢰 수, §20) —
-// 탭은 Case · 발주서를 세어 더하면 한 의뢰가 여러 번 세어지고 Case 없는 자재가 빠진다. 숫자마다 그 화면의 목록 라우트와
+// **강조 탭** 건수(SMT 건만)다. 메뉴 배지는 두 화면 모두 「전체」 탭의 할 일(의뢰 수, §20 · §22) — 다른 탭은 Case · 발주서 · 선적을
+// 세어 더하면 한 의뢰가 여러 번 세어지고 그것들이 없는 자재가 빠진다. 숫자마다 그 화면의 목록 라우트와
 // **같은 함수 · 같은 조건**으로 센다 — 메뉴와 탭이 따로 세면 어긋난다(어긋나던 것이 이 모듈을 만든 까닭이다).
 //
 //   견적관리   견적 보내기 전(routes/admin-smt.ts unsent) — PCB · 부품의 진행은 그 줄의 상태에 보인다(§15)
 //   발주·EQ    전체 할 일(smt/po-board todo) · PCB 발주 대기(pcb-cases todoPo) + EQ 승인 대기(pcb-pos eq_pending) ·
 //              부품 발주 대기(bom-orders paid_unissued) + 구매 확인 대기(bom-pos purchase) · SMT 확인 요청 회신 옴(smt/eqs answered)
-//   선적·입고  PCB 입고·처리 대기(pcb-shipments pending) · 부품 내 차례(bom-shipments admin_pending)
+//   선적·입고  전체 할 일(smt/logistics-board todo) · PCB 입고·처리 대기(pcb-shipments pending) · 부품 내 차례(bom-shipments admin_pending)
 //   주문·결제  입금 대기 · 조립·배송 조립 대기 + 배송 대기 · 클레임·A/S 할 일
 //
 // 메탈마스크(§19)는 PCB 와 같은 조건을 출처만 바꿔(stencil) 센다. 메탈마스크 메뉴의 배지(mask)도 여기서 같이 준다 — PCB 메뉴의
@@ -48,7 +49,11 @@ export async function loadSmtBadgeCounts(): Promise<AdminSmtBadgeCountsType> {
       loadSmtPaymentItems(),
       countAdminSmtClaims(),
     ]);
-  const [queueItems, board] = await Promise.all([loadSmtQueueItems(payments), loadSmtPoBoard({ payments, pcbWork: pcbPos })]);
+  const [queueItems, board, arrivals] = await Promise.all([
+    loadSmtQueueItems(payments),
+    loadSmtPoBoard({ payments, pcbWork: pcbPos }),
+    loadSmtLogiBoard({ payments }),
+  ]);
   const queue = countSmtQueue(queueItems);
   const posIn = (origin: AdminPcbCaseOrigin, tab: 'eq_pending' | 'to_ship'): number =>
     pcbPos.filter(({ item, tabs }) => matchesOrigin(origin, item.smt) && tabs.includes(tab)).length;
@@ -67,6 +72,7 @@ export async function loadSmtBadgeCounts(): Promise<AdminSmtBadgeCountsType> {
       smt: eqAnswered,
     },
     logistics: {
+      all: countSmtLogiBoard(arrivals).todo,
       pcb: shipmentsIn('smt'),
       stencil: maskShipments,
       parts: bomShipments.filter((shipment) => shipment.adminPending && matchesOrigin('smt', shipment.smt)).length,

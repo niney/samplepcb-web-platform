@@ -2,7 +2,6 @@ import { isPcbDeliveryOverdue, smtPoRowTurn } from '@sp/api-contract';
 import type {
   AdminPcbPoWorkItemType,
   AdminSmtPaymentItemType,
-  AdminSmtPaymentLineType,
   AdminSmtPoBoardCountsType,
   AdminSmtPoBoardItemType,
   AdminSmtPoBoardTab,
@@ -16,10 +15,8 @@ import { kstDateOnly, kstToday } from '@sp/utils';
 import { resolvePcbProgressStage } from './pcb-customer-progress';
 import { loadAdminPcbPoWorkItems } from './pcb-po';
 import { prisma } from './prisma';
-import { requestedSmtKinds } from './smartsmt-materials';
-import { SHIPPED_OD, paidSmtLines } from './smartsmt-queue';
-import { loadSmtPaymentItems } from './smartsmt-payments';
-import { expectedSmtSupplied, needsSuppliedPartLines, resolveSmtSupplied, suppliedPartLinesFor } from './smartsmt-supplied';
+import { SMT_BOARD_KINDS, boardKey as key, compareSmtBoardItems, groupBy, loadSmtBoardOrders, matchesSmtBoardSearch, smtBoardHead, type SmtBoardOrder } from './smartsmt-board-base';
+import { SHIPPED_OD } from './smartsmt-queue';
 
 // ── SMT 「발주·EQ」의 「전체」 — 의뢰 하나를 한 묶음으로 (docs/SMARTSMT_INTEGRATION.md §20) ─────────────────────
 // 저장 없음: 결제된 SMT 의뢰(조립 · 배송 큐와 같은 모수)마다 PCB · 부품 · 메탈마스크가 지금 어디까지 왔는지를 각 트랙에서 읽는다.
@@ -52,9 +49,6 @@ export interface SmtBomPoFact {
   received: boolean;
   openShortage: boolean;
 }
-
-/** 줄의 순서 — 견적서 · SMT 상세의 「주요 내용」과 같다(PCB · 부품 · 메탈마스크). */
-const ROW_ORDER = ['pcb', 'parts', 'stencil'] as const satisfies readonly SmtPartKind[];
 
 const emptyRow = (kind: AdminSmtPoRowType['kind'], state: SmtPoRowState, refId: number | null = null): AdminSmtPoRowType => ({
   kind,
@@ -161,15 +155,6 @@ export function smtPoBucketOf(odStatus: string, rows: readonly AdminSmtPoRowType
   return turns.includes('admin') ? 'todo' : turns.includes('waiting') ? 'doing' : 'ordered';
 }
 
-/** 희망 납기가 빠른 것부터 — 납기를 정하지 않은 의뢰는 그 뒤에 먼저 주문한 순, 배송한 의뢰는 맨 뒤에 최근 것부터. */
-export function compareSmtPoItems(a: AdminSmtPoBoardItemType, b: AdminSmtPoBoardItemType): number {
-  const closed = Number(a.bucket === 'closed') - Number(b.bucket === 'closed');
-  if (closed !== 0) return closed;
-  const ordered = (a.orderedAt ?? '').localeCompare(b.orderedAt ?? '') || a.orderRowId - b.orderRowId;
-  if (a.bucket === 'closed') return -ordered;
-  return (a.dueOn ?? '9999-12-31').localeCompare(b.dueOn ?? '9999-12-31') || ordered;
-}
-
 export const countSmtPoBoard = (items: readonly AdminSmtPoBoardItemType[]): AdminSmtPoBoardCountsType => {
   const of = (bucket: AdminSmtPoBoardItemType['bucket']): number => items.filter((item) => item.bucket === bucket).length;
   return { todo: of('todo'), doing: of('doing'), ordered: of('ordered'), all: items.length };
@@ -177,27 +162,11 @@ export const countSmtPoBoard = (items: readonly AdminSmtPoBoardItemType[]): Admi
 
 export const isSmtPoInTab = (item: AdminSmtPoBoardItemType, tab: AdminSmtPoBoardTab): boolean => tab === 'all' || item.bucket === tab;
 
-/** 찾기 — 의뢰 이름 · 의뢰 번호 · 고객 · 주문번호 · 업체(대소문자 무시). */
-export function matchesSmtPoSearch(item: AdminSmtPoBoardItemType, q: string): boolean {
-  const needle = q.trim().toLowerCase();
-  if (needle === '') return true;
-  return [item.title, item.orderId, item.customerName, item.mbId, item.odId, ...item.rows.map((row) => row.partnerName ?? '')].some((text) =>
-    text.toLowerCase().includes(needle),
-  );
-}
+/** 찾기 — 의뢰 · 고객 · 주문번호 · 업체(대소문자 무시). */
+export const matchesSmtPoSearch = (item: AdminSmtPoBoardItemType, q: string): boolean =>
+  matchesSmtBoardSearch(item, item.rows.map((row) => row.partnerName), q);
 
 // ── 읽기 ────────────────────────────────────────────────────────────────────────────────
-
-const key = (id: bigint): string => id.toString();
-const groupBy = <T>(rows: readonly T[], keyOf: (row: T) => string): Map<string, T[]> => {
-  const out = new Map<string, T[]>();
-  for (const row of rows) {
-    const list = out.get(keyOf(row));
-    if (list === undefined) out.set(keyOf(row), [row]);
-    else list.push(row);
-  }
-  return out;
-};
 
 /** PCB · 메탈마스크 Case 들의 견적요청과 발주 — key = 스펙 번호. 지워진 Case 는 맵에 없다. */
 async function loadPcbFacts(specIds: readonly bigint[]): Promise<Map<string, { rfqs: SmtPoRfqFact[]; po: SmtPcbPoFact | null }>> {
@@ -294,42 +263,18 @@ export async function loadSmtPoBoard(
     orderRowId?: number;
   } = {},
 ): Promise<AdminSmtPoBoardItemType[]> {
-  const lines = paidSmtLines(loaded.payments ?? (await loadSmtPaymentItems())).filter(
-    ({ line }) => loaded.orderRowId === undefined || line.orderRowId === loaded.orderRowId,
-  );
-  if (lines.length === 0) return [];
-  const orderIds = [...new Set(lines.map(({ line }) => BigInt(line.orderRowId)))];
-  const [orders, events, confirms, pcbWork] = await Promise.all([
-    prisma.spSmtOrder.findMany({
-      where: { id: { in: orderIds } },
-      select: { id: true, orderedQuoteId: true, latestQuoteId: true, parts: { select: { kind: true, refId: true } } },
-    }),
-    prisma.spSmtSupplied.findMany({
-      where: { orderRefId: { in: orderIds } },
-      orderBy: { id: 'asc' },
-      select: { orderRefId: true, kind: true, action: true, note: true, actor: true, createdAt: true },
-    }),
+  const orders = await loadSmtBoardOrders(loaded);
+  if (orders.length === 0) return [];
+  const refsOf = (kinds: readonly SmtPartKind[]): bigint[] => orders.flatMap((order) => kinds.flatMap((kind) => order.refIdOf(kind) ?? []));
+  const [confirms, pcbWork, pcbFacts, bomFacts] = await Promise.all([
     prisma.spSmtEq.findMany({
-      where: { orderRefId: { in: orderIds }, status: { in: ['requested', 'answered'] } },
+      where: { orderRefId: { in: [...new Set(orders.map(({ line }) => BigInt(line.orderRowId)))] }, status: { in: ['requested', 'answered'] } },
       select: { orderRefId: true, topic: true, status: true },
     }),
     loaded.pcbWork ?? loadAdminPcbPoWorkItems(),
-  ]);
-  const quoteIdOf = (order: (typeof orders)[number]): bigint | null => order.orderedQuoteId ?? order.latestQuoteId;
-  const refsOf = (kinds: readonly SmtPartKind[]): bigint[] =>
-    orders.flatMap((order) => order.parts.filter((part) => kinds.some((kind) => kind === part.kind)).map((part) => part.refId));
-  const [quotes, pcbFacts, bomFacts] = await Promise.all([
-    prisma.spSmtQuote.findMany({
-      where: { id: { in: orders.flatMap((order) => quoteIdOf(order) ?? []) } },
-      select: { id: true, processes: true, suppliedPartLines: true, dueOn: true },
-    }),
     loadPcbFacts(refsOf(['pcb', 'stencil'])),
     loadBomFacts(refsOf(['parts'])),
   ]);
-
-  const orderOf = new Map(orders.map((order) => [key(order.id), order]));
-  const quoteOf = new Map(quotes.map((quote) => [key(quote.id), quote]));
-  const eventsOf = groupBy(events, (event) => key(event.orderRefId));
   const confirmsOf = groupBy(confirms, (confirm) => key(confirm.orderRefId));
   // 스펙마다 최신 회차의 워크큐 줄 하나 — 같은 회차에 여럿이면 관리자 차례인 것이 앞선다.
   const workOf = new Map<string, AdminPcbPoWorkItemType>();
@@ -341,16 +286,9 @@ export async function loadSmtPoBoard(
   }
   const today = kstToday();
 
-  const toItem = async (item: AdminSmtPaymentItemType, line: AdminSmtPaymentLineType): Promise<AdminSmtPoBoardItemType | null> => {
-    const id = String(line.orderRowId);
-    const order = orderOf.get(id);
-    if (order === undefined) return null; // 그사이 의뢰가 지워졌다
-    const quoteId = quoteIdOf(order);
-    const quote = quoteId === null ? undefined : quoteOf.get(key(quoteId));
-    const customerLines = quote !== undefined && needsSuppliedPartLines(quote.processes) ? await suppliedPartLinesFor(quote) : 0;
-    const supplied = quote === undefined ? [] : resolveSmtSupplied(expectedSmtSupplied(quote.processes, customerLines), eventsOf.get(id) ?? []);
-    const requested = requestedSmtKinds(quote?.processes);
-    const open = confirmsOf.get(id) ?? [];
+  const toItem = (order: SmtBoardOrder): AdminSmtPoBoardItemType => {
+    const { item, line, supplied, requested, customerLines } = order;
+    const open = confirmsOf.get(String(line.orderRowId)) ?? [];
     const confirmsOfTopic = (topic: SmtEqTopic): AdminSmtPoRowType['confirms'] => ({
       requested: open.filter((confirm) => confirm.topic === topic && confirm.status === 'requested').length,
       answered: open.filter((confirm) => confirm.topic === topic && confirm.status === 'answered').length,
@@ -361,7 +299,7 @@ export async function loadSmtPoBoard(
       // 시키지 않은 자재 — 고객이 보낸다. 시킨 메탈마스크를 이미 적었으면(입고 · 받지 않음) 그 기록이 Case 보다 앞선다(§19).
       if (record !== undefined && (record.reason === 'not_ordered' || record.status !== 'waiting')) return emptyRow(kind, suppliedStateOf(record));
       if (!requested.includes(kind)) return null;
-      const refId = order.parts.find((part) => part.kind === kind)?.refId;
+      const refId = order.refIdOf(kind);
       if (refId !== undefined && kind === 'parts') {
         const pos = bomFacts.get(key(refId));
         if (pos !== undefined) return partsRowOf(Number(refId), pos);
@@ -372,7 +310,7 @@ export async function loadSmtPoBoard(
       return emptyRow(kind, 'no_case');
     };
     const rows: AdminSmtPoRowType[] = [];
-    for (const kind of ROW_ORDER) {
+    for (const kind of SMT_BOARD_KINDS) {
       const row = partRow(kind);
       if (row === null) continue;
       rows.push(
@@ -387,20 +325,10 @@ export async function loadSmtPoBoard(
       rows.push({ ...emptyRow('smt', assembly.answered > 0 ? 'confirm_answered' : 'confirm_waiting'), confirms: assembly });
     }
     return {
-      orderRowId: line.orderRowId,
-      orderId: line.orderId,
-      title: line.title,
-      quoteRowId: line.quoteRowId,
-      odId: item.odId,
-      odStatus: item.odStatus,
-      orderedAt: item.orderedAt,
-      mbId: item.mbId,
-      customerName: item.customerName,
-      dueOn: quote?.dueOn ?? null,
+      ...smtBoardHead(order),
       bucket: smtPoBucketOf(item.odStatus, rows),
       rows,
     };
   };
-  const items = await Promise.all(lines.map(({ item, line }) => toItem(item, line)));
-  return items.filter((item) => item !== null).sort(compareSmtPoItems);
+  return orders.map(toItem).sort(compareSmtBoardItems);
 }

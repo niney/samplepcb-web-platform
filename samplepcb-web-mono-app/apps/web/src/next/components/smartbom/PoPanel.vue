@@ -141,13 +141,14 @@ function shipmentNextActor(po: AdminBomPoViewType): 'ADMIN' | 'PARTNER' | null {
   if (shipment === null) return null;
   if (shipment.receivedAt !== null) return null;
   const next = bomShipmentNextStatus(shipment.mode, shipment.status);
-  return next === null ? null : bomShipmentActorOf(shipment.mode, next);
+  // 마지막 단계까지 올렸는데 입고 확인이 남았다 — 그것도 관리자 차례다(서버 isShipmentAdminPending 과 같은 판정).
+  return next === null ? 'ADMIN' : bomShipmentActorOf(shipment.mode, next);
 }
 function shipmentNextLabel(po: AdminBomPoViewType): string {
   const shipment = po.shipment;
   if (shipment === null) return '';
   const next = bomShipmentNextStatus(shipment.mode, shipment.status);
-  return next === null ? '' : bomShipmentStatusLabel(shipment.mode, next);
+  return next === null ? '입고 확인' : bomShipmentStatusLabel(shipment.mode, next);
 }
 function shipmentCaseRefPending(po: AdminBomPoViewType): boolean {
   const shipment = po.shipment;

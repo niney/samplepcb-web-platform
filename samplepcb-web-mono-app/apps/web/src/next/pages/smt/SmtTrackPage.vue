@@ -11,8 +11,8 @@ import { SMT_TRACK_STAGES, type SmtTrackStage } from '@/next/smt-navigation';
 
 // SMT 메뉴의 단계 화면 — 발주·EQ · 선적·입고 (docs/SMARTSMT_INTEGRATION.md §13.8).
 //
-// SMT 의뢰는 PCB · 부품 · 메탈마스크 · SMT 조립으로 나뉜다. 발주·EQ 는 「전체」(의뢰 하나를 한 묶음으로, §20)로 열린다.
-// 나머지는 단계마다 [PCB | 부품 | 메탈마스크 | SMT] 탭으로 갈라, SMT 밖의 탭에는 **그 트랙의 목록 화면을 그대로** 띄운다 —
+// SMT 의뢰는 PCB · 부품 · 메탈마스크 · SMT 조립으로 나뉜다. 두 화면 모두 「전체」(의뢰 하나를 한 묶음으로, §20 · §22)로 열린다.
+// 나머지는 [PCB | 부품 | 메탈마스크 | SMT] 탭으로 갈라, SMT 밖의 탭에는 **그 트랙의 목록 화면을 그대로** 띄운다 —
 // "SMT 의뢰의 파트만" 걸러서(출처 origin=smt). 같은 건이 PCB · 메탈마스크 · 스마트 BOM 메뉴에도 보이고, 일은 어느 쪽에서 열어도 같은 화면에서 한다.
 // 화면 · 규칙을 두 벌 만들지 않는다: 여기는 탭과 출처만 정한다.
 //
@@ -22,7 +22,7 @@ import { SMT_TRACK_STAGES, type SmtTrackStage } from '@/next/smt-navigation';
 // 탭을 바꾸면 안쪽 상태는 버린다(다른 목록의 탭 이름이 섞이지 않게).
 //
 // 탭 건수(§13.20) = 그 탭 안 화면의 강조 칸 건수(SMT 건만). 숫자는 서버 한 곳(/smt/badge-counts)이 안쪽 목록과 같은 조건으로 센다.
-// 왼쪽 메뉴 배지는 발주·EQ 가 「전체」의 할 일(의뢰 수), 선적·입고가 탭 건수의 합이다 — 「전체」는 의뢰를, 나머지 탭은 Case · 발주서를 센다.
+// 왼쪽 메뉴 배지는 「전체」의 할 일(의뢰 수)이다 — 「전체」는 의뢰를, 나머지 탭은 Case · 발주서 · 선적을 센다.
 const props = defineProps<{ stage: SmtTrackStage }>();
 
 provide(ADMIN_ORIGIN_KEY, 'smt');
@@ -48,6 +48,7 @@ const TABS: Readonly<Record<SmtTrackStage, readonly TrackTab[]>> = {
   ],
   // 선적 · 입고 — 자재가 samplepcb 에 들어오면 조립을 시작할 수 있다.
   logistics: [
+    { key: 'all', label: '전체', component: page(() => import('./SmtLogisticsBoardPage.vue')) },
     { key: 'pcb', label: 'PCB', component: page(() => import('@/next/pages/pcb/PcbShipmentsPage.vue')) },
     { key: 'parts', label: '부품', component: page(() => import('@/next/pages/smartbom/SmartbomLogisticsPage.vue')) },
     { key: 'stencil', label: '메탈마스크', component: page(() => import('@/next/pages/pcb/PcbShipmentsPage.vue')) },

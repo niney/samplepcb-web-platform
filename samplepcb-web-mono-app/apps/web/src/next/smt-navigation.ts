@@ -48,16 +48,19 @@ export const smtQuoteSectionOf = (hash: string): SmtQuoteSection | null =>
   SMT_QUOTE_SECTIONS.find((section) => hash === `#${section}`) ?? null;
 
 /**
- * 상세의 보기(§21) — quote 견적(검토 · 확정) · po 발주·EQ(결제된 의뢰의 발주 · EQ · 입고 · 조립).
- * 주소의 view 가 먼저고, 없으면 떠나온 곳이 정한다: 「발주·EQ」에서 들어왔으면 po. 탭을 누르면 view 가 주소에 남아
- * Case 로 건너갔다 돌아와도 보던 탭이다. 결제 전이면 po 를 고를 수 없다 — 화면이 견적을 보인다.
+ * 상세의 보기(§21 · §22) — quote 견적(검토 · 확정) · po 발주·EQ · logistics 선적·입고(입고 · 조립 · 배송). 뒤의 둘은 결제된 의뢰에만 있다.
+ * 주소의 view 가 먼저고, 없으면 떠나온 곳이 정한다: 「발주·EQ」에서 들어왔으면 po, 「선적·입고」에서 들어왔으면 logistics. 탭을 누르면 view 가 주소에 남아
+ * Case 로 건너갔다 돌아와도 보던 탭이다. 결제 전이면 견적만 있다 — 화면이 견적을 보인다.
  */
-export type SmtQuoteView = 'quote' | 'po';
+const SMT_QUOTE_VIEWS = ['quote', 'po', 'logistics'] as const;
+export type SmtQuoteView = (typeof SMT_QUOTE_VIEWS)[number];
+/** 단계 화면 → 그 화면에서 들어왔을 때의 보기. */
+const VIEW_OF_PATH: Readonly<Record<string, SmtQuoteView>> = { [`${NEXT_SMT_BASE_PATH}/pos`]: 'po', [`${NEXT_SMT_BASE_PATH}/logistics`]: 'logistics' };
 export const smtQuoteViewOf = (query: { view?: MaybeQueryValue; returnTo?: MaybeQueryValue }): SmtQuoteView => {
-  const view = queryString(query.view);
-  if (view === 'po' || view === 'quote') return view;
+  const view = SMT_QUOTE_VIEWS.find((entry) => entry === queryString(query.view));
+  if (view !== undefined) return view;
   const from = safeSmtReturnTo(query.returnTo);
-  return from !== null && pathOf(from) === `${NEXT_SMT_BASE_PATH}/pos` ? 'po' : 'quote';
+  return from === null ? 'quote' : (VIEW_OF_PATH[pathOf(from)] ?? 'quote');
 };
 
 /** 상세가 점검용 구획(요율 · 제어값 · 원문)을 보이는가 — 주소의 ?debug=1(§17). */
