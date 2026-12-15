@@ -140,9 +140,8 @@ export const ko = {
       develop: '개발',
     },
     menu: {
-      smtQuotes: '받은 견적',
+      smtQuotes: '견적관리',
       smtOrders: '주문·결제',
-      smtPricing: '견적',
       smtPos: '발주·EQ',
       smtLogistics: '선적·입고',
       smtAssembly: '조립·배송',

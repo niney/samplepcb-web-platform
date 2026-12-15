@@ -5,7 +5,7 @@ import { Prisma } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import auth from '../plugins/auth';
 import { deleteFromFileServer, downloadFromFileServer } from '../lib/file-server';
-import type { AdminSmtAssemblyType, AdminSmtShopOrderType } from '@sp/api-contract';
+import type { AdminSmtAssemblyType, AdminSmtOrderTrackType, AdminSmtShopOrderType } from '@sp/api-contract';
 import { getMembersByIds } from '../lib/g5-db';
 import type * as G5Db from '../lib/g5-db';
 import { buildSampleEnvelope } from '../lib/smartsmt-sample';
@@ -13,7 +13,7 @@ import { loadSmtAssembly, moveSmtAssembly, recordSmtSupplied } from '../lib/smar
 import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
 import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
 import { createSmtPart, discardSmtParts, loadSmtParts, smtPartsHavePo } from '../lib/smartsmt-parts';
-import { loadSmtTrackPrices } from '../lib/smartsmt-pricing';
+import { loadSmtOrderTracks, loadSmtTrackPrices } from '../lib/smartsmt-pricing';
 import type * as SmartsmtPricing from '../lib/smartsmt-pricing';
 import { loadSmtPaymentItems } from '../lib/smartsmt-payments';
 import type * as SmartsmtPayments from '../lib/smartsmt-payments';
@@ -71,6 +71,7 @@ vi.mock('../lib/smartsmt-parts', () => ({ loadSmtParts: vi.fn(), createSmtPart: 
 vi.mock('../lib/smartsmt-pricing', async (original) => ({
   ...(await original<typeof SmartsmtPricing>()),
   loadSmtTrackPrices: vi.fn(),
+  loadSmtOrderTracks: vi.fn(),
 }));
 // SMT 조립(docs §13.7) — 전이 규칙은 lib/smartsmt-assembly.test.ts 가 본다. 여기서는 라우트의 연결만.
 vi.mock('../lib/smartsmt-assembly', () => ({ loadSmtAssembly: vi.fn(), moveSmtAssembly: vi.fn(), recordSmtSupplied: vi.fn() }));
@@ -86,6 +87,7 @@ const makePart = vi.mocked(createSmtPart);
 const partsHavePo = vi.mocked(smtPartsHavePo);
 const discardParts = vi.mocked(discardSmtParts);
 const trackPrices = vi.mocked(loadSmtTrackPrices);
+const orderTracks = vi.mocked(loadSmtOrderTracks);
 const assemblyOf = vi.mocked(loadSmtAssembly);
 const moveAssembly = vi.mocked(moveSmtAssembly);
 const recordSupplied = vi.mocked(recordSmtSupplied);
@@ -141,6 +143,10 @@ const quoteRow = (over: Record<string, unknown> = {}) => ({
   finalEstimatedTotal: null,
   blockedBy: [],
   review: null,
+  files: null,
+  processes: ['pcb', 'parts', 'stencil', 'smt'],
+  suppliedPartLines: 0,
+  dueOn: null,
   ...over,
 });
 const orderRow = (over: Record<string, unknown> = {}) => ({
@@ -148,6 +154,7 @@ const orderRow = (over: Record<string, unknown> = {}) => ({
   orderId: 'O-1',
   ownerMbId: 'hong123',
   ownerName: '홍길동',
+  title: null,
   latestQuoteId: 70n,
   quoteCount: 2,
   adminMemo: null,
@@ -186,6 +193,7 @@ beforeEach(() => {
   partsOf.mockResolvedValue([]);
   assemblyOf.mockResolvedValue(null);
   trackPrices.mockResolvedValue([]);
+  orderTracks.mockResolvedValue(new Map());
   partsHavePo.mockResolvedValue(false);
   discardParts.mockResolvedValue(undefined);
   db.spSmtPart.count.mockResolvedValue(0);
@@ -247,7 +255,7 @@ describe('SmartSMT 관리자 API — 권한', () => {
   });
 });
 
-describe('SmartSMT 관리자 API — 받은 견적 목록', () => {
+describe('SmartSMT 관리자 API — 견적관리 목록', () => {
   beforeEach(() => {
     db.spSmtOrder.count.mockResolvedValue(0);
     db.spSmtOrder.findMany.mockResolvedValue([]);
@@ -259,7 +267,7 @@ describe('SmartSMT 관리자 API — 받은 견적 목록', () => {
       { ...orderRow({ id: 8n, orderId: 'O-2', ownerMbId: 'ghost', latestQuoteId: 80n }), latestQuote: quoteRow({ id: 80n, quoteId: 'Q-2', finalTotal: null, blockedBy: ['PCB'], quoteStatus: 'REVIEW_REQUIRED' }) },
       { ...orderRow({ id: 9n, orderId: 'O-3', ownerMbId: null, ownerName: null, latestQuoteId: null }), latestQuote: null },
     ]);
-    db.spSmtOrder.count.mockResolvedValueOnce(3).mockResolvedValueOnce(3).mockResolvedValueOnce(1).mockResolvedValueOnce(1).mockResolvedValueOnce(2).mockResolvedValueOnce(1);
+    db.spSmtOrder.count.mockResolvedValueOnce(3).mockResolvedValueOnce(3).mockResolvedValueOnce(2).mockResolvedValueOnce(1);
     members.mockResolvedValue(new Map([['hong123', {} as never]]));
 
     const res = await call('GET', '/smt/orders');
@@ -267,7 +275,7 @@ describe('SmartSMT 관리자 API — 받은 견적 목록', () => {
     const data = res.json<Body>().data;
     expect(data.total).toBe(3);
     // unsent · sent — 지금 견적을 고객에게 보냈는가(docs §13.8).
-    expect(data.counts).toEqual({ all: 3, review: 1, undetermined: 1, unsent: 2, sent: 1 });
+    expect(data.counts).toEqual({ all: 3, unsent: 2, sent: 1 });
     expect(data.items[0]).toMatchObject({
       id: 7,
       orderId: 'O-1',
@@ -277,7 +285,7 @@ describe('SmartSMT 관리자 API — 받은 견적 목록', () => {
     });
     // 우리 회원이 아닌 아이디는 false, 아이디가 오지 않았으면 null(모름).
     expect(data.items[1]).toMatchObject({ ownerIsMember: false, latest: { finalTotal: null, blockedBy: ['PCB'] } });
-    expect(data.items[2]).toMatchObject({ ownerIsMember: null, latest: null });
+    expect(data.items[2]).toMatchObject({ ownerIsMember: null, latest: null, title: 'O-3', dueOn: null, supply: [], tracks: [] });
     expect(members).toHaveBeenCalledWith(['hong123', 'ghost']);
     // 목록은 견적서 본문을 읽지 않는다.
     const args = db.spSmtOrder.findMany.mock.calls[0]?.[0] as { include: { latestQuote: { select: Record<string, unknown> } } };
@@ -308,17 +316,49 @@ describe('SmartSMT 관리자 API — 받은 견적 목록', () => {
     });
   });
 
-  it('탭과 검색어가 조건으로 들어간다 — 검토 필요 · 합계 미확정은 담당자가 확정해 보낸 견적을 뺀다(§13.20)', async () => {
-    const notConfirmed = { OR: [{ review: { is: null } }, { review: { is: { status: { not: 'confirmed' } } } }] };
-    await call('GET', '/smt/orders?tab=review');
-    expect((db.spSmtOrder.findMany.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({
-      latestQuote: { is: { quoteStatus: 'REVIEW_REQUIRED', ...notConfirmed } },
+  it('의뢰 이름 · 희망 납기 · 조달 방식 · 트랙 진행을 함께 준다(§15)', async () => {
+    db.spSmtOrder.findMany.mockResolvedValue([
+      { ...orderRow({ title: 'MULTI_MAIN' }), latestQuote: quoteRow({ dueOn: '2026-12-31', processes: ['pcb', 'parts', 'smt'], suppliedPartLines: 3 }) },
+      // 의뢰 이름이 오지 않았으면 제조 파일 이름으로 부른다.
+      { ...orderRow({ id: 8n, orderId: 'O-2', latestQuoteId: 80n }), latestQuote: quoteRow({ id: 80n, quoteId: 'Q-2', files: [{ part: 'gerber_archive', name: 'board_v2.zip' }] }) },
+    ]);
+    const tracks: AdminSmtOrderTrackType[] = [{ kind: 'pcb', step: 'confirmed', refId: 21 }, { kind: 'parts', step: 'working', refId: 88 }];
+    orderTracks.mockResolvedValue(new Map([[7n, tracks]]));
+    const items = (await call('GET', '/smt/orders')).json<Body>().data.items;
+    expect(items[0]).toMatchObject({
+      title: 'MULTI_MAIN',
+      dueOn: '2026-12-31',
+      supply: [
+        { kind: 'pcb', mode: 'turnkey', customerLines: null },
+        { kind: 'parts', mode: 'partial', customerLines: 3 },
+        { kind: 'stencil', mode: 'customer', customerLines: null },
+      ],
+      tracks,
     });
-    await call('GET', '/smt/orders?tab=undetermined&search=hong&page=2&pageSize=10');
+    expect(items[1]).toMatchObject({ title: 'board_v2', dueOn: null, tracks: [] });
+    expect(orderTracks).toHaveBeenCalledWith([
+      { id: 7n, processes: ['pcb', 'parts', 'smt'] },
+      { id: 8n, processes: ['pcb', 'parts', 'stencil', 'smt'] },
+    ]);
+  });
+
+  it('탭과 검색어가 조건으로 들어간다 — 견적번호는 지난 견적의 것으로도 찾는다(§15)', async () => {
+    const notConfirmed = { OR: [{ review: { is: null } }, { review: { is: { status: { not: 'confirmed' } } } }] };
+    await call('GET', '/smt/orders?tab=sent');
+    expect((db.spSmtOrder.findMany.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({
+      latestQuote: { is: { review: { is: { status: 'confirmed' } } } },
+    });
+    await call('GET', '/smt/orders?tab=unsent&search=hong&page=2&pageSize=10');
     const args = db.spSmtOrder.findMany.mock.calls[1]?.[0] as { where: Record<string, unknown>; skip: number; take: number };
     expect(args.where).toEqual({
-      latestQuote: { is: { finalTotal: null, ...notConfirmed } },
-      OR: [{ orderId: { contains: 'hong' } }, { ownerMbId: { contains: 'hong' } }, { ownerName: { contains: 'hong' } }],
+      latestQuote: { is: notConfirmed },
+      OR: [
+        { quotes: { some: { quoteId: { contains: 'hong' } } } },
+        { title: { contains: 'hong' } },
+        { orderId: { contains: 'hong' } },
+        { ownerMbId: { contains: 'hong' } },
+        { ownerName: { contains: 'hong' } },
+      ],
     });
     expect(args).toMatchObject({ skip: 10, take: 10 });
     expect((await call('GET', '/smt/orders?tab=nope')).statusCode).toBe(400);
@@ -450,7 +490,7 @@ describe('SmartSMT 관리자 API — 조립 · 배송 큐 (docs §13.9)', () => 
 describe('SmartSMT 관리자 API — 메뉴 배지 (docs §13.20)', () => {
   it('세어 둔 수를 그대로 준다 — 저장하지 않는다(no-store)', async () => {
     const counts = {
-      pricing: { smt: 3, parts: 1 },
+      quotes: 3,
       pos: { pcb: 2, parts: 1, smt: 0 },
       logistics: { pcb: 0, parts: 1 },
       orders: 1,

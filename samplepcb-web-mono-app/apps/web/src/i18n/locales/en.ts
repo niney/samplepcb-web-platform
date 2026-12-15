@@ -139,9 +139,8 @@ export const en = {
       develop: 'Development',
     },
     menu: {
-      smtQuotes: 'Received quotes',
+      smtQuotes: 'Quotes',
       smtOrders: 'Orders & payment',
-      smtPricing: 'Pricing',
       smtPos: 'POs & EQ',
       smtLogistics: 'Shipping & receiving',
       smtAssembly: 'Assembly & delivery',

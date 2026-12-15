@@ -56,7 +56,7 @@ const orderListPath = (f: AdminSmtOrderFilters): string => {
   return `${base}/orders?${params.toString()}`;
 };
 
-/** 받은 견적 목록 — 주문 단위 한 줄(마지막 견적 기준). */
+/** 견적관리 목록 — 주문 단위 한 줄(마지막 견적 기준). */
 export function useAdminSmtOrders(filters: Ref<AdminSmtOrderFilters>) {
   return useQuery({
     queryKey: [...SMT_KEY, 'orders', filters],
@@ -101,7 +101,7 @@ export function useSmtBadgeCounts(enabled: Ref<boolean>) {
 
 /**
  * 입금확인 — 통합 주문의 전이(PATCH /api/admin/orders/status)를 그대로 쓴다(조작 경로 하나).
- * 성공하면 SMT 모듈 전체를 다시 부른다 — 받은 견적 목록 · 상세의 주문 상태(입금)도 함께 바뀐다.
+ * 성공하면 SMT 모듈 전체를 다시 부른다 — 견적관리 목록 · 상세의 주문 상태(입금)도 함께 바뀐다.
  */
 export function useConfirmSmtReceipt() {
   const qc = useQueryClient();

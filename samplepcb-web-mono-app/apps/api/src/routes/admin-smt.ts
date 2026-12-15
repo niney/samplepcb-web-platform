@@ -58,13 +58,14 @@ import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
 import { getSmtBomBuild, startSmtBomBuild } from '../lib/smartsmt-bom-build';
 import { createSmtPart, loadSmtParts } from '../lib/smartsmt-parts';
 import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
-import { loadSmtTrackPrices, smtTrackAmountsOf } from '../lib/smartsmt-pricing';
+import { loadSmtOrderTracks, loadSmtTrackPrices, smtTrackAmountsOf } from '../lib/smartsmt-pricing';
 import { SMT_PAYMENT_TAB_FILTERS, countSmtPayments, loadSmtPaymentItems } from '../lib/smartsmt-payments';
 import { pullSmartsmtQuote, smartsmtBaseUrl, smartsmtTimeoutMs } from '../lib/smartsmt-pull';
 import { fillSmartsmtPulledQuote } from '../lib/smartsmt-replay';
 import { countSmtQueue, loadSmtQueueItems } from '../lib/smartsmt-queue';
 import { SMT_ORDER_TAB_WHERE } from '../lib/smartsmt-order-tabs';
-import { liveSmtOrderRequest } from '../lib/smartsmt-orders';
+import { liveSmtOrderRequest, smtOrderTitle } from '../lib/smartsmt-orders';
+import { needsSuppliedPartLines, smtSupplyModes, suppliedPartLinesFor } from '../lib/smartsmt-supplied';
 import type { SmtOrderRequestRef } from '../lib/smartsmt-orders';
 import { loadSmtBadgeCounts } from '../lib/smartsmt-badges';
 import { isSmtOrderedQuote, loadSmtShopOrders, releaseSmtCart, smtShopLinkOf } from '../lib/smartsmt-shop-order';
@@ -72,7 +73,7 @@ import type { SmtOrderCartRef } from '../lib/smartsmt-shop-order';
 import { smartsmtSecret } from '../lib/smartsmt-token';
 
 // ── /api/admin/smt — SmartSMT 모듈의 관리자 API (docs/SMARTSMT_INTEGRATION.md §4.5) ──────────
-// 전 라우트 requireAdmin. 받은 견적 목록 · 주문 삭제 · 견적 상세 · 동봉 파일 내려받기 · 견적서 가져오기 · 수신 기록 · 연동 상태 ·
+// 전 라우트 requireAdmin. 견적관리 목록 · 주문 삭제 · 견적 상세 · 동봉 파일 내려받기 · 견적서 가져오기 · 수신 기록 · 연동 상태 ·
 // 주문 · 결제 큐(§13).
 //
 // 여기서 내보내는 견적서(envelope)는 **관리자 전용**이다 — labor_charge · user_edits 처럼 고객에게 보이면 안 되는
@@ -99,6 +100,14 @@ const QUOTE_SUMMARY_SELECT = {
   review: { select: { status: true, total: true, confirmedAt: true, updatedAt: true } },
 } satisfies Prisma.SpSmtQuoteSelect;
 type QuoteSummaryRow = Prisma.SpSmtQuoteGetPayload<{ select: typeof QUOTE_SUMMARY_SELECT }>;
+// 견적관리 목록(§15)이 더 보는 열 — 의뢰 이름(파일 이름) · 조달 방식 · 희망 납기.
+const QUOTE_LIST_SELECT = {
+  ...QUOTE_SUMMARY_SELECT,
+  files: true,
+  processes: true,
+  suppliedPartLines: true,
+  dueOn: true,
+} satisfies Prisma.SpSmtQuoteSelect;
 
 const toNumber = (value: Prisma.Decimal | null): number | null => (value === null ? null : value.toNumber());
 const toStrings = (value: Prisma.JsonValue | null): string[] =>
@@ -209,7 +218,7 @@ async function dropStaleCart(order: SmtOrderCartRef, log: FastifyBaseLogger): Pr
   }
 }
 
-// 받은 견적의 탭 조건 — SMT 메뉴 배지와 같이 쓴다(lib/smartsmt-order-tabs.ts).
+// 견적관리의 탭 조건 — SMT 메뉴 배지와 같이 쓴다(lib/smartsmt-order-tabs.ts).
 const TAB_WHERE = SMT_ORDER_TAB_WHERE;
 
 /** sp_smt_quote.files(대조 결과)에 저장된 파일 행을 이어 붙인다 — 파일 행이 있으면 내려받을 수 있다. */
@@ -237,7 +246,7 @@ function toQuoteFiles(
 export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) => {
   fastify.addHook('preHandler', fastify.requireAdmin);
 
-  // 받은 견적 목록 — 주문 단위 한 줄(마지막에 받은 견적 기준).
+  // 견적관리 목록(§15) — 주문 단위 한 줄(마지막에 받은 견적 기준). 견적번호는 지난 견적의 것으로도 찾는다(다시 보내면 번호가 바뀐다).
   fastify.get(
     '/smt/orders',
     { schema: { querystring: AdminSmtOrderListQuery, response: { 200: AdminSmtOrderListResponse } } },
@@ -249,43 +258,58 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
           ? {}
           : {
               OR: [
+                { quotes: { some: { quoteId: { contains: q.search } } } },
+                { title: { contains: q.search } },
                 { orderId: { contains: q.search } },
                 { ownerMbId: { contains: q.search } },
                 { ownerName: { contains: q.search } },
               ],
             }),
       };
-      const [rows, total, all, review, undetermined, unsent, sent] = await Promise.all([
+      const [rows, total, all, unsent, sent] = await Promise.all([
         prisma.spSmtOrder.findMany({
           where,
-          include: { latestQuote: { select: QUOTE_SUMMARY_SELECT } },
+          include: { latestQuote: { select: QUOTE_LIST_SELECT } },
           orderBy: [{ lastReceivedAt: 'desc' }, { id: 'desc' }],
           skip: (q.page - 1) * q.pageSize,
           take: q.pageSize,
         }),
         prisma.spSmtOrder.count({ where }),
         prisma.spSmtOrder.count(),
-        prisma.spSmtOrder.count({ where: TAB_WHERE.review }),
-        prisma.spSmtOrder.count({ where: TAB_WHERE.undetermined }),
         prisma.spSmtOrder.count({ where: TAB_WHERE.unsent }),
         prisma.spSmtOrder.count({ where: TAB_WHERE.sent }),
       ]);
-      const [members, shopOrders] = await Promise.all([
+      const [members, shopOrders, tracks, supply] = await Promise.all([
         existingMemberIds(rows.map((row) => row.ownerMbId), request.log),
         shopOrdersOf(rows, request.log),
+        loadSmtOrderTracks(rows.flatMap((row) => (row.latestQuote === null ? [] : [{ id: row.id, processes: row.latestQuote.processes }]))),
+        Promise.all(
+          rows.map(async ({ latestQuote }) =>
+            latestQuote === null
+              ? []
+              : smtSupplyModes(
+                  latestQuote.processes,
+                  needsSuppliedPartLines(latestQuote.processes) ? await suppliedPartLinesFor(latestQuote) : 0,
+                ),
+          ),
+        ),
       ]);
       return {
         result: true as const,
         data: {
-          items: rows.map((row) => ({
+          items: rows.map((row, index) => ({
             ...toOrder(row, members),
+            title: smtOrderTitle(row.title, row.latestQuote?.files ?? null, row.orderId),
             latest: row.latestQuote === null ? null : toQuoteSummary(row.latestQuote, row),
+            dueOn: row.latestQuote?.dueOn ?? null,
+            supply: supply[index] ?? [],
+            tracks: tracks.get(row.id) ?? [],
             shopOrder: shopOrders?.get(row.id) ?? null,
           })),
           total,
           page: q.page,
           pageSize: q.pageSize,
-          counts: { all, review, undetermined, unsent, sent },
+          counts: { all, unsent, sent },
         },
       };
     },

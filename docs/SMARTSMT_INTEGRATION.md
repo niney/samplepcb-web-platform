@@ -182,7 +182,7 @@ SmartSMT 에는 이 값을 요청서와 별도 경로로 전달한다. sp-php `s
 
 | 화면 | 경로 · 이름 | 내용 |
 |---|---|---|
-| 받은 견적 | `/admin/smt/quotes` · `admin-smt-quotes` | 주문 단위 한 줄(최신 견적). 주문 번호 · 고객 · 샘플/양산 · 수량 · 최종 금액 · 상태 · 받은 시각. 탭: 전체 / 검토 필요 / 합계 막힘 |
+| 견적관리(12-15 전 이름 「받은 견적」) | `/admin/smt/quotes` · `admin-smt-quotes` | 주문 단위 한 줄(최신 견적). 칸 · 탭은 **§15** |
 | 견적 상세 | `/admin/smt/quotes/:id` · `admin-smt-quote` | 머리(번호·시각·요율 판) · 수량 · 견적 줄 표(묶음 소계) · 통합 합계(블록별 사유) · 경고 · 동봉 파일 · 견적 이력 · 원문 보기 · 다시 가져오기 |
 | 연동 상태 | `/admin/smt/link` · `admin-smt-link` | 설정 여부 · 시험 호출 · 수신 기록 · 우리 수신 주소 표시 |
 
@@ -1482,10 +1482,10 @@ BOM 도 그대로** — 견적부터다. SMT 메뉴는 그것을 묶어 보는 �
 
 | | |
 |---|---|
-| 메뉴 | 받은 견적 → **견적** → 주문·결제 → **발주·EQ** → **선적·입고** → 조립·배송(13.9) → 연동 상태. 굵은 셋이 단계 화면이다(`/admin/smt/pricing` · `pos` · `logistics`, `SmtTrackPage.vue`) |
-| 탭 | 견적 = [SMT 견적 \| PCB \| 부품], 발주·EQ = [PCB \| 부품 \| SMT 확인 요청(13.9)], 선적·입고 = [PCB \| 부품]. 주소의 `track` 이 탭이다. **그 트랙의 목록 화면을 그대로** 띄운다 — PCB 탭은 PCB 진행현황 · 발주·EQ · 선적·배송, 부품 탭은 BOM 견적관리 · 발주 · 선적·배송. 화면 · 규칙을 두 벌 만들지 않는다 |
+| 메뉴 | ~~받은 견적 → **견적**~~ **견적관리**(§15 — 12-15 에 하나로 합쳤다) → 주문·결제 → **발주·EQ** → **선적·입고** → 조립·배송(13.9) → 연동 상태. 단계 화면은 발주·EQ · 선적·입고 둘이다(`/admin/smt/pos` · `logistics`, `SmtTrackPage.vue`) |
+| 탭 | ~~견적 = [SMT 견적 \| PCB \| 부품]~~(§15 에서 없앰), 발주·EQ = [PCB \| 부품 \| SMT 확인 요청(13.9)], 선적·입고 = [PCB \| 부품]. 주소의 `track` 이 탭이다. **그 트랙의 목록 화면을 그대로** 띄운다 — PCB 탭은 PCB 진행현황 · 발주·EQ · 선적·배송, 부품 탭은 BOM 견적관리 · 발주 · 선적·배송. 화면 · 규칙을 두 벌 만들지 않는다 |
 | SMT 건만 | 단계 화면이 출처를 내려 주면(`provide`) 목록 훅이 요청에 `origin=smt` 를 붙인다(`next/lib/admin-origin.ts` — `useAdminPcbCases` · `useAdminPcbPoWork` · `useAdminPcbShipmentWork` · `useAdminBomQuotes` · `useAdminBomPoCross` · `useAdminBomShipmentCross`). 같은 화면을 그 트랙의 메뉴에서 열면 전부 보인다 |
-| SMT 견적 탭 | 받은 견적 목록에 탭 둘 — 「견적 보내기 전」(`unsent`) · 「견적 보냄」(`sent`). 단계 화면 안에서는 보내기 전이 첫 탭이다 |
+| SMT 견적 탭 | 견적관리 목록의 탭 — 「견적 보내기 전」(`unsent`, 처음 열림) · 「견적 보냄」(`sent`) · 전체(§15) |
 | 돌아가기 | 단계 화면의 탭에서 Case 를 열면 그 Case 의 돌아가기가 "SMT 메뉴"로 그 탭에 온다(PCB). 스마트 BOM 의 목록은 돌아올 주소를 싣지 않아 진행현황으로 간다 — 안내의 [SMT 의뢰 열기]로 돌아온다 |
 
 **운영 반영** — DB 변경 없음(13.7 의 마이그레이션까지). API · 웹. ⚠ 이미 받은 의뢰에는 파트가 없다 — 다음 견적을 받을 때 생기고, 그 전에는 SMT 상세의 [Case 만들기]로 만든다.
@@ -1943,7 +1943,7 @@ pnpm --dir samplepcb-web-mono-app/apps/api smartsmt:replay --recent          # �
 
 | 메뉴 | 배지 = | 서버가 세는 것 |
 |---|---|---|
-| 견적 | SMT 견적 보내기 전 + 부품 검토 대기 | `sp_smt_order` 확정 안 된 지금 견적 · SMT 부품 견적 `requested` (PCB 탭은 진행현황이라 강조 칸 없음 → 건수 비움) |
+| 견적관리 | 견적 보내기 전 | `sp_smt_order` 확정 안 된 지금 견적. 부품 검토 대기는 더하지 않는다 — 같은 의뢰가 두 번 세어진다(§15) |
 | 주문·결제 | 입금 대기 | 주문 · 결제 큐 `awaitingPayment` |
 | 발주·EQ | PCB 발주 대기 + EQ 승인 대기 · 부품 발주 대기 · SMT 확인 요청 회신 옴 | PCB Case `todo_po`(origin=smt) + 발주 `eq_pending`(SMT 건) · 결제됐는데 발주서 없는 SMT 부품 · `sp_smt_eq` `answered` |
 | 선적·입고 | PCB 입고·처리 대기 · 부품 내 차례 | 상자 구성원 중 SMT 건이 있는 `pending` · SMT 건의 `adminPending` |
@@ -1960,7 +1960,7 @@ pnpm --dir samplepcb-web-mono-app/apps/api smartsmt:replay --recent          # �
 | 4 | 받은 견적 「검토 필요」 · 「금액 미정」 | 이미 확정한 의뢰도 셌다(로컬 6 중 3이 확정) | 확정 안 된 것만(`SMT_ORDER_TAB_WHERE`, `lib/smartsmt-order-tabs.ts`) |
 
 - 고르는 규칙은 목록과 배지가 같은 함수를 쓴다 — SMT 부품 발주 대기 `loadSmtBomAwaiting`, 선적 상자의 출처 `matchesBundleOrigin`(구성원 중 하나라도 SMT 면 SMT 상자), 받은 견적 탭 `SMT_ORDER_TAB_WHERE`, 확인 요청 탭 `SMT_EQ_TAB_WHERE`.
-- 견적 단계의 SMT 탭에서는 「검토 필요」를 강조하지 않는다 — 그 단계에서 관리자가 할 일은 「견적 보내기 전」 하나다(받은 견적 메뉴에서는 그대로 강조).
+- 견적에서 강조하는 칸은 「견적 보내기 전」 하나다. 「검토 필요」 · 「금액 미정」 탭은 §15 에서 없앴다.
 
 **결정(내 판단)** — 견적 배지는 「견적 보내기 전」(확정 안 된 지금 견적)으로 셌다. 고객이 안 쓰고 버린 견적도 확정 전이면 계속 남는다 — 쌓이면 보관 · 닫기 상태를 따로 둘지 정한다.
 
@@ -2088,3 +2088,30 @@ SmartSMT 가 "담당자가 재전달하는 견적서 부분을 수정했다"며 
 **운영** — `prisma migrate deploy` 1본(`20261212230000_smartsmt_order_request` — `sp_smt_order` 에 열 4개, 모두 NULL 허용) + API · 웹 재배포. 배포 뒤 SmartSMT 에 회신 문서 `docs/SMARTSMT_CONFIRM_REPLY.html`(판 0.1 — 본문 `.tmp/smt-tools/confirm-reply-body.html`, 빌드 `build-confirm-reply.cjs`)을 전달한다.
 
 **남은 것** — ① SmartSMT 가 주문 요청 · `staff_edits` 를 붙인 뒤 왕복 확인 ② 가져오기 409 `ORDER_CHANGING` 의 안내 문구("잠시 뒤 다시") ③ `header.selected`(rate_key)를 관리자 화면에서 쓸지.
+
+## 15. 견적관리 — 「받은 견적」과 「견적」을 하나로 (2026-12-15 구현)
+
+**왜** — 두 메뉴가 같은 의뢰 목록을 보였다. 「견적」의 [SMT 견적 | PCB | 부품] 가운데 SMT 견적 탭은 「받은 견적」과 같은 화면이었고, PCB · 부품 탭은 그 트랙의 메뉴(PCB 진행현황 · BOM 견적관리)에서 출처를 SMT 로 거른 것과 같았다.
+
+**사용자 결정(12-15)** — 「견적」 메뉴를 없애고 「받은 견적」을 「견적관리」로 부른다. 칸은 견적번호 · 고객 · 요청 조달 방식 · 견적 검토 상태 · 희망 납기 · 수량 · 금액(참고 `SMT_Eyes_Admin_R43.html` 견적접수 목록의 칸 이름만). 의뢰 이름은 견적번호 아래 작게, 처음 여는 탭은 「견적 보내기 전」, 탭은 셋.
+
+| 칸 | 보이는 것 |
+|---|---|
+| 견적번호 | 마지막 견적의 번호 + 의뢰 이름(`header.title`, 없으면 제조 파일 이름). 주문 번호 · 받은 견적 수는 툴팁 |
+| 고객 | 이름 · 아이디, 회원 대조에 실패하면 「회원 아님」 |
+| 요청 조달 방식 | PCB · 전자부품 · 메탈마스크마다 **도급 / 일부 사급 / 사급 / 해당 없음**. 셋이 같으면 「전체 · 도급」. 시킨 공정이면 도급(부품은 사급 줄이 섞이면 일부 사급), 안 시켰는데 조립은 시켰으면 사급, 조립도 안 시켰으면 해당 없음(`smtSupplyModes`) |
+| 견적 검토 상태 | 보내기 전 — 시킨 PCB · 부품과 SMT 가 저마다 **대기 / 검토 중 / 확정 / 연결 없음**. PCB · 부품 표지를 누르면 그 Case 로 간다. 보낸 뒤 — 「견적 보냄」 + 주문 상태 · 「주문 요청」(§14.3) |
+| 희망 납기 | `header.due_date`. 없으면 「미지정」 |
+| 수량 | 세트 수 |
+| 금액 (VAT 포함) | 확정해 보낸 합계. 그 전은 SmartSMT 의 계산이라 「추정」, 그것도 없으면 「미정」 |
+
+- **뺀 칸** — 주문 번호 · 샘플/양산 · 견적 수 · 받은 시각 · SMT 작업비 · 「합계 막힘」 · 「검토 필요」 · 「가져오기」 표지. 모두 견적 상세에 있다.
+- **탭** — 전체 / 견적 보내기 전(강조 · 처음 열림) / 견적 보냄. 「검토 필요」(`review`) · 「합계 미확정」(`undetermined`)은 계약에서도 없앴다.
+- **찾기** — 견적번호(지난 견적의 번호도) · 의뢰 이름 · 주문 번호 · 고객 이름 · 아이디. 연동 상태의 주문 번호 링크는 「전체」 탭으로 연다(보낸 견적일 수 있다).
+- **트랙의 상태**는 상세의 금액과 같은 판정을 쓴다(`pcbTrackValue` · `bomTrackValue`, `lib/smartsmt-pricing.ts`) — 목록용 `loadSmtOrderTracks` 가 한 쪽의 의뢰를 한 번에 읽는다. 확정 전의 「검토 중」은 PCB 는 협력사 견적요청을 보냈을 때, 부품은 검토를 시작했을 때다.
+- **배지** — 「견적 보내기 전」 하나(`badge-counts` 의 `quotes`, 옛 `pricing`). PCB · 부품의 할 일은 그 트랙의 메뉴 배지에 그대로 든다.
+- **옛 주소** — `/admin/smt/pricing` 은 견적관리로 넘긴다(SMT 탭의 검색 · 탭은 지키고, PCB · 부품 탭의 것은 버린다). 발주·EQ · 선적·입고의 [PCB | 부품] 탭은 그대로다.
+
+**시험** — 단위: `smartsmt-supplied.test.ts`(조달 방식) · `smartsmt-pricing.test.ts`(트랙 상태) · `smartsmt.test.ts`(납기 날짜) · `smartsmt-badges.test.ts` · `routes/admin-smt.test.ts`(목록의 새 칸 · 검색 조건). e2e: `admin-smt`(칸 · 탭 · 지난 번호로 찾기 · PCB Case 왕복 · 옛 주소) · `smt-badges` · `smt-linked` · `smt-eq` · `smt-order-flow`.
+
+**운영** — `prisma migrate deploy` 1본(`20261215170000_smartsmt_due_on` — `sp_smt_quote.dueOn` 추가 + 이미 받은 견적을 견적서 원문에서 채움) + API · 웹 함께 재배포(배지 응답 모양이 바뀌었다).

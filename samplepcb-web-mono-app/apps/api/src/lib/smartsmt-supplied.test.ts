@@ -10,9 +10,16 @@ const { db } = vi.hoisted(() => ({
 }));
 vi.mock('./prisma', () => ({ prisma: db }));
 
-const { expectedSmtSupplied, loadSmtSupplied, resolveSmtSupplied, suppliedPartLinesFor, suppliedPartLinesOf, suppliedPartLinesOfText } = await import(
-  './smartsmt-supplied'
-);
+const {
+  expectedSmtSupplied,
+  loadSmtSupplied,
+  needsSuppliedPartLines,
+  resolveSmtSupplied,
+  smtSupplyModes,
+  suppliedPartLinesFor,
+  suppliedPartLinesOf,
+  suppliedPartLinesOfText,
+} = await import('./smartsmt-supplied');
 
 const event = (kind: string, action: string, minute: number, note: string | null = null) => ({
   kind,
@@ -36,6 +43,35 @@ beforeEach(() => {
   db.spSmtQuote.findUnique.mockResolvedValue(null);
   db.spSmtQuote.updateMany.mockResolvedValue({ count: 1 });
   db.spSmtSupplied.findMany.mockResolvedValue([]);
+});
+
+describe('요청 조달 방식(견적관리 목록, §15)', () => {
+  const modes = (processes: string[] | null, lines: number | null = 0): string[] =>
+    smtSupplyModes(processes, lines).map((item) => `${item.kind}:${item.mode}`);
+
+  it('시킨 것은 도급, 조립만 시킨 것은 사급 — PCB · 전자부품 · 메탈마스크 순서', () => {
+    expect(modes(['pcb', 'parts', 'stencil', 'smt'])).toEqual(['pcb:turnkey', 'parts:turnkey', 'stencil:turnkey']);
+    expect(modes(['smt'])).toEqual(['pcb:customer', 'parts:customer', 'stencil:customer']);
+    expect(modes(['pcb', 'parts', 'smt'])).toEqual(['pcb:turnkey', 'parts:turnkey', 'stencil:customer']);
+    // 공정 목록이 없는 견적서는 전부 시킨 것이다.
+    expect(modes(null)).toEqual(['pcb:turnkey', 'parts:turnkey', 'stencil:turnkey']);
+  });
+
+  it('부품을 시켰는데 고객이 보내는 줄이 있으면 일부 사급 — 줄 수를 함께 준다', () => {
+    expect(smtSupplyModes(['pcb', 'parts', 'stencil', 'smt'], 3)[1]).toEqual({ kind: 'parts', mode: 'partial', customerLines: 3 });
+  });
+
+  it('조립도 시키지 않았으면 안 시킨 품목은 해당 없음이다 — 고객이 보낼 일이 없다', () => {
+    expect(modes(['pcb'])).toEqual(['pcb:turnkey', 'parts:none', 'stencil:none']);
+    expect(modes(['pcb', 'parts'], 2)).toEqual(['pcb:turnkey', 'parts:turnkey', 'stencil:none']);
+  });
+
+  it('사급 줄 수는 부품과 조립을 함께 시킨 견적에서만 읽는다', () => {
+    expect(needsSuppliedPartLines(['parts', 'smt'])).toBe(true);
+    expect(needsSuppliedPartLines(null)).toBe(true);
+    expect(needsSuppliedPartLines(['smt'])).toBe(false);
+    expect(needsSuppliedPartLines(['parts'])).toBe(false);
+  });
 });
 
 describe('무엇이 사급인가', () => {

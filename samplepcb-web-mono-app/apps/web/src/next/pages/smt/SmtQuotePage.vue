@@ -573,7 +573,7 @@ async function copyRaw(): Promise<void> {
       <Button variant="outline" size="sm" as-child>
         <RouterLink :to="backTo">
           <ArrowLeftIcon />
-          받은 견적 목록으로
+          견적관리로
         </RouterLink>
       </Button>
     </div>

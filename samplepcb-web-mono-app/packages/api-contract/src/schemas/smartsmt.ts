@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AdminCaseCustomer, AdminEstimateCompany } from './admin';
 import { AdminSmtReview } from './smartsmt-review';
-import { AdminSmtAssembly, AdminSmtPart, AdminSmtShopOrder, AdminSmtTrackPrice } from './smartsmt-shop-order';
+import { AdminSmtAssembly, AdminSmtPart, AdminSmtShopOrder, AdminSmtTrackPrice, SMT_PART_KINDS, SMT_TRACKED_PART_KINDS } from './smartsmt-shop-order';
 
 // SmartSMT 연동 — 견적서 수신 계약 (docs/SMARTSMT_INTEGRATION.md).
 //
@@ -137,18 +137,15 @@ export type SmartsmtPullError = (typeof SMARTSMT_PULL_ERRORS)[number];
 // ── 관리자 화면 — /api/admin/smt/* (모듈 SMT) ───────────────────────────────────────────────
 // 금액 칸은 number | null 이다. **null = 미정, 0 = 0원** — 화면에서 둘을 섞지 않는다.
 
-/**
- * 받은 견적 목록의 탭. undetermined = 최종 금액이 미정(합계가 막혔거나 금액이 오지 않음).
- * unsent = 지금 견적을 고객에게 보내지 않음(확정 전) · sent = 보냄(확정) — SMT 메뉴 「견적」의 SMT 탭이 쓴다(§13.8).
- */
-export const ADMIN_SMT_ORDER_TABS = ['all', 'review', 'undetermined', 'unsent', 'sent'] as const;
+/** 견적관리 목록의 탭(§15). unsent = 지금 견적을 고객에게 보내지 않음(확정 전) · sent = 보냄(확정). */
+export const ADMIN_SMT_ORDER_TABS = ['all', 'unsent', 'sent'] as const;
 export type AdminSmtOrderTab = (typeof ADMIN_SMT_ORDER_TABS)[number];
 
 export const AdminSmtOrderListQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   tab: z.enum(ADMIN_SMT_ORDER_TABS).default('all'),
-  /** 주문 번호 · 고객 아이디 · 고객 이름 부분 일치. */
+  /** 견적번호(지난 견적 포함) · 의뢰 이름 · 주문 번호 · 고객 아이디 · 고객 이름 부분 일치. */
   search: z.string().trim().min(1).max(100).optional(),
 });
 export type AdminSmtOrderListQueryType = z.infer<typeof AdminSmtOrderListQuery>;
@@ -205,9 +202,55 @@ export const AdminSmtOrder = z.object({
 });
 export type AdminSmtOrderType = z.infer<typeof AdminSmtOrder>;
 
+/**
+ * 요청 조달 방식(§15) — 견적서가 시킨 공정과 사급 부품 줄 수로 가른다. 견적서의 parts_supply · metal_mask_supply 는
+ * 시키지 않은 품목도 '도급'으로 와서 쓰지 않는다.
+ *   turnkey 도급 · partial 일부 사급(부품을 시켰는데 고객이 보내는 줄이 있다) · customer 사급(조립은 시켰는데 이 품목은 안 시켰다)
+ *   · none 해당 없음(조립도 이 품목도 시키지 않았다)
+ */
+export const SMT_SUPPLY_MODES = ['turnkey', 'partial', 'customer', 'none'] as const;
+export type SmtSupplyMode = (typeof SMT_SUPPLY_MODES)[number];
+export const SMT_SUPPLY_MODE_LABELS: Readonly<Record<SmtSupplyMode, string>> = {
+  turnkey: '도급',
+  partial: '일부 사급',
+  customer: '사급',
+  none: '해당 없음',
+};
+export const AdminSmtSupplyMode = z.object({
+  kind: z.enum(SMT_PART_KINDS),
+  mode: z.enum(SMT_SUPPLY_MODES),
+  /** 고객이 보내는 부품 줄 수 — partial 일 때만. */
+  customerLines: z.number().nullable(),
+});
+export type AdminSmtSupplyModeType = z.infer<typeof AdminSmtSupplyMode>;
+
+/**
+ * 견적을 보내기 전 트랙의 진행(§15) — PCB · 부품이 각 트랙에서 확정돼야 SMT 견적을 보낼 수 있다(§13.8).
+ *   waiting 시작 전(PCB 는 협력사 견적요청 전, 부품은 검토 시작 전) · working 진행 중 · confirmed 확정
+ *   · unlinked 이어진 Case 가 없다(금액을 SMT 상세에서 직접 넣는다)
+ */
+export const SMT_TRACK_STEPS = ['waiting', 'working', 'confirmed', 'unlinked'] as const;
+export type SmtTrackStep = (typeof SMT_TRACK_STEPS)[number];
+export const AdminSmtOrderTrack = z.object({
+  kind: z.enum(SMT_TRACKED_PART_KINDS),
+  step: z.enum(SMT_TRACK_STEPS),
+  /** 그 트랙의 Case 번호. 이어지지 않았으면 null. */
+  refId: z.number().nullable(),
+});
+export type AdminSmtOrderTrackType = z.infer<typeof AdminSmtOrderTrack>;
+
+/** 견적관리 목록의 한 줄 — 주문 하나, 값은 모두 마지막에 받은 견적 기준. */
 export const AdminSmtOrderItem = AdminSmtOrder.extend({
+  /** 의뢰 이름 — 없으면 제조 파일 이름, 그것도 없으면 주문 번호. */
+  title: z.string(),
   /** 마지막에 받은 견적. */
   latest: AdminSmtQuoteSummary.nullable(),
+  /** 고객 희망 납기(YYYY-MM-DD). 지정하지 않았으면 null. */
+  dueOn: z.string().nullable(),
+  /** PCB · 전자부품 · 메탈마스크의 조달 방식. 견적이 없으면 빈 목록. */
+  supply: z.array(AdminSmtSupplyMode),
+  /** 시킨 PCB · 부품의 트랙 진행. 시키지 않은 것은 싣지 않는다. */
+  tracks: z.array(AdminSmtOrderTrack),
   /** 영카트 주문 상태(§13) — 담은 적이 없으면 state 'none'. 카트를 읽지 못하면 null(목록은 뜬다). */
   shopOrder: AdminSmtShopOrder.nullable(),
 });
@@ -223,10 +266,8 @@ export const AdminSmtOrderListResponse = z.object({
     /** 검색어를 뺀 탭별 주문 수. */
     counts: z.object({
       all: z.number(),
-      review: z.number(),
-      undetermined: z.number(),
-      unsent: z.number().default(0),
-      sent: z.number().default(0),
+      unsent: z.number(),
+      sent: z.number(),
     }),
   }),
 });

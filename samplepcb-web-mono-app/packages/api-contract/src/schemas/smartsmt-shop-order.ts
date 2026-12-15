@@ -610,8 +610,8 @@ export type AdminSmtPaymentListResponseType = z.infer<typeof AdminSmtPaymentList
 // 같은 일이 그 트랙의 메뉴(PCB · 스마트 BOM) 배지에도 든다 — 같은 건을 양쪽에서 보는 설계라 두 메뉴의 배지를 더하지 않는다.
 
 export const AdminSmtBadgeCounts = z.object({
-  /** 견적 — SMT: 견적 보내기 전 · 부품: 검토 대기. PCB 탭(진행현황)에는 강조 칸이 없다. */
-  pricing: z.object({ smt: z.number(), parts: z.number() }),
+  /** 견적관리 — 견적 보내기 전(§15). 부품 검토 대기는 더하지 않는다 — 같은 의뢰가 두 번 세어진다. */
+  quotes: z.number(),
   /** 발주·EQ — PCB: 발주 대기 + EQ 승인 대기 · 부품: 발주 대기 · SMT: 확인 요청 회신 옴. */
   pos: z.object({ pcb: z.number(), parts: z.number(), smt: z.number() }),
   /** 선적·입고 — PCB: 입고·처리 대기 · 부품: 내 차례. */

@@ -82,7 +82,7 @@ export type NextMenuBadge =
   | 'bomConfirmsNeedsAction'
   | 'bomShipmentPending'
   | 'bomClaimsPending'
-  | 'smtPricing'
+  | 'smtQuotes'
   | 'smtOrdersAwaiting'
   | 'smtPos'
   | 'smtLogistics'
@@ -226,9 +226,9 @@ const smartbomModule: NextModule = {
   ],
 };
 
-// SmartSMT(docs/SMARTSMT_INTEGRATION.md §4.6 · §13) — 받은 견적(목록·상세) → 견적 → 주문·결제 → 발주·EQ → 선적·입고 → 조립·배송 → 클레임, 아래에 연동 상태.
-// 배지는 메뉴마다 「지금 관리자 차례」(§13.20) — 단계 화면은 바깥 탭 [SMT | PCB | 부품] 건수의 합. 받은 견적 · 연동 상태는 배지가 없다.
-// 견적 · 발주·EQ · 선적·입고는 탭으로 PCB · 부품 · SMT 를 가르는 단계 화면이다(§13.8) — 그 트랙의 목록을 SMT 의뢰의 파트만으로 띄운다.
+// SmartSMT(docs/SMARTSMT_INTEGRATION.md §4.6 · §13) — 견적관리(목록·상세) → 주문·결제 → 발주·EQ → 선적·입고 → 조립·배송 → 클레임, 아래에 연동 상태.
+// 배지는 메뉴마다 「지금 관리자 차례」(§13.20) — 단계 화면은 바깥 탭 [SMT | PCB | 부품] 건수의 합, 견적관리는 견적 보내기 전. 연동 상태는 배지가 없다.
+// 발주·EQ · 선적·입고는 탭으로 PCB · 부품 · SMT 를 가르는 단계 화면이다(§13.8) — 그 트랙의 목록을 SMT 의뢰의 파트만으로 띄운다.
 const smtModule: NextModule = {
   key: 'smt',
   labelKey: 'admin.modules.smt',
@@ -239,15 +239,8 @@ const smtModule: NextModule = {
       labelKey: 'admin.menu.smtQuotes',
       icon: ReceiptText,
       to: () => ({ name: NEXT_SMT_ROUTES.quotes }),
+      badge: 'smtQuotes',
       activeRouteNames: [NEXT_SMT_ROUTES.quote],
-    },
-    {
-      key: 'smt-pricing',
-      routeName: NEXT_SMT_ROUTES.pricing,
-      labelKey: 'admin.menu.smtPricing',
-      icon: MessageSquareQuote,
-      to: () => ({ name: NEXT_SMT_ROUTES.pricing }),
-      badge: 'smtPricing',
     },
     {
       key: 'smt-orders',

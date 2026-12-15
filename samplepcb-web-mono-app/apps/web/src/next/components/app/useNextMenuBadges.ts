@@ -48,7 +48,7 @@ export function useNextMenuBadges(): ComputedRef<Record<NextMenuBadge, number>> 
   const { data: bomShipmentPending } = useBomShipmentPendingCount(isAdminUser);
   const { data: bomClaimsPending } = useBomClaimsPendingCount(isAdminUser);
 
-  // SMT — 메뉴마다 「지금 관리자 차례」 한 벌(docs/SMARTSMT_INTEGRATION.md §13.20). 단계 화면(견적 · 발주·EQ · 선적·입고)의
+  // SMT — 메뉴마다 「지금 관리자 차례」 한 벌(docs/SMARTSMT_INTEGRATION.md §13.20). 단계 화면(발주·EQ · 선적·입고)의
   // 배지는 그 화면 바깥 탭 [SMT | PCB | 부품] 건수의 합이다 — 같은 수가 그 트랙의 메뉴(PCB · 스마트 BOM) 배지에도 든다.
   const { data: smt } = useSmtBadgeCounts(isAdminUser);
   const sum = (values: Record<string, number> | undefined): number =>
@@ -74,7 +74,7 @@ export function useNextMenuBadges(): ComputedRef<Record<NextMenuBadge, number>> 
     bomConfirmsNeedsAction: bomConfirmsNeedsAction.value ?? 0,
     bomShipmentPending: bomShipmentPending.value ?? 0,
     bomClaimsPending: bomClaimsPending.value ?? 0,
-    smtPricing: sum(smt.value?.pricing),
+    smtQuotes: smt.value?.quotes ?? 0,
     smtOrdersAwaiting: smt.value?.orders ?? 0,
     smtPos: sum(smt.value?.pos),
     smtLogistics: sum(smt.value?.logistics),

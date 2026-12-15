@@ -377,9 +377,17 @@ const routes: RouteRecordRaw[] = [
         name: NEXT_SMT_ROUTES.quote,
         component: () => import('./next/pages/smt/SmtQuotePage.vue'),
       },
+      // 2026-12-15 「견적」 단계 화면을 견적관리로 합쳤다(§15). 옛 주소는 견적관리로 보낸다 — 안쪽 목록의 상태(tab · page · q)는
+      // 그 목록이 SMT 견적이었을 때만 잇는다(PCB · 부품 탭의 것은 다른 목록의 이름이다).
+      {
+        path: 'smt/pricing',
+        redirect: ({ query: { track, ...query } }) => ({
+          name: NEXT_SMT_ROUTES.quotes,
+          query: track === undefined || track === 'smt' ? query : {},
+        }),
+      },
       { path: 'smt/orders', name: NEXT_SMT_ROUTES.orders, component: () => import('./next/pages/smt/SmtOrdersPage.vue') },
       // 단계 화면(docs/SMARTSMT_INTEGRATION.md §13.8) — 탭으로 PCB · 부품 · SMT 를 갈라 그 트랙의 목록 화면을 그대로 띄운다(SMT 의뢰의 파트만).
-      { path: 'smt/pricing', name: NEXT_SMT_ROUTES.pricing, component: () => import('./next/pages/smt/SmtTrackPage.vue'), props: { stage: 'pricing' } },
       { path: 'smt/pos', name: NEXT_SMT_ROUTES.pos, component: () => import('./next/pages/smt/SmtTrackPage.vue'), props: { stage: 'pos' } },
       { path: 'smt/logistics', name: NEXT_SMT_ROUTES.logistics, component: () => import('./next/pages/smt/SmtTrackPage.vue'), props: { stage: 'logistics' } },
       // 조립 · 배송 큐(§13.9) — 결제된 의뢰가 자재 대기 · 조립 · 배송 가운데 어디에 있는가.

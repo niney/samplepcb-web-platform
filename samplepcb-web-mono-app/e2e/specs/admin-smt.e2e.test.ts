@@ -1,7 +1,8 @@
-// SMT 관리자 화면 — 받은 견적 목록 · 견적 상세 · 연동 상태 (docs/SMARTSMT_INTEGRATION.md §4.6)
+// SMT 관리자 화면 — 견적관리 목록 · 견적 상세 · 연동 상태 (docs/SMARTSMT_INTEGRATION.md §4.6 · §15)
 //
 // 무엇을 지키는가:
-//   ① 목록: 주문 단위 한 줄 · 탭 건수 · 최종 금액이 null 이면 '미정'(0원이 아니다) + SMT 작업비 보조 · 상태/막힘/회원 아님 표지
+//   ① 목록(§15): 주문 단위 한 줄 · 처음 여는 탭은 「견적 보내기 전」 · 조달 방식 · 트랙마다의 검토 상태 · 희망 납기 ·
+//      확정 전 금액은 '추정', 추정도 없으면 '미정'(0원이 아니다) · 지난 견적번호로 찾기 · 옛 주소(/smt/pricing) 넘김
 //   ② 상세: 금액(통합 합계) · 견적 줄 · 블록 사유("합계에 드는가") · 동봉 파일 · 이력, 파일 내려받기가 실제 내용을 준다
 //   ③ 이력에서 이전 견적으로 옮겨 가고 '최신 견적 아님'이 붙는다, 목록 복귀가 검색을 지킨다
 //   ④ 연동 상태에 수신 기록이 보인다(SmartSMT 가 보낸 시도)
@@ -91,8 +92,8 @@ const ADMIN = { mbId: 'e2e-admin', isAdmin: true } as const;
 
 interface Counts {
   all: number;
-  review: number;
-  undetermined: number;
+  unsent: number;
+  sent: number;
 }
 interface FileRow {
   id: bigint;
@@ -234,7 +235,7 @@ async function snapTop(page: Page, name: string): Promise<void> {
   await snap(page, name);
 }
 
-describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연동 상태', () => {
+describe.skipIf(!RUN)('SMT 관리자 화면 — 견적관리 · 상세 · 연동 상태', () => {
   let baseline: Counts;
   let member: string;
   let session: E2eSession;
@@ -294,33 +295,42 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     if (left !== 0) throw new Error(`정리 뒤 ${PREFIX} 잔재 ${String(left)}행`);
   });
 
-  test('목록 — 주문 한 줄 · 탭 건수 · 미정 표기 · 배지', async () => {
+  test('목록 — 주문 한 줄 · 탭 건수 · 조달 방식 · 검토 상태 · 금액', async () => {
     const { page } = session;
     await page.goto(`/app/admin/smt/quotes?q=${encodeURIComponent(PREFIX)}`);
     await orderRow(page, ORDER_A).waitFor();
     expect(await page.locator(`[data-testid^="smt-order-${PREFIX}"]`).count()).toBe(3);
 
-    // 탭 건수는 검색어를 뺀 전체 기준 — 이 실행이 더한 만큼 늘었다.
+    await page.getByRole('heading', { level: 1, name: '견적관리' }).waitFor();
+    expect((await page.locator('thead th').allTextContents()).map((text) => text.trim())).toEqual([
+      '', '견적번호', '고객', '요청 조달 방식', '견적 검토 상태', '희망 납기', '수량', '금액 (VAT 포함)',
+    ]);
+
+    // 처음 여는 탭은 「견적 보내기 전」. 탭 건수는 검색어를 뺀 전체 기준 — 이 실행이 더한 만큼 늘었다.
     expect(await tabText(page, '전체')).toBe(`전체${String(baseline.all + 3)}`);
-    expect(await tabText(page, '검토 필요')).toBe(`검토필요${String(baseline.review + 1)}`);
-    expect(await tabText(page, '합계 미확정')).toBe(`합계미확정${String(baseline.undetermined + 1)}`);
+    expect(await tabText(page, '견적 보내기 전')).toBe(`견적보내기전${String(baseline.unsent + 3)}`);
+    expect(await tabText(page, '견적 보냄')).toBe(`견적보냄${String(baseline.sent)}`);
+    expect(await page.getByRole('tab', { name: /^견적 보내기 전/ }).getAttribute('data-state')).toBe('active');
 
-    // 주문 A — 마지막 견적(A2)이 대표: 최종 금액 미정 + SMT 작업비 보조, 검토 필요 · 합계 막힘, 견적 2건.
+    /** 한 칸의 글 — 빈칸을 하나로. */
+    const cell = async (orderId: string, testid: string): Promise<string> =>
+      ((await orderRow(page, orderId).getByTestId(testid).innerText()) ?? '').replace(/\s+/g, ' ').trim();
+
+    // 주문 A — 마지막 견적(A2)이 대표. 합계가 막혀 추정도 없으니 금액은 미정이다.
+    expect(await cell(ORDER_A, 'smt-row-quote')).toBe(QUOTE_A2);
+    expect(await cell(ORDER_A, 'smt-row-supply')).toBe('전체 · 도급');
+    expect(await cell(ORDER_A, 'smt-row-due')).toBe('미지정'); // 이 견본은 납기를 적지 않았다(있는 쪽은 주문 E)
+    expect(await cell(ORDER_A, 'smt-row-amount')).toBe('미정');
+    // 거버를 함께 받아 PCB Case 가 생겼다 — 아직 손대지 않았으니 대기. SMT 도 검토 전이다.
+    expect(await cell(ORDER_A, 'smt-row-track-pcb')).toBe('PCB 대기');
+    expect(await cell(ORDER_A, 'smt-row-track-smt')).toBe('SMT 대기');
     const rowA = (await orderRow(page, ORDER_A).textContent()) ?? '';
-    expect(rowA).toContain('미정');
-    expect(rowA).toContain('SMT 작업비 1,042,826원');
-    expect(rowA).toContain('검토 필요');
-    expect(rowA).toContain('합계 막힘: PCB');
     expect(rowA).toContain(member);
-    expect(rowA).toContain('샘플');
     expect(rowA).not.toContain('회원 아님');
-    expect(((await orderRow(page, ORDER_A).locator('td').nth(7).textContent()) ?? '').trim()).toBe('2');
 
-    // 주문 C — 정상: 최종 금액(통합 합계)이 금액으로, 미정 아님.
-    const rowC = (await orderRow(page, ORDER_C).textContent()) ?? '';
-    expect(rowC).toContain('1,186,232원');
-    expect(rowC).toContain('계산 완료');
-    expect(rowC).not.toContain('미정');
+    // 주문 C — SmartSMT 가 낸 합계가 있어도 우리가 보내기 전이면 '추정'이다. 파일이 없어 PCB Case 도 없다.
+    expect(await cell(ORDER_C, 'smt-row-amount')).toBe('추정 1,186,232원');
+    expect(await cell(ORDER_C, 'smt-row-track-pcb')).toBe('PCB 연결 없음');
 
     // 주문 D — 우리 회원이 아닌 주인.
     const rowD = (await orderRow(page, ORDER_D).textContent()) ?? '';
@@ -333,15 +343,45 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
 
     await snapTop(page, 'admin-smt-list');
 
-    // 탭 — 검토 필요 · 합계 미확정에는 주문 A 만.
-    for (const name of ['검토 필요', '합계 미확정']) {
-      await page.getByRole('tab', { name: new RegExp(`^${name}`) }).click();
-      await page.waitForURL(/tab=(review|undetermined)/);
-      await expect.poll(() => page.locator(`[data-testid^="smt-order-${PREFIX}"]`).count()).toBe(1);
-      expect(await orderRow(page, ORDER_A).count()).toBe(1);
-    }
+    // 탭 — 아직 아무것도 보내지 않았으니 「견적 보냄」에는 없다.
+    await page.getByRole('tab', { name: /^견적 보냄/ }).click();
+    await page.waitForURL(/tab=sent/);
+    await expect.poll(() => page.locator(`[data-testid^="smt-order-${PREFIX}"]`).count()).toBe(0);
+    await page.getByText('이 탭에는 검색 결과가 없습니다 — 「전체」 탭에서도 찾아보세요.').waitFor();
     await page.getByRole('tab', { name: /^전체/ }).click();
     await expect.poll(() => page.locator(`[data-testid^="smt-order-${PREFIX}"]`).count()).toBe(3);
+  });
+
+  test('목록 — 지난 견적번호로도 찾고, PCB 표지는 그 Case 로 간다', async () => {
+    const { page } = session;
+    // A1 은 지난 견적이다 — 그 번호로 찾아도 주문 A 가 나오고, 줄은 마지막 견적(A2)을 보인다.
+    await page.goto(`/app/admin/smt/quotes?q=${encodeURIComponent(QUOTE_A1)}`);
+    await orderRow(page, ORDER_A).waitFor();
+    expect(await page.locator('[data-testid^="smt-order-"]').count()).toBe(1);
+    expect(((await orderRow(page, ORDER_A).getByTestId('smt-row-quote').textContent()) ?? '').trim()).toBe(QUOTE_A2);
+    // 표지를 누르면 상세가 아니라 PCB Case 로 — 돌아가기는 견적관리를 말한다.
+    await orderRow(page, ORDER_A).getByTestId('smt-row-track-pcb').click();
+    await page.waitForURL(/\/app\/admin\/pcb\/cases\/\d+/);
+    await page.getByRole('link', { name: 'SMT 견적관리', exact: true }).waitFor();
+  });
+
+  test('옛 단계 화면 주소(/smt/pricing)는 견적관리로 넘긴다', async () => {
+    const { page } = session;
+    await page.goto(`/app/admin/smt/pricing?track=smt&tab=all&q=${encodeURIComponent(ORDER_A)}`);
+    await page.waitForURL(/\/app\/admin\/smt\/quotes\?/);
+    expect(new URL(page.url()).searchParams.get('q')).toBe(ORDER_A);
+    await orderRow(page, ORDER_A).waitFor();
+    // PCB · 부품 탭의 쪽 · 탭 이름은 견적관리의 것이 아니라 버린다.
+    await page.goto('/app/admin/smt/pricing?track=pcb&tab=todo_po&page=3');
+    await page.waitForURL(/\/app\/admin\/smt\/quotes/);
+    expect(new URL(page.url()).searchParams.get('track')).toBeNull();
+    await expect.poll(() => page.getByRole('tab', { name: /^견적 보내기 전/ }).getAttribute('data-state')).toBe('active');
+    // 왼쪽 메뉴 — 견적관리 하나다.
+    expect(await page.locator('a[data-menu="smt-quotes"]').count()).toBe(1);
+    expect(await page.locator('a[data-menu="smt-pricing"]').count()).toBe(0);
+    // 뒤 시험이 이어 쓰는 목록으로 돌려 둔다.
+    await page.goto(`/app/admin/smt/quotes?tab=all&q=${encodeURIComponent(PREFIX)}`);
+    await orderRow(page, ORDER_A).waitFor();
   });
 
   test('줄을 눌러 상세 — 분석 결과 · 예상 견적 · 블록 사유 · 파일 · 이력', async () => {
@@ -441,7 +481,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     expect(totalsA1).not.toContain('미정');
     expect(await page.getByText('합계가 막혔습니다').count()).toBe(0);
 
-    await page.getByRole('link', { name: '받은 견적으로' }).click();
+    await page.getByRole('link', { name: '견적관리로' }).click();
     await page.waitForURL(/\/app\/admin\/smt\/quotes\?/);
     expect(new URL(page.url()).searchParams.get('q')).toBe(PREFIX);
     await orderRow(page, ORDER_A).waitFor();
@@ -478,9 +518,10 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     }
     await snapTop(page, 'admin-smt-link');
 
-    // 주문 번호 → 받은 견적 검색.
+    // 주문 번호 → 견적관리 검색(보낸 견적일 수 있어 「전체」 탭).
     await logs.getByRole('link', { name: ORDER_C }).click();
     await page.waitForURL(/\/app\/admin\/smt\/quotes\?/);
+    expect(new URL(page.url()).searchParams.get('tab')).toBe('all');
     await orderRow(page, ORDER_C).waitFor();
   });
 
@@ -494,7 +535,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
       await link.waitFor();
       expect(await link.getAttribute('href')).toBe('/app/admin/smt/quotes');
       await link.click();
-      await legacy.page.getByRole('heading', { level: 1, name: '받은 견적' }).waitFor();
+      await legacy.page.getByRole('heading', { level: 1, name: '견적관리' }).waitFor();
     } finally {
       await legacy.close();
     }
@@ -538,11 +579,8 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
 
     await page.goto(`/app/admin/smt/quotes?q=${encodeURIComponent(ORDER_E)}`);
     await orderRow(page, ORDER_E).waitFor();
-    const rowE = (await orderRow(page, ORDER_E).textContent()) ?? '';
-    expect(rowE).toContain('미정');
-    expect(rowE).toContain('추정 509,575원');
-    expect(rowE).not.toContain('SMT 작업비 미정');
-    expect(rowE).toContain('합계 막힘: 부품, 배송, SMT 작업비');
+    expect(((await orderRow(page, ORDER_E).getByTestId('smt-row-amount').textContent()) ?? '').trim()).toBe('추정 509,575원');
+    expect(((await orderRow(page, ORDER_E).getByTestId('smt-row-due').textContent()) ?? '').trim()).toBe('2026-11-20');
 
     await orderRow(page, ORDER_E).click();
     await page.waitForURL(/\/app\/admin\/smt\/quotes\/\d+/);
@@ -748,9 +786,11 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     expect((await page.getByTestId('smt-report-confirmed').textContent()) ?? '').toContain('314,116원');
     await page.getByTestId('smt-report-close').click();
     await page.getByTestId('smt-report-dialog').waitFor({ state: 'detached' });
-    await page.goto(`/app/admin/smt/quotes?q=${encodeURIComponent(ORDER_E)}`);
+    await page.goto(`/app/admin/smt/quotes?tab=sent&q=${encodeURIComponent(ORDER_E)}`);
     await orderRow(page, ORDER_E).waitFor();
-    expect((await orderRow(page, ORDER_E).getByTestId('smt-row-confirmed').textContent()) ?? '').toContain('확정 314,116원');
+    expect(((await orderRow(page, ORDER_E).getByTestId('smt-row-amount').textContent()) ?? '').trim()).toBe('314,116원');
+    expect(((await orderRow(page, ORDER_E).getByTestId('smt-row-sent').textContent()) ?? '').trim()).toBe('견적 보냄');
+    expect(await orderRow(page, ORDER_E).getByTestId('smt-row-track-pcb').count()).toBe(0);
 
     // 되돌리기 → SmartSMT 금액으로.
     await orderRow(page, ORDER_E).click();
@@ -813,14 +853,15 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
     expect(await totalText()).toBe('273,944원');
     await snapTop(page, 'admin-smt-detail-parts');
 
-    // 되돌리기 → 부품 줄도 SmartSMT 값으로. 목록의 확정 표시도 없다.
+    // 되돌리기 → 부품 줄도 SmartSMT 값으로. 목록에서도 「견적 보내기 전」으로 돌아간다.
     await page.getByTestId('smt-review-revert').click();
     await expect.poll(panelStatus).toContain('고치지 않음');
     await expect.poll(async () => page.getByTestId('smt-part-qty-0').inputValue()).toBe('');
     await expect.poll(totalText).toBe('269,412원');
     await page.goto(`/app/admin/smt/quotes?q=${encodeURIComponent(ORDER_E)}`);
     await orderRow(page, ORDER_E).waitFor();
-    expect(await orderRow(page, ORDER_E).getByTestId('smt-row-confirmed').count()).toBe(0);
+    expect(await orderRow(page, ORDER_E).getByTestId('smt-row-sent').count()).toBe(0);
+    expect(((await orderRow(page, ORDER_E).getByTestId('smt-row-amount').textContent()) ?? '').trim()).toBe('추정 509,575원');
     expect(session.pageErrors).toEqual([]);
   });
 
@@ -1650,7 +1691,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 받은 견적 · 상세 · 연�
       (await fetch(`${FILE_SERVER_URL}/api/download/${encodeURIComponent(token)}`)).status;
     expect(await fileStatus(stored[0]?.pathToken ?? '')).toBe(200);
 
-    await page.goto(`/app/admin/smt/quotes?q=${encodeURIComponent(PREFIX)}`);
+    await page.goto(`/app/admin/smt/quotes?tab=all&q=${encodeURIComponent(PREFIX)}`);
     await orderRow(page, ORDER_F).waitFor();
     await orderRow(page, ORDER_G).waitFor();
     expect(await page.getByRole('button', { name: /^선택 \d+건 영구 삭제$/ }).isDisabled()).toBe(true);

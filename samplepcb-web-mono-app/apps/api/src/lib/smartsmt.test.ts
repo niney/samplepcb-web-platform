@@ -101,6 +101,7 @@ describe('SmartSMT 견적서에서 목록용 값 뽑기', () => {
       ownerName: null,
       title: null,
       processes: null,
+      dueOn: null,
       manifest: [],
     });
   });
@@ -171,6 +172,19 @@ describe('SmartSMT 동봉 파일 대조', () => {
 });
 
 describe('SmartSMT 견적서 — 의뢰 이름 · 공정', () => {
+  it('희망 납기(header.due_date)는 실재하는 날짜만 담는다(§15)', () => {
+    const envelope = buildSampleEnvelope() as { header: Record<string, unknown> };
+    const dueOn = (value: unknown): string | null => {
+      envelope.header.due_date = value;
+      return summarize(envelope).dueOn;
+    };
+    expect(dueOn('2026-11-20')).toBe('2026-11-20');
+    expect(dueOn('2026-02-30')).toBeNull();
+    expect(dueOn('11월 말')).toBeNull();
+    expect(dueOn(20261120)).toBeNull();
+    expect(dueOn(null)).toBeNull();
+  });
+
   it('의뢰 이름(header.title)과 주문 공정(header.processes)을 뽑는다', () => {
     const envelope = buildSampleEnvelope({ review: true }) as { header: Record<string, unknown> };
     envelope.header.title = '  MULTI_MAIN_REV0  ';

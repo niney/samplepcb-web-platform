@@ -402,26 +402,27 @@ describe.skipIf(!RUN)('SMT 의뢰와 PCB · 스마트 BOM 프로세스의 연계
     await notice.getByTestId('smt-parent-open').click();
     await page.getByTestId('smt-panel-tracks').waitFor();
 
-    // SMT 메뉴의 단계 화면 — 탭이 그 트랙의 목록을 SMT 의뢰의 파트만으로 띄운다.
-    const firstTabText = async (): Promise<string> => (await page.getByTestId('smt-track-tabs').innerText()).replace(/s+/g, ' ');
-    await gotoApp(page, '/admin/smt/pricing?track=pcb&tab=all');
-    await page.getByTestId('smt-track-page').waitFor();
-    expect(await firstTabText()).toContain('SMT 견적');
+    // PCB · 부품 메뉴에서 출처를 SMT 로 거르면 SMT 의뢰의 파트만 남는다(SMT 메뉴에 같은 목록을 또 두지 않는다, §15).
+    await gotoApp(page, '/admin/pcb/cases?tab=all&origin=smt');
     await page.getByText(`[SMT] ${TITLE}`).first().waitFor();
     // 거른 목록이다 — 보이는 줄은 모두 [SMT] 표지를 단다.
     const rowCount = await page.locator('tbody tr').count();
     expect(rowCount).toBeGreaterThan(0);
     expect(await page.getByTestId('smt-tag').count()).toBe(rowCount);
-    await snap(page, 'smt-linked-stage-pricing-pcb');
-    // 부품은 고객 회신까지 확정했다(③) — 견적관리의 '회신 완료' 탭에 있다.
-    await gotoApp(page, '/admin/smt/pricing?track=parts&tab=answered');
+    await snap(page, 'smt-linked-origin-pcb');
+    // 부품은 고객 회신까지 확정했다(③) — 스마트 BOM 견적관리의 '회신 완료' 탭에 있다.
+    await gotoApp(page, '/admin/smartbom/quotes?tab=answered&origin=smt');
     await page.getByText(`[SMT] ${TITLE}`).first().waitFor();
-    await snap(page, 'smt-linked-stage-pricing-parts');
-    // SMT 탭 — 보낸 견적 · 보내기 전으로 가른 의뢰 목록. 이 의뢰는 견적을 보냈다.
-    await gotoApp(page, `/admin/smt/pricing?track=smt&tab=sent&q=${encodeURIComponent(ORDER)}`);
-    await page.getByText(ORDER).first().waitFor();
-    await snap(page, 'smt-linked-stage-pricing-smt');
-    // 발주·EQ · 선적·입고 — 화면이 뜨고 출처가 걸린다(이 의뢰는 아직 발주 전이라 줄은 없을 수 있다).
+    await snap(page, 'smt-linked-origin-parts');
+    // SMT 견적관리 — 이 의뢰는 견적을 보냈다.
+    await gotoApp(page, `/admin/smt/quotes?tab=sent&q=${encodeURIComponent(ORDER)}`);
+    const sentRow = page.getByTestId(`smt-order-${ORDER}`);
+    await sentRow.waitFor();
+    expect((await sentRow.getByTestId('smt-row-title').innerText()).trim()).toBe(TITLE);
+    expect((await sentRow.getByTestId('smt-row-sent').innerText()).trim()).toBe('견적 보냄');
+    await snap(page, 'smt-linked-quotes-sent');
+    // 발주·EQ · 선적·입고 — 탭이 그 트랙의 목록을 SMT 의뢰의 파트만으로 띄운다(이 의뢰는 아직 발주 전이라 줄은 없을 수 있다).
+    const firstTabText = async (): Promise<string> => (await page.getByTestId('smt-track-tabs').innerText()).replace(/\s+/g, ' ');
     for (const stage of ['pos', 'logistics']) {
       await gotoApp(page, `/admin/smt/${stage}`);
       await page.getByTestId('smt-track-page').waitFor();

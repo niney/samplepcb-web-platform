@@ -4,16 +4,13 @@ import { useRoute, useRouter } from 'vue-router';
 import { ArrowDownToLineIcon, ArrowRightIcon, CircleCheckIcon, InfoIcon, TriangleAlertIcon } from '@lucide/vue';
 import {
   ADMIN_SMT_ORDER_TABS,
-  SMARTSMT_STRATEGY_LABELS,
   isSmartsmtProtectedOrder,
-  smartsmtLabel,
   type AdminSmtOrderItemType,
   type AdminSmtOrderTab,
   type AdminSmtPullResponseType,
 } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
 import { confirmDialog, promptDialog } from '@/next/lib/dialog';
-import { useAdminOrigin } from '@/next/lib/admin-origin';
 import { queryPage, queryString, queryTab, replaceSmtListQuery, smtQuoteTo } from '@/next/smt-navigation';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
 import { Badge } from '@/next/components/ui/badge';
@@ -28,15 +25,11 @@ import SelectionBar from '@/next/components/common/SelectionBar.vue';
 import TableCard from '@/next/components/common/TableCard.vue';
 import TableEmptyRow from '@/next/components/common/TableEmptyRow.vue';
 import type { QueueTab } from '@/next/components/common/queue-tabs';
-import {
-  smtBlockedBadge,
-  smtMemberBadge,
-  smtQuoteStatusBadge,
-  smtShopOrderBadge,
-  smtSourceBadge,
-} from '@/next/components/smt/smt-badges';
+import SmtReviewStateCell from '@/next/components/smt/SmtReviewStateCell.vue';
+import SmtSupplyCell from '@/next/components/smt/SmtSupplyCell.vue';
+import { smtMemberBadge } from '@/next/components/smt/smt-badges';
 import { smtDeleteConfirmMessage, smtDeleteOutcome, type SmtDeleteOutcome } from '@/next/components/smt/smt-delete';
-import { smtAmount, smtCount, smtDateTime, smtEstimate, smtPullReplayNote } from '@/next/components/smt/smt-format';
+import { smtAmount, smtCount, smtEstimate, smtPullReplayNote } from '@/next/components/smt/smt-format';
 import {
   findSmtQuoteRowId,
   useAdminSmtOrders,
@@ -45,9 +38,9 @@ import {
   type AdminSmtOrderFilters,
 } from '@/next/components/smt/useAdminSmt';
 
-// SMT 받은 견적 — docs/SMARTSMT_INTEGRATION.md §4.6. SmartSMT 가 계산을 끝내 보낸 견적서를 주문 단위로 본다
+// SMT 견적관리 — docs/SMARTSMT_INTEGRATION.md §15. SmartSMT 가 보낸 견적서를 주문 단위로 보고, 검토해 고객에게 보낸다
 // (한 주문에 견적이 여럿이면 마지막에 받은 견적이 한 줄을 대표한다). 줄을 누르면 그 견적의 상세로 간다.
-// 금액: **최종 금액 = 통합 합계(finalTotal)**, null 이면 '미정'(0원이 아니다) — 그때는 SMT 작업비(smtTotal)를 보조로 보인다.
+// 금액: 담당자가 확정해 보낸 합계(부가세 포함). 그 전에는 SmartSMT 의 계산이라 늘 '추정'을 붙이고, 그것도 없으면 '미정'(0원이 아니다).
 // 견적서 가져오기 = 전송을 놓쳤을 때 주문 번호로 SmartSMT 에서 당겨 오기(파일 없음, SmartSMT 보관 24시간).
 // 선택 삭제 = 현재 쪽의 주문을 체크해 통째로 지운다(하드 삭제, §11). 확정한 주문도 막지 않고 확인창이 안내한다.
 // 삭제 금지 주문(SMARTSMT_PROTECTED_ORDER_IDS)과 고객이 주문한 의뢰(영카트 주문됨, §13)는 체크를 잠근다.
@@ -55,9 +48,8 @@ import {
 const route = useRoute();
 const router = useRouter();
 
-// 「견적」 단계 화면(SmtTrackPage)의 SMT 탭으로 열렸으면(§13.8) 아직 고객에게 보내지 않은 견적부터 보인다.
-const embedded = useAdminOrigin() !== null;
-const initialTab = queryTab(route.query.tab, ADMIN_SMT_ORDER_TABS, embedded ? 'unsent' : 'all');
+// 처음 여는 칸은 견적 보내기 전 — 메뉴 배지가 센 칸이다(§13.20).
+const initialTab = queryTab(route.query.tab, ADMIN_SMT_ORDER_TABS, 'unsent');
 const tab = ref<AdminSmtOrderTab>(initialTab);
 const filters = ref<AdminSmtOrderFilters>({
   page: queryPage(route.query.page),
@@ -71,16 +63,19 @@ const rows = computed(() => list.data.value?.data.items ?? []);
 const total = computed(() => list.data.value?.data.total ?? 0);
 const counts = computed(() => list.data.value?.data.counts ?? null);
 
-// 건수는 검색어를 뺀 탭별 주문 수(서버). 검토 필요 · 보내기 전은 담당자가 볼 차례라 건수를 강조한다 — 둘 다 확정 전인 견적이다.
-// 「견적」 단계 화면의 탭으로 열리면 강조는 보내기 전 하나다: 그 수가 바깥 탭 · 메뉴 배지의 수이고(§13.20), 검토 필요는 그 안에 든다.
+// 건수는 검색어를 뺀 탭별 주문 수(서버). 견적을 보냈는가 = 담당자가 확정했는가(§13.8).
 const tabs = computed<QueueTab<AdminSmtOrderTab>[]>(() => [
   { key: 'all', label: '전체', count: counts.value?.all ?? null },
-  { key: 'review', label: '검토 필요', count: counts.value?.review ?? null, attention: !embedded },
-  { key: 'undetermined', label: '합계 미확정', count: counts.value?.undetermined ?? null },
-  // 지금 견적을 고객에게 보냈는가 — PCB · 부품의 확정가가 모이면 보낸다(§13.8).
   { key: 'unsent', label: '견적 보내기 전', count: counts.value?.unsent ?? null, attention: true },
   { key: 'sent', label: '견적 보냄', count: counts.value?.sent ?? null },
 ]);
+const emptyText = computed(() => {
+  if (filters.value.q.trim() !== '') {
+    return tab.value === 'all' ? '검색 결과가 없습니다.' : '이 탭에는 검색 결과가 없습니다 — 「전체」 탭에서도 찾아보세요.';
+  }
+  if (tab.value === 'unsent') return '보낼 견적이 없습니다.';
+  return tab.value === 'sent' ? '아직 보낸 견적이 없습니다.' : '견적이 없습니다 — SmartSMT 가 견적서를 보내면 여기에 쌓입니다.';
+});
 
 watch(tab, (key) => {
   filters.value = { ...filters.value, tab: key, page: 1 };
@@ -101,17 +96,22 @@ watch(
   { deep: true, immediate: true },
 );
 
-// 줄마다 배지를 한 번만 고른다(템플릿에서 같은 함수를 여러 번 부르지 않게).
+/** 금액 한 칸 — 확정해 보낸 합계, 없으면 추정(SmartSMT 의 계산), 그것도 없으면 미정. */
+const amountOf = (latest: AdminSmtOrderItemType['latest']): { text: string; tone: string } => {
+  if (latest === null) return { text: '—', tone: 'text-muted-foreground' };
+  if (latest.reviewStatus === 'confirmed') return { text: smtAmount(latest.reviewTotal, latest.currency), tone: 'font-medium' };
+  const estimate = smtEstimate(latest.finalTotal ?? latest.finalEstimatedTotal, latest.currency);
+  return estimate === null ? { text: smtAmount(null), tone: 'text-warning' } : { text: estimate, tone: 'text-muted-foreground' };
+};
+
 const viewRows = computed(() =>
   rows.value.map((row) => ({
     row,
     latest: row.latest,
     member: smtMemberBadge(row.ownerIsMember),
-    status: row.latest === null ? null : smtQuoteStatusBadge(row.latest.quoteStatus),
-    blocked: row.latest === null ? null : smtBlockedBadge(row.latest.blockedBy),
-    pulled: row.latest?.source === 'pull' ? smtSourceBadge(row.latest.source) : null,
-    // 영카트 주문 상태(§13) — 장바구니 · 주문됨(입금 대기 / 결제 완료) · 주문 취소. 담지 않았으면 배지가 없다.
-    shop: smtShopOrderBadge(row.shopOrder),
+    amount: amountOf(row.latest),
+    // 주문 번호 · 견적 수는 칸을 두지 않는다 — 견적번호에 올려 두면 보인다(찾기는 주문 번호로도 된다).
+    numberHint: `주문 번호 ${row.orderId} · 받은 견적 ${String(row.quoteCount)}건`,
     // 삭제 금지 주문 — 체크를 잠근다(서버도 건너뛴다).
     protectedOrder: isSmartsmtProtectedOrder(row.orderId),
     // 지울 수 없는 주문 — 삭제 금지 주문, 그리고 고객이 주문한 의뢰(주문을 취소해야 지울 수 있다).
@@ -244,8 +244,8 @@ function openPulledQuote(): void {
 <template>
   <div class="flex flex-col gap-6">
     <PageHeader
-      title="받은 견적"
-      description="SmartSMT 가 계산해 보낸 SMT 견적서 — 주문 한 건에 한 줄(마지막 견적 기준). 최종 금액은 PCB·부품·배송까지 더한 통합 합계입니다."
+      title="견적관리"
+      description="SMT 견적을 검토해 고객에게 보냅니다 — 주문 한 건에 한 줄(마지막 견적 기준). PCB·부품이 확정돼야 보낼 수 있습니다."
     >
       <template #actions>
         <Button @click="void openPull()">
@@ -292,7 +292,7 @@ function openPulledQuote(): void {
 
     <QueueTabs v-model="tab" :tabs="tabs">
       <template #end>
-        <SearchInput v-model="searchText" placeholder="주문 번호·고객 이름·아이디 검색" @search="applySearch" />
+        <SearchInput v-model="searchText" placeholder="견적번호·의뢰 이름·고객 검색" @search="applySearch" />
       </template>
     </QueueTabs>
 
@@ -310,14 +310,13 @@ function openPulledQuote(): void {
                 @change="toggleAll"
               />
             </TableHead>
-            <TableHead>주문 번호</TableHead>
+            <TableHead>견적번호</TableHead>
             <TableHead>고객</TableHead>
-            <TableHead>구분</TableHead>
+            <TableHead>요청 조달 방식</TableHead>
+            <TableHead>견적 검토 상태</TableHead>
+            <TableHead>희망 납기</TableHead>
             <TableHead class="text-right">수량</TableHead>
-            <TableHead class="text-right">최종 금액</TableHead>
-            <TableHead>상태</TableHead>
-            <TableHead class="text-right">견적 수</TableHead>
-            <TableHead>받은 시각</TableHead>
+            <TableHead class="text-right">금액 (VAT 포함)</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -337,9 +336,12 @@ function openPulledQuote(): void {
                 @change="toggleRow(v.row.id)"
               />
             </TableCell>
-            <TableCell class="font-mono text-xs font-medium">
-              {{ v.row.orderId }}
-              <Badge v-if="v.protectedOrder" variant="outline" class="ml-1" title="삭제할 수 없는 주문 — 왕복 시험 의뢰입니다">삭제 금지</Badge>
+            <TableCell :title="v.numberHint">
+              <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <span class="font-mono text-xs font-medium" data-testid="smt-row-quote">{{ v.latest?.quoteId ?? '—' }}</span>
+                <Badge v-if="v.protectedOrder" variant="outline" title="삭제할 수 없는 주문 — 왕복 시험 의뢰입니다">삭제 금지</Badge>
+              </span>
+              <span class="text-muted-foreground block max-w-48 truncate text-xs" :title="v.row.title" data-testid="smt-row-title">{{ v.row.title }}</span>
             </TableCell>
             <TableCell>
               <!-- 이름을 앞세우고 아이디를 작게. 아이디가 없으면 '—'(비회원이라 단정하지 않는다), 회원 대조에 실패한 아이디만 '회원 아님'. -->
@@ -355,71 +357,19 @@ function openPulledQuote(): void {
                 <Badge v-if="v.member !== null" :variant="v.member.variant">{{ v.member.label }}</Badge>
               </span>
             </TableCell>
-            <TableCell>{{ smartsmtLabel(SMARTSMT_STRATEGY_LABELS, v.latest?.strategy) }}</TableCell>
+            <TableCell data-testid="smt-row-supply"><SmtSupplyCell :supply="v.row.supply" /></TableCell>
+            <TableCell data-testid="smt-row-state"><SmtReviewStateCell :item="v.row" /></TableCell>
+            <TableCell class="whitespace-nowrap tabular-nums" :class="v.row.dueOn === null ? 'text-muted-foreground' : ''" data-testid="smt-row-due">
+              {{ v.row.dueOn ?? '미지정' }}
+            </TableCell>
             <TableCell class="text-right tabular-nums">{{ smtCount(v.latest?.quantity ?? null) }}</TableCell>
-            <TableCell class="text-right">
-              <template v-if="v.latest !== null">
-                <div class="font-medium tabular-nums" :class="v.latest.finalTotal === null ? 'text-warning' : ''">
-                  {{ smtAmount(v.latest.finalTotal, v.latest.currency) }}
-                </div>
-                <!-- 최종 금액이 미정이면 SmartSMT 의 추정(고객 화면의 가견적)을 보조로 — 확정으로 읽히지 않게 이름을 붙인다. -->
-                <!-- 관리자가 항목 금액을 확정했으면 그 합계를 먼저 보인다. -->
-                <div v-if="v.latest.reviewStatus === 'confirmed'" class="text-success text-xs tabular-nums" data-testid="smt-row-confirmed">
-                  확정 {{ smtAmount(v.latest.reviewTotal, v.latest.currency) }}
-                </div>
-                <template v-else-if="v.latest.finalTotal === null">
-                  <div
-                    v-if="v.latest.finalEstimatedTotal !== null"
-                    class="text-muted-foreground text-xs tabular-nums"
-                    data-testid="smt-row-estimate"
-                  >
-                    {{ smtEstimate(v.latest.finalEstimatedTotal, v.latest.currency) }}
-                  </div>
-                  <div v-else class="text-muted-foreground text-xs tabular-nums">
-                    SMT 작업비 {{ smtAmount(v.latest.smtTotal, v.latest.currency) }}
-                  </div>
-                </template>
-              </template>
-              <span v-else class="text-muted-foreground">—</span>
-            </TableCell>
-            <TableCell>
-              <span v-if="v.status !== null" class="inline-flex flex-wrap items-center gap-1">
-                <Badge :variant="v.status.variant">{{ v.status.label }}</Badge>
-                <Badge v-if="v.blocked !== null" :variant="v.blocked.variant">{{ v.blocked.label }}</Badge>
-                <Badge v-if="v.pulled !== null" :variant="v.pulled.variant">{{ v.pulled.label }}</Badge>
-                <!-- 영카트 주문 상태(§13) — 주문된 의뢰는 지울 수 없어 체크가 잠긴다. -->
-                <Badge
-                  v-if="v.shop !== null"
-                  :variant="v.shop.variant"
-                  :title="v.row.shopOrder?.odId ? `주문 번호 ${v.row.shopOrder.odId}` : undefined"
-                  data-testid="smt-row-shop"
-                >
-                  {{ v.shop.label }}
-                </Badge>
-                <!-- 고객이 SmartSMT 화면에서 지금 확정을 보고 주문을 요청했다(§14.3) — 결제는 아직일 수 있다. -->
-                <Badge
-                  v-if="v.latest?.orderRequestedAt"
-                  variant="info"
-                  :title="`고객이 확정 견적을 확인하고 주문을 요청했습니다 — ${smtDateTime(v.latest.orderRequestedAt)}`"
-                  data-testid="smt-row-order-requested"
-                >
-                  주문 요청
-                </Badge>
-              </span>
-              <span v-else class="text-muted-foreground">견적 없음</span>
-            </TableCell>
-            <TableCell class="text-right tabular-nums">{{ v.row.quoteCount }}</TableCell>
-            <TableCell class="text-muted-foreground tabular-nums">
-              {{ smtDateTime(v.latest?.receivedAt ?? v.row.lastReceivedAt) }}
-            </TableCell>
+            <TableCell class="text-right whitespace-nowrap tabular-nums" data-testid="smt-row-amount"><span :class="v.amount.tone">{{ v.amount.text }}</span></TableCell>
           </TableRow>
           <TableEmptyRow
             v-if="rows.length === 0"
-            :colspan="9"
+            :colspan="8"
             :loading="list.isFetching.value"
-            :text="filters.q.trim() === ''
-              ? '받은 견적이 없습니다 — SmartSMT 가 견적서를 보내면 여기에 쌓입니다.'
-              : '검색 결과가 없습니다.'"
+            :text="emptyText"
           />
         </TableBody>
       </Table>

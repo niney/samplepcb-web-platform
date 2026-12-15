@@ -6,6 +6,7 @@
 //   B01 지금 DB 그대로        배지 = 각 목록 API 의 강조 칸 건수(origin=smt)
 //   B02~B13 의뢰 한 건       단계를 지날 때마다 그 칸에 들고 나며, 그때마다 배지 = 목록이 맞는다
 //   B06 화면                메뉴 배지 = 바깥 탭 숫자 = 안쪽 강조 탭 숫자, 메뉴를 열면 강조 탭이 먼저 열린다
+// 견적관리는 바깥 탭이 없다(§15) — 배지는 「견적 보내기 전」 하나고, PCB · 부품이 어디까지 왔는지는 그 줄의 트랙 표지가 말한다.
 //
 // 다른 건이 동시에 움직일 수 있으므로 전후 차이(+1 · −1)는 단언하지 않는다 — 대신 "이 건이 그 칸에 있는가"와
 // "배지 = 목록"을 함께 본다. 둘이 맞으면 이 건이 배지에 든다.
@@ -54,7 +55,7 @@ const TITLE = `E2E-배지-${RUN_TAG}`;
 const BUYER = `E2E SMT BDG ${RUN_TAG}`;
 
 interface Badges {
-  pricing: { smt: number; parts: number };
+  quotes: number;
   pos: { pcb: number; parts: number; smt: number };
   logistics: { pcb: number; parts: number };
   orders: number;
@@ -92,9 +93,8 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
 
   /** 각 목록 화면이 강조하는 칸의 건수 — 화면이 부르는 그 주소(SMT 건만). */
   const fromLists = async (): Promise<Badges> => {
-    const [orders, bomQuotes, pcbCases, pcbPos, bomOrders, eqs, pcbShip, bomShip, payments, queue, claims] = await Promise.all([
+    const [orders, pcbCases, pcbPos, bomOrders, eqs, pcbShip, bomShip, payments, queue, claims] = await Promise.all([
       counts('/api/admin/smt/orders?page=1&pageSize=1'),
-      counts('/api/admin/bom-quotes?origin=smt&page=1&pageSize=1'),
       counts('/api/admin/pcb-cases?tab=all&origin=smt&page=1&pageSize=1'),
       counts('/api/admin/pcb-pos?tab=eq_pending&origin=smt&page=1&pageSize=1'),
       counts('/api/admin/bom-orders?tab=paid_unissued&origin=smt&page=1&pageSize=1'),
@@ -106,7 +106,7 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
       counts('/api/admin/smt/claims?page=1&pageSize=1'),
     ]);
     return {
-      pricing: { smt: orders.unsent, parts: bomQuotes.requested },
+      quotes: orders.unsent,
       pos: { pcb: pcbCases.todoPo + pcbPos.eq_pending, parts: bomOrders.paidUnissued, smt: eqs.answered },
       logistics: { pcb: pcbShip.pending, parts: bomShip.adminPending },
       orders: payments.awaitingPayment,
@@ -129,8 +129,13 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
   const has = async (path: string, match: (item: any) => boolean): Promise<boolean> =>
     (await data<{ items: any[] }>(path)).items.some(match);
 
-  const inUnsent = (): Promise<boolean> => has(`/api/admin/smt/orders?tab=unsent&pageSize=100&q=${encodeURIComponent(j.orderId)}`, (row) => row.orderId === j.orderId);
-  const inPartsRequested = (): Promise<boolean> => has('/api/admin/bom-quotes?origin=smt&status=requested&pageSize=100', (row) => row.id === String(j.cloneId));
+  const inUnsent = (): Promise<boolean> => has(`/api/admin/smt/orders?tab=unsent&pageSize=100&search=${encodeURIComponent(j.orderId)}`, (row) => row.orderId === j.orderId);
+  /** 견적관리 줄의 트랙 표지(§15) — 트랙마다 어디까지 왔는가. */
+  const trackSteps = async (): Promise<Record<string, string>> => {
+    const { items } = await data<{ items: any[] }>(`/api/admin/smt/orders?tab=all&pageSize=100&search=${encodeURIComponent(j.orderId)}`);
+    const row = items.find((item) => item.orderId === j.orderId);
+    return Object.fromEntries(((row?.tracks ?? []) as { kind: string; step: string }[]).map((track) => [track.kind, track.step]));
+  };
   const inAwaitingPayment = (): Promise<boolean> => has('/api/admin/smt/order-payments?tab=awaiting_payment&pageSize=100', (row) => row.odId === j.odId);
   const inPcbTodoPo = (): Promise<boolean> =>
     has(`/api/admin/pcb-cases?tab=todo_po&origin=smt&pageSize=100&q=${encodeURIComponent(TITLE)}`, (row) => row.specId === Number(j.specId));
@@ -164,17 +169,19 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     await consistent();
   });
 
-  step('B02 수신 — 의뢰는 「견적 보내기 전」, 부품 Case 는 「검토 대기」에 든다', async () => {
+  step('B02 수신 — 의뢰는 「견적 보내기 전」에 들고, PCB · 부품은 대기다', async () => {
     await receiveSmtQuote(j);
-    expect(await inUnsent(), 'SMT 견적 — 견적 보내기 전').toBe(true);
-    expect(await inPartsRequested(), '부품 — 검토 대기').toBe(true);
+    expect(await inUnsent(), '견적 보내기 전').toBe(true);
+    expect(await trackSteps(), '받은 직후의 트랙').toEqual({ pcb: 'waiting', parts: 'waiting' });
     await consistent();
   });
 
-  step('B03 견적 확정 — 두 칸에서 빠진다', async () => {
+  step('B03 견적 확정 — 트랙이 하나씩 확정되고, 보내면 칸에서 빠진다', async () => {
     await quotePcbPartByPartner(j);
+    expect(await trackSteps(), 'PCB 확정 뒤').toEqual({ pcb: 'confirmed', parts: 'waiting' });
     await quoteBomPartByPartner(j);
-    expect(await inPartsRequested(), '부품 회신 확정 뒤 검토 대기').toBe(false);
+    expect(await trackSteps(), '부품 확정 뒤').toEqual({ pcb: 'confirmed', parts: 'confirmed' });
+    expect(await inUnsent(), 'SMT 확정 전').toBe(true);
     await confirmSmtReview(j);
     expect(await inUnsent(), '확정 뒤 견적 보내기 전').toBe(false);
     await consistent();
@@ -243,8 +250,7 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     };
 
     // 단계 화면 — 탭마다: 바깥 숫자 = 서버 배지 = 안쪽 강조 칸 합. 처음 열면 강조 칸이 먼저 보인다.
-    const stages: { path: string; menu: string; tracks: Record<string, number | null> }[] = [
-      { path: '/admin/smt/pricing', menu: 'smt-pricing', tracks: { smt: expected.pricing.smt, pcb: null, parts: expected.pricing.parts } },
+    const stages: { path: string; menu: string; tracks: Record<string, number> }[] = [
       { path: '/admin/smt/pos', menu: 'smt-pos', tracks: { pcb: expected.pos.pcb, parts: expected.pos.parts, smt: expected.pos.smt } },
       { path: '/admin/smt/logistics', menu: 'smt-logistics', tracks: { pcb: expected.logistics.pcb, parts: expected.logistics.parts } },
     ];
@@ -253,16 +259,15 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
         await gotoApp(page, `${stage.path}?track=${track}`);
         await page.getByTestId('smt-track-tabs').waitFor();
         await expect.poll(() => outerCount(track), { timeout: 20_000, message: `${stage.path} ${track} 바깥 탭` }).toBe(want);
-        if (want === null) continue; // 강조 칸이 없는 화면(견적의 PCB = 진행현황)
         expect(await attentionSum(), `${stage.path} ${track} 안쪽 강조 칸 합`).toBe(want);
         expect(await activeIsAttention(), `${stage.path} ${track} 처음 열린 탭이 강조 칸`).toBe(true);
       }
-      const sum = Object.values(stage.tracks).reduce<number>((acc, value) => acc + (value ?? 0), 0);
-      expect(await menuBadge(stage.menu), `${stage.menu} 메뉴 배지`).toBe(sum);
+      expect(await menuBadge(stage.menu), `${stage.menu} 메뉴 배지`).toBe(total(stage.tracks));
     }
 
     // 단계 화면이 아닌 메뉴 — 메뉴 배지 = 그 화면의 강조 칸 합, 처음 열면 강조 칸.
     const pages: { path: string; menu: string; want: number }[] = [
+      { path: '/admin/smt/quotes', menu: 'smt-quotes', want: expected.quotes },
       { path: '/admin/smt/orders', menu: 'smt-orders', want: expected.orders },
       { path: '/admin/smt/assembly', menu: 'smt-assembly', want: expected.assembly },
       { path: '/admin/smt/claims', menu: 'smt-claims', want: expected.claims },
@@ -271,7 +276,8 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
       await gotoApp(page, target.path);
       expect(await attentionSum(), `${target.path} 강조 칸 합`).toBe(target.want);
       expect(await activeIsAttention(), `${target.path} 처음 열린 탭이 강조 칸`).toBe(true);
-      expect(await menuBadge(target.menu), `${target.menu} 메뉴 배지`).toBe(target.want);
+      // 배지 숫자는 목록과 따로 온다 — 올 때까지 기다린다.
+      await expect.poll(() => menuBadge(target.menu), { timeout: 20_000, message: `${target.menu} 메뉴 배지` }).toBe(target.want);
     }
     expect(total(expected.pos), '이 건의 PCB · 부품이 발주 대기에 있다').toBeGreaterThanOrEqual(2);
     expect(admin.pageErrors).toEqual([]);

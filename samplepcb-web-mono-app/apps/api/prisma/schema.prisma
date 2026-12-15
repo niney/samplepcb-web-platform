@@ -2758,6 +2758,7 @@ model SpSmtQuote {
   finalEstimatedTotal Decimal? @db.Decimal(16, 2) // quote.integrated.totals.estimated_total — 최종 금액 추정(고객 화면의 "최종합계")
   blockedBy        Json? // quote.integrated.blocked_by — 비어 있지 않으면 합계 미확정
   processes        Json? // header.processes — 이 주문에서 시킨 공정(pcb · parts · stencil · smt)
+  dueOn            String?     @db.VarChar(10) // header.due_date — 고객 희망 납기 YYYY-MM-DD. 지정하지 않았으면 null
   // PARTS 블록의 사급 줄 수(detail.customer_line_count) — 부품을 시켰는데 일부 줄은 고객이 보내는 견적(§13.13). null = 아직 뽑지 않음(옛 견적 — 읽을 때 채운다)
   suppliedPartLines Int?
   state            String?     @db.MediumText // SmartSMT 의 작업 상태(state 파트) — 뜻을 보지 않고 받은 그대로 보관했다가 돌려준다

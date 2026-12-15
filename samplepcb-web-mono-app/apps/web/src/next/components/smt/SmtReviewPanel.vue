@@ -2,10 +2,8 @@
 import { computed } from 'vue';
 import { useRoute } from 'vue-router';
 import type { RouteLocationRaw } from 'vue-router';
-import { SMT_PART_KIND_LABELS, type AdminSmtTrackPriceType } from '@sp/api-contract';
-import { NEXT_PCB_ROUTES } from '@/next/pcb-navigation';
-import { NEXT_SMARTBOM_ROUTES } from '@/next/smartbom-navigation';
-import { smtCrossQuery } from '@/next/smt-navigation';
+import { SMT_PART_KIND_LABELS, isSmtTrackedPartKind, type AdminSmtTrackPriceType } from '@sp/api-contract';
+import { smtTrackCaseTo } from '@/next/smt-navigation';
 import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
@@ -26,13 +24,7 @@ const money = (value: number): string => smtAmount(value, props.currency);
 // 트랙의 금액(§13.8) — PCB · 부품은 그 Case 에서 확정한 값이 여기로 온다. 확정 전이면 그 Case 로 가서 정한다.
 const route = useRoute();
 const caseTo = (track: AdminSmtTrackPriceType): RouteLocationRaw | null =>
-  track.refId === null
-    ? null
-    : {
-        name: track.kind === 'parts' ? NEXT_SMARTBOM_ROUTES.case : NEXT_PCB_ROUTES.case,
-        params: { id: String(track.refId) },
-        query: smtCrossQuery(route.fullPath),
-      };
+  track.refId === null || !isSmtTrackedPartKind(track.kind) ? null : smtTrackCaseTo(track.kind, track.refId, route.fullPath);
 const trackRows = computed(() =>
   props.draft.tracks.map((track) => ({
     track,

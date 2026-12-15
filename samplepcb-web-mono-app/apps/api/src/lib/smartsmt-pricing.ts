@@ -1,6 +1,14 @@
 import type { FastifyBaseLogger } from 'fastify';
+import type { Prisma } from '@prisma/client';
+import { SMT_TRACKED_PART_KINDS, isSmtTrackedPartKind } from '@sp/api-contract';
+import type {
+  AdminSmtOrderTrackType,
+  AdminSmtTrackPriceType,
+  SmartsmtTrackAmounts,
+  SmtPartKind,
+  SmtTrackedPartKind,
+} from '@sp/api-contract';
 import { splitVatIncluded } from '@sp/utils';
-import type { AdminSmtTrackPriceType, SmartsmtTrackAmounts, SmtPartKind } from '@sp/api-contract';
 import { prisma } from './prisma';
 import { requestedSmtKinds } from './smartsmt-materials';
 import type { SmtPartTrack } from './smartsmt-part-gate';
@@ -19,6 +27,24 @@ import { releaseSmtCart, smtShopLinkOf } from './smartsmt-shop-order';
 
 const BLOCK_OF: Readonly<Record<SmtPartKind, string | null>> = { pcb: 'PCB', stencil: null, parts: 'PARTS' };
 
+type TrackValue = Pick<AdminSmtTrackPriceType, 'state' | 'amount' | 'trackPrice'>;
+const UNLINKED: TrackValue = { state: 'unlinked', amount: null, trackPrice: null };
+const PENDING: TrackValue = { state: 'pending', amount: null, trackPrice: null };
+
+/** 순수 — PCB Case 의 확정가. 상세의 금액과 목록의 진행(§15)이 같은 판정을 쓴다. */
+const pcbTrackValue = (spec: { status: string; quoteStatus: string; finalPrice: number | null } | null | undefined): TrackValue => {
+  if (spec?.status !== 'active') return UNLINKED;
+  if (spec.quoteStatus !== 'quoted' || spec.finalPrice === null) return PENDING;
+  // PCB 확정가는 부가세 포함이다 — 견적서의 블록은 공급가(부가세 별도)다.
+  return { state: 'confirmed', amount: splitVatIncluded(spec.finalPrice).supply, trackPrice: spec.finalPrice };
+};
+/** 순수 — BOM 견적의 확정 합계. 고객 회신을 확정한 뒤(answered)의 값만 쓴다 — 검토 중에 적어 둔 값은 초안이다. */
+const bomTrackValue = (bom: { status: string; confirmedTotal: number | null } | null | undefined): TrackValue => {
+  if (bom === null || bom === undefined || bom.status === 'canceled') return UNLINKED;
+  if (bom.status !== 'answered' || bom.confirmedTotal === null) return PENDING;
+  return { state: 'confirmed', amount: bom.confirmedTotal, trackPrice: bom.confirmedTotal };
+};
+
 /** 그 의뢰의 지금 견적(주문한 견적, 없으면 마지막 견적)이 시킨 파트의 트랙 금액. 메탈마스크는 트랙에 맡기지 않아(§13.16) 싣지 않는다. */
 export async function loadSmtTrackPrices(orderRowId: bigint): Promise<AdminSmtTrackPriceType[]> {
   const order = await prisma.spSmtOrder.findUnique({
@@ -33,28 +59,53 @@ export async function loadSmtTrackPrices(orderRowId: bigint): Promise<AdminSmtTr
     const block = BLOCK_OF[kind];
     if (block === null) continue;
     const part = order.parts.find((row) => row.kind === kind);
-    const unlinked: AdminSmtTrackPriceType = { kind, block, refId: null, state: 'unlinked', amount: null, trackPrice: null };
-    if (part === undefined) {
-      out.push(unlinked);
-      continue;
-    }
-    if (kind === 'pcb') {
-      const spec = await prisma.spOrderSpec.findUnique({ where: { id: part.refId }, select: { status: true, quoteStatus: true, finalPrice: true } });
-      if (spec?.status !== 'active') out.push(unlinked);
-      else if (spec.quoteStatus === 'quoted' && spec.finalPrice !== null) {
-        // PCB 확정가는 부가세 포함이다 — 견적서의 블록은 공급가(부가세 별도)다.
-        out.push({ kind, block, refId: Number(part.refId), state: 'confirmed', amount: splitVatIncluded(spec.finalPrice).supply, trackPrice: spec.finalPrice });
-      } else out.push({ kind, block, refId: Number(part.refId), state: 'pending', amount: null, trackPrice: null });
-      continue;
-    }
-    const bom = await prisma.spBomQuote.findUnique({ where: { id: part.refId }, select: { status: true, confirmedTotal: true } });
-    if (bom === null || bom.status === 'canceled') out.push(unlinked);
-    // 고객 회신을 확정한 뒤(answered)의 확정 합계만 쓴다 — 검토 중에 적어 둔 값은 초안이다.
-    else if (bom.status === 'answered' && bom.confirmedTotal !== null) {
-      out.push({ kind, block, refId: Number(part.refId), state: 'confirmed', amount: bom.confirmedTotal, trackPrice: bom.confirmedTotal });
-    } else out.push({ kind, block, refId: Number(part.refId), state: 'pending', amount: null, trackPrice: null });
+    const value =
+      part === undefined
+        ? UNLINKED
+        : kind === 'pcb'
+          ? pcbTrackValue(await prisma.spOrderSpec.findUnique({ where: { id: part.refId }, select: { status: true, quoteStatus: true, finalPrice: true } }))
+          : bomTrackValue(await prisma.spBomQuote.findUnique({ where: { id: part.refId }, select: { status: true, confirmedTotal: true } }));
+    out.push({ kind, block, refId: part === undefined || value.state === 'unlinked' ? null : Number(part.refId), ...value });
   }
   return out;
+}
+
+/**
+ * 견적관리 목록의 트랙 진행(§15) — 의뢰마다 시킨 PCB · 부품이 어디까지 왔는가. 한 쪽을 한 번에 읽는다.
+ * 확정 · 연결 없음은 상세의 금액과 같은 판정이고, 확정 전은 그 트랙의 첫 일이 시작됐는가로 가른다:
+ * PCB = 협력사 견적요청이 나갔는가(PCB 견적요청의 「요청 대기」와 같은 조건), 부품 = 검토를 시작했는가(BOM 견적관리의 「검토 대기」).
+ */
+export async function loadSmtOrderTracks(
+  orders: readonly { id: bigint; processes: Prisma.JsonValue | null }[],
+): Promise<Map<bigint, AdminSmtOrderTrackType[]>> {
+  if (orders.length === 0) return new Map();
+  const parts = await prisma.spSmtPart.findMany({
+    where: { orderRefId: { in: orders.map((order) => order.id) }, kind: { in: [...SMT_TRACKED_PART_KINDS] } },
+    select: { orderRefId: true, kind: true, refId: true },
+  });
+  const refIds = (kind: SmtTrackedPartKind): bigint[] => parts.filter((part) => part.kind === kind).map((part) => part.refId);
+  const [specs, asked, boms] = await Promise.all([
+    prisma.spOrderSpec.findMany({ where: { id: { in: refIds('pcb') } }, select: { id: true, status: true, quoteStatus: true, finalPrice: true } }),
+    prisma.spPcbRfq.findMany({ where: { specId: { in: refIds('pcb') } }, distinct: ['specId'], select: { specId: true } }),
+    prisma.spBomQuote.findMany({ where: { id: { in: refIds('parts') } }, select: { id: true, status: true, confirmedTotal: true } }),
+  ]);
+  const trackOf = (kind: SmtTrackedPartKind, refId: bigint | undefined): AdminSmtOrderTrackType => {
+    const spec = kind === 'pcb' ? specs.find((row) => row.id === refId) : undefined;
+    const bom = kind === 'parts' ? boms.find((row) => row.id === refId) : undefined;
+    const { state } = kind === 'pcb' ? pcbTrackValue(spec) : bomTrackValue(bom);
+    if (refId === undefined || state === 'unlinked') return { kind, step: 'unlinked', refId: null };
+    if (state === 'confirmed') return { kind, step: 'confirmed', refId: Number(refId) };
+    const started = kind === 'pcb' ? asked.some((row) => row.specId === refId) : bom?.status !== 'draft' && bom?.status !== 'requested';
+    return { kind, step: started ? 'working' : 'waiting', refId: Number(refId) };
+  };
+  return new Map(
+    orders.map((order) => [
+      order.id,
+      requestedSmtKinds(order.processes)
+        .filter(isSmtTrackedPartKind)
+        .map((kind) => trackOf(kind, parts.find((part) => part.orderRefId === order.id && part.kind === kind)?.refId)),
+    ]),
+  );
 }
 
 /** 트랙이 정하는 블록 → 금액(확정 전이면 null). 이어지지 않은 파트의 블록은 싣지 않는다(직접 넣는 블록). */

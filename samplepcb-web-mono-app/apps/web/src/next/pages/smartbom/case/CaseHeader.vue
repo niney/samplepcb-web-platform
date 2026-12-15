@@ -8,7 +8,7 @@ import StatusChip from '@/next/components/common/StatusChip.vue';
 import { smartbomQuoteStatusBadge } from '@/next/components/smartbom/smartbom-badges';
 import { Button } from '@/next/components/ui/button';
 import { NEXT_SMARTBOM_ROUTES } from '@/next/smartbom-navigation';
-import { safeSmtCrossReturnTo, smtQuoteTo } from '@/next/smt-navigation';
+import { safeSmtCrossReturnTo, smtCrossReturnLabel, smtQuoteTo } from '@/next/smt-navigation';
 import { useSmartbomCaseContext } from './useSmartbomCase';
 
 // Case 머리 — 피그마 Samplepcb_Admin 「02-1-1 BOM_진행현황 상세」(324:3953, 2026-12-10):
@@ -22,9 +22,7 @@ const { detail, caseNo, patch, openEstimatePreview, mailOpen, caseDeleteOpen } =
 // SMT 의뢰에서 건너왔으면(§13.8) 그 의뢰로 돌아간다 — 아니면 진행현황.
 const route = useRoute();
 const smtReturn = computed(() => safeSmtCrossReturnTo(route.query.returnTo));
-const backLabel = computed(() =>
-  smtReturn.value === null ? '진행현황' : smtReturn.value.includes('/smt/quotes/') ? 'SMT 의뢰' : 'SMT 메뉴',
-);
+const backLabel = computed(() => (smtReturn.value === null ? '진행현황' : smtCrossReturnLabel(smtReturn.value)));
 const bareTitle = computed(() => (detail.value?.title ?? '').replace(/^\[SMT\]\s*/, ''));
 const endChip = computed(() => {
   const status = detail.value?.status;

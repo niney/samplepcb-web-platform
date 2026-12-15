@@ -8,10 +8,11 @@ const { db, shop } = vi.hoisted(() => ({
   db: {
     spSmtOrder: { findUnique: vi.fn() },
     spSmtQuote: { findUnique: vi.fn() },
-    spOrderSpec: { findUnique: vi.fn() },
-    spBomQuote: { findUnique: vi.fn() },
+    spOrderSpec: { findUnique: vi.fn(), findMany: vi.fn() },
+    spBomQuote: { findUnique: vi.fn(), findMany: vi.fn() },
+    spPcbRfq: { findMany: vi.fn() },
     spSmtReview: { findUnique: vi.fn(), updateMany: vi.fn() },
-    spSmtPart: { findFirst: vi.fn() },
+    spSmtPart: { findFirst: vi.fn(), findMany: vi.fn() },
   },
   shop: { smtShopLinkOf: vi.fn(), releaseSmtCart: vi.fn() },
 }));
@@ -22,8 +23,15 @@ vi.mock('./smartsmt-materials', () => ({
     Array.isArray(processes) ? (processes as string[]).filter((kind) => kind !== 'smt') : ['pcb', 'stencil', 'parts'],
 }));
 
-const { loadSmtTrackPrices, smtQuoteMatchesTracks, smtReviewMatchesTracks, smtTrackAmountsOf, unconfirmSmtQuote, unconfirmSmtQuoteOfPart } =
-  await import('./smartsmt-pricing');
+const {
+  loadSmtOrderTracks,
+  loadSmtTrackPrices,
+  smtQuoteMatchesTracks,
+  smtReviewMatchesTracks,
+  smtTrackAmountsOf,
+  unconfirmSmtQuote,
+  unconfirmSmtQuoteOfPart,
+} = await import('./smartsmt-pricing');
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as FastifyBaseLogger;
 const order = (over: Record<string, unknown> = {}) => ({
@@ -94,6 +102,70 @@ describe('트랙의 금액', () => {
     expect((await loadSmtTrackPrices(7n)).map((price) => price.kind)).toEqual(['pcb']);
     db.spSmtOrder.findUnique.mockResolvedValue(null);
     expect(await loadSmtTrackPrices(9n)).toEqual([]);
+  });
+});
+
+describe('목록의 트랙 진행(견적관리, §15)', () => {
+  const part = (orderRefId: bigint, kind: string, refId: bigint) => ({ orderRefId, kind, refId });
+  const ALL = ['pcb', 'stencil', 'parts', 'smt'];
+  beforeEach(() => {
+    db.spSmtPart.findMany.mockResolvedValue([]);
+    db.spOrderSpec.findMany.mockResolvedValue([]);
+    db.spBomQuote.findMany.mockResolvedValue([]);
+    db.spPcbRfq.findMany.mockResolvedValue([]);
+  });
+  const stepsOf = async (processes: string[] | null = ALL): Promise<unknown> =>
+    (await loadSmtOrderTracks([{ id: 7n, processes }])).get(7n);
+
+  it('확정 전은 첫 일이 시작됐는가로 가른다 — PCB 는 협력사 견적요청, 부품은 검토 시작', async () => {
+    db.spSmtPart.findMany.mockResolvedValue([part(7n, 'pcb', 21n), part(7n, 'parts', 88n)]);
+    db.spOrderSpec.findMany.mockResolvedValue([{ id: 21n, status: 'active', quoteStatus: 'rfq', finalPrice: null }]);
+    db.spBomQuote.findMany.mockResolvedValue([{ id: 88n, status: 'requested', confirmedTotal: null }]);
+    expect(await stepsOf()).toEqual([
+      { kind: 'pcb', step: 'waiting', refId: 21 },
+      { kind: 'parts', step: 'waiting', refId: 88 },
+    ]);
+    db.spPcbRfq.findMany.mockResolvedValue([{ specId: 21n }]);
+    db.spBomQuote.findMany.mockResolvedValue([{ id: 88n, status: 'reviewing', confirmedTotal: 15_360 }]);
+    expect(await stepsOf()).toEqual([
+      { kind: 'pcb', step: 'working', refId: 21 },
+      { kind: 'parts', step: 'working', refId: 88 },
+    ]);
+  });
+
+  it('확정은 상세의 금액과 같은 판정이다', async () => {
+    db.spSmtPart.findMany.mockResolvedValue([part(7n, 'pcb', 21n), part(7n, 'parts', 88n)]);
+    db.spOrderSpec.findMany.mockResolvedValue([{ id: 21n, status: 'active', quoteStatus: 'quoted', finalPrice: 96_800 }]);
+    db.spBomQuote.findMany.mockResolvedValue([{ id: 88n, status: 'answered', confirmedTotal: 15_360 }]);
+    expect(await stepsOf()).toEqual([
+      { kind: 'pcb', step: 'confirmed', refId: 21 },
+      { kind: 'parts', step: 'confirmed', refId: 88 },
+    ]);
+  });
+
+  it('이어진 Case 가 없거나 지워졌으면 연결 없음 — 갈 곳(refId)도 없다. 시키지 않은 것은 싣지 않는다', async () => {
+    db.spSmtPart.findMany.mockResolvedValue([part(7n, 'pcb', 21n)]);
+    db.spOrderSpec.findMany.mockResolvedValue([{ id: 21n, status: 'deleted', quoteStatus: 'quoted', finalPrice: 96_800 }]);
+    expect(await stepsOf()).toEqual([
+      { kind: 'pcb', step: 'unlinked', refId: null },
+      { kind: 'parts', step: 'unlinked', refId: null },
+    ]);
+    expect(await stepsOf(['smt'])).toEqual([]);
+  });
+
+  it('여러 의뢰를 한 번에 읽고 섞지 않는다 — 없으면 묻지 않는다', async () => {
+    db.spSmtPart.findMany.mockResolvedValue([part(7n, 'pcb', 21n), part(8n, 'pcb', 22n)]);
+    db.spOrderSpec.findMany.mockResolvedValue([
+      { id: 21n, status: 'active', quoteStatus: 'rfq', finalPrice: null },
+      { id: 22n, status: 'active', quoteStatus: 'quoted', finalPrice: 1_100 },
+    ]);
+    const tracks = await loadSmtOrderTracks([{ id: 7n, processes: ['pcb', 'smt'] }, { id: 8n, processes: ['pcb', 'smt'] }]);
+    expect(tracks.get(7n)).toEqual([{ kind: 'pcb', step: 'waiting', refId: 21 }]);
+    expect(tracks.get(8n)).toEqual([{ kind: 'pcb', step: 'confirmed', refId: 22 }]);
+    expect(db.spOrderSpec.findMany).toHaveBeenCalledTimes(1);
+    vi.clearAllMocks();
+    expect(await loadSmtOrderTracks([])).toEqual(new Map());
+    expect(db.spSmtPart.findMany).not.toHaveBeenCalled();
   });
 });
 

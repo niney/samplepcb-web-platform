@@ -62,6 +62,14 @@ const asAmount = (value: unknown): number | null =>
 const asCount = (value: unknown): number | null =>
   typeof value === 'number' && Number.isInteger(value) && Math.abs(value) <= 2_147_483_647 ? value : null;
 
+/** 날짜 — 앞 열 자가 실제로 있는 YYYY-MM-DD 일 때만. 그 밖의 글은 지정하지 않은 것으로 본다. */
+const asDay = (value: unknown): string | null => {
+  const day = typeof value === 'string' ? value.trim().slice(0, 10) : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const parsed = new Date(`${day}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(day) ? day : null;
+};
+
 /** 견적서 안의 파일 목록 한 줄(header.files). */
 export interface SmartsmtManifestEntry {
   part: string;
@@ -98,6 +106,8 @@ export interface SmartsmtEnvelopeSummary {
   title: string | null;
   /** header.processes — 이 주문에서 시킨 공정. 칸이 없으면 null. */
   processes: string[] | null;
+  /** header.due_date — 고객 희망 납기(YYYY-MM-DD). */
+  dueOn: string | null;
   manifest: SmartsmtManifestEntry[];
 }
 
@@ -138,6 +148,7 @@ export function summarizeSmartsmtEnvelope(envelope: SmartsmtEnvelopeType): Smart
     processes: Array.isArray(header.processes)
       ? header.processes.flatMap((item) => (typeof item === 'string' && item !== '' ? [item.slice(0, 32)] : []))
       : null,
+    dueOn: asDay(header.due_date),
     manifest: fileList.flatMap((entry) => {
       const row = asObject(entry);
       const part = asText(row?.part, 32);
@@ -412,6 +423,7 @@ export async function saveSmartsmtQuote(
           finalEstimatedTotal: toDecimal(summary.finalEstimatedTotal),
           blockedBy: summary.blockedBy ?? Prisma.DbNull,
           processes: summary.processes ?? Prisma.DbNull,
+          dueOn: summary.dueOn,
           suppliedPartLines: suppliedPartLinesOfText(input.envelopeText),
           state: input.stateText ?? null,
           files: input.fileChecks.map((check) => ({ ...check })),

@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { SMT_PART_KINDS } from '@sp/api-contract';
-import type { AdminSmtSuppliedType, SmtPartKind, SmtSuppliedReason } from '@sp/api-contract';
+import type { AdminSmtSuppliedType, AdminSmtSupplyModeType, SmtPartKind, SmtSuppliedReason } from '@sp/api-contract';
 import { prisma } from './prisma';
 
 // ── SMT 의뢰의 직접 적는 자재 — 사급(§13.13) · 메탈마스크 직접 조달(§13.16) (docs/SMARTSMT_INTEGRATION.md) ──────────
@@ -43,6 +43,31 @@ export function expectedSmtSupplied(
   }
   return out;
 }
+
+/** 목록에 보이는 순서 — PCB · 전자부품 · 메탈마스크. */
+const SUPPLY_ORDER: readonly SmtPartKind[] = ['pcb', 'parts', 'stencil'];
+
+/**
+ * 순수 — 견적서의 공정 목록과 사급 부품 줄 수 → 품목별 조달 방식(견적관리 목록, §15).
+ * 무엇이 사급인가는 입고를 적는 규칙(expectedSmtSupplied)과 같은 판정을 쓴다 — 목록의 "사급"이 이행 카드의 입고 대기와 어긋나지 않게.
+ */
+export function smtSupplyModes(
+  processes: Prisma.JsonValue | null | undefined,
+  suppliedPartLines: number | null | undefined,
+): AdminSmtSupplyModeType[] {
+  const listed = Array.isArray(processes) ? processes : null;
+  const supplied = expectedSmtSupplied(processes, suppliedPartLines);
+  return SUPPLY_ORDER.map((kind): AdminSmtSupplyModeType => {
+    const entry = supplied.find((expect) => expect.kind === kind);
+    if (entry?.reason === 'customer_lines') return { kind, mode: 'partial', customerLines: entry.lines };
+    if (entry?.reason === 'not_ordered') return { kind, mode: 'customer', customerLines: null };
+    return { kind, mode: listed === null || listed.includes(kind) ? 'turnkey' : 'none', customerLines: null };
+  });
+}
+
+/** 사급 부품 줄 수가 뜻이 있는 견적인가 — 부품과 조립을 함께 시킨 견적. 그 밖에는 견적서를 읽지 않는다. */
+export const needsSuppliedPartLines = (processes: Prisma.JsonValue | null | undefined): boolean =>
+  expectedSmtSupplied(processes, 1).some((expect) => expect.reason === 'customer_lines');
 
 /** 순수 — 견적서(PARTS 블록의 detail.customer_line_count)에서 사급 부품 줄 수. 블록이 없거나 수가 아니면 0. */
 export function suppliedPartLinesOf(envelope: unknown): number {
@@ -107,9 +132,7 @@ export async function suppliedPartLinesFor(quote: SmtSuppliedQuote): Promise<num
 /** 의뢰의 직접 적는 자재(사급 · 직접 조달)와 그 입고 — 견적이 없으면 빈 목록. */
 export async function loadSmtSupplied(orderRowId: bigint, quote: SmtSuppliedQuote | null): Promise<AdminSmtSuppliedType[]> {
   if (quote === null) return [];
-  // 사급 줄 수는 부품을 시킨 견적에서만 뜻이 있다 — 그 밖에는 견적서를 읽지 않는다.
-  const withLines = expectedSmtSupplied(quote.processes, 1).some((expect) => expect.reason === 'customer_lines');
-  const expects = expectedSmtSupplied(quote.processes, withLines ? await suppliedPartLinesFor(quote) : 0);
+  const expects = expectedSmtSupplied(quote.processes, needsSuppliedPartLines(quote.processes) ? await suppliedPartLinesFor(quote) : 0);
   if (expects.length === 0) return [];
   const events = await prisma.spSmtSupplied.findMany({
     where: { orderRefId: orderRowId },

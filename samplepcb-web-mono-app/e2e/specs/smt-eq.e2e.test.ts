@@ -491,7 +491,7 @@ describe.skipIf(!RUN)('SMT 고객 확인 요청 — 회신 · 조립 게이트 �
     await snap(page, 'smt-eq-admin-origin-filter');
 
     // SMT 메뉴의 탭 안에서는 늘 SMT 건만이라 단추가 없다.
-    await gotoApp(page, '/admin/smt/pricing?track=pcb');
+    await gotoApp(page, '/admin/smt/pos?track=pcb');
     await page.getByTestId('smt-track-tabs').waitFor();
     await page.waitForLoadState('networkidle');
     expect(await page.getByTestId('origin-filter').count()).toBe(0);

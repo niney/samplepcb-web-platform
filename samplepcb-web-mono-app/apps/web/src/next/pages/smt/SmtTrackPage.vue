@@ -8,7 +8,7 @@ import type { QueueTab } from '@/next/components/common/queue-tabs';
 import { useSmtBadgeCounts } from '@/next/components/smt/useAdminSmt';
 import { SMT_TRACK_STAGES, type SmtTrackStage } from '@/next/smt-navigation';
 
-// SMT 메뉴의 단계 화면 — 견적 · 발주·EQ · 선적·입고 (docs/SMARTSMT_INTEGRATION.md §13.8).
+// SMT 메뉴의 단계 화면 — 발주·EQ · 선적·입고 (docs/SMARTSMT_INTEGRATION.md §13.8).
 //
 // SMT 의뢰는 PCB · 부품 · SMT 조립으로 나뉜다. 단계마다 [SMT | PCB | 부품] 탭으로 갈라, PCB · 부품 탭에는 **그 트랙의 목록 화면을 그대로** 띄운다 —
 // "SMT 의뢰의 파트만" 걸러서(출처 origin=smt). 같은 건이 PCB · 스마트 BOM 메뉴에도 보이고, 일은 어느 쪽에서 열어도 같은 화면에서 한다.
@@ -18,7 +18,7 @@ import { SMT_TRACK_STAGES, type SmtTrackStage } from '@/next/smt-navigation';
 // 탭을 바꾸면 안쪽 상태는 버린다(다른 목록의 탭 이름이 섞이지 않게).
 //
 // 탭 건수(§13.20) = 그 탭 안 화면의 강조 칸 건수(SMT 건만) — 왼쪽 메뉴 배지는 이 건수의 합이다. 숫자는 서버 한 곳(/smt/badge-counts)이
-// 안쪽 목록과 같은 조건으로 센다. 강조 칸이 없는 화면(견적의 PCB = 진행현황)은 건수를 비운다.
+// 안쪽 목록과 같은 조건으로 센다.
 const props = defineProps<{ stage: SmtTrackStage }>();
 
 provide(ADMIN_ORIGIN_KEY, 'smt');
@@ -32,12 +32,6 @@ interface TrackTab {
 const page = (loader: () => Promise<{ default: Component }>): Component => defineAsyncComponent(loader);
 
 const TABS: Readonly<Record<SmtTrackStage, readonly TrackTab[]>> = {
-  // 견적 — PCB 는 진행현황(협력사 견적 → 확정가), 부품은 견적관리(검토 → 고객 회신 확정). 그 값이 모이면 SMT 견적을 보낸다.
-  pricing: [
-    { key: 'smt', label: 'SMT 견적', component: page(() => import('./SmtQuotesPage.vue')) },
-    { key: 'pcb', label: 'PCB', component: page(() => import('@/next/pages/pcb/PcbCasesPage.vue')) },
-    { key: 'parts', label: '부품', component: page(() => import('@/next/pages/smartbom/SmartbomQuotesPage.vue')) },
-  ],
   // 발주 · EQ — 결제된 의뢰의 PCB · 부품을 그 트랙에서 발주한다. PCB 의 제조 확인(EQ)은 발주 화면에 있고, 고객은 SMT 주문내역에서 답한다.
   pos: [
     { key: 'pcb', label: 'PCB', component: page(() => import('@/next/pages/pcb/PcbPosPage.vue')) },

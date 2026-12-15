@@ -9,6 +9,8 @@ import {
   SMARTSMT_SEND_STAGE_LABELS,
   SMARTSMT_SOURCE_LABELS,
   smartsmtLabel,
+  type SmtTrackedPartKind,
+  type SmtTrackStep,
 } from '@sp/api-contract';
 import type { BadgeVariant, StatusBadge } from '@/next/components/common/badge-types';
 import { ADMIN_ATTENTION_META, ADMIN_ATTENTION_REASON_LABEL } from '@/next/components/smartbom/smartbom-badges';
@@ -32,6 +34,43 @@ export const smtQuoteStatusBadge = (status: string | null): SmtBadge => ({
   label: smartsmtLabel(SMARTSMT_QUOTE_STATUS_LABELS, status, '상태 없음'),
   variant: status === null ? 'secondary' : (QUOTE_STATUS[status] ?? 'secondary'),
 });
+
+// ── 견적관리 목록의 「견적 검토 상태」(docs §15) ──────────────────────────────────────────────
+// 보내기 전에는 PCB · 부품 · SMT 가 저마다 어디까지 왔는지를 같은 네 낱말로 말한다.
+const REVIEW_STEP: Readonly<Record<SmtTrackStep, SmtBadge>> = {
+  waiting: { label: '대기', variant: 'warning' },
+  working: { label: '검토 중', variant: 'info' },
+  confirmed: { label: '확정', variant: 'success' },
+  unlinked: { label: '연결 없음', variant: 'secondary' },
+};
+const TRACK_NAME: Readonly<Record<SmtTrackedPartKind, string>> = { pcb: 'PCB', parts: '부품' };
+const TRACK_HINT: Readonly<Record<SmtTrackedPartKind, Readonly<Record<SmtTrackStep, string>>>> = {
+  pcb: {
+    waiting: '협력사 견적요청 전',
+    working: '협력사 견적 진행 중 — 확정가 등록 전',
+    confirmed: '확정가 등록됨',
+    unlinked: '이어진 PCB Case 없음 — 금액은 견적 상세에서 직접 넣습니다',
+  },
+  parts: {
+    waiting: '부품 검토 시작 전',
+    working: '부품 검토 중 — 고객 회신 확정 전',
+    confirmed: '고객 회신 확정됨',
+    unlinked: '이어진 BOM Case 없음 — 금액은 견적 상세에서 직접 넣습니다',
+  },
+};
+
+/** 트랙(PCB · 부품)의 진행 — 라벨은 'PCB 확정'처럼 이름을 앞세운다. */
+export const smtTrackStepBadge = (kind: SmtTrackedPartKind, step: SmtTrackStep): SmtBadge & { hint: string } => ({
+  label: `${TRACK_NAME[kind]} ${REVIEW_STEP[step].label}`,
+  variant: REVIEW_STEP[step].variant,
+  hint: TRACK_HINT[kind][step],
+});
+
+/** SMT 담당자의 차례 — 손대지 않았으면 대기, 임시 저장했으면 검토 중. 보낸 견적(confirmed)은 부르지 않는다. */
+export const smtOwnStepBadge = (reviewStatus: string | null): SmtBadge & { hint: string } =>
+  reviewStatus === null
+    ? { label: `SMT ${REVIEW_STEP.waiting.label}`, variant: REVIEW_STEP.waiting.variant, hint: '견적 작성 전' }
+    : { label: `SMT ${REVIEW_STEP.working.label}`, variant: REVIEW_STEP.working.variant, hint: '임시 저장됨 — 고객에게 보내기 전' };
 
 /** 합계를 막은 블록(blocked_by) — 비어 있으면 null(배지 없음). 최종 금액이 미정이라는 문제 신호다. */
 export const smtBlockedBadge = (blockedBy: readonly string[]): SmtBadge | null =>

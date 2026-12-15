@@ -10,7 +10,6 @@ import type * as Queue from './smartsmt-queue';
 const { db, pcbCases, pcbPos, pcbShipments, bomShipments, claims, bomAwaiting, payments, queue } = vi.hoisted(() => ({
   db: {
     spSmtOrder: { count: vi.fn() },
-    spBomQuote: { count: vi.fn() },
     spSmtEq: { count: vi.fn() },
   },
   pcbCases: vi.fn(),
@@ -73,7 +72,6 @@ const queued = (bucket: AdminSmtQueueItemType['bucket']): AdminSmtQueueItemType 
 beforeEach(() => {
   vi.clearAllMocks();
   db.spSmtOrder.count.mockResolvedValue(3);
-  db.spBomQuote.count.mockResolvedValue(2);
   db.spSmtEq.count.mockResolvedValue(1);
   pcbCases.mockResolvedValue({ rows: [], total: 1, counts: { todoPo: 1, todoRfq: 4 } });
   pcbPos.mockResolvedValue([
@@ -100,7 +98,8 @@ beforeEach(() => {
 describe('SMT 메뉴 배지 — 지금 관리자 차례', () => {
   it('화면마다 강조 칸을 SMT 건만 센다', async () => {
     expect(await loadSmtBadgeCounts()).toEqual({
-      pricing: { smt: 3, parts: 2 },
+      // 견적 보내기 전 — 부품 검토 대기는 더하지 않는다(같은 의뢰가 두 번 세어진다, §15)
+      quotes: 3,
       // PCB = 발주 대기 1 + EQ 승인 대기 1(SMT 건만) · 부품 = 발주 대기 2 · SMT = 회신 옴 1
       pos: { pcb: 2, parts: 2, smt: 1 },
       // PCB = 입고·처리 대기 가운데 SMT 파트가 낀 상자 1 · 부품 = 내 차례 가운데 SMT 건 1
@@ -112,10 +111,9 @@ describe('SMT 메뉴 배지 — 지금 관리자 차례', () => {
     });
   });
 
-  it('각 목록과 같은 조건으로 묻는다 — 견적 보내기 전 · SMT 부품 견적의 검토 대기 · SMT PCB 발주 대기 · 회신 옴', async () => {
+  it('각 목록과 같은 조건으로 묻는다 — 견적 보내기 전 · SMT PCB 발주 대기 · 회신 옴', async () => {
     await loadSmtBadgeCounts();
     expect(db.spSmtOrder.count).toHaveBeenCalledWith({ where: SMT_ORDER_TAB_WHERE.unsent });
-    expect(db.spBomQuote.count).toHaveBeenCalledWith({ where: { status: 'requested', mbId: 'smt-order' } });
     expect(pcbCases).toHaveBeenCalledWith(expect.objectContaining({ origin: 'smt', q: '' }));
     expect(db.spSmtEq.count).toHaveBeenCalledWith({ where: { status: 'answered' } });
   });

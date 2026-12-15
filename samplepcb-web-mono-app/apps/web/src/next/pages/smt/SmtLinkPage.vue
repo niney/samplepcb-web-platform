@@ -179,7 +179,7 @@ const timeoutText = (ms: number): string => `${smtCount(ms / 1000)}초`;
                 v-if="log.orderId !== null"
                 :to="smtQuotesSearchTo(log.orderId)"
                 class="text-primary hover:underline"
-                title="받은 견적에서 이 주문 찾기"
+                title="견적관리에서 이 주문 찾기"
               >
                 {{ log.orderId }}
               </RouterLink>

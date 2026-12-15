@@ -439,7 +439,7 @@ describe.skipIf(!RUN)('SMT 의뢰 주문 · 결제 — 확정 → 주문 → 잠
     expect(await admin.page.getByTestId('smt-delete-order').isDisabled()).toBe(true);
     await snap(admin.page, 'smt-order-admin-detail-locked');
 
-    await gotoApp(admin.page, `/admin/smt/quotes?q=${encodeURIComponent(ORDER_A)}`);
+    await gotoApp(admin.page, `/admin/smt/quotes?tab=all&q=${encodeURIComponent(ORDER_A)}`);
     const listRow = admin.page.getByTestId(`smt-order-${ORDER_A}`);
     await listRow.waitFor();
     expect((await listRow.getByTestId('smt-row-shop').innerText()).trim()).toBe('주문됨 · 입금 대기');
