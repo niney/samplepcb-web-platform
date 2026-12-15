@@ -74,7 +74,7 @@ import {
   toPcbShipmentView,
 } from './pcb-shipment';
 
-import { loadSmtTags, orderGateCtId } from './smartsmt-part-gate';
+import { loadSmtTags, orderGateCtId, smtPartRefOf } from './smartsmt-part-gate';
 
 // ── PCB 발주서·EQ 코어(P2) — docs/PCB_PARTNER_TRACK.md §5.2-2·§5.2-3 ─────────
 // 발주는 결제 확인(od isPaid) 후에만(§5.2-2, BOM D18 동형). status 가 EQ·생산
@@ -114,6 +114,9 @@ export const loadPcbPoTracks = async (
 
 export const pcbPoTrackOf = async (specId: bigint): Promise<PcbPoTrackType> =>
   (await loadPcbPoTracks([specId])).get(specId.toString()) ?? 'eq';
+
+/** 확인 요청에 좌표파일이 필요한 건인가 — SMT 의뢰의 메탈마스크는 선택이다(docs/SMARTSMT_INTEGRATION.md §19). */
+const pcbCoordRequired = async (specId: bigint): Promise<boolean> => (await smtPartRefOf('pcb', specId))?.kind !== 'stencil';
 
 const decNum = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
 const iso = (d: Date | null): string | null => (d === null ? null : d.toISOString());
@@ -1082,7 +1085,10 @@ export const advancePcbPoEq = async (
       where: { refType: EQ_REF_TYPE, refId: po.id },
       select: { fileType: true },
     });
-    const blockers = pcbStencilSubmitBlockers(files.map((f) => ({ fileType: f.fileType ?? '' })));
+    const blockers = pcbStencilSubmitBlockers(
+      files.map((f) => ({ fileType: f.fileType ?? '' })),
+      await pcbCoordRequired(po.specId),
+    );
     const first = blockers[0];
     if (first !== undefined) return { ok: false, error: first };
   }
@@ -1434,6 +1440,7 @@ export const loadPartnerPcbPoDetail = async (
       fallback,
       delegatePoId: delegation.delegatePoId === null ? null : Number(delegation.delegatePoId),
       blocked: delegation.blocked,
+      coordRequired: await pcbCoordRequired(po.specId),
     },
     // D20 고객 회신 — 관리자가 **전달한 회차만**. 회차는 EQ 가 실제로 도는 발주서에 붙으므로
     // 위임 상위(MD 수주)는 하위 발주서의 회차를 본다(EQ 이력 미러와 같은 축).

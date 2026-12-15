@@ -1,6 +1,7 @@
 import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import {
+  ADMIN_PCB_CASE_ORIGINS,
   ADMIN_PCB_RFQ_TABS,
   AdminPcbExchangeRateResponse,
   AdminPcbRfqActionResponse,
@@ -29,6 +30,7 @@ import {
 } from '../lib/pcb-rfq';
 import { buildPcbRfqRequestEmail, magicPcbReplyUrl, sendPcbMail } from '../lib/pcb-rfq-email';
 import { resolvePcbPortalCta } from '../lib/pcb-portal-cta';
+import { matchesOrigin } from '../lib/smartsmt-part-gate';
 import { unconfirmSmtQuoteOfPart } from '../lib/smartsmt-pricing';
 
 // ── PCB 파트너 RFQ 관리자 라우트 — docs/PCB_PARTNER_TRACK.md §5.4 ─────────────
@@ -44,6 +46,8 @@ const CaseListQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   q: z.string().trim().max(100).optional(),
+  /** 건의 출처(docs/SMARTSMT_INTEGRATION.md §13.8 · §19) — 메탈마스크 메뉴는 stencil. */
+  origin: z.enum(ADMIN_PCB_CASE_ORIGINS).default('all'),
 });
 
 // 스펙 게이트 오류 → 사용자 문구(확정가 PATCH 와 같은 정합 사유).
@@ -67,10 +71,11 @@ export const adminPcbRfqRoutes: FastifyPluginCallbackZod = (fastify, _opts, done
       const q = request.query.q?.toLowerCase() ?? '';
       const filtered = all.filter(
         ({ item }) =>
-          q === '' ||
-          item.projectName.toLowerCase().includes(q) ||
-          item.customerName.toLowerCase().includes(q) ||
-          (item.mbId ?? '').toLowerCase().includes(q),
+          matchesOrigin(request.query.origin, item.smt) &&
+          (q === '' ||
+            item.projectName.toLowerCase().includes(q) ||
+            item.customerName.toLowerCase().includes(q) ||
+            (item.mbId ?? '').toLowerCase().includes(q)),
       );
       const counts = {
         pending: filtered.filter((r) => r.tab === 'pending').length,

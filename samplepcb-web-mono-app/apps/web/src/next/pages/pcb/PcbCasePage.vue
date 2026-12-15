@@ -39,7 +39,7 @@ const { detail, specId, actionError, collapsed, expandSection, shipEntry } = pro
       </Alert>
 
       <!-- SMT 의뢰의 파트(§13.8) — 같은 건이 SMT 메뉴에도 있다. 이 Case 에는 자기 주문 · 고객이 없다. -->
-      <SmtParentNotice v-if="detail !== null && detail.smtParent !== null" :parent="detail.smtParent" part="pcb" />
+      <SmtParentNotice v-if="detail !== null && detail.smtParent !== null" :parent="detail.smtParent" />
     </div>
     <CaseCustomerCard v-if="detail !== null" :customer="detail.customer" variant="adm" />
     <CaseSummary />

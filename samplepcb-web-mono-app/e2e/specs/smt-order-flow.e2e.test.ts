@@ -7,7 +7,7 @@
 //   ③ 주문된 의뢰는 잠긴다 — 다시 주문 · 견적 확정 고치기 · 되돌리기 · 새 견적 수신 · 주문 삭제가 모두 막힌다.
 //      관리자 상세 · 목록 · 고객 견적관리가 "주문됨"을 보인다
 //   ④ 관리자 「주문·결제」 큐에 그 주문이 입금 대기로 뜨고, [입금확인]을 누르면 결제 완료가 된다.
-//      시킨 메탈마스크는 트랙의 Case 없이 「주요 내용」에서 직접 주문 줄로 입고를 적는다(§13.16)
+//      시킨 메탈마스크는 협력 Case 가 있고, 발주 전이면 「주요 내용」에서 받지 않음(보유한 것 재사용)으로 적을 수 있다(§19)
 //   ⑤ 카트에만 담긴(아직 주문 전) 의뢰는 잠그지 않는다 — 확정이 바뀌거나 새 견적이 오면 담아 둔 카트 줄을 뺀다
 //   ⑥ 주문을 취소하면 잠금이 풀린다(확정을 다시 고칠 수 있고, 다시 주문할 수 있고, 지울 수 있다)
 //
@@ -489,24 +489,24 @@ describe.skipIf(!RUN)('SMT 의뢰 주문 · 결제 — 확정 → 주문 → 잠
     expect((await page.getByTestId('smt-shop-order').innerText()).trim()).toBe('주문됨 · 결제 완료');
     await page.getByRole('link', { name: '주문·결제로' }).waitFor();
 
-    // 메탈마스크(§13.16) — PCB 트랙의 Case 가 없고, 직접 주문 줄에서 입고를 적는다. 입고 전에는 조립 대기 목록에 든다.
+    // 메탈마스크(§19) — 협력 Case 가 있고 발주 전이다. 보유한 것을 다시 쓰기로 하면 여기서 받지 않음으로 적는다.
+    // 그 전에는 조립 대기 목록에 든다. 입고 확인은 여기 없다(그 Case 의 선적에서 한다).
     const stencilRow = page.getByTestId('smt-part-stencil');
-    await stencilRow.getByTestId('smt-supplied-status').waitFor();
-    expect((await stencilRow.getByTestId('smt-supplied-source').innerText()).trim()).toBe('직접 주문');
-    expect((await stencilRow.getByTestId('smt-supplied-status').innerText()).trim()).toBe('입고 대기');
-    expect(await stencilRow.getByTestId('smt-part-open').count()).toBe(0);
+    await stencilRow.getByTestId('smt-part-open').waitFor();
+    expect(await stencilRow.innerText()).toContain('메탈마스크 Case #');
+    expect(await stencilRow.getByTestId('smt-supplied-receive').count()).toBe(0);
     expect(await page.getByTestId('smt-assembly-note').innerText()).toContain('메탈마스크');
-    await stencilRow.getByTestId('smt-supplied-receive').click();
-    const receive = page.getByRole('dialog');
-    await receive.waitFor();
-    await receive.locator('textarea').fill('E2E 스텐실 · 양면 2 SET · 240,000원');
-    await snap(page, 'smt-order-stencil-receive');
-    await receive.getByRole('button', { name: '입고 확인', exact: true }).click();
+    await stencilRow.getByTestId('smt-supplied-waive').click();
+    const waive = page.getByRole('dialog');
+    await waive.waitFor();
+    await waive.locator('textarea').fill('E2E 지난 주문의 메탈마스크를 다시 씁니다');
+    await snap(page, 'smt-order-stencil-waive');
+    await waive.getByRole('button', { name: '받지 않음으로 적기', exact: true }).click();
     await stencilRow.getByTestId('smt-supplied-undo').waitFor({ timeout: 30_000 });
-    expect((await stencilRow.getByTestId('smt-supplied-status').innerText()).trim()).toBe('입고 확인');
-    expect(await stencilRow.getByTestId('smt-supplied-text').innerText()).toContain('E2E 스텐실 · 양면 2 SET · 240,000원');
+    expect((await stencilRow.getByTestId('smt-supplied-status').innerText()).trim()).toBe('받지 않음');
+    expect(await stencilRow.getByTestId('smt-supplied-text').innerText()).toContain('E2E 지난 주문의 메탈마스크를 다시 씁니다');
     expect(await page.getByTestId('smt-assembly-note').innerText()).not.toContain('메탈마스크');
-    await snap(page, 'smt-order-stencil-received');
+    await snap(page, 'smt-order-stencil-waived');
 
     const order = await smtOrder(ORDER_A);
     expect((await cartRow(order.ctId ?? 0))?.ct_status).toBe('입금');

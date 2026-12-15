@@ -28,7 +28,7 @@ import {
 import { isPcbDirectShipIntl, pcbShipmentStatusLabel } from '@/lib/pcb-shipment-label';
 import { INTL_CARRIERS } from '@/lib/shipment-carriers';
 import { confirmDialog, promptDialog, type PromptField, type PromptResult } from '@/next/lib/dialog';
-import { NEXT_PCB_ROUTES } from '@/next/pcb-navigation';
+import { NEXT_MASK_ROUTES, NEXT_PCB_ROUTES } from '@/next/pcb-navigation';
 import type { CaseCore } from './case-core';
 
 // PCB Case 상세 — 선적 줄(P3)의 조작. 관리자는 받는측 + 양측 만능 대행(서버 isSideActor).
@@ -122,7 +122,7 @@ export const shipPromptFieldsOf = (next: BomShipmentStatusType, ship?: ShipPromp
 };
 
 export function useCaseShipment(core: CaseCore) {
-  const { specId, route, router, allPos, shipmentByPo, actionError, surfaceError } = core;
+  const { specId, route, router, onMaskRoute, allPos, shipmentByPo, actionError, surfaceError } = core;
 
   /**
    * 이 Case 안에서 발송 줄을 걸어 둘 발주서 — 원칙은 발송 대표(s.poId)다. 묶음은 고객(Case) 경계를
@@ -155,9 +155,10 @@ export function useCaseShipment(core: CaseCore) {
       customerLabel: g.customerName !== '' ? g.customerName : (g.mbId ?? '비회원'),
       mine: allPos.value.some((p) => p.poId === g.poId),
     }));
-  // 동반 건의 Case 로 이동 — 같은 라우트 params 교체(specId computed 가 반응해 전체 재조회).
+  // 동반 건의 Case 로 이동 — 같은 라우트 params 교체(specId computed 가 반응해 전체 재조회). 동반 건이 다른 메뉴의 것이면
+  // (메탈마스크와 PCB 를 한 상자에 담았다) Case 가 자기 메뉴의 주소로 바로잡는다(case-core).
   function openMateCase(mateSpecId: number): void {
-    void router.push({ name: NEXT_PCB_ROUTES.case, params: { id: String(mateSpecId) }, query: route.query });
+    void router.push({ name: onMaskRoute() ? NEXT_MASK_ROUTES.case : NEXT_PCB_ROUTES.case, params: { id: String(mateSpecId) }, query: route.query });
   }
 
   const shipAdvanceAdmin = useAdminPcbShipmentAdvance();

@@ -8,7 +8,8 @@ import { useAdminPcbPoWork, type AdminPcbPoWorkFilters } from '@/admin/useAdminP
 import { useAdminPcbTodoCounts } from '@/admin/useAdminPcbCases';
 import { useListOrigin } from '@/next/lib/admin-origin';
 import { fmtPcbAmount, pcbKrwSuffix } from '@/lib/pcb-money';
-import { pcbCaseTo, queryPage, queryString, queryTab, replacePcbListQuery } from '@/next/pcb-navigation';
+import { usePcbTrack } from '@/next/lib/pcb-track';
+import { queryPage, queryString, queryTab, replacePcbListQuery } from '@/next/pcb-navigation';
 import { Button } from '@/next/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/next/components/ui/tooltip';
@@ -38,6 +39,7 @@ type PosTabKey = AdminPcbPoTabType | 'awaiting';
 
 const route = useRoute();
 const router = useRouter();
+const track = usePcbTrack();
 const TAB_KEYS: readonly PosTabKey[] = ['awaiting', 'waiting', 'eq_pending', 'producing', 'produced', 'all'];
 const tab = ref<PosTabKey>(queryTab(route.query.tab, TAB_KEYS, 'awaiting'));
 const filters = ref<AdminPcbPoWorkFilters>({
@@ -62,7 +64,7 @@ const counts = computed(() => list.data.value?.data.counts ?? null);
 const tabs = computed<QueueTab<PosTabKey>[]>(() => [
   { key: 'awaiting', label: '발주 대기', count: todoPo.value, attention: true },
   { key: 'waiting', label: '협력사 진행', count: counts.value?.waiting ?? null },
-  { key: 'eq_pending', label: 'EQ 승인 대기', count: counts.value?.eq_pending ?? null, attention: true },
+  { key: 'eq_pending', label: `${track.confirmNoun} 승인 대기`, count: counts.value?.eq_pending ?? null, attention: true },
   { key: 'producing', label: '생산 진행', count: counts.value?.producing ?? null },
   { key: 'produced', label: '생산 완료', count: counts.value?.produced ?? null },
   { key: 'all', label: '전체', count: counts.value?.all ?? null },
@@ -115,8 +117,9 @@ const elapsedDays = (iso: string | null): number | null => {
 // 남긴다(승인의 근거 — Case 와 동형). 문항형 회차(D20)면 배지가 회차 칩이 된다 — "EQ 2차 · 회신 대기
 // D+2" · "회신 도착 · 전달 필요"(전달해야 공장이 움직인다 — 관리자 차례라 주의색).
 // D20 P2 — 회차가 아직 없으면 AI 분석 상태(분석 중·안 됨)가 그 자리에 선다. 분석 중인 줄이 있는 동안만 다시 읽는다.
+// 메탈마스크는 고객 확인을 거치지 않는다(문의사항 · 좌표파일을 관리자가 확인) — '고객 미요청'이 설 자리가 없다.
 const showEqReview = (row: AdminPcbPoWorkItemType): boolean =>
-  row.status === 'eq_requested' || row.eqReview !== null || row.eqAi !== null;
+  row.track !== 'stencil' && (row.status === 'eq_requested' || row.eqReview !== null || row.eqAi !== null);
 usePollWhile(
   () => rows.value.some((row) => row.eqAi?.status === 'running'),
   () => void list.refetch(),
@@ -125,19 +128,23 @@ usePollWhile(
 
 // 머리 설명 — 발주 대기 탭은 무엇이 들어오는 줄인지, 나머지는 화면 전체의 역할을 말한다.
 const description = computed(() =>
-  tab.value === 'awaiting'
+  track.mask
+    ? tab.value === 'awaiting'
+      ? 'SMT 주문의 결제가 끝났는데 발주서가 없는 메탈마스크입니다 — 행을 열어 발주 패널에서 발행하세요.'
+      : '발주 대기부터 확인 승인·생산완료까지 — 발주서 발행·확인 승인은 Case 상세의 발주 패널에서 합니다.'
+    : tab.value === 'awaiting'
     ? '결제가 끝났는데 발주서가 없는 건입니다 — 행을 열어 발주 패널에서 발행하세요. 레거시 이관 건은 이 큐에서 제외됩니다.'
     : '발주 대기부터 EQ 승인·생산완료까지 — 발주서 발행·EQ 승인은 Case 상세의 발주 패널에서 합니다.',
 );
 
 function openCase(specId: number): void {
-  void router.push(pcbCaseTo(specId, 'pos', route.fullPath));
+  void router.push(track.caseTo(specId, 'pos', route.fullPath));
 }
 </script>
 
 <template>
   <div class="flex flex-col">
-    <PageHeader title="PCB 발주·EQ" :description="description" inline />
+    <PageHeader :title="`${track.noun} 발주·${track.confirmNoun}`" :description="description" inline />
 
     <QueueTabs v-model="tab" :tabs="tabs" variant="pill" class="mt-[22px]" />
 

@@ -13,6 +13,7 @@ import {
   type PcbRfqReplyBodyType,
 } from '@sp/api-contract';
 import { apiGet, apiSend } from '@sp/shared';
+import { useAdminOrigin, withOrigin } from '@/next/lib/admin-origin';
 
 // PCB 협력 모듈 서버 상태 훅 — docs/PCB_PARTNER_TRACK.md §5.4. 계약은
 // @sp/api-contract(pcb-rfq.ts), 무효화는 ['admin','pcbRfq'] 접두 일괄(관례).
@@ -34,9 +35,11 @@ const caseListPath = (f: AdminPcbRfqCaseFilters): string => {
 };
 
 export function useAdminPcbRfqCases(filters: Ref<AdminPcbRfqCaseFilters>) {
+  // 메탈마스크 메뉴에서 열렸으면 SMT 의뢰의 메탈마스크만(docs/SMARTSMT_INTEGRATION.md §19).
+  const origin = useAdminOrigin();
   return useQuery({
-    queryKey: ['admin', 'pcbRfq', 'cases', filters],
-    queryFn: () => apiGet(caseListPath(filters.value), AdminPcbRfqCaseListResponse),
+    queryKey: ['admin', 'pcbRfq', 'cases', filters, origin],
+    queryFn: () => apiGet(withOrigin(caseListPath(filters.value), origin), AdminPcbRfqCaseListResponse),
     placeholderData: keepPreviousData,
   });
 }

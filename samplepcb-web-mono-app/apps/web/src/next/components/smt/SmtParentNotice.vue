@@ -1,21 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useRoute } from 'vue-router';
-import type { AdminSmtParentType } from '@sp/api-contract';
+import type { AdminSmtParentType, SmtPartKind } from '@sp/api-contract';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
 import { smtQuoteTo } from '@/next/smt-navigation';
 
-// "SMT 의뢰의 파트" 안내 — PCB Case · 스마트 BOM Case 의 머리에 뜬다(docs/SMARTSMT_INTEGRATION.md §13.8).
+// "SMT 의뢰의 파트" 안내 — PCB · 메탈마스크 Case · 스마트 BOM Case 의 머리에 뜬다(docs/SMARTSMT_INTEGRATION.md §13.8 · §19).
 // 같은 건이 그 트랙의 메뉴와 SMT 메뉴 양쪽에 보인다. 일(견적 · 발주 · 입고)은 이 Case 에서 하던 대로 하고,
 // 여기서 확정한 가격이 SMT 견적의 그 파트 금액이 된다. 이 Case 에는 자기 주문 · 고객이 없다 — 결제 · 취소는 상위 SMT 주문을 따른다.
-const props = defineProps<{
-  parent: AdminSmtParentType;
-  /** 이 Case 가 맡은 파트 — 글자만 가른다. */
-  part: 'pcb' | 'parts';
-}>();
+const props = defineProps<{ parent: AdminSmtParentType }>();
 
 const route = useRoute();
-const partLabel = computed(() => (props.part === 'parts' ? '부품' : 'PCB'));
+const PART_LABELS: Readonly<Record<SmtPartKind, string>> = { pcb: 'PCB', stencil: '메탈마스크', parts: '부품' };
+const partLabel = computed(() => PART_LABELS[props.parent.kind]);
 const owner = computed(() => {
   const name = (props.parent.ownerName ?? '').trim();
   const id = (props.parent.ownerMbId ?? '').trim();
@@ -35,7 +32,11 @@ const smtTo = computed(() => (props.parent.quoteRowId === null ? null : smtQuote
         <span>
           SMT 의뢰 <span class="font-mono">{{ parent.orderId }}</span>
           <template v-if="owner !== ''"> ({{ owner }})</template> 의 {{ partLabel }} 파트입니다 — 견적 · 발주 · 입고는 여기서 하던 대로 하고,
-          여기서 확정한 가격이 SMT 견적의 {{ partLabel }} 금액이 됩니다. 발주는 SMT 주문이 결제된 뒤에 열립니다 ({{ orderText }}).
+          <template v-if="parent.kind === 'stencil'">
+            여기서 등록한 공급가가 SMT 견적의 메탈마스크 금액이 됩니다(등록 전이어도 SMT 견적은 보낼 수 있습니다).
+          </template>
+          <template v-else>여기서 확정한 가격이 SMT 견적의 {{ partLabel }} 금액이 됩니다.</template>
+          발주는 SMT 주문이 결제된 뒤에 열립니다 ({{ orderText }}).
         </span>
         <RouterLink v-if="smtTo !== null" :to="smtTo" class="text-primary font-medium hover:underline" data-testid="smt-parent-open">
           SMT 의뢰 열기

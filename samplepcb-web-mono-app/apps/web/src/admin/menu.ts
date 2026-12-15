@@ -29,7 +29,7 @@ export interface AdminMenuItem {
   activeRouteNames?: readonly string[];
 }
 
-export type AdminModuleKey = 'core' | 'smartbom' | 'pcb' | 'smt' | 'develop' | 'market';
+export type AdminModuleKey = 'core' | 'smartbom' | 'pcb' | 'metalmask' | 'smt' | 'develop' | 'market';
 
 export interface AdminModule {
   key: AdminModuleKey;
@@ -180,6 +180,18 @@ const smtMenu: AdminMenuItem[] = [
   { to: { name: 'admin-smt-link' }, labelKey: 'admin.menu.smtLink' },
 ];
 
+// 메탈마스크 모듈(docs/SMARTSMT_INTEGRATION.md §19) — SMT 의뢰의 메탈마스크를 PCB 와 같은 프로세스로 다룬다. SMT 처럼 리뉴얼 셸에만 있다.
+const maskMenu: AdminMenuItem[] = [
+  { to: { name: 'admin-mask-cases' }, labelKey: 'admin.menu.maskCases', activeRouteNames: ['admin-mask-case'] },
+  { to: { name: 'admin-mask-rfqs' }, labelKey: 'admin.menu.maskRfqs' },
+  { to: { name: 'admin-mask-pos' }, labelKey: 'admin.menu.maskPos' },
+  { to: { name: 'admin-mask-remittances' }, labelKey: 'admin.menu.maskRemittances' },
+  { to: { name: 'admin-mask-shipments' }, labelKey: 'admin.menu.maskShipments' },
+];
+
+/** 메탈마스크 모듈의 라우트('admin-mask-*'). */
+export const isMaskAdminRoute = (routeName: string): boolean => routeName.startsWith('admin-mask-');
+
 /** SmartSMT 모듈의 라우트('admin-smt', 'admin-smt-*'). 'admin-smartbom…' 과 섞이지 않게 접두를 '-' 까지 본다. */
 export const isSmtAdminRoute = (routeName: string): boolean =>
   routeName === 'admin-smt' || routeName.startsWith('admin-smt-');
@@ -194,6 +206,7 @@ export const adminModules: readonly AdminModule[] = [
     homeTo: { name: 'admin-pcb-cases' },
     menu: pcbMenu,
   },
+  { key: 'metalmask', labelKey: 'admin.modules.metalmask', homeTo: { name: 'admin-mask-cases' }, menu: maskMenu },
   {
     key: 'smartbom',
     labelKey: 'admin.modules.smartbom',
@@ -215,9 +228,9 @@ export const adminModules: readonly AdminModule[] = [
 // /admin/legacy/* · 'admin-legacy-*' 로 물러났다. 견적관리(admin-quotes)·재능마켓(admin-market-*)은 리뉴얼하지
 // 않아 정식 이름 그대로 이 셸에 남는다. 메뉴 정의는 정식 이름으로 두고, 셸이 옛 화면 안에서는 옛 이름으로 바꿔 건다.
 const LEGACY_PREFIX = 'admin-legacy';
-// 옛 화면이 없는 이름 — 리뉴얼하지 않은 화면(견적관리·마켓)과 리뉴얼 셸에만 있는 화면(SMT). 옛 이름으로 바꾸면 없는 라우트가 된다.
+// 옛 화면이 없는 이름 — 리뉴얼하지 않은 화면(견적관리·마켓)과 리뉴얼 셸에만 있는 화면(SMT·메탈마스크). 옛 이름으로 바꾸면 없는 라우트가 된다.
 const isUnrenewed = (name: string): boolean =>
-  name === 'admin-quotes' || name.startsWith('admin-market-') || isSmtAdminRoute(name);
+  name === 'admin-quotes' || name.startsWith('admin-market-') || isSmtAdminRoute(name) || isMaskAdminRoute(name);
 
 export const isLegacyAdminRoute = (routeName: string): boolean =>
   routeName === LEGACY_PREFIX || routeName.startsWith(`${LEGACY_PREFIX}-`);
@@ -245,6 +258,8 @@ export const resolveAdminModuleKey = (name: string): AdminModuleKey => {
   // SMT 를 SmartBOM 보다 먼저 — 둘 다 'admin-sm' 으로 시작한다(isSmtAdminRoute 는 'admin-smt-' 까지 본다).
   return isSmtAdminRoute(routeName)
     ? 'smt'
+    : isMaskAdminRoute(routeName)
+    ? 'metalmask'
     : routeName === 'admin-develop' || routeName.startsWith('admin-develop-')
     ? 'develop'
     : routeName.startsWith('admin-smartbom') || routeName === 'admin-bom' || routeName === 'admin-bom-quote'

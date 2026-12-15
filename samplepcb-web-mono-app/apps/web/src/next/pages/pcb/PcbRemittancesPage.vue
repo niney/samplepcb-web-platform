@@ -16,7 +16,8 @@ import {
   type AdminPcbRemittanceFilters,
 } from '@/admin/useAdminPcbRemittances';
 import { fmtPcbAmount } from '@/lib/pcb-money';
-import { pcbCaseTo, queryPage, queryString, queryTab, replacePcbListQuery } from '@/next/pcb-navigation';
+import { usePcbTrack } from '@/next/lib/pcb-track';
+import { queryPage, queryString, queryTab, replacePcbListQuery } from '@/next/pcb-navigation';
 import { Button } from '@/next/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import AdmDateFilter, { type AdmDatePreset } from '@/next/components/common/AdmDateFilter.vue';
@@ -49,6 +50,7 @@ import {
 type View = AdminPcbRemittanceTabType | 'partners';
 const route = useRoute();
 const router = useRouter();
+const track = usePcbTrack();
 const VIEW_KEYS: readonly View[] = [...ADMIN_PCB_REMITTANCE_TABS, 'partners'];
 const initialView = queryTab(route.query.tab, VIEW_KEYS, 'pending');
 const view = ref<View>(initialView);
@@ -214,13 +216,13 @@ const openPanel = (row: AdminPcbRemittanceItemType): void => {
 };
 
 function openCase(specId: number): void {
-  void router.push(pcbCaseTo(specId, 'remittances', route.fullPath));
+  void router.push(track.caseTo(specId, 'remittances', route.fullPath));
 }
 </script>
 
 <template>
   <div class="flex flex-col">
-    <PageHeader title="PCB 송금" inline>
+    <PageHeader :title="`${track.noun} 송금`" inline>
       <template #description>
         협력사에 나가는 돈을 발주서 단위로 기록합니다. 부분·분할 송금이 가능하며 미지급 잔액 = 발주가 − 송금 합계입니다.
       </template>

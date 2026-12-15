@@ -4,7 +4,7 @@
 // 무엇을 지키는가:
 //   ① 견적서를 받으면(결제 전) PCB · 부품의 Case 가 자동으로 생긴다 — PCB 는 고객 없는 견적 대기 프로젝트 + 제조 파일 사본,
 //      부품은 서비스 계정 BOM 견적의 복제본(요청 상태 · 고른 시트의 줄만). 고객의 PCB 견적관리에는 보이지 않는다.
-//      메탈마스크는 Case 를 만들지 않는다(§13.16 — 직접 주문, 「주요 내용」에서 입고를 적는다)
+//      메탈마스크도 Case 가 생긴다(§19) — 목록 · 금액 · 화면은 smt-mask 스펙이 본다
 //   ② PCB · BOM 목록이 그 건에 [SMT] 표지(의뢰 · 의뢰한 고객)를 싣고, 출처(origin)로 거른다. Case 상세가 상위 의뢰를 싣는다
 //   ③ SMT 견적의 PCB · 부품 금액은 그 트랙의 확정가다 — 확정 전에는 견적을 보낼 수 없고(TRACK_PRICE_PENDING),
 //      PCB 확정가(부가세 포함)의 공급가 · BOM 회신 확정의 확정 합계가 그대로 들어간다. 화면이 보낸 값은 버린다
@@ -104,6 +104,7 @@ describe.skipIf(!RUN)('SMT 의뢰와 PCB · 스마트 BOM 프로세스의 연계
   let orderRowId = 0n;
   let bomFixtureId = 0n;
   let specId = 0n;
+  let maskSpecId = 0n;
   let cloneId = 0n;
   let quoteSeq = 0;
 
@@ -206,18 +207,18 @@ describe.skipIf(!RUN)('SMT 의뢰와 PCB · 스마트 BOM 프로세스의 연계
     }
   });
 
-  test('① 견적서를 받으면 결제 전에 PCB · 부품의 Case 가 자동으로 생긴다 — 메탈마스크는 만들지 않는다', async () => {
+  test('① 견적서를 받으면 결제 전에 PCB · 메탈마스크 · 부품의 Case 가 자동으로 생긴다', async () => {
     const prisma = getPrisma();
     const { parts, trackPrices } = await detail();
     expect(parts.map((part) => [part.kind, part.requested, part.refId !== null, part.creatable, part.stale])).toEqual([
       ['pcb', true, true, false, false],
-      ['stencil', true, false, false, false],
+      ['stencil', true, true, false, false],
       ['parts', true, true, false, false],
     ]);
     const refs = await smtPartRefs(ORDER);
-    expect(refs.has('stencil')).toBe(false);
-    // 메탈마스크 파트는 Case 를 만들 수 없다(계약이 받지 않는다).
-    expect((await api(admin(), 'POST', `/api/admin/smt/orders/${String(orderRowId)}/parts`, { kind: 'stencil' })).status).toBe(400);
+    maskSpecId = refs.get('stencil') ?? 0n;
+    expect(maskSpecId).toBeGreaterThan(0n);
+    expect((await api(admin(), 'POST', `/api/admin/smt/orders/${String(orderRowId)}/parts`, { kind: 'stencil' })).json).toMatchObject({ error: 'ALREADY_EXISTS' });
     specId = refs.get('pcb') ?? 0n;
     cloneId = refs.get('parts') ?? 0n;
 
@@ -236,9 +237,10 @@ describe.skipIf(!RUN)('SMT 의뢰와 PCB · 스마트 BOM 프로세스의 연계
     // 고객의 PCB 견적관리에는 보이지 않는다 — 고객이 따로 주문할 수 없다.
     const mine = await api(signJwt({ mbId: owner }), 'GET', '/api/pcb-projects');
     expect(JSON.stringify(mine.json)).not.toContain(`[SMT] ${TITLE}`);
-    // 트랙의 금액 — 이어졌지만 아직 확정 전. 메탈마스크는 트랙이 값을 정하지 않는다.
+    // 트랙의 금액 — 이어졌지만 아직 확정 전. 메탈마스크는 블록이 아니라 견적 줄이다.
     expect(trackPrices.map((track) => [track.kind, track.block, track.state, track.amount])).toEqual([
       ['pcb', 'PCB', 'pending', null],
+      ['stencil', null, 'pending', null],
       ['parts', 'PARTS', 'pending', null],
     ]);
   });
@@ -289,7 +291,7 @@ describe.skipIf(!RUN)('SMT 의뢰와 PCB · 스마트 BOM 프로세스의 연계
 
     // 부품 — BOM 프로세스로 [검토 시작] → 고객 회신 확정. 확정 합계(부가세 별도)가 그대로 들어간다.
     await confirmSmtBomPart(admin(), ORDER, BOM_CONFIRMED);
-    expect((await detail()).trackPrices[1]).toMatchObject({ kind: 'parts', state: 'confirmed', amount: BOM_CONFIRMED });
+    expect((await detail()).trackPrices.find((track) => track.kind === 'parts')).toMatchObject({ state: 'confirmed', amount: BOM_CONFIRMED });
 
     const sent = await saveReview(true);
     expect(sent.status, JSON.stringify(sent.json)).toBe(200);
@@ -438,7 +440,7 @@ describe.skipIf(!RUN)('SMT 의뢰와 PCB · 스마트 BOM 프로세스의 연계
     let now = await detail();
     expect(now.parts.map((part) => [part.kind, part.refId, part.stale])).toEqual([
       ['pcb', Number(specId), false],
-      ['stencil', null, false],
+      ['stencil', Number(maskSpecId), false],
       ['parts', Number(cloneId), false],
     ]);
     expect(now.review).toBeNull(); // 새 견적은 아직 보내지 않았다

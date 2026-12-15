@@ -29,7 +29,7 @@ import {
   pcbEqRejectActionLabel,
   resolvePcbPoTrack,
 } from '@sp/api-contract';
-import { ADMIN_CASE_ORIGINS } from '@sp/api-contract';
+import { ADMIN_PCB_CASE_ORIGINS } from '@sp/api-contract';
 import { matchesBundleOrigin, matchesOrigin } from '../lib/smartsmt-part-gate';
 import { prisma } from '../lib/prisma';
 import {
@@ -701,7 +701,7 @@ export const adminPcbPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
           // z.coerce.boolean 은 문자열 'false' 도 truthy 다(P3 invoice fresh 실결함).
           mdLegs: z.enum(['show', 'hide']).default('show'),
           // 출처(§13.8) — 묶음에 SMT 의뢰의 파트가 하나라도 있으면 SMT 건으로 본다(다른 고객 것과 한 상자일 수 있다).
-          origin: z.enum(ADMIN_CASE_ORIGINS).default('all'),
+          origin: z.enum(ADMIN_PCB_CASE_ORIGINS).default('all'),
           page: z.coerce.number().int().min(1).default(1),
           pageSize: z.coerce.number().int().min(1).max(100).default(20),
         }),

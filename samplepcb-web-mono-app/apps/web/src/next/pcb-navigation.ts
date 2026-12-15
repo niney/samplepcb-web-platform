@@ -22,6 +22,27 @@ export const NEXT_PCB_ROUTES = {
 /** 리뉴얼 PCB 화면의 경로 접두. */
 export const NEXT_PCB_BASE_PATH = '/admin/pcb';
 
+// 메탈마스크 메뉴(docs/SMARTSMT_INTEGRATION.md §19) — SMT 의뢰의 메탈마스크를 PCB 와 같은 화면 · 같은 프로세스로 다룬다(화면은
+// components/pcb/MaskScope.vue 안에서 그대로 쓴다). 주문 · 결제 · 고객 배송 · 클레임은 SMT 메뉴에서 하므로 그 화면이 없다.
+export const NEXT_MASK_ROUTES = {
+  cases: 'admin-mask-cases',
+  rfqs: 'admin-mask-rfqs',
+  pos: 'admin-mask-pos',
+  remittances: 'admin-mask-remittances',
+  shipments: 'admin-mask-shipments',
+  case: 'admin-mask-case',
+} as const;
+
+export const NEXT_MASK_BASE_PATH = '/admin/metalmask';
+
+export const MASK_ADMIN_SECTIONS = ['cases', 'rfqs', 'pos', 'remittances', 'shipments'] as const;
+
+export const isNextMaskRoute = (routeName: string): boolean =>
+  Object.values(NEXT_MASK_ROUTES).some((name) => name === routeName);
+
+/** PCB 트랙의 두 메뉴 — PCB 와 메탈마스크. */
+export type PcbTrackMenu = 'pcb' | 'mask';
+
 export const PCB_ADMIN_SECTIONS = [
   'cases',
   'rfqs',
@@ -119,16 +140,20 @@ export const pcbCaseTo = (
   specId: number,
   from: PcbAdminSection,
   currentFullPath: string,
+  menu: PcbTrackMenu = 'pcb',
 ): RouteLocationRaw => ({
-  name: NEXT_PCB_ROUTES.case,
+  name: menu === 'mask' ? NEXT_MASK_ROUTES.case : NEXT_PCB_ROUTES.case,
   params: { id: String(specId) },
   query: pcbDetailQuery(from, currentFullPath),
 });
 
-/** returnTo 는 우리 워크큐 경로만 받는다(열린 리다이렉트 방지). */
+/** returnTo 는 우리 워크큐 경로만 받는다(열린 리다이렉트 방지) — PCB · 메탈마스크 두 메뉴의 목록. */
 export const safePcbReturnTo = (value: MaybeQueryValue): string | null => {
   const target = queryString(value);
   const path = target.split('?', 1)[0];
-  const allowedPaths = new Set(PCB_ADMIN_SECTIONS.map((section) => `${NEXT_PCB_BASE_PATH}/${section}`));
+  const allowedPaths = new Set([
+    ...PCB_ADMIN_SECTIONS.map((section) => `${NEXT_PCB_BASE_PATH}/${section}`),
+    ...MASK_ADMIN_SECTIONS.map((section) => `${NEXT_MASK_BASE_PATH}/${section}`),
+  ]);
   return path !== undefined && allowedPaths.has(path) ? target : null;
 };

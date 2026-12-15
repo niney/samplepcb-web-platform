@@ -160,6 +160,7 @@ const stencilItem = (stencil: SmtStencilView, currency: string | null): SmtOrder
     sum,
     warnCount: stencil.warnings.length,
     sources: stencil.sources,
+    trackLabel: '메탈마스크 공급가',
   };
 };
 

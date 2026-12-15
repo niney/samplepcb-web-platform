@@ -85,6 +85,7 @@ export function useCasePo(core: CaseCore, rfq: CaseRfq) {
     rfqSectionEl,
     actionError,
     surfaceError,
+    smtMask,
   } = core;
 
   // ── 발주서 발행 ────────────────────────────────────────────────────────────
@@ -330,7 +331,7 @@ export function useCasePo(core: CaseCore, rfq: CaseRfq) {
     actionError.value = '';
     await promptDialog({
       title: '확인 요청 대행',
-      description: `${po.partnerName} 대신 확인 요청을 올립니다(이력에 관리자 대행으로 남습니다). 좌표파일이 먼저 첨부돼 있어야 합니다.`,
+      description: `${po.partnerName} 대신 확인 요청을 올립니다(이력에 관리자 대행으로 남습니다).${smtMask.value ? '' : ' 좌표파일이 먼저 첨부돼 있어야 합니다.'}`,
       fields: [
         {
           name: 'note',

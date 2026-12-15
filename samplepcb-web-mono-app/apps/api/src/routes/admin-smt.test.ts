@@ -492,11 +492,12 @@ describe('SmartSMT 관리자 API — 메뉴 배지 (docs §13.20)', () => {
   it('세어 둔 수를 그대로 준다 — 저장하지 않는다(no-store)', async () => {
     const counts = {
       quotes: 3,
-      pos: { pcb: 2, parts: 1, smt: 0 },
-      logistics: { pcb: 0, parts: 1 },
+      pos: { pcb: 2, stencil: 1, parts: 1, smt: 0 },
+      logistics: { pcb: 0, stencil: 0, parts: 1 },
       orders: 1,
       assembly: 2,
       claims: 0,
+      mask: { rfqs: 1, pos: 1, remittances: 0, shipments: 0 },
     };
     badgeCounts.mockResolvedValue(counts);
     const res = await call('GET', '/smt/badge-counts');
@@ -530,7 +531,7 @@ describe('SmartSMT 관리자 API — SMT 조립 (docs §13.7)', () => {
 
   it('사급 자재 입고를 적고 새 조립 카드를 돌려준다 (§13.13)', async () => {
     const next = assembly({
-      supplied: [{ kind: 'pcb', reason: 'not_ordered', lines: null, status: 'received', at: '2026-12-05T01:00:00.000Z', by: 'admin', note: '22장' }],
+      supplied: [{ kind: 'pcb', reason: 'not_ordered', lines: null, status: 'received', at: '2026-12-05T01:00:00.000Z', by: 'admin', note: '22장', tracked: false, waivable: false }],
     });
     recordSupplied.mockResolvedValue({ ok: true, assembly: next });
     const res = await supply({ kind: 'pcb', action: 'received', note: ' 22장 ' });
@@ -1004,6 +1005,7 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
     const track = (kind: 'pcb' | 'parts', amount: number | null) => ({
       kind,
       block: kind === 'pcb' ? 'PCB' : 'PARTS',
+      line: null,
       refId: kind === 'pcb' ? 21 : 88,
       state: amount === null ? ('pending' as const) : ('confirmed' as const),
       amount,
@@ -1036,6 +1038,26 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
       const draft = await call('PUT', '/smt/quotes/70/review', { body });
       expect(draft.statusCode).toBe(200);
       expect((draft.json<Body>().data.review as { totals: { unknownBlocks: string[] } }).totals.unknownBlocks).toEqual(['PCB']);
+    });
+
+    it('메탈마스크는 확정 전이어도 보낼 수 있다 — 확정되면 그 줄(STN-01)에 그 값을 쓴다(§19)', async () => {
+      const mask = (amount: number | null) => ({
+        kind: 'stencil' as const,
+        block: null,
+        line: 'STN-01',
+        refId: 22,
+        state: amount === null ? ('pending' as const) : ('confirmed' as const),
+        amount,
+        trackPrice: amount === null ? null : Math.round(amount * 1.1),
+      });
+      const body = { lineAmounts: { 'SMT-P03': 30000 }, blockAmounts: { SHIPPING: 0 }, confirm: true };
+      trackPrices.mockResolvedValue([track('pcb', 90000), mask(null), track('parts', 20000)]);
+      expect((await call('PUT', '/smt/quotes/70/review', { body })).statusCode).toBe(200);
+      expect(saved()).toMatchObject({ status: 'confirmed', lineAmounts: { 'SMT-P03': 30000 } });
+      trackPrices.mockResolvedValue([track('pcb', 90000), mask(100000), track('parts', 20000)]);
+      expect((await call('PUT', '/smt/quotes/70/review', { body: { ...body, lineAmounts: { 'SMT-P03': 30000, 'STN-01': 1 } } })).statusCode).toBe(200);
+      const last = db.spSmtReview.upsert.mock.calls.at(-1)?.[0] as { update: { lineAmounts: unknown } };
+      expect(last.update.lineAmounts).toEqual({ 'SMT-P03': 30000, 'STN-01': 100000 });
     });
 
     it('지난 견적에는 트랙을 끼우지 않는다 — 파트는 의뢰의 지금 견적에 이어져 있다', async () => {

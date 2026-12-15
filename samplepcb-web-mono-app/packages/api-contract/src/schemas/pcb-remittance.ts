@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { DateOnly } from './common';
-import { AdminSmtTag } from './smartsmt-shop-order';
+import { ADMIN_PCB_CASE_ORIGINS, AdminSmtTag } from './smartsmt-shop-order';
 import { PcbPoStatus, PcbPoTrack } from './pcb-po';
 
 // ── PCB 송금 원장 계약(P3.11) — 설계 정본: docs/PCB_PARTNER_TRACK.md §5.4·D15 ──
@@ -122,6 +122,8 @@ export const AdminPcbRemittanceListQuery = z
     /** 발주서별 전체 원장에서 계산한 최근 실제 송금일의 KST 날짜 범위(양끝 포함). */
     lastRemittedFrom: DateOnly.optional(),
     lastRemittedTo: DateOnly.optional(),
+    /** 건의 출처(docs/SMARTSMT_INTEGRATION.md §19) — 메탈마스크 메뉴는 stencil, 그 밖에는 SMT 의뢰의 메탈마스크를 뺀다. */
+    origin: z.enum(ADMIN_PCB_CASE_ORIGINS).default('all'),
     page: z.coerce.number().int().positive().default(1),
     pageSize: z.coerce.number().int().min(1).max(100).default(20),
   })
@@ -173,6 +175,11 @@ export const AdminPcbRemittancePartnerCurrency = PcbRemittanceCurrencyTotal;
 export type AdminPcbRemittancePartnerCurrencyType = z.infer<
   typeof AdminPcbRemittancePartnerCurrency
 >;
+
+export const AdminPcbRemittancePartnerQuery = z.object({
+  /** 건의 출처 — 목록(AdminPcbRemittanceListQuery)과 같은 모수로 센다. */
+  origin: z.enum(ADMIN_PCB_CASE_ORIGINS).default('all'),
+});
 
 export const AdminPcbRemittancePartnerRow = z.object({
   partnerId: z.number(),

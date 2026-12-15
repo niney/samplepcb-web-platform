@@ -29,7 +29,7 @@ import {
   type AdminSmtPaymentTab,
   type AdminSmtReviewBodyType,
   type SmartsmtReceiveResult,
-  type SmtTrackedPartKind,
+  type SmtPartKind,
 } from '@sp/api-contract';
 import { apiGet, apiGetBlob, apiSend } from '@sp/shared';
 
@@ -150,7 +150,7 @@ export function useStartSmtBomBuild() {
 export function useCreateSmtPart() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { orderRowId: number; kind: SmtTrackedPartKind; recreate?: boolean }) =>
+    mutationFn: (input: { orderRowId: number; kind: SmtPartKind; recreate?: boolean }) =>
       apiSend(
         'POST',
         `${base}/orders/${String(input.orderRowId)}/parts`,

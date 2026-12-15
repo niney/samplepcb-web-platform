@@ -1,7 +1,7 @@
 import type { LocationQueryRaw, LocationQueryValue, RouteLocationRaw } from 'vue-router';
-import type { SmtTrackedPartKind } from '@sp/api-contract';
+import type { SmtPartKind } from '@sp/api-contract';
 import { queryString } from '@/next/lib/list-query';
-import { NEXT_PCB_ROUTES } from '@/next/pcb-navigation';
+import { NEXT_MASK_ROUTES, NEXT_PCB_ROUTES } from '@/next/pcb-navigation';
 import { NEXT_SMARTBOM_ROUTES } from '@/next/smartbom-navigation';
 
 // 관리자 리뉴얼(src/next) SMT 모듈의 라우트 규약 — pcb-navigation.ts 와 같은 문법(docs/SMARTSMT_INTEGRATION.md §4.6).
@@ -16,7 +16,7 @@ export const NEXT_SMT_ROUTES = {
   quote: 'admin-smt-quote',
   /** 주문 · 결제 큐 — SMT 의뢰가 담긴 영카트 주문(docs §13). */
   orders: 'admin-smt-orders',
-  /** 단계 화면(§13.8) — 발주·EQ · 선적·입고. 탭으로 PCB · 부품 · SMT 를 가른다. */
+  /** 단계 화면(§13.8) — 발주·EQ · 선적·입고. 탭으로 PCB · 메탈마스크 · 부품 · SMT 를 가른다. */
   pos: 'admin-smt-pos',
   logistics: 'admin-smt-logistics',
   /** 조립 · 배송 큐(§13.9) — 결제된 의뢰를 할 차례로 가른다. */
@@ -84,10 +84,11 @@ const SMT_RETURN_PATHS: readonly string[] = [
   `${NEXT_SMT_BASE_PATH}/claims`,
 ];
 
-// 같은 건이 SMT 메뉴와 PCB · 스마트 BOM 메뉴 양쪽에 보인다(§13.8) — 표지 · 안내를 눌러 모듈을 건너갔다가 돌아온다.
+// 같은 건이 SMT 메뉴와 PCB · 메탈마스크 · 스마트 BOM 메뉴 양쪽에 보인다(§13.8) — 표지 · 안내를 눌러 모듈을 건너갔다가 돌아온다.
 /** 다른 모듈의 목록 · Case 에서 SMT 의뢰로 건너왔을 때 돌아갈 수 있는 경로 접두(같은 관리자 앱 안). */
 const CROSS_RETURN_PREFIXES: readonly { prefix: string; label: string }[] = [
   { prefix: '/admin/pcb/', label: 'PCB 로 돌아가기' },
+  { prefix: '/admin/metalmask/', label: '메탈마스크로 돌아가기' },
   { prefix: '/admin/smartbom/', label: '스마트 BOM 으로 돌아가기' },
 ];
 const pathOf = (target: string): string => target.split('?', 1)[0] ?? '';
@@ -114,9 +115,15 @@ export const smtReturnLabel = (target: string | null): string => {
 /** SMT 화면에서 다른 모듈의 Case 로 건너갈 때 붙이는 주소 상태 — 그 Case 의 '돌아가기'가 지금 자리로 온다. */
 export const smtCrossQuery = (currentFullPath: string): LocationQueryRaw => ({ from: 'smt', returnTo: currentFullPath });
 
-/** 트랙의 Case 로 건너가는 위치 — PCB 는 PCB Case, 부품은 스마트 BOM Case. */
-export const smtTrackCaseTo = (kind: SmtTrackedPartKind, refId: number, currentFullPath: string): RouteLocationRaw => ({
-  name: kind === 'parts' ? NEXT_SMARTBOM_ROUTES.case : NEXT_PCB_ROUTES.case,
+const TRACK_CASE_ROUTES: Readonly<Record<SmtPartKind, string>> = {
+  pcb: NEXT_PCB_ROUTES.case,
+  stencil: NEXT_MASK_ROUTES.case,
+  parts: NEXT_SMARTBOM_ROUTES.case,
+};
+
+/** 트랙의 Case 로 건너가는 위치 — PCB 는 PCB Case, 메탈마스크는 메탈마스크 Case, 부품은 스마트 BOM Case. */
+export const smtTrackCaseTo = (kind: SmtPartKind, refId: number, currentFullPath: string): RouteLocationRaw => ({
+  name: TRACK_CASE_ROUTES[kind],
   params: { id: String(refId) },
   query: smtCrossQuery(currentFullPath),
 });

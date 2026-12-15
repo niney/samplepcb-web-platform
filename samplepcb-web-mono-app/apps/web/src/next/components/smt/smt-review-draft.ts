@@ -2,7 +2,6 @@ import { computed, reactive, ref, watch } from 'vue';
 import {
   SMARTSMT_PARTS_BLOCK,
   SMARTSMT_REVIEW_STATUS_LABELS,
-  SMT_PART_KIND_LABELS,
   applySmartsmtDraft,
   applySmartsmtTrackAmounts,
   computeSmartsmtParts,
@@ -40,6 +39,8 @@ import { useResetSmtReview, useSaveSmtReview } from './useAdminSmt';
 //   · PCB · 부품 블록은 그 트랙(PCB 견적요청 · 스마트 BOM 견적관리)의 확정가다(§13.8) — 여기서 고치지 않는다. 입력칸을 잠그고
 //     트랙의 값을 보인다. 트랙이 아직 값을 정하지 않았으면 그 블록은 금액 없음이라 확정할 수 없다(그 Case 에서 확정한다).
 //     이어진 Case 가 없는 블록(제조 파일 없음 · BOM 견적 없음 · 지난 견적)은 전처럼 직접 넣는다.
+//   · 메탈마스크 줄(STN-01, §19)도 그 Case 에서 공급가를 등록하면 그 값으로 잠긴다. 등록 전이면 잠그지 않는다 — SmartSMT 금액이나
+//     담당자가 넣은 값으로 보낼 수 있다. 주문된 견적에는 끼우지 않는다(주문 뒤에 등록한 값이 주문 금액을 바꾸지 않는다).
 
 const NONE = { lineAmounts: {}, blockAmounts: {}, partLines: {} };
 
@@ -158,17 +159,34 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
       Object.keys(edits.value.partLines).length,
   );
 
+  /** 고객이 주문한 견적 — 저장 · 확정 · 되돌리기를 잠근다(§13). */
+  const locked = computed(() => source.locked?.() ?? false);
+
   // 트랙이 정하는 블록(§13.8) — 블록 이름 → 트랙의 확정 공급가(확정 전이면 null). 이어지지 않은 파트의 블록은 없다.
   const tracks = computed(() => source.trackPrices?.() ?? []);
   const trackAmounts = computed<Record<string, number | null>>(() =>
     Object.fromEntries(tracks.value.flatMap((track) => (track.block === null || track.state === 'unlinked' ? [] : [[track.block, track.amount]]))),
   );
+  // 트랙이 정하는 견적 줄(메탈마스크 STN-01) — 확정된 것만. 견적서에 그 줄이 없으면 없다.
+  // 주문된 견적은 주문 때의 금액이 남는다 — 그 금액이 트랙의 값과 같을 때만 트랙이 정한 줄이다(보낸 뒤에 바뀐 공급가는 주문에 안 들어갔다).
+  const trackLineAmounts = computed<Record<string, number>>(() =>
+    Object.fromEntries(
+      tracks.value.flatMap((track) =>
+        track.line === null ||
+        track.amount === null ||
+        !input.value.lines.some((line) => line.code === track.line) ||
+        (locked.value && review.value?.lineAmounts[track.line] !== track.amount)
+          ? []
+          : [[track.line, track.amount]],
+      ),
+    ),
+  );
   /** 트랙의 값을 끼운 계산 재료 — 서버가 저장할 때 하는 것과 같다. */
-  const applied = computed(() => applySmartsmtTrackAmounts(input.value, edits.value, trackAmounts.value));
+  const applied = computed(() => applySmartsmtTrackAmounts(input.value, edits.value, trackAmounts.value, trackLineAmounts.value));
   /** 그 블록은 트랙이 정하는가 — 입력칸을 잠근다. */
   const isTrackedBlock = (name: string): boolean => name in trackAmounts.value;
-  /** 트랙에서 아직 값을 정하지 않은 파트의 이름. */
-  const pendingTracks = computed(() => tracks.value.filter((track) => track.state === 'pending').map((track) => SMT_PART_KIND_LABELS[track.kind]));
+  /** 그 견적 줄에 트랙의 확정가가 들어갔는가 — 입력칸을 잠근다. */
+  const isTrackedLine = (code: string): boolean => code in trackLineAmounts.value;
 
   /** SmartSMT 금액 그대로의 계산(가견적)과, 고친 금액 · 트랙의 확정가를 넣은 계산. */
   const base = computed(() => computeSmartsmtSheet(input.value, NONE));
@@ -180,7 +198,7 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
    * 고친 것도 트랙이 정하는 블록도 없으면 받은 견적서 그대로다.
    */
   const appliedEnvelope = computed<Readonly<Record<string, unknown>>>(() => {
-    const tracked = Object.keys(trackAmounts.value);
+    const tracked = [...Object.keys(trackAmounts.value), ...Object.keys(trackLineAmounts.value)];
     if (editCount.value === 0 && tracked.length === 0) return envelope.value;
     return applySmartsmtDraft(envelope.value, { ...applied.value, tracked });
   });
@@ -221,8 +239,6 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
   const reset = useResetSmtReview();
   const saving = computed(() => save.isPending.value);
   const busy = computed(() => save.isPending.value || reset.isPending.value);
-  /** 고객이 주문한 견적 — 저장 · 확정 · 되돌리기를 잠근다(§13). */
-  const locked = computed(() => source.locked?.() ?? false);
   /** 확정할 수 있는가 — 빈 금액 · 잘못된 입력이 없고, 이미 확정한 것과 달라졌거나 아직 확정 전이다. */
   const canConfirm = computed(
     () =>
@@ -314,7 +330,8 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
     tracks,
     trackAmounts,
     isTrackedBlock,
-    pendingTracks,
+    trackLineAmounts,
+    isTrackedLine,
     dirty,
     emptyItems,
     status,

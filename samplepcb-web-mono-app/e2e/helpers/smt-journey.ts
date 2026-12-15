@@ -10,8 +10,9 @@
 //   SMT 견적 확정                              confirmSmtReview
 //   주문 · 결제                                orderSmtByFixture(지름길) — 실제 주문서는 스펙이 PHP 화면으로 탄다
 //   PCB 이행 — 발주 → EQ 승인요청 → 승인 → 생산 → 선적 → 입고 확인   issuePcbPo … receivePcbShipment
+//   메탈마스크(§19) — 견적(선택) → 발주 → 확인 → 생산 → 선적 → 입고 확인      quoteMaskByPartner · fulfillMaskPart
 //   부품 이행 — 발주 → 협력사 확인 → 포장 · 발송 → 입고 확인          issueBomPo … receiveBomShipment
-//   사급 · 직접 주문 메탈마스크 입고             recordSmtSupplied
+//   사급 자재 입고 · 메탈마스크 받지 않음         recordSmtSupplied
 //   조립 → 고객 배송 → 완료                     moveSmtAssembly · shipSmtOrder · completeSmtOrder
 //
 // 각 단계는 스스로 200 을 확인하고 다음 단계가 쓸 번호를 여정(SmtJourney)에 적는다. 정리(cleanupSmtJourney)는
@@ -87,6 +88,10 @@ export interface SmtJourney {
   cloneId: bigint | null;
   pcbRfqId: number | null;
   pcbPoId: number | null;
+  /** 메탈마스크 Case 와 그 견적요청 · 발주서(§19). */
+  maskSpecId: bigint | null;
+  maskRfqId: number | null;
+  maskPoId: number | null;
   bomRfqId: number | null;
   bomPoId: number | null;
   bomShipmentId: number | null;
@@ -151,6 +156,9 @@ export async function openSmtJourney(init: SmtJourneyInit): Promise<SmtJourney> 
     cloneId: null,
     pcbRfqId: null,
     pcbPoId: null,
+    maskSpecId: null,
+    maskRfqId: null,
+    maskPoId: null,
     bomRfqId: null,
     bomPoId: null,
     bomShipmentId: null,
@@ -238,6 +246,7 @@ export async function receiveSmtQuote(j: SmtJourney, edit?: (envelope: any) => v
   j.quoteRowId = order.latestQuoteId as bigint;
   const refs = await smtPartRefs(j.orderId);
   j.specId = refs.get('pcb') ?? null;
+  j.maskSpecId = refs.get('stencil') ?? null;
   j.cloneId = refs.get('parts') ?? null;
 }
 
@@ -247,7 +256,7 @@ export interface SmtJourneyAssembly {
   stage: string;
   materialsReady: boolean;
   waiting: string[];
-  supplied: { kind: string; reason: string; lines: number | null; status: string; by: string | null; note: string | null }[];
+  supplied: { kind: string; reason: string; lines: number | null; status: string; by: string | null; note: string | null; tracked: boolean; waivable: boolean }[];
   waitingSupplied: string[];
   openEqs: number;
   next: string | null;
@@ -261,7 +270,7 @@ export interface SmtJourneyAssembly {
 }
 export interface SmtJourneyDetail {
   parts: { kind: string; requested: boolean; refId: number | null; creatable: boolean; received: boolean; summary: string | null; stale: boolean }[];
-  trackPrices: { kind: string; block: string | null; refId: number | null; state: string; amount: number | null; trackPrice: number | null }[];
+  trackPrices: { kind: string; block: string | null; line: string | null; refId: number | null; state: string; amount: number | null; trackPrice: number | null }[];
   assembly: SmtJourneyAssembly | null;
   review: { status: string; totals: { total: number | null } } | null;
 }
@@ -517,6 +526,75 @@ export async function fulfillPcbPart(j: SmtJourney): Promise<void> {
   await receivePcbShipment(j);
 }
 
+// ── 메탈마스크(§19) — PCB 협력 트랙의 스텐실 갈래, 실제 경로 ──────────────────────────────────────────
+
+/**
+ * 메탈마스크의 견적: 관리자 견적요청 → 협력사 회신 → 선정. `supply` 를 주면 공급가도 함께 등록한다(저장은 부가세 포함 —
+ * 화면이 하는 환산과 같다). 주문된 뒤에는 공급가를 등록할 수 없으므로 주지 않는다.
+ */
+export async function quoteMaskByPartner(j: SmtJourney, opts: { partnerPrice?: number; supply?: number } = {}): Promise<void> {
+  const specId = String(need(j.maskSpecId, '메탈마스크 Case'));
+  const sent = ok(await api(j.A(), 'POST', `/api/admin/pcb-projects/${specId}/rfqs`, { partnerIds: [num(j.partner.id)] }), '메탈마스크 견적요청');
+  const row = (sent.rfqs as any[]).find((rfq) => rfq.partnerId === num(j.partner.id));
+  if (row === undefined) throw new Error('메탈마스크 견적요청 응답에 협력사 줄이 없습니다');
+  j.maskRfqId = row.rfqId as number;
+  ok(
+    await api(j.P(), 'PUT', `/api/partner/pcb-rfqs/${String(j.maskRfqId)}`, { price: opts.partnerPrice ?? 70_000, quotedDeliveryDate: smtFutureDate(5), memo: `[SMT 여정 ${j.tag}] 메탈마스크 회신` }),
+    '메탈마스크 협력사 회신',
+  );
+  ok(
+    await api(j.A(), 'POST', `/api/admin/pcb-projects/${specId}/rfqs/${String(j.maskRfqId)}/select`, opts.supply === undefined ? {} : { finalPrice: opts.supply + Math.round(opts.supply * 0.1) }),
+    '메탈마스크 선정',
+  );
+}
+/** 관리자가 메탈마스크 발주서를 낸다 — 결과를 그대로 돌려준다(입금 전에는 막힌다). */
+export function tryIssueMaskPo(j: SmtJourney): Promise<ApiResult> {
+  return api(j.A(), 'POST', `/api/admin/pcb-projects/${String(need(j.maskSpecId, '메탈마스크 Case'))}/pos`, {
+    partnerId: num(j.partner.id),
+    // 견적요청 없이도 발주가를 직접 넣어 낼 수 있다.
+    ...(j.maskRfqId === null ? { priceOriginal: 70_000 } : { rfqId: j.maskRfqId }),
+  });
+}
+export async function issueMaskPo(j: SmtJourney): Promise<number> {
+  const data = ok(await tryIssueMaskPo(j), '메탈마스크 발주');
+  const po = (data.pos as any[]).find((entry) => entry.partnerId === num(j.partner.id));
+  if (po === undefined) throw new Error('메탈마스크 발주 응답에 협력사 발주서가 없습니다');
+  j.maskPoId = po.poId as number;
+  return j.maskPoId;
+}
+/** 협력사: 좌표파일 없이 확인을 요청한다 — SMT 의뢰의 메탈마스크는 좌표파일이 선택이다. */
+export async function requestMaskReview(j: SmtJourney, note = ''): Promise<void> {
+  ok(await api(j.P(), 'POST', `/api/partner/pcb-pos/${String(need(j.maskPoId, '메탈마스크 발주서'))}/eq-request`, note === '' ? {} : { note }), '메탈마스크 확인 요청');
+}
+/** 관리자 확인 → 협력사 생산 시작 · 완료. */
+export async function approveAndProduceMask(j: SmtJourney): Promise<void> {
+  const poId = String(need(j.maskPoId, '메탈마스크 발주서'));
+  ok(await api(j.A(), 'POST', `/api/admin/pcb-projects/${String(need(j.maskSpecId, '메탈마스크 Case'))}/pos/${poId}/eq-approve`, {}), '메탈마스크 확인');
+  ok(await api(j.P(), 'POST', `/api/partner/pcb-pos/${poId}/production-start`, {}), '메탈마스크 생산 시작');
+  ok(await api(j.P(), 'POST', `/api/partner/pcb-pos/${poId}/production-complete`, {}), '메탈마스크 생산 완료');
+}
+/** 협력사: 담고 국내 택배로 보낸다. */
+export async function shipMask(j: SmtJourney): Promise<void> {
+  const poId = need(j.maskPoId, '메탈마스크 발주서');
+  ok(await api(j.P(), 'POST', '/api/partner/pcb-shipments/box', { poId }), '메탈마스크 선적 담기');
+  ok(await api(j.P(), 'POST', `/api/partner/pcb-pos/${String(poId)}/shipment/advance`, { carrier: 'CJ대한통운', trackingNumber: `SMT-MASK-${j.tag}` }), '메탈마스크 발송');
+}
+/** 관리자: 입고 확인 — SMT 조립 게이트의 메탈마스크 신호다. */
+export async function receiveMask(j: SmtJourney): Promise<void> {
+  ok(
+    await api(j.A(), 'POST', `/api/admin/pcb-projects/${String(need(j.maskSpecId, '메탈마스크 Case'))}/pos/${String(need(j.maskPoId, '메탈마스크 발주서'))}/shipment/receive`, { note: `[SMT 여정 ${j.tag}] 메탈마스크 입고` }),
+    '메탈마스크 입고 확인',
+  );
+}
+/** 메탈마스크 이행을 한 번에 — 발주부터 입고 확인까지. */
+export async function fulfillMaskPart(j: SmtJourney): Promise<void> {
+  await issueMaskPo(j);
+  await requestMaskReview(j);
+  await approveAndProduceMask(j);
+  await shipMask(j);
+  await receiveMask(j);
+}
+
 // ── 부품 이행 — 스마트 BOM 트랙의 실제 경로 ─────────────────────────────────────────────────────────
 
 /** 관리자가 부품 발주서를 낸다 — 결과를 그대로 돌려준다(입금 전에는 막힌다). */
@@ -572,7 +650,7 @@ export async function fulfillBomPart(j: SmtJourney): Promise<void> {
 
 // ── SMT 이행 ────────────────────────────────────────────────────────────────────────────────────────
 
-/** 사급 자재 · 직접 주문 메탈마스크의 입고 기록 — 결과를 그대로 돌려준다. */
+/** 사급 자재의 입고 · 메탈마스크의 받지 않음 기록 — 결과를 그대로 돌려준다. */
 export function recordSmtSupplied(j: SmtJourney, kind: string, action: 'received' | 'waived' | 'undone', note?: string): Promise<ApiResult> {
   return api(j.A(), 'POST', `/api/admin/smt/orders/${String(j.orderRowId)}/supplied`, { kind, action, ...(note === undefined ? {} : { note }) });
 }
@@ -632,10 +710,10 @@ export async function cleanupSmtJourney(j: SmtJourney): Promise<SmtJourneyResidu
   const order = (await prisma.spSmtOrder.findUnique({ where: { orderId: j.orderId }, select: { id: true } })) as { id: bigint } | null;
   const orderRowId = order?.id ?? j.orderRowId;
   const refs = await smtPartRefs(j.orderId);
-  const specId = refs.get('pcb') ?? j.specId;
+  const specIds = [refs.get('pcb') ?? j.specId, refs.get('stencil') ?? j.maskSpecId].filter((id): id is bigint => id !== null);
   const cloneId = refs.get('parts') ?? j.cloneId;
 
-  const pcbPos = specId === null ? [] : ((await prisma.spPcbPo.findMany({ where: { specId }, select: { id: true } })) as { id: bigint }[]).map((po) => po.id);
+  const pcbPos = specIds.length === 0 ? [] : ((await prisma.spPcbPo.findMany({ where: { specId: { in: specIds } }, select: { id: true } })) as { id: bigint }[]).map((po) => po.id);
   const pcbShipments = pcbPos.length === 0 ? [] : ((await prisma.spPcbShipmentPo.findMany({ where: { poId: { in: pcbPos } }, select: { shipmentId: true } })) as { shipmentId: bigint }[]).map((row) => row.shipmentId);
   const bomPos = cloneId === null ? [] : ((await prisma.spBomPo.findMany({ where: { quoteId: cloneId }, select: { id: true } })) as { id: bigint }[]).map((po) => po.id);
   const bomShipments = bomPos.length === 0 ? [] : ((await prisma.spBomShipmentPo.findMany({ where: { poId: { in: bomPos } }, select: { shipmentId: true } })) as { shipmentId: bigint }[]).map((row) => row.shipmentId);
@@ -643,7 +721,7 @@ export async function cleanupSmtJourney(j: SmtJourney): Promise<SmtJourneyResidu
   // 발송 원장 — 이 여정의 문서에 묶인 것만.
   const mailRefs: { refType: string; refId: string }[] = [];
   if (orderRowId !== 0n) mailRefs.push({ refType: 'smt_order', refId: String(orderRowId) });
-  if (specId !== null) mailRefs.push({ refType: 'pcb_spec', refId: String(specId) });
+  for (const specId of specIds) mailRefs.push({ refType: 'pcb_spec', refId: String(specId) });
   if (cloneId !== null) mailRefs.push({ refType: 'bom_quote', refId: String(cloneId) });
   for (const poId of pcbPos) mailRefs.push({ refType: 'pcb_po', refId: String(poId) });
   if (j.odId !== '') mailRefs.push({ refType: 'order', refId: j.odId });
@@ -688,10 +766,10 @@ export async function cleanupSmtJourney(j: SmtJourney): Promise<SmtJourneyResidu
   const orders = j.odId === '' ? [{ c: 0 }] : ((await prisma.$queryRawUnsafe(`SELECT COUNT(*) AS c FROM g5_shop_order WHERE od_id = ?`, j.odId)) as { c: bigint | number }[]);
   return {
     smtOrders: await count(prisma.spSmtOrder.count({ where: { orderId: j.orderId } })),
-    specs: await count(prisma.spOrderSpec.count({ where: { mbId: null, projectName: `[SMT] ${j.title}` } })),
+    specs: await count(prisma.spOrderSpec.count({ where: { mbId: null, projectName: { in: [`[SMT] ${j.title}`, `[SMT 메탈마스크] ${j.title}`] } } })),
     bomQuotes: await count(prisma.spBomQuote.count({ where: { OR: [{ mbId: SMT_BOM_OWNER, title: `[SMT] ${j.title}` }, ...(j.bomFixtureId === 0n ? [] : [{ id: j.bomFixtureId }])] } })),
     pcbPos: pcbPos.length === 0 ? 0 : await count(prisma.spPcbPo.count({ where: { id: { in: pcbPos } } })),
-    pcbRfqs: specId === null ? 0 : await count(prisma.spPcbRfq.count({ where: { specId } })),
+    pcbRfqs: specIds.length === 0 ? 0 : await count(prisma.spPcbRfq.count({ where: { specId: { in: specIds } } })),
     bomPos: bomPos.length === 0 ? 0 : await count(prisma.spBomPo.count({ where: { id: { in: bomPos } } })),
     cartRows: Number(cart[0]?.c ?? 0),
     g5Orders: Number(orders[0]?.c ?? 0),

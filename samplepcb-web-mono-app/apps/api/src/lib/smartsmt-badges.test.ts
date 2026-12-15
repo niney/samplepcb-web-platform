@@ -7,13 +7,15 @@ import type * as Queue from './smartsmt-queue';
 
 // SMT 메뉴 배지(docs/SMARTSMT_INTEGRATION.md §13.20) — 화면마다 「지금 관리자 차례」를 그 목록과 같은 조건으로 센다.
 // 목록을 만드는 일(로더)은 흉내다. 여기서 보는 것은 고르는 규칙: SMT 건만 · 어느 칸을 세는가 · 어디를 더하는가.
-const { db, pcbCases, pcbPos, pcbShipments, bomShipments, claims, bomAwaiting, payments, queue } = vi.hoisted(() => ({
+const { db, pcbCases, pcbPos, pcbRfqs, pcbRemittances, pcbShipments, bomShipments, claims, bomAwaiting, payments, queue } = vi.hoisted(() => ({
   db: {
     spSmtOrder: { count: vi.fn() },
     spSmtEq: { count: vi.fn() },
   },
   pcbCases: vi.fn(),
   pcbPos: vi.fn(),
+  pcbRfqs: vi.fn(),
+  pcbRemittances: vi.fn(),
   pcbShipments: vi.fn(),
   bomShipments: vi.fn(),
   claims: vi.fn(),
@@ -25,6 +27,11 @@ vi.mock('./prisma', () => ({ prisma: db }));
 // 주문 줄 판정(isPaidOrderLineStatus 등 순수 함수)은 진짜를 쓴다.
 vi.mock('./g5-db', async (original) => ({ ...(await original<typeof G5Db>()), listPcbCaseSpecs: pcbCases }));
 vi.mock('./pcb-po', () => ({ loadAdminPcbPoWorkItems: pcbPos }));
+vi.mock('./pcb-rfq', () => ({ loadAdminPcbRfqCases: pcbRfqs }));
+vi.mock('./pcb-remittance-rows', () => ({
+  loadAdminPcbRemittanceRows: pcbRemittances,
+  isPcbRemittanceInTab: (row: { tab: string }, tab: string) => row.tab === tab,
+}));
 vi.mock('./pcb-shipment', () => ({ loadAdminPcbShipmentWorkItems: pcbShipments }));
 vi.mock('./bom-po', () => ({ loadAdminShipmentCrossList: bomShipments }));
 vi.mock('./smartsmt-claim', () => ({ countAdminSmtClaims: claims }));
@@ -37,7 +44,8 @@ vi.mock('./smartsmt-queue', async (original) => ({ ...(await original<typeof Que
 const { loadSmtBadgeCounts } = await import('./smartsmt-badges');
 const { SMT_ORDER_TAB_WHERE } = await import('./smartsmt-order-tabs');
 
-const tag: AdminSmtTagType = { orderRowId: 1, orderId: 'O-1', title: '의뢰', quoteRowId: 10, ownerMbId: 'kim', ownerName: '김고객' };
+const tag: AdminSmtTagType = { kind: 'pcb', orderRowId: 1, orderId: 'O-1', title: '의뢰', quoteRowId: 10, ownerMbId: 'kim', ownerName: '김고객' };
+const mask: AdminSmtTagType = { ...tag, kind: 'stencil' };
 const payment = (odId: string, ctStatus: string): AdminSmtPaymentItemType => ({
   odId,
   orderedAt: '2026-12-05 10:00:00',
@@ -73,16 +81,27 @@ beforeEach(() => {
   vi.clearAllMocks();
   db.spSmtOrder.count.mockResolvedValue(3);
   db.spSmtEq.count.mockResolvedValue(1);
-  pcbCases.mockResolvedValue({ rows: [], total: 1, counts: { todoPo: 1, todoRfq: 4 } });
+  pcbCases.mockImplementation(({ origin }: { origin: string }) =>
+    Promise.resolve({ rows: [], total: 1, counts: origin === 'stencil' ? { todoPo: 3, todoRfq: 2 } : { todoPo: 1, todoRfq: 4 } }),
+  );
+  pcbRfqs.mockResolvedValue([
+    { item: { smt: mask }, tab: 'quoted' },
+    { item: { smt: mask }, tab: 'pending' },
+    { item: { smt: tag }, tab: 'quoted' },
+  ]);
+  pcbRemittances.mockResolvedValue([{ tab: 'pending' }, { tab: 'done' }]);
   pcbPos.mockResolvedValue([
     { item: { smt: tag }, tabs: ['eq_pending', 'all'] },
     { item: { smt: tag }, tabs: ['producing'] },
     { item: { smt: null }, tabs: ['eq_pending'] }, // 일반 PCB — SMT 메뉴에서 세지 않는다
+    { item: { smt: mask }, tabs: ['eq_pending'] },
+    { item: { smt: mask }, tabs: ['produced', 'to_ship'] },
   ]);
   pcbShipments.mockResolvedValue([
     { item: { members: [{ smt: null }, { smt: tag }] }, tab: 'pending' }, // 다른 고객 것과 한 상자 — SMT 건
     { item: { members: [{ smt: null }] }, tab: 'pending' },
     { item: { members: [{ smt: tag }] }, tab: 'active' },
+    { item: { members: [{ smt: mask }] }, tab: 'pending' },
   ]);
   bomShipments.mockResolvedValue([
     { smt: tag, adminPending: true },
@@ -101,13 +120,16 @@ describe('SMT 메뉴 배지 — 지금 관리자 차례', () => {
       // 견적 보내기 전 — 부품 검토 대기는 더하지 않는다(같은 의뢰가 두 번 세어진다, §15)
       quotes: 3,
       // PCB = 발주 대기 1 + EQ 승인 대기 1(SMT 건만) · 부품 = 발주 대기 2 · SMT = 회신 옴 1
-      pos: { pcb: 2, parts: 2, smt: 1 },
+      // 메탈마스크 = 발주 대기 3 + 확인 승인 대기 1
+      pos: { pcb: 2, stencil: 4, parts: 2, smt: 1 },
       // PCB = 입고·처리 대기 가운데 SMT 파트가 낀 상자 1 · 부품 = 내 차례 가운데 SMT 건 1
-      logistics: { pcb: 1, parts: 1 },
+      logistics: { pcb: 1, stencil: 1, parts: 1 },
       orders: 2,
       // 조립 대기 2 + 배송 대기 1 — 자재 대기 · 작업 중 · 배송함은 세지 않는다
       assembly: 3,
       claims: 4,
+      // 메탈마스크 메뉴(§19) — 견적요청 = 요청 대기 2 + 회신 검토 1 · 발주·확인 4 · 송금 = 미송금 1 · 선적·입고 = 입고·처리 대기 1 + 선적 등록 대기 1
+      mask: { rfqs: 3, pos: 4, remittances: 1, shipments: 2 },
     });
   });
 
@@ -115,6 +137,8 @@ describe('SMT 메뉴 배지 — 지금 관리자 차례', () => {
     await loadSmtBadgeCounts();
     expect(db.spSmtOrder.count).toHaveBeenCalledWith({ where: SMT_ORDER_TAB_WHERE.unsent });
     expect(pcbCases).toHaveBeenCalledWith(expect.objectContaining({ origin: 'smt', q: '' }));
+    expect(pcbCases).toHaveBeenCalledWith(expect.objectContaining({ origin: 'stencil', q: '' }));
+    expect(pcbRemittances).toHaveBeenCalledWith({ origin: 'stencil' });
     expect(db.spSmtEq.count).toHaveBeenCalledWith({ where: { status: 'answered' } });
   });
 

@@ -85,7 +85,7 @@ describe('무엇이 사급인가', () => {
     expect(expectedSmtSupplied(['pcb', 'parts', 'smt'], 0)).toEqual([{ kind: 'stencil', reason: 'not_ordered', lines: null }]);
   });
 
-  it('시킨 메탈마스크는 samplepcb 가 직접 주문한다(in_house, §13.16) — 조립을 시키지 않았어도 싣는다', () => {
+  it('시킨 메탈마스크는 samplepcb 가 들인다(in_house, §19) — 조립을 시키지 않았어도 싣는다', () => {
     expect(expectedSmtSupplied(['pcb', 'parts', 'stencil', 'smt'], 0)).toEqual([{ kind: 'stencil', reason: 'in_house', lines: null }]);
     expect(expectedSmtSupplied(['stencil'], 0)).toEqual([{ kind: 'stencil', reason: 'in_house', lines: null }]);
     expect(expectedSmtSupplied(['pcb', 'parts'], 0)).toEqual([]);
@@ -123,9 +123,9 @@ describe('기록에서 지금 상태', () => {
   it('종류마다 마지막 줄이 말한다 — 기록이 없으면 입고 대기', () => {
     const rows = resolveSmtSupplied(expects, [event('pcb', 'received', 1, '22장'), event('stencil', 'waived', 2, '보유 마스크')]);
     expect(rows).toEqual([
-      { kind: 'pcb', reason: 'not_ordered', lines: null, status: 'received', at: '2026-12-05T01:01:00.000Z', by: 'admin', note: '22장' },
-      { kind: 'stencil', reason: 'not_ordered', lines: null, status: 'waived', at: '2026-12-05T01:02:00.000Z', by: 'admin', note: '보유 마스크' },
-      { kind: 'parts', reason: 'not_ordered', lines: null, status: 'waiting', at: null, by: null, note: null },
+      { kind: 'pcb', reason: 'not_ordered', lines: null, status: 'received', at: '2026-12-05T01:01:00.000Z', by: 'admin', note: '22장', tracked: false, waivable: false },
+      { kind: 'stencil', reason: 'not_ordered', lines: null, status: 'waived', at: '2026-12-05T01:02:00.000Z', by: 'admin', note: '보유 마스크', tracked: false, waivable: false },
+      { kind: 'parts', reason: 'not_ordered', lines: null, status: 'waiting', at: null, by: null, note: null, tracked: false, waivable: true },
     ]);
   });
 
@@ -138,7 +138,22 @@ describe('기록에서 지금 상태', () => {
 
   it('받을 자재가 아닌 종류의 기록 · 모르는 일은 보이지 않는다', () => {
     const rows = resolveSmtSupplied([{ kind: 'pcb', reason: 'not_ordered', lines: null }], [event('parts', 'received', 1), event('pcb', 'lost', 2)]);
-    expect(rows).toEqual([{ kind: 'pcb', reason: 'not_ordered', lines: null, status: 'waiting', at: null, by: null, note: null }]);
+    expect(rows).toEqual([{ kind: 'pcb', reason: 'not_ordered', lines: null, status: 'waiting', at: null, by: null, note: null, tracked: false, waivable: true }]);
+  });
+});
+
+describe('협력 Case 가 있는 메탈마스크(§19)', () => {
+  const expects = expectedSmtSupplied(['pcb', 'stencil', 'smt'], 0);
+  const stencilOf = (events: Parameters<typeof resolveSmtSupplied>[1], poIssued: boolean) =>
+    resolveSmtSupplied(expects, events, { poIssued }).find((row) => row.kind === 'stencil');
+
+  it('입고 대기면 그 Case 가 말한다(tracked) — 받지 않음은 발주 전에만', () => {
+    expect(stencilOf([], false)).toMatchObject({ reason: 'in_house', status: 'waiting', tracked: true, waivable: true });
+    expect(stencilOf([], true)).toMatchObject({ status: 'waiting', tracked: true, waivable: false });
+    // 이미 적은 기록은 Case 가 생겨도 그대로 선다.
+    expect(stencilOf([event('stencil', 'received', 1)], false)).toMatchObject({ status: 'received', tracked: true, waivable: false });
+    // 사급 자재와는 상관없다.
+    expect(resolveSmtSupplied(expects, [], { poIssued: true }).find((row) => row.kind === 'parts')).toMatchObject({ tracked: false, waivable: true });
   });
 });
 
@@ -153,10 +168,10 @@ describe('의뢰의 사급 자재 읽기', () => {
     db.spSmtSupplied.findMany.mockResolvedValue([event('pcb', 'received', 1)]);
     const rows = await loadSmtSupplied(7n, { id: 70n, processes: ['parts', 'stencil', 'smt'], suppliedPartLines: 2 });
     expect(rows).toEqual([
-      { kind: 'pcb', reason: 'not_ordered', lines: null, status: 'received', at: '2026-12-05T01:01:00.000Z', by: 'admin', note: null },
-      // 시킨 메탈마스크 — 직접 조달(§13.16).
-      { kind: 'stencil', reason: 'in_house', lines: null, status: 'waiting', at: null, by: null, note: null },
-      { kind: 'parts', reason: 'customer_lines', lines: 2, status: 'waiting', at: null, by: null, note: null },
+      { kind: 'pcb', reason: 'not_ordered', lines: null, status: 'received', at: '2026-12-05T01:01:00.000Z', by: 'admin', note: null, tracked: false, waivable: false },
+      // 시킨 메탈마스크 — 협력 Case 가 없으면 여기서 적는다(§19).
+      { kind: 'stencil', reason: 'in_house', lines: null, status: 'waiting', at: null, by: null, note: null, tracked: false, waivable: true },
+      { kind: 'parts', reason: 'customer_lines', lines: 2, status: 'waiting', at: null, by: null, note: null, tracked: false, waivable: true },
     ]);
     expect(db.spSmtSupplied.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { orderRefId: 7n }, orderBy: { id: 'asc' } }));
     // 칸이 채워져 있으면 견적서를 읽지 않는다.
@@ -167,8 +182,8 @@ describe('의뢰의 사급 자재 읽기', () => {
     db.spSmtQuote.findUnique.mockResolvedValue({ envelope: JSON.stringify(withCustomerLines(5)) });
     const rows = await loadSmtSupplied(7n, { id: 70n, processes: ['pcb', 'parts', 'smt'], suppliedPartLines: null });
     expect(rows).toEqual([
-      { kind: 'stencil', reason: 'not_ordered', lines: null, status: 'waiting', at: null, by: null, note: null },
-      { kind: 'parts', reason: 'customer_lines', lines: 5, status: 'waiting', at: null, by: null, note: null },
+      { kind: 'stencil', reason: 'not_ordered', lines: null, status: 'waiting', at: null, by: null, note: null, tracked: false, waivable: true },
+      { kind: 'parts', reason: 'customer_lines', lines: 5, status: 'waiting', at: null, by: null, note: null, tracked: false, waivable: true },
     ]);
     expect(db.spSmtQuote.updateMany).toHaveBeenCalledWith({ where: { id: 70n, suppliedPartLines: null }, data: { suppliedPartLines: 5 } });
 

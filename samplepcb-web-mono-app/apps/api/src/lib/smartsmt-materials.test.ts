@@ -127,7 +127,7 @@ describe('부품 Case 의 자재', () => {
 });
 
 describe('의뢰의 자재', () => {
-  it('시킨 파트 가운데 트랙의 파트만 싣는다 — 메탈마스크는 직접 조달(§13.16), Case 가 없거나 지워졌으면 준비 중', async () => {
+  it('시킨 파트를 싣는다 — Case 가 없거나 지워졌으면 준비 중. Case 없는 메탈마스크는 싣지 않는다(담당자가 적는 기록이 말한다, §19)', async () => {
     db.spPcbPo.findFirst.mockResolvedValue(pcbPo('producing'));
     db.spBomQuote.findUnique.mockResolvedValue(null);
     const rows = await loadSmtMaterials(['pcb', 'stencil', 'parts'], [{ kind: 'pcb', refId: 21n }, { kind: 'parts', refId: 88n }]);
@@ -135,6 +135,11 @@ describe('의뢰의 자재', () => {
       { kind: 'pcb', refId: 21n, received: false, shortLabel: '생산 중' },
       // 부품 Case 가 지워졌다.
       { kind: 'parts', refId: null, received: false, shortLabel: '준비 중' },
+    ]);
+    // 메탈마스크도 Case 가 있으면 PCB 와 같은 판정으로 말한다.
+    db.spOrderSpec.findUnique.mockResolvedValue({ status: 'active', category: 'metalMask' });
+    expect(await loadSmtMaterials(['stencil'], [{ kind: 'stencil', refId: 22n }])).toEqual([
+      { kind: 'stencil', refId: 22n, received: false, shortLabel: '생산 중' },
     ]);
     // 시키지 않은 파트는 Case 가 있어도 보지 않는다.
     expect(await loadSmtMaterials([], [{ kind: 'pcb', refId: 21n }])).toEqual([]);

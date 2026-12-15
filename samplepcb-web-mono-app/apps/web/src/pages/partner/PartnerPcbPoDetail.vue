@@ -233,9 +233,11 @@ const inquiryFiles = computed(
  *  필수는 좌표파일 하나 — 고객문의사항은 선택이다(2026-08-17 필수 해제). */
 const submitBlockers = computed(() =>
   isStencil.value && detail.value?.status === 'issued'
-    ? pcbStencilSubmitBlockers(detail.value.eq.files)
+    ? pcbStencilSubmitBlockers(detail.value.eq.files, detail.value.eq.coordRequired)
     : [],
 );
+/** 좌표파일이 필요한 건인가 — 서버가 정한다(SMT 조립용 메탈마스크는 선택). */
+const coordRequired = computed(() => detail.value?.eq.coordRequired !== false);
 
 const forwardLabel = computed(() =>
   detail.value === null ? '' : pt(pcbEqForwardLabel(detail.value.status, track.value)),
@@ -386,8 +388,10 @@ const nowTodo = computed<{ title: string; hint: string }>(() => {
               : pt('아직 보완 요청 후 새로 올린 파일이 없습니다. 같은 파일로 다시 요청하면 같은 사유로 되돌아올 수 있습니다.'),
           }
         : {
-            title: pt('좌표파일을 올린 뒤 확인 요청해 주세요.'),
-            hint: pt('고객에게 확인할 사항이 있으면 고객문의사항과 사진을 함께 남길 수 있습니다(선택). 좌표파일은 확인이 끝난 뒤 고객도 주문내역에서 내려받을 수 있으며, 확인 요청 후에는 파일과 문의사항을 바꿀 수 없습니다.'),
+            title: d.eq.coordRequired ? pt('좌표파일을 올린 뒤 확인 요청해 주세요.') : pt('사양과 제조 파일을 확인한 뒤 확인 요청해 주세요.'),
+            hint: d.eq.coordRequired
+              ? pt('고객에게 확인할 사항이 있으면 고객문의사항과 사진을 함께 남길 수 있습니다(선택). 좌표파일은 확인이 끝난 뒤 고객도 주문내역에서 내려받을 수 있으며, 확인 요청 후에는 파일과 문의사항을 바꿀 수 없습니다.')
+              : pt('확인할 사항이 있으면 문의사항과 사진·좌표파일을 함께 남길 수 있습니다(모두 선택). 확인 요청 후에는 파일과 문의사항을 바꿀 수 없습니다.'),
           };
     }
     if (d.status === 'eq_requested') {
@@ -1021,11 +1025,11 @@ watch(locale, () => {
                 <button
                   type="button"
                   class="rounded-md border px-2.5 py-1.5 text-xs font-semibold hover:bg-blue-50 disabled:opacity-40"
-                  :class="coordFiles.length > 0 ? 'border-blue-300 bg-surface text-blue-700' : 'border-amber-300 bg-amber-50 text-amber-700'"
+                  :class="coordFiles.length > 0 || !coordRequired ? 'border-blue-300 bg-surface text-blue-700' : 'border-amber-300 bg-amber-50 text-amber-700'"
                   :disabled="upload.isPending.value"
                   @click="pickAndUpload('coord')"
                 >
-                  {{ pt('＋ 좌표파일{value1}', { value1: coordFiles.length > 0 ? ` (${pn(coordFiles.length)})` : ' *' }) }}
+                  {{ pt('＋ 좌표파일{value1}', { value1: coordFiles.length > 0 ? ` (${pn(coordFiles.length)})` : coordRequired ? ' *' : '' }) }}
                 </button>
                 <!-- 문의 사진 — 문의사항이 말로 다 못 하는 부분을 사진이 잇는다(여러 장 가능) -->
                 <button
@@ -1036,7 +1040,7 @@ watch(locale, () => {
                 >
                   {{ pt('＋ 문의 사진{value1}', { value1: inquiryFiles.length > 0 ? ` (${pn(inquiryFiles.length)})` : '' }) }}
                 </button>
-                <span v-if="coordFiles.length === 0" class="text-[11px] text-amber-700">{{ pt('좌표파일이 있어야 확인 요청을 보낼 수 있습니다.') }}</span>
+                <span v-if="coordRequired && coordFiles.length === 0" class="text-[11px] text-amber-700">{{ pt('좌표파일이 있어야 확인 요청을 보낼 수 있습니다.') }}</span>
               </div>
             </template>
 

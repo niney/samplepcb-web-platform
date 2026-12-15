@@ -28,7 +28,7 @@ import {
   Users,
   Warehouse,
 } from '@lucide/vue';
-import { adminModules, isSmtAdminRoute, type AdminModuleKey } from '@/admin/menu';
+import { adminModules, isMaskAdminRoute, isSmtAdminRoute, type AdminModuleKey } from '@/admin/menu';
 import pcbCasesIcon from '@/assets/admin/menu/cases.svg';
 import pcbClaimsIcon from '@/assets/admin/menu/claims.svg';
 import confirmsIcon from '@/assets/admin/menu/confirms.svg';
@@ -46,6 +46,9 @@ import {
   NEXT_DEVELOP_ROUTES,
 } from '@/next/develop-navigation';
 import {
+  isNextMaskRoute,
+  MASK_ADMIN_SECTIONS,
+  NEXT_MASK_ROUTES,
   NEXT_PCB_BASE_PATH,
   NEXT_PCB_ROUTES,
   PCB_ADMIN_SECTIONS,
@@ -58,9 +61,9 @@ import { isNextSmtRoute, NEXT_SMT_ROUTES } from '@/next/smt-navigation';
 // 리뉴얼 셸(AdminNextLayout)의 모듈·메뉴 정의 — 옛 admin/menu.ts 의 짝. 모듈을 하나 더 리뉴얼할 때는
 // 여기 nextModules 에 항목을 더하고 배지 훅(useNextMenuBadges)에 합산식을 옮기면 사이드바·스위처·
 // '이전 화면'이 그대로 따라온다. 메뉴 순서·라벨(i18n 키)·배지 식별자는 옛 메뉴와 같게 둔다.
-// SMT 는 리뉴얼 셸에서 처음 지은 모듈이라 옛 화면이 없다(legacyNextRoute 가 null — '이전 화면' 버튼 없음).
+// SMT · 메탈마스크는 리뉴얼 셸에서 처음 지은 모듈이라 옛 화면이 없다(legacyNextRoute 가 null — '이전 화면' 버튼 없음).
 
-export type NextModuleKey = Extract<AdminModuleKey, 'core' | 'pcb' | 'smartbom' | 'smt' | 'develop'>;
+export type NextModuleKey = Extract<AdminModuleKey, 'core' | 'pcb' | 'metalmask' | 'smartbom' | 'smt' | 'develop'>;
 
 export type NextMenuBadge =
   | 'rfqCount'
@@ -76,6 +79,10 @@ export type NextMenuBadge =
   | 'pcbRemittancePending'
   | 'pcbShipmentPending'
   | 'pcbClaimsPending'
+  | 'maskRfqs'
+  | 'maskPos'
+  | 'maskRemittances'
+  | 'maskShipments'
   | 'bomQuotesRequested'
   | 'bomOrdersAwaiting'
   | 'bomPosAwaiting'
@@ -200,6 +207,34 @@ const pcbModule: NextModule = {
   ],
 };
 
+const maskItem = (
+  section: (typeof MASK_ADMIN_SECTIONS)[number],
+  labelKey: string,
+  icon: Component,
+  extra: Pick<NextMenuItem, 'badge' | 'activeRouteNames'> = {},
+): NextMenuItem => ({
+  key: `mask-${section}`,
+  routeName: NEXT_MASK_ROUTES[section],
+  labelKey,
+  icon,
+  to: () => ({ name: NEXT_MASK_ROUTES[section] }),
+  ...extra,
+});
+
+// 메탈마스크(docs/SMARTSMT_INTEGRATION.md §19) — SMT 의뢰에서 들어온 메탈마스크. 흐름 · 화면은 PCB 와 같고(같은 화면을 걸러 쓴다),
+// 주문·결제 · 고객 배송 · 클레임은 SMT 메뉴에서 한다. 그래서 그 두 메뉴가 없고 선적은 '선적·입고'에서 끝난다.
+const maskModule: NextModule = {
+  key: 'metalmask',
+  labelKey: 'admin.modules.metalmask',
+  items: [
+    maskItem('cases', 'admin.menu.maskCases', maskIcon(pcbCasesIcon), { activeRouteNames: [NEXT_MASK_ROUTES.case] }),
+    maskItem('rfqs', 'admin.menu.maskRfqs', maskIcon(pcbRfqsIcon), { badge: 'maskRfqs' }),
+    maskItem('pos', 'admin.menu.maskPos', maskIcon(pcbPosIcon), { badge: 'maskPos' }),
+    maskItem('remittances', 'admin.menu.maskRemittances', maskIcon(pcbRemittancesIcon), { badge: 'maskRemittances' }),
+    maskItem('shipments', 'admin.menu.maskShipments', maskIcon(pcbShipmentsIcon), { badge: 'maskShipments' }),
+  ],
+};
+
 const smartbomModule: NextModule = {
   key: 'smartbom',
   labelKey: 'admin.modules.smartbom',
@@ -227,8 +262,8 @@ const smartbomModule: NextModule = {
 };
 
 // SmartSMT(docs/SMARTSMT_INTEGRATION.md §4.6 · §13) — 견적관리(목록·상세) → 주문·결제 → 발주·EQ → 선적·입고 → 조립·배송 → 클레임, 아래에 연동 상태.
-// 배지는 메뉴마다 「지금 관리자 차례」(§13.20) — 단계 화면은 바깥 탭 [SMT | PCB | 부품] 건수의 합, 견적관리는 견적 보내기 전. 연동 상태는 배지가 없다.
-// 발주·EQ · 선적·입고는 탭으로 PCB · 부품 · SMT 를 가르는 단계 화면이다(§13.8) — 그 트랙의 목록을 SMT 의뢰의 파트만으로 띄운다.
+// 배지는 메뉴마다 「지금 관리자 차례」(§13.20) — 단계 화면은 바깥 탭 [PCB | 메탈마스크 | 부품 | SMT] 건수의 합, 견적관리는 견적 보내기 전. 연동 상태는 배지가 없다.
+// 발주·EQ · 선적·입고는 탭으로 PCB · 메탈마스크 · 부품 · SMT 를 가르는 단계 화면이다(§13.8) — 그 트랙의 목록을 SMT 의뢰의 파트만으로 띄운다.
 const smtModule: NextModule = {
   key: 'smt',
   labelKey: 'admin.modules.smt',
@@ -323,7 +358,7 @@ const developModule: NextModule = {
   ],
 };
 
-export const nextModules: readonly NextModule[] = [coreModule, pcbModule, smartbomModule, smtModule, developModule];
+export const nextModules: readonly NextModule[] = [coreModule, pcbModule, maskModule, smartbomModule, smtModule, developModule];
 
 /** 라우트 이름 → 리뉴얼 모듈. 리뉴얼 라우트가 아니면 null. */
 export const resolveNextModuleKey = (routeName: string): NextModuleKey | null =>
@@ -334,6 +369,8 @@ export const resolveNextModuleKey = (routeName: string): NextModuleKey | null =>
       : // SMT 를 SmartBOM 보다 먼저 — 'admin-smt-*' 와 'admin-smartbom*' 은 'admin-sm' 까지 같다.
         isSmtAdminRoute(routeName)
         ? 'smt'
+        : isMaskAdminRoute(routeName)
+        ? 'metalmask'
         : routeName.startsWith('admin-smartbom') || routeName.startsWith('admin-bom')
           ? 'smartbom'
           : routeName.startsWith('admin-develop')
@@ -343,6 +380,7 @@ export const resolveNextModuleKey = (routeName: string): NextModuleKey | null =>
 const MODULE_BY_KEY: Readonly<Record<NextModuleKey, NextModule>> = {
   core: coreModule,
   pcb: pcbModule,
+  metalmask: maskModule,
   smartbom: smartbomModule,
   smt: smtModule,
   develop: developModule,
@@ -374,6 +412,10 @@ export const effectiveMenuRouteName = (routeName: string, from: unknown): string
     const section = PCB_ADMIN_SECTIONS.find((entry) => entry === from);
     return section === undefined ? routeName : NEXT_PCB_ROUTES[section];
   }
+  if (routeName === NEXT_MASK_ROUTES.case) {
+    const section = MASK_ADMIN_SECTIONS.find((entry) => entry === from);
+    return section === undefined ? routeName : NEXT_MASK_ROUTES[section];
+  }
   if (routeName === NEXT_SMARTBOM_ROUTES.case) {
     const section = smartbomSectionOf(typeof from === 'string' ? from : undefined);
     return section === null ? routeName : NEXT_SMARTBOM_ROUTES[section];
@@ -394,8 +436,8 @@ export const legacyNextRoute = (
   params: RouteParamsRawGeneric,
   query: LocationQueryRaw,
 ): RouteLocationRaw | null => {
-  // SMT 는 리뉴얼 셸에서 처음 지은 모듈이라 옛 화면이 없다 — '이전 화면' 버튼을 띄우지 않는다.
-  if (isNextSmtRoute(routeName)) return null;
+  // SMT · 메탈마스크는 리뉴얼 셸에서 처음 지은 모듈이라 옛 화면이 없다 — '이전 화면' 버튼을 띄우지 않는다.
+  if (isNextSmtRoute(routeName) || isNextMaskRoute(routeName)) return null;
   const pcbEntry = Object.entries(NEXT_PCB_ROUTES).find(([, name]) => name === routeName);
   if (pcbEntry !== undefined) {
     const nextQuery: LocationQueryRaw = { ...query };

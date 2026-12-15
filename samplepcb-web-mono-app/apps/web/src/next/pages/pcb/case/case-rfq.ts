@@ -5,7 +5,7 @@ import {
   type AdminPcbRfqViewType,
   type PcbRfqReplyBodyType,
 } from '@sp/api-contract';
-import { kstDateInput, kstDateOnly, kstToday } from '@sp/utils';
+import { kstDateInput, kstDateOnly, kstToday, splitVatIncluded } from '@sp/utils';
 import { useConfirmPrice } from '@/admin/useAdminQuotes';
 import { useAdminPartnerList, type AdminPartnerFilters } from '@/admin/useAdminPartners';
 import { fetchPcbExchangeRate } from '@/admin/pcbExchangeRate';
@@ -25,14 +25,24 @@ import type { CaseCore } from './case-core';
 // 프로세스: 회신 비교 → [선정] → [확정가 등록](담김/주문됨 409) → 고객 주문. 옛 화면과 같은 식.
 
 export function useCaseRfq(core: CaseCore) {
-  const { specId, detail, adminRows, selectedRow, actionError, surfaceError, poSelectionGuide } = core;
+  const { specId, detail, adminRows, selectedRow, actionError, surfaceError, poSelectionGuide, smtMask, smtMaskOrdered } = core;
+
+  // ── SMT 의뢰의 메탈마스크(§19) — 입력은 공급가, 저장은 PCB 와 같은 부가세 포함 확정가다. 이렇게 만든 값은 서버가 되나눠도
+  //    (splitVatIncluded) 넣은 공급가가 그대로 나온다.
+  const withVat = (supply: number): number => Math.round(supply) + Math.round(Math.round(supply) * 0.1);
+  /** 입력칸의 값 → 저장할 확정가. */
+  const toFinalPrice = (typed: number): number => (smtMask.value ? withVat(typed) : Math.round(typed));
+  /** 저장된 확정가 → 입력칸에 채울 값. */
+  const toTyped = (finalPrice: number): number => (smtMask.value ? splitVatIncluded(finalPrice).supply : finalPrice);
 
   // ── 확정가 등록(선정행 KRW 환산을 프리필) ─────────────────────────────────────
   const priceModalOpen = ref(false);
   const priceInput = ref('');
   const confirmPrice = useConfirmPrice();
   function openPriceModal(): void {
-    const prefill = selectedRow.value?.krwAmount ?? detail.value?.price ?? null;
+    const saved = detail.value?.finalPrice ?? null;
+    // 메탈마스크는 이미 등록한 공급가를 고치는 일이 먼저다 — 없으면 선정 원가로 채운다.
+    const prefill = smtMask.value && saved !== null ? toTyped(saved) : (selectedRow.value?.krwAmount ?? detail.value?.price ?? null);
     priceInput.value = prefill === null ? '' : String(prefill);
     priceModalOpen.value = true;
   }
@@ -40,15 +50,15 @@ export function useCaseRfq(core: CaseCore) {
     actionError.value = '';
     const value = Number(priceInput.value.replaceAll(',', ''));
     if (!Number.isFinite(value) || value <= 0) {
-      actionError.value = '확정가(원)를 입력해 주세요.';
+      actionError.value = `${smtMask.value ? '공급가' : '확정가'}(원)를 입력해 주세요.`;
       return;
     }
     if (specId.value === null) return;
     try {
-      await confirmPrice.mutateAsync({ projectId: specId.value, finalPrice: Math.round(value) });
+      await confirmPrice.mutateAsync({ projectId: specId.value, finalPrice: toFinalPrice(value) });
       priceModalOpen.value = false;
     } catch (e) {
-      surfaceError(e, '확정가 등록에 실패했습니다.');
+      surfaceError(e, `${smtMask.value ? '공급가' : '확정가'} 등록에 실패했습니다.`);
     }
   }
 
@@ -119,7 +129,7 @@ export function useCaseRfq(core: CaseCore) {
   const selectFinal = ref('');
   const selectMut = useSelectPcbRfq();
   const unselectMut = useUnselectPcbRfq();
-  const canPriceInSelect = computed(() => detail.value?.cartState === 'none' && detail.value.status === 'active');
+  const canPriceInSelect = computed(() => detail.value?.cartState === 'none' && detail.value.status === 'active' && !smtMaskOrdered.value);
   // 원가(KRW 환산) 미리보기 — 서버 박제식(priceOriginal×환율, KRW 반올림)과 동형
   const selectCostKrw = computed<number | null>(() => {
     const row = selectTarget.value;
@@ -139,12 +149,12 @@ export function useCaseRfq(core: CaseCore) {
     const cost = selectCostKrw.value;
     const margin = Number(selectMargin.value.replaceAll(',', ''));
     if (cost === null || selectMargin.value.trim() === '' || !Number.isFinite(margin)) return;
-    selectFinal.value = String(pcbSellingPrice(cost, margin));
+    selectFinal.value = String(toTyped(pcbSellingPrice(cost, margin)));
   }
   function syncMarginFromFinal(): void {
     const cost = selectCostKrw.value;
     const final = Number(selectFinal.value.replaceAll(',', ''));
-    const margin = cost === null || !Number.isFinite(final) || final <= 0 ? null : pcbMarginPercent(final, cost);
+    const margin = cost === null || !Number.isFinite(final) || final <= 0 ? null : pcbMarginPercent(toFinalPrice(final), cost);
     selectMargin.value = margin === null ? '' : margin.toFixed(1);
   }
   function onSelectRateInput(): void {
@@ -159,7 +169,7 @@ export function useCaseRfq(core: CaseCore) {
     selectRateDate.value = null;
     selectMargin.value = '';
     const prefill = detail.value?.finalPrice ?? null; // 재선정 — 기존 확정가 유지 프리필
-    selectFinal.value = prefill === null ? '' : String(prefill);
+    selectFinal.value = prefill === null ? '' : String(toTyped(prefill));
     if (row.currency !== 'USD' && row.currency !== 'CNY') {
       syncMarginFromFinal(); // KRW — 원가 환산이 필요 없다
       return;
@@ -187,10 +197,10 @@ export function useCaseRfq(core: CaseCore) {
     if (withPrice) {
       const value = Number(selectFinal.value.replaceAll(',', ''));
       if (!Number.isFinite(value) || value <= 0) {
-        actionError.value = '판매가(확정가, 원)를 입력해 주세요.';
+        actionError.value = smtMask.value ? '공급가(원)를 입력해 주세요.' : '판매가(확정가, 원)를 입력해 주세요.';
         return;
       }
-      finalPrice = Math.round(value);
+      finalPrice = toFinalPrice(value);
     }
     actionError.value = '';
     try {

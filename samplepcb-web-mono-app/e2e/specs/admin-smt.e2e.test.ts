@@ -226,6 +226,8 @@ const tabText = async (page: Page, name: string): Promise<string> =>
   ((await page.getByRole('tab', { name: new RegExp(`^${name}`) }).textContent()) ?? '').replace(/\s+/g, '');
 
 const orderRow = (page: Page, orderId: string) => page.getByTestId(`smt-order-${orderId}`);
+/** 줄을 눌러 상세로 — 줄 한가운데는 트랙 표지(그 Case 로 가는 링크)일 수 있어 제목을 누른다. */
+const openOrder = (page: Page, orderId: string): Promise<void> => orderRow(page, orderId).getByTestId('smt-row-title').click();
 
 /** 「주요 내용」(docs/SMARTSMT_INTEGRATION.md §16) 줄의 [상세보기] — 그 묶음의 팝업을 그 항목의 탭으로 열고 본문을 돌려준다. */
 async function openItem(page: Page, row: string): Promise<ReturnType<Page['getByTestId']>> {
@@ -398,7 +400,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 견적관리 · 상세 · 연동
 
   test('줄을 눌러 상세 — 분석 결과 · 예상 견적 · 블록 사유 · 파일 · 이력', async () => {
     const { page } = session;
-    await orderRow(page, ORDER_A).click();
+    await openOrder(page, ORDER_A);
     await page.waitForURL(/\/app\/admin\/smt\/quotes\/\d+/);
     await page.getByTestId('smt-analysis').waitFor();
     detailA2Url = page.url();
@@ -606,7 +608,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 견적관리 · 상세 · 연동
     expect(((await orderRow(page, ORDER_E).getByTestId('smt-row-amount').textContent()) ?? '').trim()).toBe('추정 509,575원');
     expect(((await orderRow(page, ORDER_E).getByTestId('smt-row-due').textContent()) ?? '').trim()).toBe('2026-11-20');
 
-    await orderRow(page, ORDER_E).click();
+    await openOrder(page, ORDER_E);
     await page.waitForURL(/\/app\/admin\/smt\/quotes\/\d+/);
     await page.getByTestId('smt-analysis').waitFor();
 
@@ -846,7 +848,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 견적관리 · 상세 · 연동
     expect(await orderRow(page, ORDER_E).getByTestId('smt-row-track-pcb').count()).toBe(0);
 
     // 되돌리기 → SmartSMT 금액으로.
-    await orderRow(page, ORDER_E).click();
+    await openOrder(page, ORDER_E);
     await page.getByTestId('smt-review-panel').waitFor();
     await page.getByTestId('smt-panel-revert').click();
     await expect.poll(panelStatus).toContain('고치지 않음');
@@ -941,7 +943,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 견적관리 · 상세 · 연동
       version14: true,
     });
     await page.goto(`/app/admin/smt/quotes?q=${encodeURIComponent(ORDER_K)}`);
-    await orderRow(page, ORDER_K).click();
+    await openOrder(page, ORDER_K);
     await page.getByTestId('smt-review-panel').waitFor();
 
     // 견적서 버전 "14"(§12.22) — 머리의 견적 단계, 수삽 카드의 부품별 핀 수, 부품 구매 카드의 대체품.
@@ -1141,7 +1143,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 견적관리 · 상세 · 연동
       reportImage: true,
     });
     await page.goto(`/app/admin/smt/quotes?q=${encodeURIComponent(ORDER_I)}`);
-    await orderRow(page, ORDER_I).click();
+    await openOrder(page, ORDER_I);
     await page.getByTestId('smt-assembly').waitFor();
     // 줄의 경고 배지(확인 N)를 보고 팝업을 연다.
     expect((await page.getByTestId('smt-assembly-warn').textContent()) ?? '').toContain('확인 3');
@@ -1885,7 +1887,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 견적관리 · 상세 · 연동
     });
 
     await page.goto(`/app/admin/smt/quotes?q=${encodeURIComponent(ORDER_H)}`);
-    await orderRow(page, ORDER_H).click();
+    await openOrder(page, ORDER_H);
     await page.waitForURL(/\/app\/admin\/smt\/quotes\/\d+/);
     await page.getByTestId('smt-analysis').waitFor();
     await page.getByTestId('smt-delete-order').click();

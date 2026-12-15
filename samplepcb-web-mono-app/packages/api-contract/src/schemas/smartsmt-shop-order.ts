@@ -102,20 +102,14 @@ export const AdminSmtShopOrder = z.object({
 export type AdminSmtShopOrderType = z.infer<typeof AdminSmtShopOrder>;
 
 // ── 관리자 — 이행 파트 (docs §13.6) ──────────────────────────────────────────────────────
-// SMT 의뢰의 PCB · 부품을 기존 트랙(PCB 협력 · 스마트 BOM)에 맡긴다. 파트마다 그 트랙의 Case 하나
-// (PCB = sp_order_spec, 부품 = sp_bom_quote 의 복제본)를 만들고, 그 Case 에서 하던 대로 협력사 견적 → 발주 → 입고를 한다.
+// SMT 의뢰의 PCB · 메탈마스크 · 부품을 기존 트랙(PCB 협력 · 스마트 BOM)에 맡긴다. 파트마다 그 트랙의 Case 하나
+// (PCB · 메탈마스크 = sp_order_spec, 부품 = sp_bom_quote 의 복제본)를 만들고, 그 Case 에서 하던 대로 협력사 견적 → 발주 → 입고를 한다.
 // 그 Case 는 자기 카트 줄이 없다 — 결제 · 취소는 상위 SMT 주문으로 읽고, 고객 화면에는 보이지 않는다.
-// 메탈마스크는 트랙에 맡기지 않는다(§13.16) — samplepcb 가 국내 업체에 직접 주문하고, SMT 상세의 「주요 내용」에서 입고를 적는다
-// (사급과 같은 기록 — SMT_SUPPLIED_REASONS 의 in_house). 금액은 SMT 담당자가 견적 확정에서 정한다.
+// 메탈마스크(§19)는 PCB 와 같은 프로세스를 타되 관리자 「메탈마스크」 메뉴에서 다룬다. 금액은 견적 줄(STN-01)이고 SMT 견적 발송을 막지 않는다.
+// Case 가 없는 메탈마스크(제조 파일 없음 · 기존 것 재사용 · 옛 의뢰)는 SMT 상세에서 입고를 적는다(SMT_SUPPLIED_REASONS 의 in_house).
 
 export const SMT_PART_KINDS = ['pcb', 'stencil', 'parts'] as const;
 export type SmtPartKind = (typeof SMT_PART_KINDS)[number];
-
-/** 다른 트랙의 Case 로 맡기는 파트 — PCB(PCB 협력 Case) · 부품(스마트 BOM Case). 메탈마스크는 빠진다(§13.16). */
-export const SMT_TRACKED_PART_KINDS = ['pcb', 'parts'] as const;
-export type SmtTrackedPartKind = (typeof SMT_TRACKED_PART_KINDS)[number];
-export const isSmtTrackedPartKind = (kind: string): kind is SmtTrackedPartKind =>
-  (SMT_TRACKED_PART_KINDS as readonly string[]).includes(kind);
 
 export const SMT_PART_KIND_LABELS: Readonly<Record<SmtPartKind, string>> = {
   pcb: 'PCB 제작',
@@ -132,6 +126,7 @@ export const SMT_PART_KIND_LABELS: Readonly<Record<SmtPartKind, string>> = {
  *  NO_GERBER       보관한 제조 파일(gerber_archive)이 없다 — 가져온(pull) 견적만 있는 의뢰
  *  NO_BOM_QUOTE    견적서의 부품 견적 번호로 이을 BOM 견적이 없다(없음 · 서비스 계정 것이 아님)
  *  IN_PROGRESS     다시 만들기 — 주문된 의뢰이거나 그 Case 에 발주가 있다
+ *  SETTLED         메탈마스크 — SMT 상세에서 이미 입고 확인 · 받지 않음으로 적었다(§19)
  * (NOT_PAID · ORDER_CLOSED 는 파트를 결제 뒤에 만들던 때의 이유다 — 지금은 견적서를 받을 때 만들어 쓰지 않는다, §13.8)
  */
 export const SMT_PART_BLOCK_REASONS = [
@@ -142,6 +137,7 @@ export const SMT_PART_BLOCK_REASONS = [
   'NO_GERBER',
   'NO_BOM_QUOTE',
   'IN_PROGRESS',
+  'SETTLED',
 ] as const;
 export type SmtPartBlockReason = (typeof SMT_PART_BLOCK_REASONS)[number];
 
@@ -153,6 +149,7 @@ export const SMT_PART_BLOCK_LABELS: Readonly<Record<SmtPartBlockReason, string>>
   NO_GERBER: '보관한 제조 파일이 없습니다 — 고객이 보낸 견적이 있어야 합니다',
   NO_BOM_QUOTE: '견적서의 부품 견적(BOM)을 찾을 수 없습니다',
   IN_PROGRESS: '이미 주문됐거나 발주한 파트입니다 — 다시 만들 수 없습니다',
+  SETTLED: '이미 입고 확인(또는 받지 않음)으로 적은 자재입니다 — 되돌린 뒤에 만들 수 있습니다',
 };
 
 export const AdminSmtPart = z.object({
@@ -160,8 +157,7 @@ export const AdminSmtPart = z.object({
   /** 이 의뢰에서 시킨 공정인가(header.processes). */
   requested: z.boolean(),
   /**
-   * 그 트랙의 Case 번호 — PCB = PCB 프로젝트(sp_order_spec.id), 부품 = BOM 견적(sp_bom_quote.id). 아직 없으면 null.
-   * 메탈마스크는 Case 를 만들지 않아 늘 null 이다(creatable false · blockReason null) — 입고는 조립 카드의 supplied(in_house)가 말한다.
+   * 그 트랙의 Case 번호 — PCB · 메탈마스크 = PCB 프로젝트(sp_order_spec.id), 부품 = BOM 견적(sp_bom_quote.id). 아직 없으면 null.
    */
   refId: z.number().nullable(),
   /** 지금 만들 수 있는가. */
@@ -183,11 +179,21 @@ export type AdminCaseOrigin = (typeof ADMIN_CASE_ORIGINS)[number];
 export const ADMIN_CASE_ORIGIN_LABELS: Readonly<Record<AdminCaseOrigin, string>> = { all: '전체', direct: '일반', smt: 'SMT' };
 
 /**
+ * PCB 트랙 목록의 출처(§19) — SMT 의뢰의 메탈마스크도 같은 트랙(sp_order_spec)이지만 「메탈마스크」 메뉴가 따로 다룬다.
+ *   stencil  SMT 의뢰의 메탈마스크만(메탈마스크 메뉴)
+ *   all · direct · smt  그 메탈마스크를 뺀 나머지 — PCB 메뉴에는 나오지 않는다(단독 주문한 메탈마스크는 일반 건이라 그대로 나온다)
+ */
+export const ADMIN_PCB_CASE_ORIGINS = [...ADMIN_CASE_ORIGINS, 'stencil'] as const;
+export type AdminPcbCaseOrigin = (typeof ADMIN_PCB_CASE_ORIGINS)[number];
+
+/**
  * 목록 행의 [SMT] 표지 — 그 Case(PCB 스펙 · BOM 견적)가 SMT 의뢰의 파트일 때(§13.8).
  * PCB · 스마트 BOM 의 관리자 목록 행이 싣는다: 같은 건이 SMT 메뉴와 그 트랙의 메뉴 양쪽에 보이고, 표지를 눌러 의뢰로 간다.
  * 파트의 Case 에는 고객이 없다 — 목록의 고객 칸은 의뢰한 고객(owner)을 쓴다.
  */
 export const AdminSmtTag = z.object({
+  /** 그 Case 가 맡은 파트 — PCB 트랙의 목록은 PCB 와 메탈마스크를 이것으로 가른다(§19). */
+  kind: z.enum(SMT_PART_KINDS),
   /** 의뢰 행 번호(sp_smt_order.id). */
   orderRowId: z.number(),
   orderId: z.string(),
@@ -204,6 +210,8 @@ export type AdminSmtTagType = z.infer<typeof AdminSmtTag>;
  * PCB · 스마트 BOM 의 관리자 Case 상세가 싣는다: Case 에는 자기 주문이 없으므로 발주 게이트 · 안내가 이 값을 본다.
  */
 export const AdminSmtParent = z.object({
+  /** 그 Case 가 맡은 파트. */
+  kind: z.enum(SMT_PART_KINDS),
   /** 의뢰 행 번호(sp_smt_order.id). */
   orderRowId: z.number(),
   orderId: z.string(),
@@ -223,8 +231,7 @@ export type AdminSmtParentType = z.infer<typeof AdminSmtParent>;
 
 /** POST /api/admin/smt/orders/:id/parts — 그 파트의 Case 를 만든다. :id 는 의뢰 행 번호(sp_smt_order.id). */
 export const AdminSmtPartCreateBody = z.object({
-  /** 메탈마스크는 Case 를 만들지 않는다(§13.16). */
-  kind: z.enum(SMT_TRACKED_PART_KINDS),
+  kind: z.enum(SMT_PART_KINDS),
   /** 이미 있는 Case 를 지우고 지금 견적으로 다시 만든다(협력사 견적 · 확정가째 지워진다). 발주가 있거나 주문된 의뢰는 안 된다. */
   recreate: z.boolean().optional(),
 });
@@ -255,6 +262,10 @@ export type AdminSmtBomBuildResponseType = z.infer<typeof AdminSmtBomBuildRespon
 
 // ── 관리자 — 트랙의 금액 (docs §13.8) ────────────────────────────────────────────────────
 // SMT 견적서의 PCB · 부품 블록은 그 트랙에서 확정한 값을 읽어 온다. 화면은 이 값으로 "어느 트랙이 아직 값을 안 정했나"를 보인다.
+// 메탈마스크는 블록이 아니라 견적 줄(STN-01)이다(§19) — 확정된 값만 그 줄에 넣고, 확정 전이면 SmartSMT 금액 그대로 보낼 수 있다.
+
+/** 메탈마스크 제작 줄의 코드 — SmartSMT 견적서의 견적 줄(직접공정비). */
+export const SMARTSMT_STENCIL_LINE = 'STN-01';
 
 /** confirmed 트랙에서 확정 · pending 이어졌지만 확정 전 · unlinked 이어진 Case 가 없다(금액을 직접 넣는다). */
 export const SMT_TRACK_PRICE_STATES = ['confirmed', 'pending', 'unlinked'] as const;
@@ -262,14 +273,16 @@ export type SmtTrackPriceState = (typeof SMT_TRACK_PRICE_STATES)[number];
 
 export const AdminSmtTrackPrice = z.object({
   kind: z.enum(SMT_PART_KINDS),
-  /** 이 파트가 정하는 견적서 블록(PCB · PARTS). */
+  /** 이 파트가 정하는 견적서 블록(PCB · PARTS). 메탈마스크는 null — 블록이 아니라 견적 줄이다. */
   block: z.string().nullable(),
+  /** 이 파트가 정하는 견적 줄(메탈마스크 = STN-01). PCB · 부품은 null. */
+  line: z.string().nullable(),
   /** 그 트랙의 Case 번호. 이어지지 않았으면 null. */
   refId: z.number().nullable(),
   state: z.enum(SMT_TRACK_PRICE_STATES),
-  /** 견적서 블록에 들어가는 금액 — 공급가(원, 부가세 별도). 확정 전 · 이어지지 않음은 null. */
+  /** 견적서 블록 · 줄에 들어가는 금액 — 공급가(원, 부가세 별도). 확정 전 · 이어지지 않음은 null. */
   amount: z.number().nullable(),
-  /** 트랙에 적힌 확정가 그대로 — PCB 는 부가세 포함, 부품은 부가세 별도. */
+  /** 트랙에 적힌 확정가 그대로 — PCB · 메탈마스크는 부가세 포함, 부품은 부가세 별도. */
   trackPrice: z.number().nullable(),
 });
 export type AdminSmtTrackPriceType = z.infer<typeof AdminSmtTrackPrice>;
@@ -342,11 +355,12 @@ export const AdminSmtAssemblyEvent = z.object({
 });
 export type AdminSmtAssemblyEventType = z.infer<typeof AdminSmtAssemblyEvent>;
 
-// ── 직접 적는 자재 입고 — 사급(§13.13) · 메탈마스크 직접 조달(§13.16) ─────────────────────────
-// 트랙에 맡긴 파트(PCB · 부품)의 입고는 그 트랙의 입고 확인을 읽는다. 읽을 데가 없는 자재는 담당자가 직접 적는다. 조립 시작 게이트가 함께 본다.
+// ── 직접 적는 자재 입고 — 사급(§13.13) · Case 없는 메탈마스크(§19) ───────────────────────────
+// 트랙에 맡긴 파트(PCB · 메탈마스크 · 부품)의 입고는 그 트랙의 입고 확인을 읽는다. 읽을 데가 없는 자재는 담당자가 직접 적는다. 조립 시작 게이트가 함께 본다.
 //   not_ordered     조립은 시켰는데 그 공정(PCB · 메탈마스크 · 부품)을 시키지 않았다 — 고객이 보낸다(사급)
 //   customer_lines  부품을 시켰지만 일부 줄은 사급이다(PARTS 블록의 customer_line_count)
-//   in_house        메탈마스크를 시켰다 — samplepcb 가 국내 업체에 직접 주문한다(트랙의 Case 없음). 사급이 아니다
+//   in_house        메탈마스크를 시켰다 — samplepcb 가 들인다(사급이 아니다). 협력 Case 가 있으면(tracked) 그 Case 의 입고 확인이 말하고,
+//                   여기서는 발주 전에 "받지 않음"(보유한 것 재사용)만 적는다. Case 가 없으면 입고도 여기서 적는다
 
 export const SMT_SUPPLIED_REASONS = ['not_ordered', 'customer_lines', 'in_house'] as const;
 export type SmtSuppliedReason = (typeof SMT_SUPPLIED_REASONS)[number];
@@ -384,6 +398,8 @@ export type SmtSuppliedAction = (typeof SMT_SUPPLIED_ACTIONS)[number];
  *  NOT_EXPECTED        이 의뢰에서 직접 적는 자재가 아니다(트랙에 맡긴 파트 · 받을 것이 없는 자재)
  *  INVALID_TRANSITION  이미 적혀 있다 · 되돌릴 것이 없다(그사이 다른 사람이 바꿨다)
  *  NOTE_REQUIRED       받지 않을 때는 사유를 적는다
+ *  TRACKED             메탈마스크 협력 Case 가 있다 — 입고는 그 Case 에서 확인한다
+ *  PO_ISSUED           이미 협력사에 발주한 메탈마스크 — 받지 않음으로 적을 수 없다
  */
 export const SMT_SUPPLIED_ERRORS = [
   'NOT_FOUND',
@@ -393,6 +409,8 @@ export const SMT_SUPPLIED_ERRORS = [
   'NOT_EXPECTED',
   'INVALID_TRANSITION',
   'NOTE_REQUIRED',
+  'TRACKED',
+  'PO_ISSUED',
 ] as const;
 export type SmtSuppliedError = (typeof SMT_SUPPLIED_ERRORS)[number];
 
@@ -404,6 +422,8 @@ export const SMT_SUPPLIED_ERROR_LABELS: Readonly<Record<SmtSuppliedError, string
   NOT_EXPECTED: '이 의뢰에서 직접 입고를 적는 자재가 아닙니다',
   INVALID_TRANSITION: '이미 적혀 있거나 되돌릴 것이 없습니다 — 화면을 새로 고쳐 확인해 주세요',
   NOTE_REQUIRED: '받지 않는 사유를 적어 주세요',
+  TRACKED: '메탈마스크 Case 가 있습니다 — 입고는 그 Case 의 선적에서 확인해 주세요',
+  PO_ISSUED: '이미 협력사에 발주한 메탈마스크입니다 — 받지 않음으로 적을 수 없습니다',
 };
 
 export const AdminSmtSupplied = z.object({
@@ -416,10 +436,14 @@ export const AdminSmtSupplied = z.object({
   at: z.string().nullable(),
   by: z.string().nullable(),
   note: z.string().nullable(),
+  /** 메탈마스크 협력 Case 가 있다(§19) — 입고 대기면 그 Case 의 진행이 말한다(조립을 막는 것도 그 Case 다). */
+  tracked: z.boolean(),
+  /** 지금 "받지 않음"으로 적을 수 있는가 — 협력사에 발주한 메탈마스크는 안 된다. */
+  waivable: z.boolean(),
 });
 export type AdminSmtSuppliedType = z.infer<typeof AdminSmtSupplied>;
 
-/** POST /api/admin/smt/orders/:id/supplied — 직접 적는 자재(사급 · 메탈마스크 직접 조달)의 입고를 적는다. 응답은 조립 카드(AdminSmtAssemblyResponse). */
+/** POST /api/admin/smt/orders/:id/supplied — 직접 적는 자재(사급 · Case 없는 메탈마스크)의 입고를 적는다. 응답은 조립 카드(AdminSmtAssemblyResponse). */
 export const AdminSmtSuppliedBody = z.object({
   kind: z.enum(SMT_PART_KINDS),
   action: z.enum(SMT_SUPPLIED_ACTIONS),
@@ -430,11 +454,11 @@ export type AdminSmtSuppliedBodyType = z.infer<typeof AdminSmtSuppliedBody>;
 
 export const AdminSmtAssembly = z.object({
   stage: z.enum(SMT_ASSEMBLY_STAGES),
-  /** 자재가 모두 들어왔는가 — 트랙의 파트는 입고 확인, 직접 적는 자재(사급 · 메탈마스크)는 입고 확인 또는 받지 않음(§13.13 · §13.16). */
+  /** 자재가 모두 들어왔는가 — 트랙의 파트는 입고 확인, 직접 적는 자재(사급 · 메탈마스크)는 입고 확인 또는 받지 않음(§13.13 · §19). */
   materialsReady: z.boolean(),
-  /** 아직 입고되지 않은 시킨 파트 — 트랙의 파트와 직접 조달하는 메탈마스크. */
+  /** 아직 입고되지 않은 시킨 파트 — 트랙의 파트와 Case 없는 메탈마스크. */
   waiting: z.array(z.enum(SMT_PART_KINDS)),
-  /** 직접 적는 자재와 그 입고 — 사급(§13.13)과 메탈마스크 직접 조달(§13.16). 없으면 빈 목록. */
+  /** 직접 적는 자재와 그 입고 — 사급(§13.13)과 시킨 메탈마스크(§19, Case 가 있으면 tracked). 없으면 빈 목록. */
   supplied: z.array(AdminSmtSupplied).default([]),
   /** 아직 들어오지 않은 사급 자재(고객이 보내는 것만 — 직접 조달은 waiting 에). */
   waitingSupplied: z.array(z.enum(SMT_PART_KINDS)).default([]),
@@ -501,7 +525,7 @@ export const AdminSmtQueueItem = z.object({
   customerName: z.string(),
   stage: z.enum(SMT_ASSEMBLY_STAGES),
   materialsReady: z.boolean(),
-  /** 아직 입고되지 않은 시킨 파트 — 트랙의 파트와 직접 조달하는 메탈마스크. */
+  /** 아직 입고되지 않은 시킨 파트 — 트랙의 파트와 Case 없는 메탈마스크. */
   waiting: z.array(z.enum(SMT_PART_KINDS)),
   /** 아직 들어오지 않은 사급 자재(§13.13). */
   waitingSupplied: z.array(z.enum(SMT_PART_KINDS)).default([]),
@@ -612,16 +636,21 @@ export type AdminSmtPaymentListResponseType = z.infer<typeof AdminSmtPaymentList
 export const AdminSmtBadgeCounts = z.object({
   /** 견적관리 — 견적 보내기 전(§15). 부품 검토 대기는 더하지 않는다 — 같은 의뢰가 두 번 세어진다. */
   quotes: z.number(),
-  /** 발주·EQ — PCB: 발주 대기 + EQ 승인 대기 · 부품: 발주 대기 · SMT: 확인 요청 회신 옴. */
-  pos: z.object({ pcb: z.number(), parts: z.number(), smt: z.number() }),
-  /** 선적·입고 — PCB: 입고·처리 대기 · 부품: 내 차례. */
-  logistics: z.object({ pcb: z.number(), parts: z.number() }),
+  /** 발주·EQ — PCB · 메탈마스크: 발주 대기 + 확인 승인 대기 · 부품: 발주 대기 · SMT: 확인 요청 회신 옴. */
+  pos: z.object({ pcb: z.number(), stencil: z.number(), parts: z.number(), smt: z.number() }),
+  /** 선적·입고 — PCB · 메탈마스크: 입고·처리 대기 · 부품: 내 차례. */
+  logistics: z.object({ pcb: z.number(), stencil: z.number(), parts: z.number() }),
   /** 주문·결제 — 입금 대기. */
   orders: z.number(),
   /** 조립·배송 — 조립 대기 + 배송 대기. */
   assembly: z.number(),
   /** 클레임·A/S — 할 일(접수됨 + 검토 중 + 재작업 중). */
   claims: z.number(),
+  /**
+   * 메탈마스크 메뉴(§19) — PCB 메뉴의 배지와 같은 셈법을 SMT 의뢰의 메탈마스크에만 적용한다.
+   * 견적요청: 요청 대기 + 회신 검토 · 발주·확인: 발주 대기 + 확인 승인 대기 · 송금: 미송금 · 선적·입고: 선적 등록 대기 + 입고·처리 대기.
+   */
+  mask: z.object({ rfqs: z.number(), pos: z.number(), remittances: z.number(), shipments: z.number() }),
 });
 export type AdminSmtBadgeCountsType = z.infer<typeof AdminSmtBadgeCounts>;
 

@@ -1,4 +1,5 @@
-import type { AdminSmtParentType, AdminSmtTagType } from '@sp/api-contract';
+import { SMT_PART_KINDS } from '@sp/api-contract';
+import type { AdminPcbCaseOrigin, AdminSmtParentType, AdminSmtTagType, SmtPartKind } from '@sp/api-contract';
 import { getCartOrderLinks, getOrderHeadersLite, getOrderInfoByCtId, isPaidOrderLineStatus } from './g5-db';
 import { prisma } from './prisma';
 
@@ -20,20 +21,25 @@ export type SmtPartTrack = 'pcb' | 'bom';
  */
 export const SMT_BOM_OWNER_MB_ID = 'smt-order';
 
-// 메탈마스크는 트랙의 Case 를 만들지 않는다(§13.16) — PCB 트랙의 파트는 PCB 뿐이다.
-const KINDS: Readonly<Record<SmtPartTrack, readonly string[]>> = { pcb: ['pcb'], bom: ['parts'] };
+// 메탈마스크(§19)는 PCB 트랙의 스텐실 갈래다 — 같은 스펙 · 발주 · 선적 표를 쓰고, 목록만 출처(stencil)로 갈라 「메탈마스크」 메뉴에서 본다.
+const KINDS: Readonly<Record<SmtPartTrack, readonly SmtPartKind[]>> = { pcb: ['pcb', 'stencil'], bom: ['parts'] };
+const kindOf = (value: string): SmtPartKind => SMT_PART_KINDS.find((kind) => kind === value) ?? 'pcb';
+
+/** 그 스펙(pcb) · 견적(bom)이 맡은 파트와 상위 주문의 카트 줄 — 파트가 아니면 null. 상위 의뢰가 카트에 담긴 적이 없으면 ctId null. */
+export async function smtPartRefOf(track: SmtPartTrack, refId: bigint): Promise<{ kind: SmtPartKind; ctId: number | null } | null> {
+  const part = await prisma.spSmtPart.findFirst({
+    where: { kind: { in: [...KINDS[track]] }, refId },
+    select: { kind: true, order: { select: { ctId: true } } },
+  });
+  return part === null ? null : { kind: kindOf(part.kind), ctId: part.order.ctId };
+}
 
 /**
  * 그 스펙(pcb) · 견적(bom)이 SMT 의뢰의 이행 파트면 상위 주문의 카트 줄 번호를 준다.
  * 파트가 아니거나, 파트인데 상위 의뢰가 카트에 담긴 적이 없으면 null(주문이 없는 것과 같다).
  */
-export async function smtParentCtId(track: SmtPartTrack, refId: bigint): Promise<number | null> {
-  const part = await prisma.spSmtPart.findFirst({
-    where: { kind: { in: [...KINDS[track]] }, refId },
-    select: { order: { select: { ctId: true } } },
-  });
-  return part?.order.ctId ?? null;
-}
+export const smtParentCtId = async (track: SmtPartTrack, refId: bigint): Promise<number | null> =>
+  (await smtPartRefOf(track, refId))?.ctId ?? null;
 
 /**
  * 그 스펙 · 견적이 SMT 의뢰의 파트면 의뢰의 주인(회원 아이디) — 파트의 고객 확인(PCB 제조 확인)이 이 회원에게 간다(§13.9).
@@ -83,6 +89,7 @@ export async function loadSmtParent(track: SmtPartTrack, refId: bigint): Promise
   const part = await prisma.spSmtPart.findFirst({
     where: { kind: { in: [...KINDS[track]] }, refId },
     select: {
+      kind: true,
       quoteRefId: true,
       order: {
         select: { id: true, orderId: true, title: true, ctId: true, orderedQuoteId: true, latestQuoteId: true, ownerMbId: true, ownerName: true },
@@ -95,6 +102,7 @@ export async function loadSmtParent(track: SmtPartTrack, refId: bigint): Promise
   // 지금 견적으로 간다 — 주문한 견적, 없으면 마지막 견적(새 견적이 오면 파트를 만든 견적은 이력이 된다).
   const quoteRowId = order.orderedQuoteId ?? order.latestQuoteId ?? part.quoteRefId;
   return {
+    kind: kindOf(part.kind),
     orderRowId: Number(order.id),
     orderId: order.orderId,
     title: order.title,
@@ -119,13 +127,15 @@ export async function loadSmtTags(track: SmtPartTrack, refIds: readonly (bigint 
   const parts = await prisma.spSmtPart.findMany({
     where: { kind: { in: [...KINDS[track]] }, refId: { in: ids } },
     select: {
+      kind: true,
       refId: true,
       order: { select: { id: true, orderId: true, title: true, orderedQuoteId: true, latestQuoteId: true, ownerMbId: true, ownerName: true } },
     },
   });
-  for (const { refId, order } of parts) {
+  for (const { kind, refId, order } of parts) {
     const quoteRowId = order.orderedQuoteId ?? order.latestQuoteId;
     out.set(String(refId), {
+      kind: kindOf(kind),
       orderRowId: Number(order.id),
       orderId: order.orderId,
       title: order.title,
@@ -155,12 +165,13 @@ export async function loadSmtPaidParts(track: SmtPartTrack): Promise<SmtPaidPart
   const parts = await prisma.spSmtPart.findMany({
     where: { kind: { in: [...KINDS[track]] }, order: { ctId: { not: null } } },
     select: {
+      kind: true,
       refId: true,
       order: { select: { id: true, orderId: true, title: true, ctId: true, orderedQuoteId: true, latestQuoteId: true, ownerMbId: true, ownerName: true } },
     },
   });
   const links = await getCartOrderLinks([...new Set(parts.flatMap((part) => (part.order.ctId === null ? [] : [part.order.ctId])))]);
-  return parts.flatMap(({ refId, order }) => {
+  return parts.flatMap(({ kind, refId, order }) => {
     const link = order.ctId === null ? undefined : links.get(order.ctId);
     if (order.ctId === null || link === undefined || !link.ordered || !isPaidOrderLineStatus(link.ctStatus)) return [];
     const quoteRowId = order.orderedQuoteId ?? order.latestQuoteId;
@@ -170,6 +181,7 @@ export async function loadSmtPaidParts(track: SmtPartTrack): Promise<SmtPaidPart
       odId: link.odId,
       ctStatus: link.ctStatus,
       tag: {
+        kind: kindOf(kind),
         orderRowId: Number(order.id),
         orderId: order.orderId,
         title: order.title,
@@ -207,16 +219,30 @@ export async function loadSmtBomAwaiting() {
   });
 }
 
+/** SMT 의뢰의 메탈마스크인가 — 「메탈마스크」 메뉴의 건이다(§19). */
+const isSmtStencil = (smt: Pick<AdminSmtTagType, 'kind'> | null): boolean => smt?.kind === 'stencil';
 
-/** 출처로 거른다(§13.8) — smt 는 표지가 있는 것, direct 는 없는 것. 목록 라우트가 탭 · 쪽을 나누기 전에 부른다. */
-export const matchesOrigin = (origin: 'all' | 'direct' | 'smt', smt: AdminSmtTagType | null): boolean =>
-  origin === 'all' || (origin === 'smt') === (smt !== null);
+/**
+ * 출처로 거른다(§13.8 · §19) — stencil 은 SMT 의뢰의 메탈마스크만. 나머지 셋은 그 메탈마스크를 뺀 안에서 smt 는 표지가 있는 것,
+ * direct 는 없는 것, all 은 전부. 목록 라우트가 탭 · 쪽을 나누기 전에 부른다. BOM 트랙에는 메탈마스크가 없어 앞의 셋만 쓴다.
+ */
+export const matchesOrigin = (origin: AdminPcbCaseOrigin, smt: Pick<AdminSmtTagType, 'kind'> | null): boolean =>
+  isSmtStencil(smt) ? origin === 'stencil' : origin === 'all' || (origin !== 'stencil' && (origin === 'smt') === (smt !== null));
 
-/** 선적 묶음의 출처 — 구성원 가운데 SMT 의뢰의 파트가 하나라도 있으면 SMT 건이다(다른 고객 것과 한 상자일 수 있다). */
+/**
+ * 선적 묶음의 출처 — 구성원 가운데 하나라도 그 출처면 보인다(다른 고객 것과 한 상자일 수 있다). 메탈마스크와 PCB 를 한 상자에
+ * 담았으면 양쪽 메뉴에 다 나온다. SMT 파트와 일반 건이 섞인 상자는 SMT 건으로 본다(일반 쪽에는 내지 않는다).
+ */
 export const matchesBundleOrigin = (
-  origin: 'all' | 'direct' | 'smt',
-  members: readonly { smt: AdminSmtTagType | null }[],
-): boolean => origin === 'all' || (origin === 'smt') === members.some((member) => member.smt !== null);
+  origin: AdminPcbCaseOrigin,
+  members: readonly { smt: Pick<AdminSmtTagType, 'kind'> | null }[],
+): boolean => {
+  if (origin === 'stencil') return members.some((member) => isSmtStencil(member.smt));
+  const own = members.filter((member) => !isSmtStencil(member.smt));
+  // 구성원이 없는 묶음(방금 다 뺀 상자)은 PCB 메뉴의 것이다 — 어느 메뉴에도 안 보이면 지울 수 없다.
+  if (own.length === 0) return members.length === 0 && origin !== 'smt';
+  return origin === 'all' || (origin === 'smt') === own.some((member) => member.smt !== null);
+};
 
 /** 그 스펙 · 견적들 가운데 SMT 의뢰의 파트인 것의 상위 주문 카트 줄 — key = String(refId). 담은 적이 없으면 맵에 없다. */
 export async function loadSmtParentCtIds(track: SmtPartTrack, refIds: readonly (bigint | number)[]): Promise<Map<string, number>> {

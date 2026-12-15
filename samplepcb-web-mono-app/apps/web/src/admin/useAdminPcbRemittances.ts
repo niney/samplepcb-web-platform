@@ -11,6 +11,7 @@ import {
   type PcbRemittanceCreateBodyType,
   type PcbRemittancePatchBodyType,
 } from '@sp/api-contract';
+import { useAdminOrigin, withOrigin } from '@/next/lib/admin-origin';
 
 // PCB 송금 원장 클라이언트(P3.11) — 목록·협력사별 집계·발주서별 내역·기록/수정/삭제.
 // 송금이 바뀌면 발주(remittedAt 파생)·Case 상세·진행현황도 영향을 받으므로 함께 비운다.
@@ -48,9 +49,11 @@ const listUrl = (f: AdminPcbRemittanceFilters): string => {
 };
 
 export function useAdminPcbRemittances(filters: Ref<AdminPcbRemittanceFilters>) {
+  // 메탈마스크 메뉴에서 열렸으면 SMT 의뢰의 메탈마스크만(docs/SMARTSMT_INTEGRATION.md §19).
+  const origin = useAdminOrigin();
   return useQuery({
-    queryKey: computed(() => ['admin', 'pcbRemittance', 'list', filters.value] as const),
-    queryFn: () => apiGet(listUrl(filters.value), AdminPcbRemittanceListResponse),
+    queryKey: computed(() => ['admin', 'pcbRemittance', 'list', filters.value, origin] as const),
+    queryFn: () => apiGet(withOrigin(listUrl(filters.value), origin), AdminPcbRemittanceListResponse),
   });
 }
 
@@ -70,10 +73,11 @@ export function usePcbRemittancePendingCount(enabled: Ref<boolean>) {
 }
 
 export function useAdminPcbRemittancePartners(enabled: Ref<boolean>) {
+  const origin = useAdminOrigin();
   return useQuery({
-    queryKey: ['admin', 'pcbRemittance', 'partners'] as const,
+    queryKey: ['admin', 'pcbRemittance', 'partners', origin] as const,
     queryFn: () =>
-      apiGet(`${apiRoutes.adminPcbRemittances}/partners`, AdminPcbRemittancePartnerResponse),
+      apiGet(withOrigin(`${apiRoutes.adminPcbRemittances}/partners`, origin), AdminPcbRemittancePartnerResponse),
     enabled,
   });
 }

@@ -1,9 +1,9 @@
 // SMT 메뉴 배지 = 탭 숫자 (docs/SMARTSMT_INTEGRATION.md §13.20)
 //
-// 규칙: 단계 화면의 바깥 탭 [SMT | PCB | 부품] 건수 = 그 탭 안 화면의 강조 칸 건수(SMT 건만), 왼쪽 메뉴 배지 = 바깥 탭 건수의 합.
+// 규칙: 단계 화면의 바깥 탭 [PCB | 메탈마스크 | 부품 | SMT] 건수 = 그 탭 안 화면의 강조 칸 건수(SMT 건만), 왼쪽 메뉴 배지 = 바깥 탭 건수의 합.
 // 숫자는 서버 한 곳(GET /api/admin/smt/badge-counts)이 센다. 여기서 보는 것:
 //
-//   B01 지금 DB 그대로        배지 = 각 목록 API 의 강조 칸 건수(origin=smt)
+//   B01 지금 DB 그대로        배지 = 각 목록 API 의 강조 칸 건수(origin=smt, 메탈마스크는 origin=stencil — 메탈마스크 메뉴의 배지도 함께, §19)
 //   B02~B13 의뢰 한 건       단계를 지날 때마다 그 칸에 들고 나며, 그때마다 배지 = 목록이 맞는다
 //   B06 화면                메뉴 배지 = 바깥 탭 숫자 = 안쪽 강조 탭 숫자, 메뉴를 열면 강조 탭이 먼저 열린다
 // 견적관리는 바깥 탭이 없다(§15) — 배지는 「견적 보내기 전」 하나고, PCB · 부품이 어디까지 왔는지는 그 줄의 트랙 표지가 말한다.
@@ -18,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
   RUN,
   api,
+  approveAndProduceMask,
   approvePcbEq,
   cleanupSmtJourney,
   closeBrowser,
@@ -27,6 +28,7 @@ import {
   getPrisma,
   gotoApp,
   issueBomPo,
+  issueMaskPo,
   issuePcbPo,
   moveSmtAssembly,
   newSession,
@@ -34,13 +36,16 @@ import {
   orderSmtByFixture,
   producePcb,
   quoteBomPartByPartner,
+  quoteMaskByPartner,
   quotePcbPartByPartner,
   receiveBomShipment,
+  receiveMask,
   receivePcbShipment,
   receiveSmtQuote,
-  recordSmtSupplied,
+  requestMaskReview,
   requestPcbEq,
   shipBom,
+  shipMask,
   shipPcb,
   shipSmtOrder,
   smtQueueBucket,
@@ -56,11 +61,12 @@ const BUYER = `E2E SMT BDG ${RUN_TAG}`;
 
 interface Badges {
   quotes: number;
-  pos: { pcb: number; parts: number; smt: number };
-  logistics: { pcb: number; parts: number };
+  pos: { pcb: number; stencil: number; parts: number; smt: number };
+  logistics: { pcb: number; stencil: number; parts: number };
   orders: number;
   assembly: number;
   claims: number;
+  mask: { rfqs: number; pos: number; remittances: number; shipments: number };
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -93,7 +99,7 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
 
   /** 각 목록 화면이 강조하는 칸의 건수 — 화면이 부르는 그 주소(SMT 건만). */
   const fromLists = async (): Promise<Badges> => {
-    const [orders, pcbCases, pcbPos, bomOrders, eqs, pcbShip, bomShip, payments, queue, claims] = await Promise.all([
+    const [orders, pcbCases, pcbPos, bomOrders, eqs, pcbShip, bomShip, payments, queue, claims, maskCases, maskRfqs, maskPos, maskRemits, maskShip] = await Promise.all([
       counts('/api/admin/smt/orders?page=1&pageSize=1'),
       counts('/api/admin/pcb-cases?tab=all&origin=smt&page=1&pageSize=1'),
       counts('/api/admin/pcb-pos?tab=eq_pending&origin=smt&page=1&pageSize=1'),
@@ -104,14 +110,25 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
       counts('/api/admin/smt/order-payments?page=1&pageSize=1'),
       counts('/api/admin/smt/assembly-queue?page=1&pageSize=1'),
       counts('/api/admin/smt/claims?page=1&pageSize=1'),
+      counts('/api/admin/pcb-cases?tab=all&origin=stencil&page=1&pageSize=1'),
+      counts('/api/admin/pcb-rfqs?tab=all&origin=stencil&page=1&pageSize=1'),
+      counts('/api/admin/pcb-pos?tab=all&origin=stencil&page=1&pageSize=1'),
+      counts('/api/admin/pcb-remittances?tab=pending&origin=stencil&page=1&pageSize=1'),
+      counts('/api/admin/pcb-shipments?tab=pending&origin=stencil&page=1&pageSize=1'),
     ]);
     return {
       quotes: orders.unsent,
-      pos: { pcb: pcbCases.todoPo + pcbPos.eq_pending, parts: bomOrders.paidUnissued, smt: eqs.answered },
-      logistics: { pcb: pcbShip.pending, parts: bomShip.adminPending },
+      pos: { pcb: pcbCases.todoPo + pcbPos.eq_pending, stencil: maskCases.todoPo + maskPos.eq_pending, parts: bomOrders.paidUnissued, smt: eqs.answered },
+      logistics: { pcb: pcbShip.pending, stencil: maskShip.pending, parts: bomShip.adminPending },
       orders: payments.awaitingPayment,
       assembly: queue.ready + queue.toShip,
       claims: claims.pending,
+      mask: {
+        rfqs: maskCases.todoRfq + maskRfqs.quoted,
+        pos: maskCases.todoPo + maskPos.eq_pending,
+        remittances: maskRemits.pending,
+        shipments: maskShip.pending + maskPos.to_ship,
+      },
     };
   };
   /** 배지 = 목록 — 두 번 읽는 사이 다른 건이 움직였을 수 있어 몇 번 다시 읽는다. */
@@ -139,6 +156,11 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
   const inAwaitingPayment = (): Promise<boolean> => has('/api/admin/smt/order-payments?tab=awaiting_payment&pageSize=100', (row) => row.odId === j.odId);
   const inPcbTodoPo = (): Promise<boolean> =>
     has(`/api/admin/pcb-cases?tab=todo_po&origin=smt&pageSize=100&q=${encodeURIComponent(TITLE)}`, (row) => row.specId === Number(j.specId));
+  const inMaskTodo = (tab: 'todo_rfq' | 'todo_po'): Promise<boolean> =>
+    has(`/api/admin/pcb-cases?tab=${tab}&origin=stencil&pageSize=100&q=${encodeURIComponent(TITLE)}`, (row) => row.specId === Number(j.maskSpecId));
+  const inMaskReviewPending = (): Promise<boolean> => has('/api/admin/pcb-pos?tab=eq_pending&origin=stencil&pageSize=100', (row) => row.poId === j.maskPoId);
+  const inMaskShipPending = (): Promise<boolean> =>
+    has('/api/admin/pcb-shipments?tab=pending&origin=stencil&pageSize=100', (row) => (row.members as { poId: number }[]).some((member) => member.poId === j.maskPoId));
   const inPcbEqPending = (): Promise<boolean> => has('/api/admin/pcb-pos?tab=eq_pending&origin=smt&pageSize=100', (row) => row.poId === j.pcbPoId);
   const inPartsAwaiting = (): Promise<boolean> => has('/api/admin/bom-orders?tab=paid_unissued&origin=smt&pageSize=100', (row) => row.odId === j.odId);
   const inPcbShipPending = (): Promise<boolean> =>
@@ -169,18 +191,22 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     await consistent();
   });
 
-  step('B02 수신 — 의뢰는 「견적 보내기 전」에 들고, PCB · 부품은 대기다', async () => {
+  step('B02 수신 — 의뢰는 「견적 보내기 전」에 들고, PCB · 메탈마스크 · 부품은 대기다', async () => {
     await receiveSmtQuote(j);
     expect(await inUnsent(), '견적 보내기 전').toBe(true);
-    expect(await trackSteps(), '받은 직후의 트랙').toEqual({ pcb: 'waiting', parts: 'waiting' });
+    expect(await trackSteps(), '받은 직후의 트랙').toEqual({ pcb: 'waiting', stencil: 'waiting', parts: 'waiting' });
+    expect(await inMaskTodo('todo_rfq'), '메탈마스크 요청 대기').toBe(true);
     await consistent();
   });
 
   step('B03 견적 확정 — 트랙이 하나씩 확정되고, 보내면 칸에서 빠진다', async () => {
     await quotePcbPartByPartner(j);
-    expect(await trackSteps(), 'PCB 확정 뒤').toEqual({ pcb: 'confirmed', parts: 'waiting' });
+    expect(await trackSteps(), 'PCB 확정 뒤').toEqual({ pcb: 'confirmed', stencil: 'waiting', parts: 'waiting' });
+    await quoteMaskByPartner(j, { supply: 100_000 });
+    expect(await trackSteps(), '메탈마스크 공급가 등록 뒤').toEqual({ pcb: 'confirmed', stencil: 'confirmed', parts: 'waiting' });
+    expect(await inMaskTodo('todo_rfq'), '견적요청 뒤 메탈마스크 요청 대기').toBe(false);
     await quoteBomPartByPartner(j);
-    expect(await trackSteps(), '부품 확정 뒤').toEqual({ pcb: 'confirmed', parts: 'confirmed' });
+    expect(await trackSteps(), '부품 확정 뒤').toEqual({ pcb: 'confirmed', stencil: 'confirmed', parts: 'confirmed' });
     expect(await inUnsent(), 'SMT 확정 전').toBe(true);
     await confirmSmtReview(j);
     expect(await inUnsent(), '확정 뒤 견적 보내기 전').toBe(false);
@@ -205,6 +231,7 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     expect(res.status, JSON.stringify(res.json).slice(0, 300)).toBe(200);
     expect(await inAwaitingPayment(), '입금확인 뒤 입금 대기').toBe(false);
     expect(await inPcbTodoPo(), 'PCB 발주 대기').toBe(true);
+    expect(await inMaskTodo('todo_po'), '메탈마스크 발주 대기').toBe(true);
     expect(await inPartsAwaiting(), '부품 발주 대기').toBe(true);
     await consistent();
   });
@@ -251,8 +278,8 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
 
     // 단계 화면 — 탭마다: 바깥 숫자 = 서버 배지 = 안쪽 강조 칸 합. 처음 열면 강조 칸이 먼저 보인다.
     const stages: { path: string; menu: string; tracks: Record<string, number> }[] = [
-      { path: '/admin/smt/pos', menu: 'smt-pos', tracks: { pcb: expected.pos.pcb, parts: expected.pos.parts, smt: expected.pos.smt } },
-      { path: '/admin/smt/logistics', menu: 'smt-logistics', tracks: { pcb: expected.logistics.pcb, parts: expected.logistics.parts } },
+      { path: '/admin/smt/pos', menu: 'smt-pos', tracks: { pcb: expected.pos.pcb, stencil: expected.pos.stencil, parts: expected.pos.parts, smt: expected.pos.smt } },
+      { path: '/admin/smt/logistics', menu: 'smt-logistics', tracks: { pcb: expected.logistics.pcb, stencil: expected.logistics.stencil, parts: expected.logistics.parts } },
     ];
     for (const stage of stages) {
       for (const [track, want] of Object.entries(stage.tracks)) {
@@ -279,7 +306,13 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
       // 배지 숫자는 목록과 따로 온다 — 올 때까지 기다린다.
       await expect.poll(() => menuBadge(target.menu), { timeout: 20_000, message: `${target.menu} 메뉴 배지` }).toBe(target.want);
     }
-    expect(total(expected.pos), '이 건의 PCB · 부품이 발주 대기에 있다').toBeGreaterThanOrEqual(2);
+    // 메탈마스크 메뉴(§19) — 배지가 서버의 수와 같다(발주·확인은 안쪽 강조 칸 합과도 같다).
+    await gotoApp(page, '/admin/metalmask/pos');
+    expect(await attentionSum(), '메탈마스크 발주·확인 강조 칸 합').toBe(expected.mask.pos);
+    for (const [section, want] of Object.entries(expected.mask)) {
+      await expect.poll(() => menuBadge(`mask-${section}`), { timeout: 20_000, message: `mask-${section} 메뉴 배지` }).toBe(want);
+    }
+    expect(total(expected.pos), '이 건의 PCB · 메탈마스크 · 부품이 발주 대기에 있다').toBeGreaterThanOrEqual(3);
     expect(admin.pageErrors).toEqual([]);
   });
 
@@ -312,9 +345,21 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     expect(await inPartsShipPending(), '입고 뒤 내 차례').toBe(false);
   });
 
-  step('B10 메탈마스크 입고 — 자재가 모이면 「조립 대기」에 든다', async () => {
-    const res = await recordSmtSupplied(j, 'stencil', 'received', `[E2E ${RUN_TAG}] 메탈마스크`);
-    expect(res.status, JSON.stringify(res.json).slice(0, 300)).toBe(200);
+  step('B10 메탈마스크 — 발주 · 확인 · 선적마다 그 칸에 들고 나며, 입고로 자재가 모이면 「조립 대기」에 든다', async () => {
+    await issueMaskPo(j);
+    expect(await inMaskTodo('todo_po'), '발주 뒤 메탈마스크 발주 대기').toBe(false);
+    await requestMaskReview(j);
+    expect(await inMaskReviewPending(), '확인 승인 대기').toBe(true);
+    await consistent();
+    await approveAndProduceMask(j);
+    expect(await inMaskReviewPending(), '확인 뒤').toBe(false);
+    await consistent();
+    await shipMask(j);
+    expect(await inMaskShipPending(), '메탈마스크 입고·처리 대기').toBe(true);
+    await consistent();
+    expect(await smtQueueBucket(j)).toBe('materials');
+    await receiveMask(j);
+    expect(await inMaskShipPending(), '입고 뒤').toBe(false);
     expect(await smtQueueBucket(j)).toBe('ready');
     await consistent();
   });

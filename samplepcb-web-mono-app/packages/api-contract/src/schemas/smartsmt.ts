@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AdminCaseCustomer, AdminEstimateCompany } from './admin';
 import { AdminSmtReview } from './smartsmt-review';
-import { AdminSmtAssembly, AdminSmtPart, AdminSmtShopOrder, AdminSmtTrackPrice, SMT_PART_KINDS, SMT_TRACKED_PART_KINDS } from './smartsmt-shop-order';
+import { AdminSmtAssembly, AdminSmtPart, AdminSmtShopOrder, AdminSmtTrackPrice, SMT_PART_KINDS } from './smartsmt-shop-order';
 
 // SmartSMT 연동 — 견적서 수신 계약 (docs/SMARTSMT_INTEGRATION.md).
 //
@@ -225,14 +225,14 @@ export const AdminSmtSupplyMode = z.object({
 export type AdminSmtSupplyModeType = z.infer<typeof AdminSmtSupplyMode>;
 
 /**
- * 견적을 보내기 전 트랙의 진행(§15) — PCB · 부품이 각 트랙에서 확정돼야 SMT 견적을 보낼 수 있다(§13.8).
- *   waiting 시작 전(PCB 는 협력사 견적요청 전, 부품은 검토 시작 전) · working 진행 중 · confirmed 확정
+ * 견적을 보내기 전 트랙의 진행(§15) — PCB · 부품이 각 트랙에서 확정돼야 SMT 견적을 보낼 수 있다(§13.8). 메탈마스크는 막지 않는다(§19).
+ *   waiting 시작 전(PCB · 메탈마스크는 협력사 견적요청 전, 부품은 검토 시작 전) · working 진행 중 · confirmed 확정
  *   · unlinked 이어진 Case 가 없다(금액을 SMT 상세에서 직접 넣는다)
  */
 export const SMT_TRACK_STEPS = ['waiting', 'working', 'confirmed', 'unlinked'] as const;
 export type SmtTrackStep = (typeof SMT_TRACK_STEPS)[number];
 export const AdminSmtOrderTrack = z.object({
-  kind: z.enum(SMT_TRACKED_PART_KINDS),
+  kind: z.enum(SMT_PART_KINDS),
   step: z.enum(SMT_TRACK_STEPS),
   /** 그 트랙의 Case 번호. 이어지지 않았으면 null. */
   refId: z.number().nullable(),
@@ -249,7 +249,7 @@ export const AdminSmtOrderItem = AdminSmtOrder.extend({
   dueOn: z.string().nullable(),
   /** PCB · 전자부품 · 메탈마스크의 조달 방식. 견적이 없으면 빈 목록. */
   supply: z.array(AdminSmtSupplyMode),
-  /** 시킨 PCB · 부품의 트랙 진행. 시키지 않은 것은 싣지 않는다. */
+  /** 시킨 PCB · 메탈마스크 · 부품의 트랙 진행. 시키지 않은 것은 싣지 않는다. */
   tracks: z.array(AdminSmtOrderTrack),
   /** 영카트 주문 상태(§13) — 담은 적이 없으면 state 'none'. 카트를 읽지 못하면 null(목록은 뜬다). */
   shopOrder: AdminSmtShopOrder.nullable(),
@@ -402,7 +402,7 @@ export const AdminSmtQuoteDetailResponse = z.object({
     parts: z.array(AdminSmtPart),
     /** SMT 조립(§13.7) — 주문되지 않은 의뢰 · 읽지 못했으면 null. */
     assembly: AdminSmtAssembly.nullable().default(null),
-    /** 트랙의 금액(§13.8) — 이 견적이 의뢰의 지금 견적일 때 PCB · 부품 블록이 어디까지 정해졌나. 지난 견적이면 빈 목록. */
+    /** 트랙의 금액(§13.8) — 이 견적이 의뢰의 지금 견적일 때 PCB · 메탈마스크 · 부품 금액이 어디까지 정해졌나. 지난 견적이면 빈 목록. */
     trackPrices: z.array(AdminSmtTrackPrice).default([]),
   }),
 });

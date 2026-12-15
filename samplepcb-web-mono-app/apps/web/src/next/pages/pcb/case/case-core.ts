@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router';
 import { ApiRequestError } from '@sp/shared';
 import {
@@ -16,7 +16,7 @@ import { useConfirmPcbOrderReceipt, usePcbCompleteCustomerOrder } from '@/admin/
 import { emptyMailLogFilters, useAdminMailLogList } from '@/admin/useAdminMailLogs';
 import { pcbSpecEntries } from '@/lib/pcb-spec';
 import { confirmDialog } from '@/next/lib/dialog';
-import { NEXT_PCB_ROUTES, safePcbReturnTo } from '@/next/pcb-navigation';
+import { isNextMaskRoute, NEXT_MASK_BASE_PATH, NEXT_MASK_ROUTES, NEXT_PCB_ROUTES, safePcbReturnTo } from '@/next/pcb-navigation';
 import { NEXT_SMT_ROUTES, safeSmtCrossReturnTo, smtCrossReturnLabel } from '@/next/smt-navigation';
 
 // PCB Case 상세의 바탕 상태 — 옛 pages/admin/AdminPcbCase.vue 스크립트의 앞부분(조회·게이트·
@@ -72,15 +72,30 @@ export function useCaseCore() {
     // SMT 의뢰에서 건너왔다(§13.8) — 그 의뢰로 돌아간다.
     smt: { name: NEXT_SMT_ROUTES.quotes, label: 'SMT 의뢰' },
   };
+  // 메탈마스크 메뉴(docs/SMARTSMT_INTEGRATION.md §19)의 워크큐.
+  const MASK_BACK_TARGETS: Record<string, { name: string; label: string }> = {
+    cases: { name: NEXT_MASK_ROUTES.cases, label: '메탈마스크 진행현황' },
+    rfqs: { name: NEXT_MASK_ROUTES.rfqs, label: '메탈마스크 견적요청' },
+    pos: { name: NEXT_MASK_ROUTES.pos, label: '메탈마스크 발주·확인' },
+    remittances: { name: NEXT_MASK_ROUTES.remittances, label: '메탈마스크 송금' },
+    shipments: { name: NEXT_MASK_ROUTES.shipments, label: '메탈마스크 선적·입고' },
+    smt: { name: NEXT_SMT_ROUTES.quotes, label: 'SMT 의뢰' },
+  };
+  /** 메탈마스크 메뉴의 Case 주소로 열렸는가. */
+  const onMaskRoute = (): boolean => isNextMaskRoute(typeof route.name === 'string' ? route.name : '');
   const backTarget = computed<{ name: string; label: string; to: RouteLocationRaw }>(() => {
-    const fallback =
-      BACK_TARGETS[String(route.query.from ?? '')] ?? { name: 'admin-quotes', label: '견적 관리' };
     // SMT 메뉴(의뢰 상세 · 견적관리 목록 · 단계 화면의 탭)에서 건너왔으면 그 자리로 돌아간다(§13.8) — 글도 SMT 를 말한다.
     const smtReturn = safeSmtCrossReturnTo(route.query.returnTo);
     if (smtReturn !== null) {
       return { name: NEXT_SMT_ROUTES.quotes, label: smtCrossReturnLabel(smtReturn), to: smtReturn };
     }
+    // 돌아갈 목록이 어느 메뉴의 것인지는 주소가 말한다 — 한 상자에 섞인 건은 PCB 목록에서 메탈마스크 Case 로도 온다.
     const returnTo = safePcbReturnTo(route.query.returnTo);
+    const mask = returnTo === null ? onMaskRoute() : returnTo.startsWith(`${NEXT_MASK_BASE_PATH}/`);
+    const from = String(route.query.from ?? '');
+    const fallback = mask
+      ? (MASK_BACK_TARGETS[from] ?? { name: NEXT_MASK_ROUTES.cases, label: '메탈마스크 진행현황' })
+      : (BACK_TARGETS[from] ?? { name: 'admin-quotes', label: '견적 관리' });
     return { ...fallback, to: returnTo ?? { name: fallback.name } };
   });
 
@@ -123,6 +138,26 @@ export function useCaseCore() {
 
   const detailQuery = useAdminQuoteDetail(specId);
   const detail = computed(() => detailQuery.data.value?.data ?? null);
+
+  // ── SMT 의뢰의 메탈마스크(docs/SMARTSMT_INTEGRATION.md §19) — 프로세스는 PCB 와 같고, 다른 것은 금액과 고객 쪽뿐이다:
+  //    등록하는 값은 SMT 견적의 줄에 들어가는 **공급가**(저장은 부가세 포함)이고, 견적서 발송 · 주문은 SMT 의뢰에서 한다.
+  const smtMask = computed(() => detail.value?.smtParent?.kind === 'stencil');
+  /** 그 SMT 의뢰가 주문됐다 — 고객 금액이 정해져 공급가를 더 고치지 않는다(서버도 409 ALREADY_ORDERED). */
+  const smtMaskOrdered = computed(() => smtMask.value && detail.value?.smtParent?.odId !== null);
+  // 메탈마스크는 메탈마스크 메뉴에서, 나머지는 PCB 메뉴에서 연다 — 메일 기록 · 동반 건처럼 종류를 모르고 온 주소를 바로잡는다.
+  watch(
+    detail,
+    (value) => {
+      if (value === null || String(value.projectId) !== String(route.params.id) || smtMask.value === onMaskRoute()) return;
+      void router.replace({
+        name: smtMask.value ? NEXT_MASK_ROUTES.case : NEXT_PCB_ROUTES.case,
+        params: route.params,
+        query: route.query,
+        hash: route.hash,
+      });
+    },
+    { immediate: true },
+  );
   const rfqsQuery = useAdminPcbRfqs(specId);
   const allRows = computed(() => rfqsQuery.data.value?.data.rfqs ?? []);
   const adminRows = computed(() => allRows.value.filter((r) => r.parentPartnerId === 0));
@@ -400,6 +435,9 @@ export function useCaseCore() {
     poSelectionGuide,
     detailQuery,
     detail,
+    smtMask,
+    smtMaskOrdered,
+    onMaskRoute,
     rfqsQuery,
     allRows,
     adminRows,

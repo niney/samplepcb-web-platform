@@ -39,9 +39,12 @@ export const pcbRfqReplyBadge = (quoted: number, total: number): PcbBadge => ({
   variant: quoted >= total ? 'success' : 'info',
 });
 
+/** SMT 의뢰의 메탈마스크에서 이름이 다른 단계(docs/SMARTSMT_INTEGRATION.md §19) — 공급가를 등록하고, EQ 대신 관리자가 확인한다. */
+const MASK_STEP_LABELS: Readonly<Record<number, string>> = { 5: '공급가 등록', 9: '확인 완료' };
+
 /** 12단계 파생 단계 칩 — 구간별 색: 견적(1~5) → 주문·결제(6~7) → 발주·생산(8~10) → 선적·완료(11~12). */
-export const pcbStepBadge = (step: number): PcbBadge => ({
-  label: `${String(step)}. ${PCB_STEPS[step - 1] ?? ''}`,
+export const pcbStepBadge = (step: number, mask = false): PcbBadge => ({
+  label: `${String(step)}. ${(mask ? MASK_STEP_LABELS[step] : undefined) ?? PCB_STEPS[step - 1] ?? ''}`,
   variant: step <= 5 ? 'secondary' : step <= 7 ? 'warning' : step <= 10 ? 'info' : 'success',
 });
 

@@ -58,7 +58,7 @@ import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
 import { getSmtBomBuild, startSmtBomBuild } from '../lib/smartsmt-bom-build';
 import { createSmtPart, loadSmtParts } from '../lib/smartsmt-parts';
 import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
-import { loadSmtOrderTracks, loadSmtTrackPrices, smtTrackAmountsOf } from '../lib/smartsmt-pricing';
+import { loadSmtOrderTracks, loadSmtTrackPrices, smtTrackAmountsOf, smtTrackLineAmountsOf } from '../lib/smartsmt-pricing';
 import { SMT_PAYMENT_TAB_FILTERS, countSmtPayments, loadSmtPaymentItems } from '../lib/smartsmt-payments';
 import { pullSmartsmtQuote, smartsmtBaseUrl, smartsmtTimeoutMs } from '../lib/smartsmt-pull';
 import { fillSmartsmtPulledQuote } from '../lib/smartsmt-replay';
@@ -600,6 +600,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         return reply.conflict('이 견적서에는 고칠 항목이 없습니다');
       }
       // PCB · 부품 블록은 그 트랙의 확정가다(§13.8) — 화면이 보낸 값이 아니라 트랙에서 읽은 값을 쓴다. 의뢰의 지금 견적에만 해당한다.
+      // 메탈마스크 줄(STN-01)도 같다(§19). 다만 확정된 값이 있을 때만이다 — 없으면 화면이 보낸 값 · SmartSMT 금액으로 보낼 수 있다.
       const isCurrentQuote = (quote.order.orderedQuoteId ?? quote.order.latestQuoteId) === quote.id;
       const trackPrices = isCurrentQuote ? await loadSmtTrackPrices(quote.order.id) : [];
       // 이 견적에 없는 줄 · 사지 않는 블록 · 없는 부품 줄의 값은 버린다(화면이 옛 견적의 값을 들고 있었을 때).
@@ -611,6 +612,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
           partLines: request.body.partLines,
         }),
         smtTrackAmountsOf(trackPrices),
+        smtTrackLineAmountsOf(trackPrices),
       );
       const totals = computeSmartsmtSheet(input, edits);
       if (request.body.confirm && !totals.complete) {

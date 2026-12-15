@@ -12,7 +12,7 @@ import BomQuote from './pages/bom/BomQuote.vue';
 import { appPath, loginUrl } from './lib/auth-urls';
 import { NEXT_CORE_ROUTES } from './next/core-navigation';
 import { NEXT_DEVELOP_ROUTES } from './next/develop-navigation';
-import { NEXT_PCB_ROUTES } from './next/pcb-navigation';
+import { NEXT_MASK_ROUTES, NEXT_PCB_ROUTES } from './next/pcb-navigation';
 import { NEXT_SMARTBOM_ROUTES } from './next/smartbom-navigation';
 import { NEXT_SMT_ROUTES } from './next/smt-navigation';
 import AdminDashboard from './pages/admin/AdminDashboard.vue';
@@ -327,6 +327,25 @@ const routes: RouteRecordRaw[] = [
         component: () => import('./next/pages/pcb/PcbPackagePage.vue'),
       },
       { path: 'pcb/cases/:id', name: NEXT_PCB_ROUTES.case, component: () => import('./next/pages/pcb/PcbCasePage.vue') },
+      // ── 메탈마스크(next/pcb-navigation.ts 의 NEXT_MASK_ROUTES, docs/SMARTSMT_INTEGRATION.md §19) — SMT 의뢰의 메탈마스크.
+      // PCB 화면을 그대로 쓴다: 부모(MaskScope)가 출처를 내려 주면 목록 · 이름 · 길이 메탈마스크의 것이 된다. 리뉴얼 셸에만 있다.
+      {
+        path: 'metalmask',
+        component: () => import('./next/components/pcb/MaskScope.vue'),
+        children: [
+          { path: '', redirect: { name: NEXT_MASK_ROUTES.cases } },
+          { path: 'cases', name: NEXT_MASK_ROUTES.cases, component: () => import('./next/pages/pcb/PcbCasesPage.vue') },
+          { path: 'rfqs', name: NEXT_MASK_ROUTES.rfqs, component: () => import('./next/pages/pcb/PcbRfqsPage.vue') },
+          { path: 'pos', name: NEXT_MASK_ROUTES.pos, component: () => import('./next/pages/pcb/PcbPosPage.vue') },
+          {
+            path: 'remittances',
+            name: NEXT_MASK_ROUTES.remittances,
+            component: () => import('./next/pages/pcb/PcbRemittancesPage.vue'),
+          },
+          { path: 'shipments', name: NEXT_MASK_ROUTES.shipments, component: () => import('./next/pages/pcb/PcbShipmentsPage.vue') },
+          { path: 'cases/:id', name: NEXT_MASK_ROUTES.case, component: () => import('./next/pages/pcb/PcbCasePage.vue') },
+        ],
+      },
       // ── SmartBOM(next/smartbom-navigation.ts).
       { path: 'smartbom', name: NEXT_SMARTBOM_ROUTES.cases, component: () => import('./next/pages/smartbom/SmartbomCasesPage.vue') },
       {

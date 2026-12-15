@@ -8,8 +8,8 @@ import { smtOwnStepBadge, smtShopOrderBadge, smtTrackStepBadge } from './smt-bad
 import { smtDateTime } from './smt-format';
 
 // 견적관리 목록의 「견적 검토 상태」(docs/SMARTSMT_INTEGRATION.md §15).
-//   보내기 전 — 시킨 PCB · 부품과 SMT 가 저마다 어디까지 왔는가. PCB · 부품이 확정돼야 SMT 견적을 보낼 수 있다(§13.8).
-//               PCB · 부품 표지를 누르면 그 일을 하는 Case 로 간다(돌아올 주소를 실어 보낸다).
+//   보내기 전 — 시킨 PCB · 메탈마스크 · 부품과 SMT 가 저마다 어디까지 왔는가. PCB · 부품이 확정돼야 SMT 견적을 보낼 수 있다(§13.8 —
+//               메탈마스크는 막지 않는다, §19). 트랙의 표지를 누르면 그 일을 하는 Case 로 간다(돌아올 주소를 실어 보낸다).
 //   보낸 뒤   — 「견적 보냄」 하나. 그 뒤의 고객 움직임(주문 요청 · 영카트 주문 상태)이 있으면 이어 붙인다.
 const props = defineProps<{ item: AdminSmtOrderItemType }>();
 

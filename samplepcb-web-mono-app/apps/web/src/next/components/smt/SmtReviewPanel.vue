@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { SMT_PART_KIND_LABELS } from '@sp/api-contract';
+import { SMT_PART_KIND_LABELS, type AdminSmtTrackPriceType } from '@sp/api-contract';
 import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
@@ -18,13 +18,23 @@ const emit = defineEmits<{ sheet: [] }>();
 
 const money = (value: number): string => smtAmount(value, props.currency);
 
-// 트랙의 금액(§13.8) — PCB · 부품은 그 Case 에서 확정한 값이 여기로 온다. 확정 전이면 그 Case 로 가서 정한다 —
+// 트랙의 금액(§13.8 · §19) — PCB · 메탈마스크 · 부품은 그 Case 에서 확정한 값이 여기로 온다. 메탈마스크는 견적 줄이라 등록 전이어도
+// SmartSMT 금액으로 보낼 수 있다(막지 않는다). 확정 전이면 그 Case 로 가서 정한다 —
 // 가는 길([Case 열기])은 「주요 내용」의 진행 줄에 하나만 둔다(§18).
+const maskText = (track: AdminSmtTrackPriceType): string => {
+  if (track.state === 'unlinked') return '이어진 Case 없음 — 견적서 표의 금액을 씁니다';
+  if (track.state === 'pending') return '공급가 등록 전 — SmartSMT 금액으로 계산합니다(이대로 보낼 수 있습니다)';
+  const amount = money(track.amount ?? 0);
+  if (track.line !== null && props.draft.isTrackedLine(track.line)) return `${amount} (공급가, 간접비 · 이윤 별도)`;
+  return props.draft.locked ? `${amount} — 주문 금액에는 들어가지 않습니다` : `${amount} — 견적서에 메탈마스크 줄이 없습니다`;
+};
 const trackRows = computed(() =>
   props.draft.tracks.map((track) => ({
     track,
     label: SMT_PART_KIND_LABELS[track.kind],
-    text:
+    // 메탈마스크의 '등록 전'은 막는 일이 아니다 — 주의색을 쓰지 않는다.
+    variant: track.state === 'confirmed' ? ('success' as const) : track.state === 'pending' && track.kind !== 'stencil' ? ('warning' as const) : ('secondary' as const),
+    text: track.kind === 'stencil' ? maskText(track) :
       track.state === 'confirmed'
         ? track.kind === 'pcb'
           ? `${money(track.amount ?? 0)} (확정가 ${money(track.trackPrice ?? 0)}, 부가세 포함)`
@@ -66,12 +76,12 @@ const stateText = computed(() => smtDraftStateText(props.draft));
       </NoticeBand>
     </template>
 
-    <!-- 트랙의 금액 — PCB · 부품은 그 트랙에서 정한 값이 합계로 들어온다. -->
+    <!-- 트랙의 금액 — PCB · 메탈마스크 · 부품은 그 트랙에서 정한 값이 합계로 들어온다. -->
     <ul v-if="trackRows.length > 0" class="flex flex-col gap-1.5 border-b pb-3 text-sm" data-testid="smt-panel-tracks">
       <li v-for="row in trackRows" :key="row.track.kind" class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5" :data-testid="`smt-track-${row.track.kind}`">
         <span class="w-16 shrink-0 font-medium">{{ row.label }}</span>
         <Badge
-          :variant="row.track.state === 'confirmed' ? 'success' : row.track.state === 'pending' ? 'warning' : 'secondary'"
+          :variant="row.variant"
           data-testid="smt-track-state"
         >
           {{ row.track.state === 'confirmed' ? '확정' : row.track.state === 'pending' ? '확정 전' : '연결 없음' }}

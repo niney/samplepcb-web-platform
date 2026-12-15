@@ -212,7 +212,7 @@
 import { createPool } from 'mysql2/promise';
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { deliveryCompanyForMethod, isParcelDeliveryMethod } from '@sp/api-contract';
-import type { DeliveryMethodType } from '@sp/api-contract';
+import type { AdminPcbCaseOrigin, DeliveryMethodType } from '@sp/api-contract';
 import { kstDateStr, kstDateTimeStr } from './kst';
 
 let pool: Pool | null = null;
@@ -4135,6 +4135,12 @@ const OD_ACTIVE = `o.od_status NOT IN ('주문', '완료', '취소')`;
 const NOT_LEGACY = `JSON_EXTRACT(s.specJson, '$._legacy') IS NULL`;
 const NO_RFQ = `NOT EXISTS (SELECT 1 FROM sp_pcb_rfq r WHERE r.specId = s.id)`;
 const NO_PO = `NOT EXISTS (SELECT 1 FROM sp_pcb_po p WHERE p.specId = s.id AND p.parentPartnerId = 0)`;
+// SMT 의뢰의 메탈마스크인데 SMT 상세에서 이미 "받지 않음"(보유한 것 재사용) · 입고 확인으로 적었으면 협력사에 시킬 일이 없다
+// (docs/SMARTSMT_INTEGRATION.md §19) — 할 일 큐에서 뺀다. 종류마다 마지막 기록이 지금 상태다(lib/smartsmt-supplied.ts).
+const NOT_SETTLED_MASK = `(smp.kind IS NULL OR smp.kind <> 'stencil' OR COALESCE((
+      SELECT sup.action FROM sp_smt_supplied sup
+       WHERE sup.orderRefId = smp.orderRefId AND sup.kind = 'stencil'
+       ORDER BY sup.id DESC LIMIT 1), 'undone') = 'undone')`;
 // 미주문 = cart 행 없음(비담김·유령) 또는 장바구니에만 있음.
 const NOT_ORDERED = `(c.ct_id IS NULL OR c.ct_status = '쇼핑')`;
 // RFQ 게이트(checkPcbRfqSpecGate) 미러 — 담김(IN_CART)·미입금·완료/취소는 시작 불가.
@@ -4173,8 +4179,8 @@ const PCB_CASE_TAB_SQL: Record<Exclude<PcbCaseTab, 'all'>, string> = {
   // 조건 순서가 비용이다 — 값싼 상태 비교를 앞에, specJson 파싱(NOT_LEGACY)을 맨 뒤에 둔다.
   // AND 는 왼쪽부터 끊기므로 JSON 파싱이 active 2만 행 전부가 아니라 앞 조건을 통과한 소수에만
   // 돈다(카운트 쿼리 실측 444ms → 217ms, 결과 동일). 이관분이 99.8% 라 순서 효과가 크다.
-  todo_rfq: `${RFQ_STARTABLE} AND ${NO_RFQ} AND ${NOT_LEGACY}`,
-  todo_po: `c.ct_status <> '쇼핑' AND ${OD_ACTIVE} AND ${NO_PO} AND ${NOT_LEGACY}`,
+  todo_rfq: `${RFQ_STARTABLE} AND ${NO_RFQ} AND ${NOT_SETTLED_MASK} AND ${NOT_LEGACY}`,
+  todo_po: `c.ct_status <> '쇼핑' AND ${OD_ACTIVE} AND ${NO_PO} AND ${NOT_SETTLED_MASK} AND ${NOT_LEGACY}`,
 };
 
 export async function listPcbCaseSpecs(params: {
@@ -4182,8 +4188,8 @@ export async function listPcbCaseSpecs(params: {
   q: string;
   page: number;
   pageSize: number;
-  /** all 전부 · direct 일반 건 · smt SMT 의뢰의 파트(docs/SMARTSMT_INTEGRATION.md §13.8). */
-  origin?: 'all' | 'direct' | 'smt';
+  /** 출처(docs/SMARTSMT_INTEGRATION.md §13.8 · §19) — 판정은 lib/smartsmt-part-gate.ts 의 matchesOrigin 과 같다. 기본 all. */
+  origin?: AdminPcbCaseOrigin;
 }): Promise<{
   rows: PcbCaseSpecRow[];
   total: number;
@@ -4212,14 +4218,17 @@ export async function listPcbCaseSpecs(params: {
     );
     args.push(like, like, like, like, ...memberIds, /^\d+$/.test(keyword) ? keyword : 0);
   }
-  if (params.origin === 'smt') conds.push('smp.id IS NOT NULL');
-  if (params.origin === 'direct') conds.push('smp.id IS NULL');
+  // SMT 의뢰의 메탈마스크는 「메탈마스크」 메뉴(stencil)에만 나온다 — 나머지 출처에서는 뺀다.
+  if (params.origin === 'stencil') conds.push(`smp.kind = 'stencil'`);
+  else if (params.origin === 'smt') conds.push(`smp.kind = 'pcb'`);
+  else if (params.origin === 'direct') conds.push('smp.id IS NULL');
+  else conds.push(`(smp.kind IS NULL OR smp.kind <> 'stencil')`);
   // cart/order 는 LEFT — 주문 전 스펙과 유령(cart 행 소실)까지 모수에 남긴다.
   // asx(A/S 회차 진행)는 소량(협력 발주 문서 수) 파생 테이블 — 비용 무시 가능.
   // SMT 의뢰의 파트(§13.8)는 자기 카트 줄이 없다(s.ctId NULL) — 상위 SMT 주문의 카트 줄로 구간(견적 · 결제 · 발주 대기)을 정한다.
   // 고객이 결제한 것은 상위 주문 한 줄이다. sp_smt_part(kind, refId) 색인으로 스펙마다 한 번 찾는다.
   const base = `FROM sp_order_spec s
-      LEFT JOIN sp_smt_part smp ON smp.refId = s.id AND smp.kind = 'pcb' AND s.ctId IS NULL
+      LEFT JOIN sp_smt_part smp ON smp.refId = s.id AND smp.kind IN ('pcb', 'stencil') AND s.ctId IS NULL
       LEFT JOIN sp_smt_order smo ON smo.id = smp.orderRefId
       LEFT JOIN g5_shop_cart c ON c.ct_id = COALESCE(s.ctId, smo.ctId)
       LEFT JOIN g5_shop_order o ON o.od_id = c.od_id

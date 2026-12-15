@@ -57,11 +57,15 @@ const sourceStatusOf = (row: SmtSheetRow): string => {
 const isPartsRow = (row: SmtSheetRow): boolean => row.kind === 'block' && row.key === SMARTSMT_PARTS_BLOCK;
 /** 그 블록은 트랙(PCB 견적요청 · 스마트 BOM 견적관리)이 값을 정한다(§13.8) — 여기서 고치지 않는다. */
 const isTracked = (row: SmtSheetRow): boolean => row.kind === 'block' && props.draft.isTrackedBlock(row.key);
+/** 그 견적 줄에는 메탈마스크 Case 의 공급가가 들어간다(§19) — 등록된 뒤에만 잠근다. */
+const lineTrackAmount = (row: SmtSheetRow): number | null => (row.kind === 'line' ? (props.draft.trackLineAmounts[row.key] ?? null) : null);
 const trackAmount = (row: SmtSheetRow): number | null => props.draft.trackAmounts[row.key] ?? null;
 /** 고치지 않았을 때 이 줄에 적용되는 금액 — SmartSMT 금액. 부품은 부품 줄을 고쳤으면 거기서 계산한 값. */
 const inherited = (row: SmtSheetRow): number | null => (isPartsRow(row) ? parts.value.blockAmount : row.original);
 /** 이 줄에 지금 적용되는 금액 — 고친 값이 있으면 그 값, 없으면 inherited. */
 const effective = (row: SmtSheetRow): number | null => {
+  const tracked = lineTrackAmount(row);
+  if (tracked !== null) return tracked;
   const value = parsedOf(row);
   return typeof value === 'number' ? value : inherited(row);
 };
@@ -220,7 +224,13 @@ const hasRows = computed(() => props.draft.allRows.length > 0);
             <TableCell class="text-right tabular-nums">{{ row.unitPrice === null ? '—' : smtAmount(row.unitPrice, currency) }}</TableCell>
             <TableCell class="text-right tabular-nums" :class="row.original === null ? 'text-warning' : ''">{{ smtAmount(row.original, currency) }}</TableCell>
             <TableCell class="text-right">
+              <span
+                v-if="lineTrackAmount(row) !== null"
+                class="block pr-3 text-right font-medium tabular-nums"
+                :data-testid="`smt-track-amount-${row.key}`"
+              >{{ smtAmount(lineTrackAmount(row), currency) }}</span>
               <Input
+                v-else
                 :model-value="textOf(row)"
                 inputmode="numeric"
                 class="h-7 text-right tabular-nums"
@@ -231,9 +241,10 @@ const hasRows = computed(() => props.draft.allRows.length > 0);
               />
             </TableCell>
             <TableCell>
+              <Badge v-if="lineTrackAmount(row) !== null" variant="success" :title="sourceStatusOf(row)">메탈마스크 공급가</Badge>
               <!-- 금액을 넣으면 그 금액이 이 줄의 값이다 — SmartSMT 의 상태(입력값 없음 · 요율 없음 …)는 툴팁으로만 남긴다. -->
               <Badge
-                v-if="isEdited(row)"
+                v-else-if="isEdited(row)"
                 variant="info"
                 :title="sourceStatusOf(row)"
                 :data-testid="`smt-row-state-${row.key}`"

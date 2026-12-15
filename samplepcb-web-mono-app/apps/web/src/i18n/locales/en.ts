@@ -134,11 +134,18 @@ export const en = {
       core: 'Integration',
       market: 'Market',
       pcb: 'PCB',
+      metalmask: 'Metal mask',
       smartbom: 'BOM',
       smt: 'SMT',
       develop: 'Development',
     },
     menu: {
+      maskCases: 'Cases',
+      maskRfqs: 'RFQs',
+      maskPos: 'POs & review',
+      maskRemittances: 'Remittances',
+      maskShipments: 'Shipping & receiving',
+
       smtQuotes: 'Quotes',
       smtOrders: 'Orders & payment',
       smtPos: 'POs & EQ',

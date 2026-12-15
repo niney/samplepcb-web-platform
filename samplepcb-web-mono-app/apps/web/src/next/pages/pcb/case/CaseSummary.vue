@@ -25,6 +25,8 @@ import { usePcbCaseContext } from './usePcbCase';
 //   고객 견적 — ① 확정가 → ② 발송 단계 글 + 공급가액 · 부가세 · 확정 총액(강조 칸). 선정 원가는 마진을 보려고 총액 옆에 작게.
 //   주문 현황 — 주문번호 · 주문일자(+상태 알약) · 결제 금액(강조 칸). 미수·입금확인·주문 취소·전하실 말씀·세부는 그럴 때만.
 // 확정가(판매가)는 주문 후 불변 — 주문된 건에선 [확정가 수정]이 사라진다(D10).
+// SMT 의뢰의 메탈마스크(docs/SMARTSMT_INTEGRATION.md §19)는 고객이 이 금액을 보지 않는다 — '고객 견적' 자리가 'SMT 견적 금액'(공급가 하나)이
+// 되고 견적서 발송은 없다. 이미 주문된 의뢰면 고객 금액이 정해져 공급가를 더 고치지 않는다.
 // 주문결제 목록에서 들어오면(피그마 「02-4-1」) 맨 위에 주문 진행현황(스텝퍼·PG·[상태 변경])이 하나 더 선다 — OrderProgressBlock.
 // 발주·EQ 목록에서 들어오면(피그마 「02-4-1 PCB_PCB발주EQ 상세」) 제작사양 한 줄 + 고객 요청만 편다:
 //   사양 표는 [PCB Spec]으로 그 자리에서 펴고 접는다(펼 때만 [사양 수정]), 고객 견적·주문 현황은 한 줄 + [펼치기]로 접는다
@@ -56,6 +58,8 @@ const {
   canReviewOrderCancel,
   cancelOrderOpen,
   orderDetailOpen,
+  smtMask,
+  smtMaskOrdered,
 } = usePcbCaseContext();
 
 const message = computed(() => {
@@ -83,6 +87,15 @@ const orderChip = computed<{ label: string; variant: BadgeVariant } | null>(() =
   if (!o.isPaid) return { label: orderDisplayStatus.value === '주문' ? '입금 대기' : orderDisplayStatus.value, variant: 'warning' };
   return { label: orderDisplayStatus.value, variant: 'success' };
 });
+/** 메탈마스크의 등록된 공급가 — 등록 전(자동 견적가뿐이거나 없음)이면 null. */
+const maskSupply = computed(() => (detail.value?.finalPrice == null ? null : (detail.value.priceAmounts?.supply ?? null)));
+const maskPriceText = computed(() =>
+  maskSupply.value !== null
+    ? '이 값이 SMT 견적의 메탈마스크 제작 금액입니다.'
+    : smtMaskOrdered.value
+      ? 'SmartSMT 금액으로 주문됐습니다 — 공급가를 등록하지 않아도 됩니다.'
+      : '등록 전 — SMT 견적은 SmartSMT 금액으로 계산하고, 그대로 보낼 수 있습니다.',
+);
 const openEstimate = (): void => {
   estimateProjectId.value = specId.value;
 };
@@ -92,7 +105,7 @@ const moneyOpen = computed(() => !collapsed.value.has('money'));
 const moneySummary = computed(() => {
   const d = detail.value;
   if (d === null) return '';
-  const parts = [`확정 총액 ${fmtPcbAmount('KRW', d.finalPrice)}`];
+  const parts = [smtMask.value ? `공급가 ${fmtPcbAmount('KRW', maskSupply.value)}` : `확정 총액 ${fmtPcbAmount('KRW', d.finalPrice)}`];
   if (d.order !== null) parts.push(`주문 ${d.order.odId}`);
   return parts.join(' · ');
 });
@@ -103,6 +116,7 @@ const moneySummary = computed(() => {
     <template v-if="moneyOpen" #actions>
       <!-- 누르면 견적서가 열리고, 수신자를 확인한 뒤 그 안에서 보낸다(클릭 즉시 발송 아님). -->
       <Button
+        v-if="!smtMask"
         variant="adm-soft"
         size="adm-xs"
         :disabled="!estimateEnabled"
@@ -115,10 +129,12 @@ const moneySummary = computed(() => {
         v-if="detail.order === null"
         variant="adm-outline"
         size="adm-xs"
-        :disabled="detail.cartState !== 'none' || detail.status !== 'active'"
+        :disabled="detail.cartState !== 'none' || detail.status !== 'active' || smtMaskOrdered"
+        :title="smtMaskOrdered ? '이미 주문된 SMT 의뢰입니다 — 고객 금액이 정해져 공급가를 고치지 않습니다' : undefined"
+        data-price-open
         @click="openPriceModal"
       >
-        {{ detail.finalPrice === null ? '확정가 등록' : '확정가 수정' }}
+        {{ smtMask ? '공급가' : '확정가' }} {{ detail.finalPrice === null ? '등록' : '수정' }}
       </Button>
     </template>
 
@@ -164,7 +180,7 @@ const moneySummary = computed(() => {
                 @click="toggleSection('spec')"
               >
                 <img :src="icOpenlink" alt="">
-                PCB Spec
+                {{ smtMask ? '전 항목' : 'PCB Spec' }}
               </Button>
             </div>
           </div>
@@ -200,7 +216,7 @@ const moneySummary = computed(() => {
             class="border-adm-line-strong font-noto flex min-h-16.5 flex-col justify-center gap-0.5 border-b px-3 py-2.5"
             :class="specOpen ? '' : 'border-t'"
           >
-            <p class="text-adm-ink-4 text-adm-sm leading-4">고객 요청</p>
+            <p class="text-adm-ink-4 text-adm-sm leading-4">{{ smtMask ? '요청사항' : '고객 요청' }}</p>
             <p class="text-adm-ink text-sm break-words whitespace-pre-wrap">{{ message }}</p>
           </div>
         </div>
@@ -211,7 +227,7 @@ const moneySummary = computed(() => {
         <div class="flex min-w-0 flex-wrap items-center gap-x-3.5 gap-y-1">
           <span class="font-noto text-adm-ink inline-flex items-start gap-1 text-sm leading-4 font-medium">
             <img :src="icQuote" alt="">
-            고객 견적·주문
+            {{ smtMask ? 'SMT 견적 금액' : '고객 견적·주문' }}
           </span>
           <span class="text-adm-ink-2 text-adm-sm font-sans tabular-nums">{{ moneySummary }}</span>
           <StatusChip v-if="orderChip !== null" :variant="orderChip.variant">{{ orderChip.label }}</StatusChip>
@@ -223,6 +239,39 @@ const moneySummary = computed(() => {
           <ChevronRightIcon class="size-3.5" />
           펼치기
         </Button>
+      </div>
+
+      <!-- ── SMT 견적 금액(메탈마스크, §19) — 공급가 하나. 간접비·이윤·부가세는 SMT 견적이 따로 붙인다. ── -->
+      <div v-else-if="smtMask" class="flex flex-col gap-2.5" data-mask-price>
+        <div class="flex flex-wrap items-center gap-x-3.5">
+          <span class="font-noto text-adm-ink inline-flex items-start gap-1 text-sm leading-4 font-medium">
+            <img :src="icQuote" alt="">
+            SMT 견적 금액
+          </span>
+          <p class="font-noto text-adm-tab-ink text-sm leading-6 font-medium">{{ maskPriceText }}</p>
+        </div>
+        <div class="border-adm-line-mid font-noto flex flex-wrap items-stretch border-y">
+          <div class="bg-adm-highlight flex h-20 w-43.5 flex-col items-end justify-center gap-2.5 px-3 text-right">
+            <p class="text-adm-ink-4 text-adm-sm leading-4">공급가 (VAT 별도)</p>
+            <p
+              class="text-xl leading-5 font-black tabular-nums"
+              :class="maskSupply === null ? 'text-adm-ink-5' : 'text-adm-amount'"
+              data-mask-supply
+            >
+              {{ fmtPcbAmount('KRW', maskSupply) }}
+            </p>
+          </div>
+          <div v-if="selectedRow !== null" class="flex h-20 flex-col justify-center gap-3 px-3">
+            <p class="text-adm-ink-4 text-adm-sm leading-4">선정 원가</p>
+            <p class="text-adm-ink text-sm leading-5 font-medium whitespace-nowrap tabular-nums">
+              {{ pcbMoneyWithSub(selectedRow.currency, selectedRow.priceOriginal, selectedRow.subCurrency, selectedRow.subPriceOriginal)
+              }}{{ pcbKrwSuffix(selectedRow.currency, selectedRow.krwAmount)
+              }}<span class="text-adm-ink-4 text-xs font-normal">{{
+                rateNote(selectedRow.currency, selectedRow.krwAmount, selectedRow.exchangeRate, '선정 시점')
+              }}</span>
+            </p>
+          </div>
+        </div>
       </div>
 
       <template v-else>

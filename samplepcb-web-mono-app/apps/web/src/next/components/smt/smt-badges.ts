@@ -9,7 +9,7 @@ import {
   SMARTSMT_SEND_STAGE_LABELS,
   SMARTSMT_SOURCE_LABELS,
   smartsmtLabel,
-  type SmtTrackedPartKind,
+  type SmtPartKind,
   type SmtTrackStep,
 } from '@sp/api-contract';
 import type { BadgeVariant, StatusBadge } from '@/next/components/common/badge-types';
@@ -36,20 +36,27 @@ export const smtQuoteStatusBadge = (status: string | null): SmtBadge => ({
 });
 
 // ── 견적관리 목록의 「견적 검토 상태」(docs §15) ──────────────────────────────────────────────
-// 보내기 전에는 PCB · 부품 · SMT 가 저마다 어디까지 왔는지를 같은 네 낱말로 말한다.
+// 보내기 전에는 PCB · 메탈마스크 · 부품 · SMT 가 저마다 어디까지 왔는지를 같은 네 낱말로 말한다.
 const REVIEW_STEP: Readonly<Record<SmtTrackStep, SmtBadge>> = {
   waiting: { label: '대기', variant: 'warning' },
   working: { label: '검토 중', variant: 'info' },
   confirmed: { label: '확정', variant: 'success' },
   unlinked: { label: '연결 없음', variant: 'secondary' },
 };
-const TRACK_NAME: Readonly<Record<SmtTrackedPartKind, string>> = { pcb: 'PCB', parts: '부품' };
-const TRACK_HINT: Readonly<Record<SmtTrackedPartKind, Readonly<Record<SmtTrackStep, string>>>> = {
+const TRACK_NAME: Readonly<Record<SmtPartKind, string>> = { pcb: 'PCB', stencil: '메탈마스크', parts: '부품' };
+const TRACK_HINT: Readonly<Record<SmtPartKind, Readonly<Record<SmtTrackStep, string>>>> = {
   pcb: {
     waiting: '협력사 견적요청 전',
     working: '협력사 견적 진행 중 — 확정가 등록 전',
     confirmed: '확정가 등록됨',
     unlinked: '이어진 PCB Case 없음 — 금액은 견적 상세에서 직접 넣습니다',
+  },
+  // 메탈마스크는 SMT 견적을 막지 않는다(§19) — 확정 전이면 SmartSMT 금액으로 보낸다.
+  stencil: {
+    waiting: '협력사 견적요청 전 — SMT 견적은 SmartSMT 금액으로 보낼 수 있습니다',
+    working: '협력사 견적 진행 중 — 공급가 등록 전(SMT 견적은 SmartSMT 금액으로 보낼 수 있습니다)',
+    confirmed: '공급가 등록됨',
+    unlinked: '이어진 메탈마스크 Case 없음 — 금액은 견적서의 값을 씁니다',
   },
   parts: {
     waiting: '부품 검토 시작 전',
@@ -59,10 +66,10 @@ const TRACK_HINT: Readonly<Record<SmtTrackedPartKind, Readonly<Record<SmtTrackSt
   },
 };
 
-/** 트랙(PCB · 부품)의 진행 — 라벨은 'PCB 확정'처럼 이름을 앞세운다. */
-export const smtTrackStepBadge = (kind: SmtTrackedPartKind, step: SmtTrackStep): SmtBadge & { hint: string } => ({
+/** 트랙(PCB · 메탈마스크 · 부품)의 진행 — 라벨은 'PCB 확정'처럼 이름을 앞세운다. */
+export const smtTrackStepBadge = (kind: SmtPartKind, step: SmtTrackStep): SmtBadge & { hint: string } => ({
   label: `${TRACK_NAME[kind]} ${REVIEW_STEP[step].label}`,
-  variant: REVIEW_STEP[step].variant,
+  variant: kind === 'stencil' && step === 'waiting' ? 'secondary' : REVIEW_STEP[step].variant,
   hint: TRACK_HINT[kind][step],
 });
 

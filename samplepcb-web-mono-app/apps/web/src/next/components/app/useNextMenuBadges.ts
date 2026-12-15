@@ -49,7 +49,8 @@ export function useNextMenuBadges(): ComputedRef<Record<NextMenuBadge, number>> 
   const { data: bomClaimsPending } = useBomClaimsPendingCount(isAdminUser);
 
   // SMT — 메뉴마다 「지금 관리자 차례」 한 벌(docs/SMARTSMT_INTEGRATION.md §13.20). 단계 화면(발주·EQ · 선적·입고)의
-  // 배지는 그 화면 바깥 탭 [SMT | PCB | 부품] 건수의 합이다 — 같은 수가 그 트랙의 메뉴(PCB · 스마트 BOM) 배지에도 든다.
+  // 배지는 그 화면 바깥 탭 [PCB | 메탈마스크 | 부품 | SMT] 건수의 합이다 — 같은 수가 그 트랙의 메뉴(PCB · 메탈마스크 · 스마트 BOM) 배지에도 든다.
+  // 메탈마스크 메뉴(§19)의 배지도 같은 응답에 실려 온다(mask) — PCB 배지와 같은 셈법을 서버가 메탈마스크에만 적용한 수다.
   const { data: smt } = useSmtBadgeCounts(isAdminUser);
   const sum = (values: Record<string, number> | undefined): number =>
     values === undefined ? 0 : Object.values(values).reduce((total, value) => total + value, 0);
@@ -68,6 +69,10 @@ export function useNextMenuBadges(): ComputedRef<Record<NextMenuBadge, number>> 
     pcbOrdersAwaiting: ordersAwaiting.value ?? 0,
     pcbRemittancePending: remittancePending.value,
     pcbClaimsPending: claimsPending.value ?? 0,
+    maskRfqs: smt.value?.mask.rfqs ?? 0,
+    maskPos: smt.value?.mask.pos ?? 0,
+    maskRemittances: smt.value?.mask.remittances ?? 0,
+    maskShipments: smt.value?.mask.shipments ?? 0,
     bomQuotesRequested: bomQuotesRequested.value ?? 0,
     bomOrdersAwaiting: bomOrdersAwaiting.value ?? 0,
     bomPosAwaiting: bomPosAwaiting.value ?? 0,

@@ -1,8 +1,8 @@
 // SMT 의뢰 — 공정 조합마다 처음부터 끝까지 (docs/SMARTSMT_INTEGRATION.md §13.19)
 //
 // 고객이 무엇을 시켰는가(공정 목록)에 따라 자재가 오는 길이 갈린다:
-//   · 시킨 PCB · 부품        → 그 트랙의 Case 가 생기고, 트랙의 입고 확인이 조립을 연다
-//   · 시킨 메탈마스크         → Case 없이 직접 주문 — 「주요 내용」에서 입고를 적는다(in_house)
+//   · 시킨 PCB · 메탈마스크 · 부품 → 그 트랙의 Case 가 생기고, 트랙의 입고 확인이 조립을 연다
+//   · 시킨 메탈마스크(§19)     → 발주 전이면 「주요 내용」에서 받지 않음(보유한 것 재사용)으로 적을 수도 있다
 //   · 시키지 않은 것(조립은 시킴) → 고객이 보낸다(사급, not_ordered) — 입고 또는 받지 않음(사유)을 적는다
 //   · 시킨 부품인데 사급 줄이 있음 → 트랙의 입고 **와** 고객이 보낸 줄의 입고 둘 다(customer_lines)
 // 구간별 스펙은 조합 둘(견본 그대로 · PCB+SMT)만 보고, 자재 입고는 DB 에 직접 넣는다. 여기서는 조합 다섯을
@@ -27,11 +27,13 @@ import {
   confirmSmtReview,
   disconnectPrisma,
   fulfillBomPart,
+  fulfillMaskPart,
   fulfillPcbPart,
   moveSmtAssembly,
   openSmtJourney,
   orderSmtByFixture,
   quoteBomPartByPartner,
+  quoteMaskByPartner,
   quotePcbPartByPartner,
   receiveSmtQuote,
   recordSmtSupplied,
@@ -54,7 +56,10 @@ const BUYER = `E2E SMT COMBO ${RUN_TAG}`;
 const PCB_FINAL = 95_700; // 부가세 포함 — 공급가 87,000
 const PCB_SUPPLY = 87_000;
 const BOM_CONFIRMED = 20_000; // 부가세 별도
-const SMT_SUPPLY = 178_200; // 견본의 SMT 조립 공급가(피더 작업비 30,000 을 넣은 값)
+const SMT_SUPPLY = 178_200; // 견본의 SMT 조립 공급가(피더 작업비 30,000 을 넣은 값 — 메탈마스크는 SmartSMT 금액 120,000)
+const MASK_SUPPLY = 100_000; // 메탈마스크 Case 에서 등록하는 공급가
+// 메탈마스크 줄이 120,000 → 100,000 이면 직접공정비 150,000 → 130,000 → 간접비 8% 10,400 → 이윤 10% 14,040.
+const SMT_SUPPLY_WITH_MASK = 154_440;
 const SHIPPING = 5_000;
 
 interface Combo {
@@ -65,7 +70,9 @@ interface Combo {
   customerPartLines?: number;
   /** [종류, 시켰는가, Case 가 있는가] — PCB · 메탈마스크 · 부품 순. */
   parts: [string, boolean, boolean][];
-  /** 주문 직후 기다리는 자재(트랙의 파트 + 직접 주문 메탈마스크). */
+  /** 시킨 메탈마스크를 어떻게 들이는가 — track 협력사 견적 · 발주 · 입고, waive 보유한 것을 쓴다(받지 않음). */
+  mask?: 'track' | 'waive';
+  /** 주문 직후 기다리는 자재(트랙의 파트). */
   waiting: string[];
   /** 「주요 내용」에서 직접 적는 자재 — [종류, 이유]. */
   supplied: [string, string][];
@@ -80,11 +87,12 @@ const COMBOS: Combo[] = [
     key: 'KITL',
     name: '턴키 + 사급 부품 줄 — 부품은 트랙의 입고와 고객이 보낸 줄의 입고 둘 다',
     customerPartLines: 3,
-    parts: [['pcb', true, true], ['stencil', true, false], ['parts', true, true]],
+    mask: 'track',
+    parts: [['pcb', true, true], ['stencil', true, true], ['parts', true, true]],
     waiting: ['pcb', 'stencil', 'parts'],
     supplied: [['stencil', 'in_house'], ['parts', 'customer_lines']],
     waitingSupplied: ['parts'],
-    says: ['PCB 발주 준비', '메탈마스크 준비 중', '부품 조달 준비', '보내 주실 자재(부품)'],
+    says: ['PCB 발주 준비', '메탈마스크 발주 준비', '부품 조달 준비', '보내 주실 자재(부품)'],
   },
   {
     key: 'PCBA',
@@ -120,11 +128,12 @@ const COMBOS: Combo[] = [
     key: 'NOAS',
     name: '조립을 시키지 않음 — 사급이 없다. 시킨 메탈마스크는 그래도 들여야 한다',
     processes: ['pcb', 'parts', 'stencil'],
-    parts: [['pcb', true, true], ['stencil', true, false], ['parts', true, true]],
+    mask: 'waive',
+    parts: [['pcb', true, true], ['stencil', true, true], ['parts', true, true]],
     waiting: ['pcb', 'stencil', 'parts'],
     supplied: [['stencil', 'in_house']],
     waitingSupplied: [],
-    says: ['PCB 발주 준비', '메탈마스크 준비 중', '부품 조달 준비'],
+    says: ['PCB 발주 준비', '메탈마스크 발주 준비', '부품 조달 준비'],
   },
 ];
 
@@ -149,6 +158,7 @@ describe.skipIf(!RUN)('SMT 의뢰 — 공정 조합마다 처음부터 끝까지
       }, timeout);
     };
     const hasPcb = combo.parts[0]?.[2] === true;
+    const hasMask = combo.parts[1]?.[2] === true;
     const hasBom = combo.parts[2]?.[2] === true;
 
     beforeAll(async () => {
@@ -172,13 +182,15 @@ describe.skipIf(!RUN)('SMT 의뢰 — 공정 조합마다 처음부터 끝까지
       await receiveSmtQuote(j);
       const { parts, trackPrices, assembly } = await smtDetail(j);
       expect(parts.map((part) => [part.kind, part.requested, part.refId !== null])).toEqual(combo.parts);
-      // 메탈마스크는 시켜도 Case 를 만들 수 없다(직접 주문).
+      // 만들 수 있는 것은 받을 때 다 만들었다.
       expect(parts.every((part) => !part.creatable)).toBe(true);
       expect(j.specId !== null).toBe(hasPcb);
+      expect(j.maskSpecId !== null).toBe(hasMask);
       expect(j.cloneId !== null).toBe(hasBom);
       // 트랙의 금액 — Case 가 있는 파트만, 아직 확정 전.
       expect(trackPrices.map((track) => [track.kind, track.state, track.amount])).toEqual([
         ...(hasPcb ? [['pcb', 'pending', null]] : []),
+        ...(hasMask ? [['stencil', 'pending', null]] : []),
         ...(hasBom ? [['parts', 'pending', null]] : []),
       ]);
       // 주문 전에는 조립이 없다.
@@ -199,12 +211,15 @@ describe.skipIf(!RUN)('SMT 의뢰 — 공정 조합마다 처음부터 끝까지
         const quoted = await quoteBomPartByPartner(j, { confirmedTotal: BOM_CONFIRMED });
         expect(quoted.lines).toBe(2);
       }
+      // 메탈마스크는 등록한 공급가가 견적 줄(STN-01)에 들어간다 — 등록하지 않아도(NOAS) SmartSMT 금액으로 보낸다.
+      if (combo.mask === 'track') await quoteMaskByPartner(j, { supply: MASK_SUPPLY });
       const total = await confirmSmtReview(j);
-      const supply = SMT_SUPPLY + SHIPPING + (hasPcb ? PCB_SUPPLY : 0) + (hasBom ? BOM_CONFIRMED : 0);
+      const supply = (combo.mask === 'track' ? SMT_SUPPLY_WITH_MASK : SMT_SUPPLY) + SHIPPING + (hasPcb ? PCB_SUPPLY : 0) + (hasBom ? BOM_CONFIRMED : 0);
       expect(total).toBe(supply + Math.round(supply * 0.1));
       const { trackPrices } = await smtDetail(j);
       expect(trackPrices.map((track) => [track.kind, track.state, track.amount, track.trackPrice])).toEqual([
         ...(hasPcb ? [['pcb', 'confirmed', PCB_SUPPLY, PCB_FINAL]] : []),
+        ...(hasMask ? [combo.mask === 'track' ? ['stencil', 'confirmed', MASK_SUPPLY, 110_000] : ['stencil', 'pending', null, null]] : []),
         ...(hasBom ? [['parts', 'confirmed', BOM_CONFIRMED, BOM_CONFIRMED]] : []),
       ]);
 
@@ -267,15 +282,28 @@ describe.skipIf(!RUN)('SMT 의뢰 — 공정 조합마다 처음부터 끝까지
         expect(parts.find((part) => part.kind === 'parts')).toMatchObject({ received: true });
         await check();
       }
-      // 직접 적는 자재 — 번갈아 입고 확인 · 받지 않음(사유 필수).
-      for (const [index, [kind, reason]] of combo.supplied.entries()) {
+      // 메탈마스크(§19) — 입고는 Case 에서만 확인한다. 보유한 것을 쓰기로 하면 발주 전에 받지 않음으로 적는다.
+      if (hasMask) {
+        expect((await recordSmtSupplied(j, 'stencil', 'received')).json).toMatchObject({ error: 'TRACKED' });
+        if (combo.mask === 'track') {
+          await fulfillMaskPart(j);
+          expect((await recordSmtSupplied(j, 'stencil', 'waived', '발주 뒤 재사용')).json).toMatchObject({ error: 'PO_ISSUED' });
+        } else {
+          expect((await recordSmtSupplied(j, 'stencil', 'waived')).json).toMatchObject({ error: 'NOTE_REQUIRED' });
+          expect((await recordSmtSupplied(j, 'stencil', 'waived', '보유 메탈마스크 재사용')).status).toBe(200);
+        }
+        waiting = waiting.filter((kind) => kind !== 'stencil');
+        await check();
+      }
+      // 직접 적는 자재(사급) — 번갈아 입고 확인 · 받지 않음(사유 필수).
+      const sent = combo.supplied.filter(([, reason]) => reason !== 'in_house');
+      for (const [index, [kind]] of sent.entries()) {
         // 트랙이 입고시킨 파트는 사급이 아니다 — 사급으로 적을 것이 없는 종류는 거절한다.
         const waive = index % 2 === 1;
         if (waive) expect((await recordSmtSupplied(j, kind, 'waived')).json).toMatchObject({ error: 'NOTE_REQUIRED' });
         const recorded = await recordSmtSupplied(j, kind, waive ? 'waived' : 'received', waive ? '고객 요청 — 보유분으로 진행' : undefined);
         expect(recorded.status, JSON.stringify(recorded.json).slice(0, 300)).toBe(200);
-        if (reason === 'in_house') waiting = waiting.filter((entry) => entry !== kind);
-        else waitingSupplied = waitingSupplied.filter((entry) => entry !== kind);
+        waitingSupplied = waitingSupplied.filter((entry) => entry !== kind);
         await check();
       }
       // 적을 것이 없는 종류는 받지 않는다.
@@ -286,7 +314,11 @@ describe.skipIf(!RUN)('SMT 의뢰 — 공정 조합마다 처음부터 끝까지
 
       const ready = await smtAssembly(j);
       expect(ready).toMatchObject({ stage: 'none', materialsReady: true, waiting: [], waitingSupplied: [], next: 'assembling' });
-      expect(ready.supplied.map((item) => item.status)).toEqual(combo.supplied.map((_, index) => (index % 2 === 1 ? 'waived' : 'received')));
+      // Case 로 들인 메탈마스크에는 기록이 없다 — 그 Case 의 입고가 말한다.
+      const settled = new Map(sent.map(([kind], index) => [kind, index % 2 === 1 ? 'waived' : 'received']));
+      expect(ready.supplied.map((item) => item.status)).toEqual(
+        combo.supplied.map(([kind, reason]) => (reason === 'in_house' ? (combo.mask === 'waive' ? 'waived' : 'waiting') : settled.get(kind))),
+      );
       expect(await smtQueueBucket(j)).toBe('ready');
       expect((await smtCustomerProgress(j))[0]).toMatchObject({ stage: 'smt_materials_ready', shortLabel: '자재 입고 완료' });
     }, 180_000);

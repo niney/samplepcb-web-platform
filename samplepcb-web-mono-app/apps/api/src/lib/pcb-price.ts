@@ -7,7 +7,7 @@
 import type { SpOrderSpec } from '@prisma/client';
 import { getCartStates } from './g5-db';
 import { prisma } from './prisma';
-import { smtParentCtId } from './smartsmt-part-gate';
+import { smtPartRefOf } from './smartsmt-part-gate';
 
 export interface PcbPriceGateFail {
   ok: false;
@@ -51,9 +51,20 @@ export const checkPcbPriceGate = async (specId: bigint): Promise<PcbPriceGateRes
   }
   // SMT 의뢰의 파트(docs/SMARTSMT_INTEGRATION.md §13.8) — 자기 카트 줄이 없다. 고객이 SMT 의뢰를 담았거나 주문했으면
   // 그 금액에 이 확정가가 들어 있다: 일반 견적과 같은 규칙으로 막는다(바꾸려면 SMT 견적을 먼저 되돌린다).
-  const parentCtId = await smtParentCtId('pcb', spec.id);
-  if (parentCtId !== null) {
-    const state = (await getCartStates([parentCtId])).get(parentCtId);
+  // 메탈마스크(§19)는 다르다 — 확정가가 보낸 견적을 풀지 않는다(다시 보낼 때 들어간다). 담아 둔 동안에는 확정할 수 있고,
+  // 주문된 뒤에는 고객 금액이 정해져 확정가가 쓰일 데가 없다.
+  const part = await smtPartRefOf('pcb', spec.id);
+  if (part !== null && part.ctId !== null) {
+    const state = (await getCartStates([part.ctId])).get(part.ctId);
+    if (part.kind === 'stencil') {
+      if (state !== 'ordered') return { ok: true, spec };
+      return {
+        ok: false,
+        error: 'ALREADY_ORDERED',
+        message: '이미 주문된 SMT 의뢰의 메탈마스크입니다 — 고객 금액이 정해져 확정가가 필요 없습니다. 협력사를 선정하고 발주해 주세요',
+        status: 409,
+      };
+    }
     if (state === 'cart') {
       return {
         ok: false,

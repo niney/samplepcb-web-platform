@@ -22,6 +22,7 @@ const {
   estimateBlockedReason,
   estimateProjectId,
   deleteOpen,
+  smtMask,
 } = usePcbCaseContext();
 
 /** 2026101100161244 → 20261011-00161244(날짜 · 일련번호). 모양이 다르면 그대로. */
@@ -47,9 +48,11 @@ const caption = computed(() => {
       <h1 class="font-noto text-adm-title truncate text-2xl font-bold">{{ title }}</h1>
     </div>
     <span class="font-noto text-adm-ink-4 text-adm-caption min-w-0 truncate pb-0.75 font-medium">{{ caption }}</span>
-    <!-- 견적서는 확정 전이어도 자리를 지킨다(비활성 + 사유 툴팁). 위험 버튼(삭제)은 그 오른쪽. -->
+    <!-- 견적서는 확정 전이어도 자리를 지킨다(비활성 + 사유 툴팁). 위험 버튼(삭제)은 그 오른쪽. SMT 의뢰의 메탈마스크는 고객에게
+         견적서를 따로 내지 않는다(SMT 견적 하나다). -->
     <div v-if="specId !== null" class="ml-2.5 flex items-center gap-1.5">
       <Button
+        v-if="!smtMask"
         variant="adm-outline"
         size="adm-xs"
         :disabled="!estimateEnabled"

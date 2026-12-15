@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
 import { Prisma } from '@prisma/client';
-import { SMT_PART_KINDS, SMT_PART_KIND_LABELS, SMT_TRACKED_PART_KINDS, clampPcbProjectName, isSmtTrackedPartKind } from '@sp/api-contract';
-import type { AdminSmtPartType, SmtPartBlockReason, SmtPartKind, SmtTrackedPartKind } from '@sp/api-contract';
+import { SMT_PART_KINDS, SMT_PART_KIND_LABELS, clampPcbProjectName } from '@sp/api-contract';
+import type { AdminSmtPartType, SmtPartBlockReason, SmtPartKind } from '@sp/api-contract';
 import { filterActiveQuoteItems } from './bom-quote';
 import { deleteFromFileServer, downloadFromFileServer, uploadToFileServer } from './file-server';
 import { prisma } from './prisma';
@@ -14,20 +14,20 @@ import { smtOrderTitle } from './smartsmt-orders';
 import { readSmtPartsRef } from './smartsmt-parts-bom';
 import { unconfirmSmtQuote } from './smartsmt-pricing';
 import { smtShopLinkOf } from './smartsmt-shop-order';
+import { isSmtStencilSettled } from './smartsmt-supplied';
 
 // ── SMT 의뢰의 파트 — 만들기와 요약 (docs/SMARTSMT_INTEGRATION.md §13.6 · §13.8) ─────────────────
-// SMT 의뢰의 PCB · 부품을 기존 트랙에 맡긴다. 파트마다 그 트랙의 Case 하나를 만든다.
+// SMT 의뢰의 PCB · 메탈마스크 · 부품을 기존 트랙에 맡긴다. 파트마다 그 트랙의 Case 하나를 만든다.
 // **의뢰(견적서)를 받을 때** 만든다(§13.8 — 견적부터 그 트랙의 프로세스를 탄다). 결제 뒤가 아니다.
 //   · PCB → PCB 프로젝트(sp_quote + sp_order_spec + 제조 파일 사본). 자동 견적가 없이 '견적 대기(rfq)'로 만든다 —
 //     관리자가 PCB 협력 Case 에서 하던 대로 협력사 견적 → 발주 → EQ · 생산 → 선적 → 입고를 한다.
+//   · 메탈마스크(§19) → PCB 프로젝트(category metalMask). 프로세스는 PCB 와 같고 관리자 「메탈마스크」 메뉴에서 다룬다. 제작 사양은
+//     견적서에 없어 기본값으로 채운다(smtStencilSpecOf) — 담당자가 Case 에서 고친다. 기존 것을 다시 쓰는 의뢰(REUSE)는 자동으로 만들지 않는다.
 //   · 부품 → 견적서가 가리키는 BOM 견적(서비스 계정의 초안)의 **복제본**. 원본은 smteyes 가 계속 고칠 수 있어 그대로 둔다.
 //     복제본은 견적 줄과 그 줄의 후보(다른 공급 조건)를 가진다 — 분석 · 원본 파일은 옮기지 않는다. 후보가 있어야 그 Case 에서
 //     관리자가 다른 후보로 바꿀 수 있다(§13.12).
 // 그 Case 는 **자기 카트 줄이 없고**(ctId null) 고객에게 보이지 않는다(스펙은 mbId null, BOM 은 내부 소유자).
 // 결제 · 취소는 상위 SMT 주문으로 읽는다(lib/smartsmt-part-gate.ts). 판매가는 SMT 확정 견적서 하나다 — 여기서는 원가만 다룬다.
-// 메탈마스크는 맡기지 않는다(§13.16) — 금액은 SMT 담당자가 견적 확정에서 정하고, samplepcb 가 국내 업체에 직접 주문해
-// SMT 상세의 「주요 내용」에서 입고를 적는다(lib/smartsmt-supplied.ts 의 in_house). 파트 목록에는 Case 없는 줄로만 싣는다.
-// 예전에 만든 메탈마스크 파트(sp_smt_part kind stencil)는 읽지 않는다 — 의뢰를 지울 때만 함께 치운다.
 
 export { SMT_BOM_OWNER_MB_ID };
 const GERBER_PART = 'gerber_archive';
@@ -132,6 +132,30 @@ export function smtPcbSpecOf(envelope: JsonRecord, fallbackQty: number | null): 
   };
 }
 
+/**
+ * 메탈마스크의 기본 제작 사양(§19) — 견적서에는 조립 면과 세트 수뿐이라 나머지는 자사 주문에서 가장 흔한 값으로 채운다
+ * (2025~2026년 메탈마스크 주문의 최빈값: Non Framework · 300 x 400 mm · 0.12mm). 값은 거버 앱의 선택지 값이다(web lib/pcb-spec.ts metalMask).
+ */
+const STENCIL_DEFAULT_SPEC: Readonly<Record<string, string>> = { framework: 'nonFramework', size: '300x400', stThickness: '0.12' };
+/** 조립 면(header.assembly_sides) → 스텐실 면. 단면은 어느 면인지 견적서에 없다 — TOP 으로 두고 담당자가 본다. */
+const STENCIL_SIDES: Readonly<Record<string, string>> = { SINGLE: 'Top Side', DOUBLE: 'Both Side' };
+
+/** 메탈마스크 파트의 프로젝트 사양 — 기본 제작 사양 + 조립 면, 수량은 세트 수(양면이면 TOP · BOT 각 한 장이라 2). */
+export function smtStencilSpecOf(envelope: JsonRecord): SmtPartSpec {
+  const header = asRecord(envelope.header);
+  const side = STENCIL_SIDES[(asText(header.assembly_sides) ?? '').toUpperCase()];
+  const sets = asNumber(header.metal_mask_sets);
+  return {
+    category: 'metalMask',
+    orderCategory: orderCategoryOf(header, {}),
+    qty: sets !== null && sets >= 1 ? Math.round(sets) : 1,
+    spec: { ...STENCIL_DEFAULT_SPEC, ...(side === undefined ? {} : { stencilSide: side }) },
+  };
+}
+
+/** 고객이 가진 메탈마스크를 다시 쓰는 의뢰인가 — 협력사에 시킬 일이 없어 Case 를 자동으로 만들지 않는다(단추로는 만들 수 있다). */
+const reusesStencil = (envelope: JsonRecord): boolean => asRecord(envelope.header).metal_mask_supply === 'REUSE';
+
 // ── 파트의 지금 — 만들 수 있는가 · 진행 한 줄 ─────────────────────────────────────────────
 
 const ORDER_SELECT = {
@@ -230,11 +254,10 @@ async function loadPartSource(order: PartsOrder): Promise<PartSource> {
 }
 
 /** 살아 있는 파트만 — 그 트랙에서 Case 를 지웠으면(스펙 삭제 · 견적 취소) 파트가 없는 것으로 본다. */
-async function livePartSummaries(order: PartsOrder): Promise<Map<SmtTrackedPartKind, { refId: bigint; summary: string; received: boolean }>> {
-  const out = new Map<SmtTrackedPartKind, { refId: bigint; summary: string; received: boolean }>();
+async function livePartSummaries(order: PartsOrder): Promise<Map<SmtPartKind, { refId: bigint; summary: string; received: boolean }>> {
+  const out = new Map<SmtPartKind, { refId: bigint; summary: string; received: boolean }>();
   for (const part of order.parts) {
-    // 예전에 만든 메탈마스크 파트는 읽지 않는다(§13.16).
-    const kind = SMT_TRACKED_PART_KINDS.find((value) => value === part.kind);
+    const kind = SMT_PART_KINDS.find((value) => value === part.kind);
     if (kind === undefined) continue;
     const summary = kind === 'parts' ? await bomPartSummary(part.refId) : await specPartSummary(part.refId);
     if (summary === null) continue;
@@ -246,7 +269,7 @@ async function livePartSummaries(order: PartsOrder): Promise<Map<SmtTrackedPartK
 }
 
 /** 그 파트를 만들 수 없는 이유 — 시키지 않은 공정이거나 재료(제조 파일 · BOM 견적)가 없다. 결제는 묻지 않는다(§13.8). */
-const partBlockOf = (kind: SmtTrackedPartKind, source: PartSource): SmtPartBlockReason | null => {
+const partBlockOf = (kind: SmtPartKind, source: PartSource): SmtPartBlockReason | null => {
   if (!source.requested.has(kind)) return 'NOT_REQUESTED';
   if (kind === 'parts') return source.bomQuoteId === null ? 'NO_BOM_QUOTE' : null;
   return source.gerber === null ? 'NO_GERBER' : null;
@@ -255,13 +278,11 @@ const partBlockOf = (kind: SmtTrackedPartKind, source: PartSource): SmtPartBlock
 async function buildPartViews(order: PartsOrder, source: PartSource): Promise<AdminSmtPartType[]> {
   const live = await livePartSummaries(order);
   const stale = await stalePartKinds(order, source, live);
+  // Case 없이 입고 확인 · 받지 않음으로 적은 메탈마스크 — 협력사에 시킬 일이 없다(§19).
+  const stencilSettled = !live.has('stencil') && source.requested.has('stencil') && (await isSmtStencilSettled(order.id));
   return SMT_PART_KINDS.map((kind) => {
-    // 메탈마스크 — Case 없는 줄. 시켰는지만 싣고, 입고는 조립 카드의 직접 조달 기록이 말한다(§13.16).
-    if (!isSmtTrackedPartKind(kind)) {
-      return { kind, requested: source.requested.has(kind), refId: null, creatable: false, blockReason: null, summary: null, received: false, stale: false };
-    }
     const made = live.get(kind);
-    const blockReason = made === undefined ? partBlockOf(kind, source) : null;
+    const blockReason = made === undefined ? (partBlockOf(kind, source) ?? (kind === 'stencil' && stencilSettled ? 'SETTLED' : null)) : null;
     return {
       kind,
       requested: source.requested.has(kind),
@@ -277,7 +298,7 @@ async function buildPartViews(order: PartsOrder, source: PartSource): Promise<Ad
 
 // ── 새 견적이 오면 — 파트의 내용이 바뀌었는가 (§13.8) ──────────────────────────────────────
 // 주문 전에는 SmartSMT 가 같은 의뢰의 견적을 다시 보낼 수 있다. 파트는 자기를 만든 견적(quoteRefId)을 기억한다 —
-// 그 견적과 지금 견적의 "그 파트가 쓰는 내용"(PCB = 사양 · 수량 · 제조 파일,
+// 그 견적과 지금 견적의 "그 파트가 쓰는 내용"(PCB = 사양 · 수량 · 제조 파일, 메탈마스크 = 조립 면 · 세트 수 · 제조 파일,
 // 부품 = 가리키는 BOM 견적 · 부품 줄의 자리 · 품명 · 수량)을 견준다. 금액 · 재고처럼 흔들리는 값은 보지 않는다.
 
 interface PartContent {
@@ -297,7 +318,7 @@ const gerberShaOf = (files: Prisma.JsonValue | null): string | null => {
   return asText(entry.sha256);
 };
 
-function partContentOf(kind: SmtTrackedPartKind, quote: PartQuoteRow): PartContent {
+function partContentOf(kind: SmtPartKind, quote: PartQuoteRow): PartContent {
   const envelope = parseEnvelope(quote.envelope);
   if (kind === 'parts') {
     const blocks: unknown = asRecord(asRecord(envelope.quote).integrated).blocks;
@@ -309,7 +330,8 @@ function partContentOf(kind: SmtTrackedPartKind, quote: PartQuoteRow): PartConte
     });
     return { body: stableJson({ ref: block.quote_ref ?? null, rows }), sha: null };
   }
-  return { body: stableJson(smtPcbSpecOf(envelope, quote.quantity)), sha: gerberShaOf(quote.files) };
+  const spec = kind === 'stencil' ? smtStencilSpecOf(envelope) : smtPcbSpecOf(envelope, quote.quantity);
+  return { body: stableJson(spec), sha: gerberShaOf(quote.files) };
 }
 
 const sameContent = (a: PartContent, b: PartContent): boolean =>
@@ -319,12 +341,12 @@ const sameContent = (a: PartContent, b: PartContent): boolean =>
 async function stalePartKinds(
   order: PartsOrder,
   source: PartSource,
-  live: ReadonlyMap<SmtTrackedPartKind, unknown>,
-): Promise<Set<SmtTrackedPartKind>> {
-  const out = new Set<SmtTrackedPartKind>();
+  live: ReadonlyMap<SmtPartKind, unknown>,
+): Promise<Set<SmtPartKind>> {
+  const out = new Set<SmtPartKind>();
   if (source.quoteRowId === null || source.quote === null) return out;
   const behind = order.parts.filter(
-    (part) => part.quoteRefId !== null && part.quoteRefId !== source.quoteRowId && SMT_TRACKED_PART_KINDS.some((kind) => kind === part.kind && live.has(kind)),
+    (part) => part.quoteRefId !== null && part.quoteRefId !== source.quoteRowId && SMT_PART_KINDS.some((kind) => kind === part.kind && live.has(kind)),
   );
   if (behind.length === 0) return out;
   const made = await prisma.spSmtQuote.findMany({
@@ -332,7 +354,7 @@ async function stalePartKinds(
     select: { id: true, envelope: true, files: true, quantity: true },
   });
   for (const part of behind) {
-    const kind = SMT_TRACKED_PART_KINDS.find((value) => value === part.kind);
+    const kind = SMT_PART_KINDS.find((value) => value === part.kind);
     const before = made.find((row) => row.id === part.quoteRefId);
     // 그 견적이 지워졌으면(이력 정리) 견줄 수 없다 — 달라졌다고 보지 않는다.
     if (kind === undefined || before === undefined) continue;
@@ -342,7 +364,7 @@ async function stalePartKinds(
 }
 
 /** 손대지 않은 Case 인가 — 협력사 견적 · 확정가 · 발주가 하나도 없다. 새 견적이 오면 이런 Case 는 조용히 다시 만든다. */
-async function isUntouchedPart(kind: SmtTrackedPartKind, refId: bigint): Promise<boolean> {
+async function isUntouchedPart(kind: SmtPartKind, refId: bigint): Promise<boolean> {
   if (kind === 'parts') {
     const [quote, rfqs, pos] = await Promise.all([
       prisma.spBomQuote.findUnique({ where: { id: refId }, select: { status: true } }),
@@ -372,13 +394,20 @@ export async function loadSmtParts(orderRowId: bigint): Promise<AdminSmtPartType
 export type SmtPartCreateError = SmtPartBlockReason | 'NOT_FOUND' | 'FILE_COPY_FAILED';
 export type SmtPartCreateResult = { ok: true; part: AdminSmtPartType } | { ok: false; error: SmtPartCreateError };
 
-const provenance = (order: PartsOrder, kind: SmtTrackedPartKind): string =>
+const provenance = (order: PartsOrder, kind: SmtPartKind): string =>
   `SMT 의뢰 ${order.orderId} 의 ${SMT_PART_KIND_LABELS[kind]} 파트입니다. 고객 판매가는 SMT 확정 견적서에 있습니다 — 이 Case 에서는 협력사 원가(견적 · 발주)만 다룹니다. 결제 · 취소는 SMT 주문을 따릅니다.`;
-const partTitle = (order: PartsOrder, gerberName: string | null): string =>
-  `[SMT] ${smtOrderTitle(order.title, gerberName === null ? null : [{ part: GERBER_PART, name: gerberName }], order.orderId)}`;
+/**
+ * 메탈마스크 Case 의 요청사항 — 협력사 화면에도 보이는 글이라 작업에 필요한 말만 적는다(어느 SMT 의뢰의 것인지는 관리자 Case 의 안내가 말한다).
+ */
+const stencilMessage = (part: SmtPartSpec): string =>
+  `SMT 조립용 메탈마스크입니다 — 제작 사양과 제조 파일(거버)을 확인해 주세요.${
+    part.spec.stencilSide === 'Both Side' && part.qty > 1 ? ` 양면 조립이라 TOP · BOT 이 모두 필요합니다(합계 ${String(part.qty)}장).` : ''
+  }`;
+const partTitle = (order: PartsOrder, gerberName: string | null, mark = 'SMT'): string =>
+  `[${mark}] ${smtOrderTitle(order.title, gerberName === null ? null : [{ part: GERBER_PART, name: gerberName }], order.orderId)}`;
 
-/** PCB — PCB 프로젝트(견적 대기)를 만들고 제조 파일의 사본을 붙인다. 만든 스펙 번호를 준다. */
-async function createSpecPart(order: PartsOrder, source: PartSource, log: FastifyBaseLogger): Promise<bigint | null> {
+/** PCB · 메탈마스크 — PCB 프로젝트(견적 대기)를 만들고 제조 파일의 사본을 붙인다. 만든 스펙 번호를 준다. */
+async function createSpecPart(order: PartsOrder, kind: 'pcb' | 'stencil', source: PartSource, log: FastifyBaseLogger): Promise<bigint | null> {
   if (source.gerber === null) return null;
   // 파일은 사본을 만든다 — 같은 파일을 가리키면 한쪽(의뢰 · Case)을 지울 때 다른 쪽의 파일까지 사라진다.
   let uploaded;
@@ -395,7 +424,7 @@ async function createSpecPart(order: PartsOrder, source: PartSource, log: Fastif
   }
   if (uploaded === undefined) return null;
 
-  const part = smtPcbSpecOf(source.envelope, source.quantity);
+  const part = kind === 'stencil' ? smtStencilSpecOf(source.envelope) : smtPcbSpecOf(source.envelope, source.quantity);
   const specJson: Prisma.InputJsonValue = part.spec;
   const now = new Date();
   const file = uploaded;
@@ -417,11 +446,11 @@ async function createSpecPart(order: PartsOrder, source: PartSource, log: Fastif
         data: {
           mbId: null, // 고객 견적관리에 보이지 않게 — 고객이 따로 주문할 수 있으면 안 된다
           quoteId: quote.id,
-          projectName: clampPcbProjectName(partTitle(order, source.gerber?.name ?? null)),
+          projectName: clampPcbProjectName(partTitle(order, source.gerber?.name ?? null, kind === 'stencil' ? 'SMT 메탈마스크' : 'SMT')),
           category: part.category,
           orderCategory: part.orderCategory,
           qty: part.qty,
-          message: provenance(order, 'pcb'),
+          message: kind === 'stencil' ? stencilMessage(part) : provenance(order, kind),
           specJson,
           quoteStatus: 'rfq',
         },
@@ -742,7 +771,7 @@ async function discardPart(kind: SmtPartKind, refId: bigint, log: FastifyBaseLog
 }
 
 /** 다시 만들 수 있는가 — 주문된 의뢰이거나 그 Case 에 발주가 있으면 안 된다(지우면 발주서째 사라진다). */
-async function canRecreatePart(order: PartsOrder, kind: SmtTrackedPartKind, refId: bigint): Promise<boolean> {
+async function canRecreatePart(order: PartsOrder, kind: SmtPartKind, refId: bigint): Promise<boolean> {
   if ((await smtShopLinkOf(order))?.state === 'ordered') return false;
   const pos = kind === 'parts' ? await prisma.spBomPo.count({ where: { quoteId: refId } }) : await prisma.spPcbPo.count({ where: { specId: refId } });
   return pos === 0;
@@ -758,7 +787,7 @@ async function canRecreatePart(order: PartsOrder, kind: SmtTrackedPartKind, refI
  */
 export async function createSmtPart(
   orderRowId: bigint,
-  kind: SmtTrackedPartKind,
+  kind: SmtPartKind,
   actor: string,
   log: FastifyBaseLogger,
   options: { recreate?: boolean; bomQuoteId?: bigint } = {},
@@ -782,8 +811,8 @@ export async function createSmtPart(
     if (blocked !== null) return { ok: false, error: blocked };
     await prisma.spSmtPart.deleteMany({ where: { orderRefId: order.id, kind } });
     await discardPart(kind, old, log);
-    // 그 Case 의 확정가가 사라졌다 — 그 값으로 보낸 SMT 견적이 있으면 푼다.
-    await unconfirmSmtQuote(order.id, `${kind} 파트 다시 만들기`, log);
+    // 그 Case 의 확정가가 사라졌다 — 그 값으로 보낸 SMT 견적이 있으면 푼다. 메탈마스크의 확정가는 보낸 견적을 묶지 않는다(§19).
+    if (kind !== 'stencil') await unconfirmSmtQuote(order.id, `${kind} 파트 다시 만들기`, log);
     log.info({ orderId: order.orderId, kind, refId: view.refId, by: actor }, 'smartsmt: 파트를 새 견적으로 다시 만든다 — 옛 Case 를 지웠다');
   } else if (!view.creatable) {
     return { ok: false, error: (view.blockReason as SmtPartBlockReason | null) ?? 'NOT_REQUESTED' };
@@ -791,7 +820,7 @@ export async function createSmtPart(
 
   // 지워진 Case 를 가리키던 낡은 파트 줄(있다면)을 먼저 치운다 — 위에서 살아 있는 Case 가 없다고 확인했다.
   await prisma.spSmtPart.deleteMany({ where: { orderRefId: order.id, kind } });
-  const refId = kind === 'parts' ? await cloneBomPart(order, source) : await createSpecPart(order, source, log);
+  const refId = kind === 'parts' ? await cloneBomPart(order, source) : await createSpecPart(order, kind, source, log);
   if (refId === null) return { ok: false, error: kind === 'parts' ? 'NO_BOM_QUOTE' : 'FILE_COPY_FAILED' };
 
   try {
@@ -853,11 +882,10 @@ export async function syncSmtParts(orderRowId: bigint, log: FastifyBaseLogger): 
   if (source.quoteRowId === null) return;
   for (const view of await buildPartViews(order, source)) {
     const kind = view.kind;
-    // 메탈마스크는 Case 를 만들지 않는다(§13.16).
-    if (!view.requested || !isSmtTrackedPartKind(kind)) continue;
+    if (!view.requested) continue;
     try {
       if (view.refId === null) {
-        if (view.creatable) await createSmtPart(order.id, kind, SMT_PART_AUTO_ACTOR, log);
+        if (view.creatable && !(kind === 'stencil' && reusesStencil(source.envelope))) await createSmtPart(order.id, kind, SMT_PART_AUTO_ACTOR, log);
         continue;
       }
       const part = order.parts.find((row) => row.kind === view.kind);

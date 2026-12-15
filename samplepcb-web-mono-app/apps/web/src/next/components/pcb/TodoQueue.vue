@@ -6,7 +6,8 @@ import { fmtKstDate as fmtDate } from '@sp/utils';
 import { useAdminPcbCases, type AdminPcbCaseFilters } from '@/admin/useAdminPcbCases';
 import { useRowSelection } from '@/admin/useRowSelection';
 import { fmtPcbAmount } from '@/lib/pcb-money';
-import { pcbCaseTo, type PcbAdminSection } from '@/next/pcb-navigation';
+import { usePcbTrack } from '@/next/lib/pcb-track';
+import type { PcbAdminSection } from '@/next/pcb-navigation';
 import { Button } from '@/next/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import ListPagination from '@/next/components/common/ListPagination.vue';
@@ -37,6 +38,7 @@ const props = defineProps<{
 
 const route = useRoute();
 const router = useRouter();
+const track = usePcbTrack();
 const filters = ref<AdminPcbCaseFilters>({ page: 1, pageSize: 20, tab: props.kind, q: '' });
 const list = useAdminPcbCases(filters);
 
@@ -65,7 +67,7 @@ const setPage = (page: number): void => {
 };
 
 function openCase(specId: number): void {
-  void router.push(pcbCaseTo(specId, props.from, route.fullPath));
+  void router.push(track.caseTo(specId, props.from, route.fullPath));
 }
 </script>
 
@@ -110,7 +112,7 @@ function openCase(specId: number): void {
           <TableHead>고객명</TableHead>
           <TableHead>분류/수량</TableHead>
           <TableHead>주문</TableHead>
-          <TableHead>확정가</TableHead>
+          <TableHead>{{ track.priceLabel }}</TableHead>
           <TableHead>신청일</TableHead>
           <TableHead><span class="sr-only">열기</span></TableHead>
         </TableRow>
@@ -156,7 +158,7 @@ function openCase(specId: number): void {
             </span>
           </TableCell>
           <TableCell>
-            <span class="text-adm-ink text-sm leading-4 font-bold tabular-nums">{{ fmtPcbAmount('KRW', row.finalPrice) }}</span>
+            <span class="text-adm-ink text-sm leading-4 font-bold tabular-nums">{{ fmtPcbAmount('KRW', track.priceOf(row.finalPrice)) }}</span>
           </TableCell>
           <TableCell>
             <span class="text-adm-ink-2 text-sm leading-4 tabular-nums">{{ fmtDate(row.createdAt) }}</span>

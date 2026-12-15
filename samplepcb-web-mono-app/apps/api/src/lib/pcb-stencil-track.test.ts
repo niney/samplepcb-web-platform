@@ -64,14 +64,19 @@ describe('트랙별 라벨', () => {
 
 describe('pcbStencilSubmitBlockers — 필수는 좌표파일 하나(문의사항은 선택, 2026-08-17)', () => {
   it('좌표파일만 있으면 통과한다 — 고객문의사항 없이도', () => {
-    expect(pcbStencilSubmitBlockers([{ fileType: 'coord' }])).toEqual([]);
+    expect(pcbStencilSubmitBlockers([{ fileType: 'coord' }], true)).toEqual([]);
   });
 
   it('좌표파일이 없으면 막는다 — **다른 종류로는 대신 못 채운다**', () => {
-    expect(pcbStencilSubmitBlockers([])).toEqual(['COORD_FILE_REQUIRED']);
+    expect(pcbStencilSubmitBlockers([], true)).toEqual(['COORD_FILE_REQUIRED']);
     expect(
-      pcbStencilSubmitBlockers([{ fileType: 'eq' }, { fileType: 'working' }, { fileType: 'inquiry' }]),
+      pcbStencilSubmitBlockers([{ fileType: 'eq' }, { fileType: 'working' }, { fileType: 'inquiry' }], true),
     ).toEqual(['COORD_FILE_REQUIRED']);
+  });
+
+  it('SMT 의뢰의 메탈마스크는 좌표파일도 선택이다 — 내려받을 고객 화면이 없다(SMARTSMT_INTEGRATION §19)', () => {
+    expect(pcbStencilSubmitBlockers([], false)).toEqual([]);
+    expect(pcbStencilSubmitBlockers([{ fileType: 'coord' }], false)).toEqual([]);
   });
 });
 

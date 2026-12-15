@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { DateOnly } from './common';
-import { ADMIN_CASE_ORIGINS, AdminSmtTag } from './smartsmt-shop-order';
+import { ADMIN_PCB_CASE_ORIGINS, AdminSmtTag } from './smartsmt-shop-order';
 import { PartnerPcbEqRound, PcbEqCommentTranslation, PcbPoEqAiSummary, PcbPoEqReviewSummary } from './pcb-eq-review';
 import type { PcbEqCommentTranslationType } from './pcb-eq-review';
 import { AdminPcbRfqView, PartnerPcbSpecFile } from './pcb-rfq';
@@ -272,7 +272,9 @@ export const PCB_EQ_FILE_RECORD_MESSAGE =
 /** 스텐실 트랙의 제출(발주접수 → 확인 요청) 필수 요건 — 못 채운 것을 코드로 돌려준다.
  *  화면과 서버가 같은 함수를 쓴다(서버가 정본, 화면은 버튼을 미리 잠그는 용도).
  *  고객문의사항(note)은 **선택**이다(사용자 결정 2026-08-17 — 물어볼 것이 없는 주문이
- *  더 많다). 필수는 좌표파일 하나 — 이것이 없으면 고객 화면이 빈자리가 된다. */
+ *  더 많다). 필수는 좌표파일 하나 — 이것이 없으면 고객 화면이 빈자리가 된다.
+ *  SMT 의뢰의 메탈마스크는 좌표파일도 선택이다(coordRequired false, docs/SMARTSMT_INTEGRATION.md §19) —
+ *  그 파일을 내려받을 고객 화면이 없고, 조립에 쓰는 좌표는 의뢰의 CPL 이다. 어느 쪽인지는 서버가 정한다. */
 export type PcbStencilSubmitBlockerType = 'COORD_FILE_REQUIRED';
 
 export const PCB_STENCIL_SUBMIT_BLOCKER_MESSAGES = {
@@ -281,8 +283,9 @@ export const PCB_STENCIL_SUBMIT_BLOCKER_MESSAGES = {
 
 export const pcbStencilSubmitBlockers = (
   files: readonly { fileType: string }[],
+  coordRequired: boolean,
 ): PcbStencilSubmitBlockerType[] =>
-  files.some((f) => f.fileType === 'coord') ? [] : ['COORD_FILE_REQUIRED'];
+  !coordRequired || files.some((f) => f.fileType === 'coord') ? [] : ['COORD_FILE_REQUIRED'];
 
 export const PcbEqFileView = z.object({
   fileId: z.number(),
@@ -1218,7 +1221,7 @@ export const AdminPcbPoWorkListQuery = z
     deliveryFrom: DateOnly.optional(),
     deliveryTo: DateOnly.optional(),
     /** 건의 출처 — all 전부 · direct 일반 건 · smt SMT 의뢰의 파트(docs/SMARTSMT_INTEGRATION.md §13.8). */
-  origin: z.enum(ADMIN_CASE_ORIGINS).default('all'),
+  origin: z.enum(ADMIN_PCB_CASE_ORIGINS).default('all'),
   })
   .superRefine((value, ctx) => {
     if ((value.deliveryFrom === undefined) !== (value.deliveryTo === undefined)) {
@@ -1412,6 +1415,8 @@ export const PartnerPcbPoDetail = z.object({
     delegatePoId: z.number().nullable(),
     /** delegated 수주인데 하위 발주 전 — "하위에 발주하면 EQ 가 시작됩니다". */
     blocked: z.boolean(),
+    /** 스텐실 — 확인 요청에 좌표파일이 필요한가([[pcbStencilSubmitBlockers]] 에 그대로 넘긴다). */
+    coordRequired: z.boolean(),
   }),
   /** D20 고객 회신 — 관리자가 협력사에 **전달한 문항형 회차만**(최신 먼저). 전달 전엔 빈 배열.
    *  위임 상위(MD 수주)는 EQ 가 실제로 도는 하위 발주서의 회차를 본다. */

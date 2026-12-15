@@ -103,7 +103,7 @@ const midSections: MidSection[] = shipEntry ? ['ship', 'po', 'rfq', 'smtEq', 'co
       <p v-else-if="detail === null" class="text-muted-foreground text-sm">Case를 찾을 수 없습니다.</p>
 
       <!-- SMT 의뢰의 이행 파트(§13.6) — 이 Case 는 고객 주문이 없다. 결제 · 취소는 상위 SMT 주문을 따른다. -->
-      <SmtParentNotice v-if="detail !== null && detail.smtParent !== null" :parent="detail.smtParent" part="parts" />
+      <SmtParentNotice v-if="detail !== null && detail.smtParent !== null" :parent="detail.smtParent" />
     </div>
 
     <template v-if="detail !== null">

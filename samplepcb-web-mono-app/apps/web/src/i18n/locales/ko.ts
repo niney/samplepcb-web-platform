@@ -135,11 +135,18 @@ export const ko = {
       core: '통합',
       market: '마켓',
       pcb: 'PCB',
+      metalmask: '메탈마스크',
       smartbom: 'BOM',
       smt: 'SMT',
       develop: '개발',
     },
     menu: {
+      maskCases: '진행현황',
+      maskRfqs: '견적요청',
+      maskPos: '발주·확인',
+      maskRemittances: '송금',
+      maskShipments: '선적·입고',
+
       smtQuotes: '견적관리',
       smtOrders: '주문·결제',
       smtPos: '발주·EQ',

@@ -27,7 +27,9 @@ import {
 } from '@/admin/useAdminPcbOrders';
 import { confirmDialog } from '@/next/lib/dialog';
 import { useAdminOrigin } from '@/next/lib/admin-origin';
-import { pcbCaseTo, queryPage, queryString, queryTab, replacePcbListQuery } from '@/next/pcb-navigation';
+import { isNextSmtRoute } from '@/next/smt-navigation';
+import { usePcbTrack } from '@/next/lib/pcb-track';
+import { queryPage, queryString, queryTab, replacePcbListQuery } from '@/next/pcb-navigation';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
 import { Button } from '@/next/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
@@ -64,10 +66,13 @@ type ShipTabKey = AdminPcbShipmentTabType | 'to_ship';
 
 const route = useRoute();
 const router = useRouter();
-// SMT 메뉴의 탭 안(§13.20)이면 관리자 차례(입고·처리 대기)로 연다 — 바깥 탭의 건수가 그 칸의 건수다.
+const track = usePcbTrack();
+// SMT 의뢰의 건만 보는 자리(SMT 메뉴의 탭 §13.20 · 메탈마스크 메뉴 §19) — 고객 배송 칸이 없다.
 const embedded = useAdminOrigin() !== null;
+// SMT 메뉴의 탭 안이면 관리자 차례(입고·처리 대기)로 연다 — 바깥 탭의 건수가 그 칸의 건수다.
+const inSmtMenu = isNextSmtRoute(typeof route.name === 'string' ? route.name : '');
 const tab = ref<ShipTabKey>(
-  queryTab(route.query.tab, ['to_ship', 'pending', 'active', 'received', 'all'] as const, embedded ? 'pending' : 'to_ship'),
+  queryTab(route.query.tab, ['to_ship', 'pending', 'active', 'received', 'all'] as const, inSmtMenu ? 'pending' : 'to_ship'),
 );
 const initialPage = queryPage(route.query.page);
 const initialSearch = queryString(route.query.q);
@@ -149,7 +154,9 @@ const SHIP_TAB_DESCRIPTION: Readonly<Record<ShipTabKey, string>> = {
   to_ship: '생산이 끝났는데 아직 발송이 시작되지 않은 발주서입니다 — 발송 생성은 협력사 포털이 원칙이고, 관리자는 Case 상세에서 대행할 수 있습니다.',
   pending: '자사 차례(입고 확인 · 수취 처리 · Case ID 입력)인 발송입니다 — 조작은 Case 상세의 선적 줄에서 합니다.',
   active: '협력사가 보낸 뒤 이동 중인 발송입니다 — 운송장으로 위치를 확인하세요.',
-  received: '입고 확인이 끝난 발송입니다 — 그 주문은 아래 고객 배송으로 넘어갑니다.',
+  received: embedded
+    ? '입고 확인이 끝난 발송입니다 — 자재가 모두 모이면 SMT 「조립·배송」에서 조립을 시작합니다.'
+    : '입고 확인이 끝난 발송입니다 — 그 주문은 아래 고객 배송으로 넘어갑니다.',
   all: '협력사 발송부터 자사 입고까지 모든 발송입니다 — 조작은 Case 상세의 선적 줄에서 합니다.',
 };
 
@@ -260,14 +267,14 @@ const boxNote = (row: AdminPcbShipmentWorkItemType): string => {
 };
 
 function openCase(specId: number): void {
-  void router.push(pcbCaseTo(specId, 'shipments', route.fullPath));
+  void router.push(track.caseTo(specId, 'shipments', route.fullPath));
 }
 </script>
 
 <template>
   <div class="flex flex-col">
     <PageHeader
-      title="PCB 선적·배송"
+      :title="track.mask ? '메탈마스크 선적·입고' : 'PCB 선적·배송'"
       inline
       :description="
         embedded

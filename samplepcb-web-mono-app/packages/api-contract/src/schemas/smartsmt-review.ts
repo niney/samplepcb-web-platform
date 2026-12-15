@@ -312,12 +312,25 @@ export function computeSmartsmtSheet(input: SmartsmtSheetInput, edits: SmartsmtS
 /** 블록 이름(PCB · PARTS) → 트랙의 확정 공급가(원). null = 그 트랙에서 아직 확정 전. 키가 없는 블록은 트랙이 정하지 않는다. */
 export type SmartsmtTrackAmounts = Readonly<Record<string, number | null>>;
 
-/** 트랙이 정하는 블록을 계산에 끼운다 — 그 블록의 직접 고친 값 · 부품 줄 고침은 버리고 트랙의 값만 쓴다. 순수 함수. */
+/**
+ * 견적 줄 코드(STN-01) → 트랙의 확정 공급가(원). 블록과 달리 **확정된 줄만** 싣는다 — 확정 전이면 SmartSMT 금액(또는 담당자가
+ * 고친 값) 그대로 견적을 보낼 수 있다(§19).
+ */
+export type SmartsmtTrackLineAmounts = Readonly<Record<string, number>>;
+
+/**
+ * 트랙이 정하는 블록 · 줄을 계산에 끼운다 — 그 블록의 직접 고친 값 · 부품 줄 고침, 그 줄의 고친 값은 버리고 트랙의 값만 쓴다. 순수 함수.
+ * 견적서에 없는 블록 · 줄은 건드리지 않는다.
+ */
 export function applySmartsmtTrackAmounts(
   input: SmartsmtSheetInput,
-  edits: SmartsmtSheetEdits,
+  received: SmartsmtSheetEdits,
   tracked: SmartsmtTrackAmounts,
+  trackedLines: SmartsmtTrackLineAmounts = {},
 ): { input: SmartsmtSheetInput; edits: SmartsmtSheetEdits } {
+  const lines = Object.entries(trackedLines).filter(([code]) => input.lines.some((line) => line.code === code));
+  const edits: SmartsmtSheetEdits =
+    lines.length === 0 ? received : { ...received, lineAmounts: { ...received.lineAmounts, ...Object.fromEntries(lines) } };
   const names = new Set(Object.keys(tracked).filter((name) => input.blocks.some((block) => block.block === name && block.included)));
   if (names.size === 0) return { input, edits };
   const blockAmounts: Record<string, number> = Object.fromEntries(Object.entries(edits.blockAmounts).filter(([name]) => !names.has(name)));
@@ -645,7 +658,7 @@ export interface SmartsmtDraftToApply {
   /** 트랙의 값을 끼운 계산 재료(applySmartsmtTrackAmounts 의 결과). */
   input: SmartsmtSheetInput;
   edits: SmartsmtSheetEdits;
-  /** 트랙이 정하는 블록 이름 — 값이 같아도 원래 값을 남긴다(카드가 "확정가"라고 말하게). */
+  /** 트랙이 정하는 블록 이름 · 견적 줄 코드(STN-01, §19) — 값이 같아도 원래 값을 남긴다(카드가 "확정가"라고 말하게). */
   tracked: readonly string[];
 }
 
@@ -666,16 +679,17 @@ export function applySmartsmtDraft(envelope: unknown, draft: SmartsmtDraftToAppl
     if (!isJson(entry) || typeof entry.code !== 'string') continue;
     const received = asAmount(entry.amount);
     const edited = edits.lineAmounts[entry.code];
-    if (edited !== undefined && edited !== received) {
+    const byTrack = tracked.has(entry.code);
+    if (edited !== undefined && (edited !== received || byTrack)) {
       const status = typeof entry.status === 'string' ? entry.status : '';
       const switched = received === null || (edited === 0) !== (received === 0);
       // 식 — 추가 작업 줄을 켜고 끈 것은 그 식으로, 그 밖에 고친 줄은 견적서의 식이 금액을 설명하지 않는다.
       if (switched && SMARTSMT_ADDON_LINE_CODES.includes(entry.code)) {
         applyAddonChoice(entry, edited, smartsmtAddonDefault(envelope, entry.code), sets);
-      } else {
+      } else if (edited !== received) {
         entry.formula = SMARTSMT_EDITED_FORMULA;
       }
-      entry[SMARTSMT_SOURCE_KEY] = { amount: received, status, from: 'edit' } satisfies SmartsmtSourceValue;
+      entry[SMARTSMT_SOURCE_KEY] = { amount: received, status, from: byTrack ? 'track' : 'edit' } satisfies SmartsmtSourceValue;
       entry.amount = edited;
       if (received === null) entry.status = '';
     }

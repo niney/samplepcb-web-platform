@@ -6,7 +6,8 @@ import rowChevron from '@/assets/admin/chevron-row.svg';
 import { useAdminPcbCases, type AdminPcbCaseFilters } from '@/admin/useAdminPcbCases';
 import { useRowSelection } from '@/admin/useRowSelection';
 import { formatDateTime, formatKrw } from '@/lib/format';
-import { pcbCaseTo, queryPage, queryString, queryTab, replacePcbListQuery } from '@/next/pcb-navigation';
+import { usePcbTrack } from '@/next/lib/pcb-track';
+import { queryPage, queryString, queryTab, replacePcbListQuery } from '@/next/pcb-navigation';
 import { Button } from '@/next/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/next/components/ui/tooltip';
@@ -40,6 +41,7 @@ const TAB_KEYS: readonly CaseTab[] = ['quoting', 'unpaid', 'production', 'closed
 
 const route = useRoute();
 const router = useRouter();
+const track = usePcbTrack();
 const tab = ref<CaseTab>(queryTab(route.query.tab, TAB_KEYS, 'production'));
 const filters = ref<AdminPcbCaseFilters>({
   page: queryPage(route.query.page),
@@ -105,14 +107,18 @@ const createdLabel = (iso: string): string => formatDateTime(iso).replace(' ', '
 // (min-w = 나머지 칸 + 프로젝트 200px).
 
 function openCase(specId: number): void {
-  void router.push(pcbCaseTo(specId, 'cases', route.fullPath));
+  void router.push(track.caseTo(specId, 'cases', route.fullPath));
 }
 </script>
 
 <template>
   <div class="flex flex-col">
     <PageHeader title="진행현황" inline>
-      <template #description>
+      <template v-if="track.mask" #description>
+        SMT 의뢰의 메탈마스크를 견적요청 → SMT 주문·결제 → 발주·생산 → 선적·입고 순서로 조감합니다. 주문·결제와 고객 배송은 SMT
+        메뉴에서 합니다.
+      </template>
+      <template v-else #description>
         전 견적건을 견적요청 → 주문·결제 → 발주·생산 → 선적·배송 순서로 조감합니다. 각 역할이 시작해야 할 일은
         견적요청·발주·EQ·선적·배송 메뉴의 첫 탭에 있습니다.
       </template>
@@ -167,7 +173,7 @@ function openCase(specId: number): void {
             <TableHead class="text-center">단계</TableHead>
             <TableHead class="text-center">협력사</TableHead>
             <TableHead class="text-center">관리</TableHead>
-            <TableHead>금액</TableHead>
+            <TableHead>{{ track.mask ? track.priceLabel : '금액' }}</TableHead>
             <TableHead>신청일</TableHead>
             <TableHead><span class="sr-only">열기</span></TableHead>
           </TableRow>
@@ -204,7 +210,7 @@ function openCase(specId: number): void {
               <span class="leading-4 tabular-nums">{{ row.qty.toLocaleString('ko-KR') }}</span>
             </TableCell>
             <TableCell class="text-center">
-              <StatusChip :variant="pcbStepBadge(row.step).variant">{{ pcbStepBadge(row.step).label }}</StatusChip>
+              <StatusChip :variant="pcbStepBadge(row.step).variant">{{ pcbStepBadge(row.step, track.mask).label }}</StatusChip>
             </TableCell>
             <TableCell class="text-center">
               <span v-if="hasPartnerWork(row)" class="inline-flex items-center justify-center gap-2">
@@ -237,7 +243,7 @@ function openCase(specId: number): void {
             </TableCell>
             <TableCell>
               <span class="leading-4 font-bold tabular-nums">{{
-                row.finalPrice === null ? '-' : formatKrw(row.finalPrice)
+                row.finalPrice === null ? '-' : formatKrw(track.priceOf(row.finalPrice) ?? 0)
               }}</span>
             </TableCell>
             <TableCell>

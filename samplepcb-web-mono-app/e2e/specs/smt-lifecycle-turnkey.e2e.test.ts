@@ -4,14 +4,15 @@
 // "PCB 트랙이 실제로 만든 입고가 SMT 조립을 여는가", "실제 주문서로 낸 주문이 발주 게이트를 여는가" 같은 이음매는
 // 여기서만 본다. 역할 넷이 번갈아 움직인다 — 고객(영카트 화면) · 관리자(/app/admin) · 협력사(포털 API) · SmartSMT(수신 주소).
 //
-//   T01 수신            서명한 견적서 → PCB · 부품 Case 자동 생성, 메탈마스크는 직접 주문으로 남는다
+//   T01 수신            서명한 견적서 → PCB · 메탈마스크 · 부품 Case 자동 생성
 //   T02 견적            PCB(협력사 견적요청 → 회신 → 선정+확정가) · 부품(검토 → 견적요청 → 회신 → 선정 → 회신 확정) → SMT 확정
+//                       메탈마스크는 공급가를 등록하지 않은 채 보낸다(SmartSMT 금액, §19)
 //   T03 주문            고객이 견적관리에서 골라 주문서를 무통장으로 낸다                              [영카트 화면]
 //   T04 입금 전 게이트    미입금이면 발주 · 조립이 모두 막히고 고객에게 진행을 말하지 않는다
 //   T05 입금확인         관리자 「주문·결제」 큐에서 [입금확인] → PCB · 부품이 각 트랙의 「발주 대기」에 뜬다     [관리자 화면]
 //   T06 PCB 이행        발주 → 협력사 EQ → **고객 제조 확인(SMT 주문의 주문내역에서 승인)** → 생산 → 선적 → 입고  [영카트 화면]
 //   T07 부품 이행        발주 → 협력사 확인 → 포장 · 발송 → 입고
-//   T08 메탈마스크       「주요 내용」의 직접 주문 줄에서 입고 확인 → 자재가 모인다                         [관리자 화면]
+//   T08 메탈마스크       협력사 견적요청 → 회신 → 선정 → 발주 → 확인(좌표파일 없이) → 생산 → 선적 → 입고 → 자재가 모인다   [관리자 화면]
 //   T09 고객 확인 요청    열린 요청이 조립을 막는다 → 고객 회신 → 담당자 확인 → 열린다
 //   T10 조립            [조립 시작] → 검사 → [조립 완료] — 고객 주문내역의 스텝퍼가 따라온다                [관리자 · 영카트 화면]
 //   T11 배송            [배송 처리] → [배송 완료 처리]                                                [관리자 화면]
@@ -29,6 +30,7 @@ import {
   BASE_URL,
   RUN,
   api,
+  approveAndProduceMask,
   approvePcbEq,
   cleanupSmtJourney,
   closeBrowser,
@@ -38,6 +40,7 @@ import {
   getPrisma,
   gotoApp,
   issueBomPo,
+  issueMaskPo,
   issuePcbPo,
   moveSmtAssembly,
   newPhpSession,
@@ -46,14 +49,18 @@ import {
   orderSmtViaShop,
   producePcb,
   quoteBomPartByPartner,
+  quoteMaskByPartner,
   quotePcbPartByPartner,
   receiveBomShipment,
+  receiveMask,
   receivePcbShipment,
   receiveSmtQuote,
+  requestMaskReview,
   requestPcbEq,
   requireCustomerCreds,
   saveSmtReview,
   shipBom,
+  shipMask,
   shipPcb,
   smtAssembly,
   smtCustomerProgress,
@@ -63,6 +70,7 @@ import {
   smtResidueTotal,
   snap,
   tryIssueBomPo,
+  tryIssueMaskPo,
   tryIssuePcbPo,
   SMT_JOURNEY_ADMIN,
   type E2eSession,
@@ -173,15 +181,15 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     }
   }, 180_000);
 
-  step('T01 수신 — 견적서를 받으면 PCB · 부품 Case 가 생기고, 메탈마스크는 직접 주문으로 남는다', async () => {
+  step('T01 수신 — 견적서를 받으면 PCB · 메탈마스크 · 부품 Case 가 생긴다', async () => {
     await receiveSmtQuote(j);
     const { parts, trackPrices, assembly } = await smtDetail(j);
     expect(parts.map((part) => [part.kind, part.requested, part.refId !== null])).toEqual([
       ['pcb', true, true],
-      ['stencil', true, false],
+      ['stencil', true, true],
       ['parts', true, true],
     ]);
-    expect(trackPrices.map((track) => [track.kind, track.state])).toEqual([['pcb', 'pending'], ['parts', 'pending']]);
+    expect(trackPrices.map((track) => [track.kind, track.state])).toEqual([['pcb', 'pending'], ['stencil', 'pending'], ['parts', 'pending']]);
     expect(assembly).toBeNull();
     // 고객 — 견적관리에 보이지만 아직 주문할 수 없다.
     const mine = await api(j.C(), 'GET', '/api/smt/orders?pageSize=100');
@@ -204,6 +212,8 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     const { trackPrices, review } = await smtDetail(j);
     expect(trackPrices.map((track) => [track.kind, track.state, track.amount, track.trackPrice])).toEqual([
       ['pcb', 'confirmed', PCB_SUPPLY, PCB_FINAL],
+      // 메탈마스크는 아직 협력사 견적 전이다 — 그래도 보낼 수 있고, 합계에는 SmartSMT 금액이 들어 있다.
+      ['stencil', 'pending', null, null],
       ['parts', 'confirmed', BOM_CONFIRMED, BOM_CONFIRMED],
     ]);
     expect(review).toMatchObject({ status: 'confirmed', totals: { total: CONFIRMED_TOTAL } });
@@ -227,6 +237,7 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     const pcb = await tryIssuePcbPo(j);
     expect(pcb.status, JSON.stringify(pcb.json).slice(0, 200)).toBe(409);
     expect((await tryIssueBomPo(j)).json).toMatchObject({ error: 'NOT_PAID' });
+    expect((await tryIssueMaskPo(j)).status).toBe(409);
     expect(await smtAssembly(j)).toMatchObject({ stage: 'none', blockReason: 'NOT_PAID', next: null });
     expect((await moveSmtAssembly(j, 'assembling', { force: true, note: '미입금 강제' })).json).toMatchObject({ error: 'NOT_PAID' });
     expect(await smtCustomerProgress(j)).toEqual([]);
@@ -236,6 +247,8 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     expect((await saveSmtReview(j, true)).status).toBe(409);
     const reprice = await api(j.A(), 'PATCH', `/api/admin/pcb-projects/${String(j.specId)}/price`, { finalPrice: PCB_FINAL + 1_100 });
     expect(reprice.status, JSON.stringify(reprice.json).slice(0, 200)).toBe(409);
+    // 메탈마스크의 공급가도 주문 뒤에는 쓰일 데가 없다 — 협력사 선정과 발주만 한다.
+    expect((await api(j.A(), 'PATCH', `/api/admin/pcb-projects/${String(j.maskSpecId)}/price`, { finalPrice: 110_000 })).json).toMatchObject({ error: 'ALREADY_ORDERED' });
   });
 
   step('T05 입금확인 — 「주문·결제」 큐에서 누르면 PCB · 부품이 각 트랙의 「발주 대기」에 뜬다', async () => {
@@ -255,7 +268,7 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     // 조립 카드가 열리고, 자재 셋을 기다린다.
     expect(await smtAssembly(j)).toMatchObject({ stage: 'none', materialsReady: false, waiting: ['pcb', 'stencil', 'parts'], waitingSupplied: [], blockReason: null, next: 'assembling' });
     expect(await smtQueueBucket(j)).toBe('materials');
-    expect(await label()).toBe('자재 준비 중 — PCB 발주 준비 · 메탈마스크 준비 중 · 부품 조달 준비');
+    expect(await label()).toBe('자재 준비 중 — PCB 발주 준비 · 메탈마스크 발주 준비 · 부품 조달 준비');
     // 각 트랙의 「발주 대기」 — 결제는 SMT 주문 한 줄이지만 발주는 트랙의 일이다.
     expect(await pcbAwaiting()).toBe(true);
     expect(await bomAwaiting()).toMatchObject({ odId: j.odId, cases: [{ quoteId: String(j.cloneId), poCount: 0 }] });
@@ -294,19 +307,19 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
 
     await approvePcbEq(j);
     await producePcb(j, 'producing');
-    expect(await label()).toBe('자재 준비 중 — PCB 생산 중 · 메탈마스크 준비 중 · 부품 조달 준비');
+    expect(await label()).toBe('자재 준비 중 — PCB 생산 중 · 메탈마스크 발주 준비 · 부품 조달 준비');
     // 생산 중에는 조립을 시작할 수 없다.
     expect((await moveSmtAssembly(j, 'assembling')).json).toMatchObject({ error: 'MATERIALS_NOT_READY' });
     await completePcbProduction(j);
     await shipPcb(j);
-    expect(await label()).toBe('자재 준비 중 — PCB 입고 중 · 메탈마스크 준비 중 · 부품 조달 준비');
+    expect(await label()).toBe('자재 준비 중 — PCB 입고 중 · 메탈마스크 발주 준비 · 부품 조달 준비');
     expect((await smtDetail(j)).parts[0]).toMatchObject({ kind: 'pcb', received: false });
 
     await receivePcbShipment(j);
     const { parts, assembly } = await smtDetail(j);
     expect(parts[0]).toMatchObject({ kind: 'pcb', received: true });
     expect(assembly).toMatchObject({ materialsReady: false, waiting: ['stencil', 'parts'] });
-    expect(await label()).toBe('자재 준비 중 — PCB 입고 완료 · 메탈마스크 준비 중 · 부품 조달 준비');
+    expect(await label()).toBe('자재 준비 중 — PCB 입고 완료 · 메탈마스크 발주 준비 · 부품 조달 준비');
   });
 
   step('T07 부품 이행 — 발주 → 협력사 확인 → 포장 · 발송 → 입고', async () => {
@@ -321,12 +334,20 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     const { parts, assembly } = await smtDetail(j);
     expect(parts[2]).toMatchObject({ kind: 'parts', received: true });
     expect(assembly).toMatchObject({ materialsReady: false, waiting: ['stencil'] });
-    expect(await label()).toBe('자재 준비 중 — PCB 입고 완료 · 메탈마스크 준비 중 · 부품 입고 완료');
+    expect(await label()).toBe('자재 준비 중 — PCB 입고 완료 · 메탈마스크 발주 준비 · 부품 입고 완료');
     expect(await smtQueueBucket(j)).toBe('materials');
   });
 
-  step('T08 메탈마스크 — 「주요 내용」의 직접 주문 줄에서 입고를 적으면 자재가 모인다', async () => {
+  step('T08 메탈마스크 — 협력사 견적 · 발주 · 확인 · 선적을 거쳐 입고되면 자재가 모인다', async () => {
     const { page } = admin;
+    // 주문 뒤라 공급가 없이 선정만 한다.
+    await quoteMaskByPartner(j);
+    await issueMaskPo(j);
+    // 좌표파일 없이 확인을 요청한다 — SMT 의뢰의 메탈마스크는 선택이다.
+    await requestMaskReview(j);
+    expect(await label()).toBe('자재 준비 중 — PCB 입고 완료 · 메탈마스크 제작 전 확인 · 부품 입고 완료');
+    await approveAndProduceMask(j);
+    await shipMask(j);
     await gotoApp(page, `/admin/smt/quotes/${String(j.quoteRowId)}`);
     await page.getByTestId('smt-assembly-track').waitFor();
     // 두 트랙의 파트는 입고됐고 메탈마스크만 남았다.
@@ -334,15 +355,13 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     expect(await page.getByTestId('smt-part-parts').getByTestId('smt-part-received').count()).toBe(1);
     expect(await page.getByTestId('smt-assembly-note').innerText()).toContain('메탈마스크');
     const stencil = page.getByTestId('smt-part-stencil');
-    expect((await stencil.getByTestId('smt-supplied-source').innerText()).trim()).toBe('직접 주문');
-    expect((await stencil.getByTestId('smt-supplied-status').innerText()).trim()).toBe('입고 대기');
-    await stencil.getByTestId('smt-supplied-receive').click();
-    const dialog = page.getByRole('dialog');
-    await dialog.waitFor();
-    await dialog.locator('textarea').fill(`E2E 스텐실 ${RUN_TAG} · 양면 2 SET`);
-    await dialog.getByRole('button', { name: '입고 확인', exact: true }).click();
-    await stencil.getByTestId('smt-supplied-undo').waitFor({ timeout: 30_000 });
-    expect((await stencil.getByTestId('smt-supplied-status').innerText()).trim()).toBe('입고 확인');
+    expect((await stencil.innerText()).replace(/\s+/g, ' ')).toContain(`메탈마스크 Case #${String(j.maskSpecId)}`);
+    // 발주한 뒤라 받지 않음으로 돌릴 수 없고, 입고는 그 Case 에서 확인한다.
+    expect(await stencil.getByTestId('smt-supplied-waive').count()).toBe(0);
+    expect(await stencil.getByTestId('smt-supplied-receive').count()).toBe(0);
+    await receiveMask(j);
+    await gotoApp(page, `/admin/smt/quotes/${String(j.quoteRowId)}?_t=${String(Date.now())}`);
+    await page.getByTestId('smt-part-stencil').getByTestId('smt-part-received').waitFor({ timeout: 30_000 });
     await snap(page, 'smt-lifecycle-materials-ready');
 
     expect(await smtAssembly(j)).toMatchObject({ stage: 'none', materialsReady: true, waiting: [], waitingSupplied: [], next: 'assembling' });
@@ -377,7 +396,7 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     await gotoApp(page, `/admin/smt/quotes/${String(j.quoteRowId)}`);
     const row = page.getByTestId('smt-assembly-track');
     await row.waitFor();
-    expect((await page.getByTestId('smt-fulfillment-count').innerText()).trim()).toContain('파트 2 / 2 · 입고 3 / 3');
+    expect((await page.getByTestId('smt-fulfillment-count').innerText()).trim()).toContain('파트 3 / 3 · 입고 3 / 3');
     expect(await page.getByTestId('smt-assembly-eq').count()).toBe(0);
     await row.getByTestId('smt-assembly-next').click();
     await expect.poll(async () => (await smtAssembly(j)).stage, { timeout: 30_000 }).toBe('assembling');
@@ -490,8 +509,8 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     // SMT — 고객의 PCB · 부품 목록에는 파트의 Case 가 따로 서지 않는다(주문은 SMT 한 줄).
     const myPcb = await api(j.C(), 'GET', '/api/pcb-projects');
     expect(JSON.stringify(myPcb.json)).not.toContain(`[SMT] ${TITLE}`);
-    // 자재 기록 — 직접 주문 메탈마스크 한 건.
-    expect((await smtAssembly(j)).supplied.map((item) => [item.kind, item.reason, item.status])).toEqual([['stencil', 'in_house', 'received']]);
+    // 자재 기록은 없다 — 메탈마스크의 입고는 그 Case 가 말한다(tracked).
+    expect((await smtAssembly(j)).supplied.map((item) => [item.kind, item.reason, item.status, item.tracked])).toEqual([['stencil', 'in_house', 'waiting', true]]);
     // 관리자 · 고객 화면에 스크립트 오류가 없다.
     expect(admin.pageErrors).toEqual([]);
     expect(customer.pageErrors).toEqual([]);

@@ -6,9 +6,11 @@ const { db, orderInfo, cartLinks } = vi.hoisted(() => ({ db: { spSmtPart: { find
 vi.mock('./prisma', () => ({ prisma: db }));
 vi.mock('./g5-db', async (original) => ({ ...(await original<typeof G5Db>()), getOrderInfoByCtId: orderInfo, getCartOrderLinks: cartLinks }));
 
-const { loadSmtPaidParts, loadSmtParent, loadSmtPartRefsOfOwner, orderGateCtId, smtParentCtId, smtPartOwnerMbId } = await import('./smartsmt-part-gate');
+const { loadSmtPaidParts, loadSmtParent, loadSmtPartRefsOfOwner, loadSmtTags, matchesBundleOrigin, matchesOrigin, orderGateCtId, smtParentCtId, smtPartOwnerMbId, smtPartRefOf } =
+  await import('./smartsmt-part-gate');
 
 const part = (ctId: number | null, over: Record<string, unknown> = {}) => ({
+  kind: 'parts',
   quoteRefId: 70n,
   order: { id: 7n, orderId: 'O-1', title: '의뢰 1', ctId, orderedQuoteId: 70n, latestQuoteId: 71n },
   ...over,
@@ -24,7 +26,7 @@ describe('이행 파트의 주문 게이트', () => {
   it('PCB 스펙은 PCB · 메탈마스크 파트에서, BOM 견적은 부품 파트에서 찾는다', async () => {
     db.spSmtPart.findFirst.mockResolvedValue(part(501));
     expect(await smtParentCtId('pcb', 21800n)).toBe(501);
-    expect((db.spSmtPart.findFirst.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['pcb'] }, refId: 21800n });
+    expect((db.spSmtPart.findFirst.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['pcb', 'stencil'] }, refId: 21800n });
     expect(await smtParentCtId('bom', 1800n)).toBe(501);
     expect((db.spSmtPart.findFirst.mock.calls[1]?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['parts'] }, refId: 1800n });
   });
@@ -33,6 +35,14 @@ describe('이행 파트의 주문 게이트', () => {
     expect(await smtParentCtId('pcb', 1n)).toBeNull();
     db.spSmtPart.findFirst.mockResolvedValue(part(null));
     expect(await smtParentCtId('pcb', 1n)).toBeNull();
+  });
+
+  it('맡은 파트의 종류를 함께 준다 — PCB 트랙은 이것으로 메탈마스크를 가른다(§19)', async () => {
+    expect(await smtPartRefOf('pcb', 1n)).toBeNull();
+    db.spSmtPart.findFirst.mockResolvedValue(part(null, { kind: 'stencil' }));
+    expect(await smtPartRefOf('pcb', 1n)).toEqual({ kind: 'stencil', ctId: null });
+    db.spSmtPart.findFirst.mockResolvedValue(part(501, { kind: 'pcb' }));
+    expect(await smtPartRefOf('pcb', 1n)).toEqual({ kind: 'pcb', ctId: 501 });
   });
 
   it('자기 카트 줄이 있으면 그것을 쓴다 — 파트를 찾지 않는다', async () => {
@@ -48,7 +58,7 @@ describe('파트의 고객 = 의뢰의 주인 (§13.9)', () => {
     expect(await smtPartOwnerMbId('pcb', 21n)).toBeNull();
     db.spSmtPart.findFirst.mockResolvedValue({ order: { ownerMbId: 'kim' } });
     expect(await smtPartOwnerMbId('pcb', 21n)).toBe('kim');
-    expect((db.spSmtPart.findFirst.mock.calls[1]?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['pcb'] }, refId: 21n });
+    expect((db.spSmtPart.findFirst.mock.calls[1]?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['pcb', 'stencil'] }, refId: 21n });
     db.spSmtPart.findFirst.mockResolvedValue({ order: { ownerMbId: '' } });
     expect(await smtPartOwnerMbId('pcb', 21n)).toBeNull();
     db.spSmtPart.findFirst.mockResolvedValue({ order: { ownerMbId: null } });
@@ -66,10 +76,10 @@ describe('파트의 고객 = 의뢰의 주인 (§13.9)', () => {
         ['22', null],
       ]),
     );
-    expect((db.spSmtPart.findMany.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['pcb'] }, order: { ownerMbId: 'kim' } });
+    expect((db.spSmtPart.findMany.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['pcb', 'stencil'] }, order: { ownerMbId: 'kim' } });
     await loadSmtPartRefsOfOwner('pcb', 'kim', [501]);
     expect((db.spSmtPart.findMany.mock.calls[1]?.[0] as { where: unknown }).where).toEqual({
-      kind: { in: ['pcb'] },
+      kind: { in: ['pcb', 'stencil'] },
       order: { ownerMbId: 'kim', ctId: { in: [501] } },
     });
     // 물을 것이 없으면 DB 에 가지 않는다.
@@ -89,6 +99,7 @@ describe('관리자 Case 상세의 상위 SMT 의뢰', () => {
     db.spSmtPart.findFirst.mockResolvedValue(part(501));
     orderInfo.mockResolvedValue({ odId: '2026120512345678', odStatus: '입금', rowCtStatus: '입금' });
     expect(await loadSmtParent('bom', 1800n)).toEqual({
+      kind: 'parts',
       orderRowId: 7,
       orderId: 'O-1',
       title: '의뢰 1',
@@ -108,13 +119,14 @@ describe('관리자 Case 상세의 상위 SMT 의뢰', () => {
     db.spSmtPart.findFirst.mockResolvedValue(part(null, { quoteRefId: null }));
     expect(await loadSmtParent('pcb', 1n)).toMatchObject({ quoteRowId: 70, odId: null, odStatus: null, ctStatus: null, isPaid: false });
     expect(orderInfo).not.toHaveBeenCalled();
-    db.spSmtPart.findFirst.mockResolvedValue({ quoteRefId: null, order: { id: 7n, orderId: 'O-1', title: null, ctId: 501, orderedQuoteId: null, latestQuoteId: 71n } });
-    expect(await loadSmtParent('pcb', 1n)).toMatchObject({ quoteRowId: 71, title: null, isPaid: false });
+    db.spSmtPart.findFirst.mockResolvedValue({ kind: 'stencil', quoteRefId: null, order: { id: 7n, orderId: 'O-1', title: null, ctId: 501, orderedQuoteId: null, latestQuoteId: 71n } });
+    expect(await loadSmtParent('pcb', 1n)).toMatchObject({ kind: 'stencil', quoteRowId: 71, title: null, isPaid: false });
   });
 });
 
 describe('결제된 SMT 주문의 파트 — 트랙의 발주 대기 큐(§13.12)', () => {
   const row = (refId: bigint, orderRowId: bigint, ctId: number | null) => ({
+    kind: 'parts',
     refId,
     order: { id: orderRowId, orderId: `O-${String(orderRowId)}`, title: '의뢰', ctId, orderedQuoteId: 70n, latestQuoteId: 71n, ownerMbId: 'kim', ownerName: '김고객' },
   });
@@ -131,9 +143,47 @@ describe('결제된 SMT 주문의 파트 — 트랙의 발주 대기 큐(§13.12
       ]),
     );
     expect(await loadSmtPaidParts('bom')).toEqual([
-      { refId: 1800n, ctId: 501, odId: 'OD-1', ctStatus: '입금', tag: { orderRowId: 7, orderId: 'O-7', title: '의뢰', quoteRowId: 70, ownerMbId: 'kim', ownerName: '김고객' } },
+      { refId: 1800n, ctId: 501, odId: 'OD-1', ctStatus: '입금', tag: { kind: 'parts', orderRowId: 7, orderId: 'O-7', title: '의뢰', quoteRowId: 70, ownerMbId: 'kim', ownerName: '김고객' } },
     ]);
     expect((db.spSmtPart.findMany.mock.calls[0]?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['parts'] }, order: { ctId: { not: null } } });
     expect(cartLinks).toHaveBeenCalledWith([501, 502, 503, 504, 505]);
+  });
+});
+
+describe('출처 거르기 — PCB 메뉴와 메탈마스크 메뉴(§19)', () => {
+  const pcb = { kind: 'pcb' } as const;
+  const stencil = { kind: 'stencil' } as const;
+
+  it('SMT 의뢰의 메탈마스크는 stencil 에만 나온다 — 나머지 셋은 그것을 뺀 안에서 가른다', () => {
+    const table = (['all', 'direct', 'smt', 'stencil'] as const).map((origin) => [origin, matchesOrigin(origin, null), matchesOrigin(origin, pcb), matchesOrigin(origin, stencil)]);
+    expect(table).toEqual([
+      ['all', true, true, false],
+      ['direct', true, false, false],
+      ['smt', false, true, false],
+      ['stencil', false, false, true],
+    ]);
+    // 부품 파트(BOM 트랙)도 앞의 셋으로 가른다.
+    expect(matchesOrigin('smt', { kind: 'parts' })).toBe(true);
+    expect(matchesOrigin('direct', { kind: 'parts' })).toBe(false);
+  });
+
+  it('한 상자에 섞이면 구성원마다 본다 — 메탈마스크와 PCB 를 같이 담은 상자는 양쪽에 나온다', () => {
+    const box = (...members: ({ kind: 'pcb' | 'stencil' } | null)[]) => members.map((smt) => ({ smt }));
+    const of = (members: { smt: { kind: 'pcb' | 'stencil' } | null }[]) =>
+      (['all', 'direct', 'smt', 'stencil'] as const).filter((origin) => matchesBundleOrigin(origin, members));
+    expect(of(box(stencil))).toEqual(['stencil']);
+    expect(of(box(pcb, stencil))).toEqual(['all', 'smt', 'stencil']);
+    expect(of(box(null, stencil))).toEqual(['all', 'direct', 'stencil']);
+    expect(of(box(null, pcb))).toEqual(['all', 'smt']);
+    expect(of(box(null))).toEqual(['all', 'direct']);
+    // 다 뺀 상자는 PCB 메뉴에 남는다.
+    expect(of(box())).toEqual(['all', 'direct']);
+  });
+
+  it('표지에 맡은 파트가 실린다', async () => {
+    const order = { id: 7n, orderId: 'O-7', title: '의뢰', orderedQuoteId: null, latestQuoteId: 71n, ownerMbId: 'kim', ownerName: '김고객' };
+    db.spSmtPart.findMany.mockResolvedValue([{ kind: 'pcb', refId: 21n, order }, { kind: 'stencil', refId: 22n, order }]);
+    const tags = await loadSmtTags('pcb', [21n, 22n]);
+    expect([tags.get('21')?.kind, tags.get('22')?.kind]).toEqual(['pcb', 'stencil']);
   });
 });

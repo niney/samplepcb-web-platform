@@ -292,7 +292,7 @@ describe.skipIf(!RUN)('메탈마스크 — 고객문의사항 + 좌표파일로 
       await session.page.waitForLoadState('networkidle');
       const body = await session.page.locator('body').innerText();
 
-      expect(body, '패널 이름이 트랙을 입는다').toContain('발주서 · 고객문의사항');
+      expect(body, '패널 이름이 트랙을 입는다').toContain('발주서·고객문의사항');
       expect(body, '문의 본문이 행에 선다').toContain('앞면만 도포합니다');
       expect(body, '확인 완료 버튼').toContain('확인 완료');
       expect(body, '보완 요청 버튼(반려 아님)').toContain('보완 요청');

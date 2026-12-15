@@ -19,6 +19,7 @@ const {
   collapsed,
   expandSection,
   isStencilCase,
+  smtMask,
   adminPos,
   inLatestRound,
   olderRoundCount,
@@ -89,6 +90,12 @@ const {
         <b class="text-adm-ink font-semibold">선적</b> → <b class="text-adm-ink font-semibold">국내도착</b> →
         <b class="text-adm-ink font-semibold">통관</b> → <b class="text-adm-ink font-semibold">완료</b>(입고 확인) →
         <b class="text-adm-ink font-semibold">고객 배송</b>
+      </template>
+      <template v-else-if="smtMask">
+        발행은 SMT 주문의 결제(입금 확인) 후에만 가능합니다. <b class="text-adm-ink font-semibold">발주접수</b>(협력사가
+        고객문의사항·사진·좌표파일(모두 선택) 등록) → <b class="text-adm-ink font-semibold">확인 요청</b> →
+        <b class="text-adm-ink font-semibold">확인(관리자)</b> → <b class="text-adm-ink font-semibold">생산시작</b> →
+        <b class="text-adm-ink font-semibold">생산완료</b> → 선적·입고. 입고를 확인하면 SMT 조립의 자재가 채워집니다.
       </template>
       <template v-else-if="isStencilCase">
         발행은 고객 결제(입금 확인) 후에만 가능합니다. 메탈마스크는 EQ 왕복이 없습니다 —

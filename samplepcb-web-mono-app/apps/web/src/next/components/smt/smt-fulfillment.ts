@@ -8,7 +8,6 @@ import {
   SMT_PART_KIND_LABELS,
   SMT_SUPPLIED_KIND_LABELS,
   isSmtCustomerSupplied,
-  isSmtTrackedPartKind,
   smartsmtLabel,
   type AdminSmtAssemblyBodyType,
   type AdminSmtAssemblyType,
@@ -27,10 +26,11 @@ import { useCreateSmtPart, useMoveSmtAssembly, useRecordSmtSupplied, useRefreshS
 
 // 「주요 내용」의 묶음마다 서는 진행 줄(SmtGroupProgress.vue)의 상태와 동작 — 결제된 SMT 의뢰가 끝까지 가는 길
 // (docs/SMARTSMT_INTEGRATION.md §13.6 · §13.7 · §18. 12-15 까지는 「이행」이라는 따로 선 카드였다).
-//   ① 자재: PCB · 부품을 기존 트랙에 맡긴다. 파트마다 그 트랙의 Case 하나(PCB = PCB 협력 Case, 부품 = 스마트 BOM Case)를
+//   ① 자재: PCB · 메탈마스크 · 부품을 기존 트랙에 맡긴다. 파트마다 그 트랙의 Case 하나(PCB · 메탈마스크 = PCB 협력 Case, 부품 = 스마트 BOM Case)를
 //      만들고, 거기서 하던 대로 협력사 견적 → 발주 → 입고를 한다. 여기는 만들기와 가는 길, 진행 한 줄, 입고 여부만 보인다 —
 //      일은 그 Case 에서 한다.
-//      메탈마스크는 트랙에 맡기지 않는다 — 업체에 직접 주문하고 여기서 입고를 적는다(§13.16).
+//      메탈마스크(§19)는 보유한 것을 다시 쓸 수 있다 — 협력사에 발주하기 전이면 여기서 "받지 않음"으로 적는다. Case 가 없는 의뢰(제조 파일
+//      없음 · 재사용 · 옛 의뢰)는 입고도 여기서 적는다.
 //      고객이 보내는 자재(사급 — 시키지 않은 파트 · 사급으로 표시된 부품 줄)도 말해 줄 Case 가 없어 여기서 입고를 적는다(§13.13).
 //   ② 조립: samplepcb 가 직접 한다. 자재가 모두 입고되면 조립 시작 → 검사 → 조립 완료로 한 칸씩 올린다(내릴 수도 있다).
 //      자재가 덜 들어왔는데 시작해야 하면(부분 입고) 사유를 적고 시작한다.
@@ -51,16 +51,18 @@ export interface SmtFulfillmentSource {
 /** 파트(PCB · 메탈마스크 · 부품)의 진행 줄. */
 export interface SmtPartProgress {
   part: AdminSmtPartType;
-  /** 직접 적는 자재 — 시키지 않은 파트(사급) · 직접 주문하는 메탈마스크. 트랙에 맡긴 파트는 그 Case 가 말하므로 null. */
+  /** 직접 적는 자재 — 시키지 않은 파트(사급) · 시킨 메탈마스크(§19). 그 밖의 트랙에 맡긴 파트는 그 Case 가 말하므로 null. */
   supplied: AdminSmtSuppliedType | null;
-  /** 시킨 메탈마스크 — 주문 전이라 아직 적을 줄이 없을 때의 안내. */
-  inHouse: boolean;
+  /** 그 기록이 Case 대신 말하는가 — Case 가 없거나, 이미 입고 확인 · 받지 않음으로 적었다. */
+  bySupplied: boolean;
   /** 그 트랙의 Case 로 가는 길 — 아직 없으면 null. */
   to: RouteLocationRaw | null;
   caseName: string;
   /** Case 를 만들 수 없는 이유. */
   reason: string;
 }
+
+const CASE_NAMES: Readonly<Record<SmtPartKind, string>> = { pcb: 'PCB', stencil: '메탈마스크', parts: 'BOM' };
 
 const failText = (e: unknown, fallback: string): string => (e instanceof ApiRequestError && e.message !== '' ? e.message : fallback);
 
@@ -73,7 +75,10 @@ const NEXT_LABELS: Readonly<Record<SmtAssemblyStage, string>> = {
 const stageVariant = (stage: SmtAssemblyStage): 'secondary' | 'info' | 'warning' | 'success' =>
   stage === 'done' ? 'success' : stage === 'inspecting' ? 'warning' : stage === 'assembling' ? 'info' : 'secondary';
 
-/** 아직 들어오지 않은 자재 — 시킨 파트(메탈마스크 직접 주문 포함)와 고객이 보내는 자재(사급). */
+/** 시킨 메탈마스크를 이미 입고 확인 · 받지 않음으로 적었는가 — 그 기록이 Case 보다 앞선다. */
+const isSettled = (item: AdminSmtSuppliedType | null): boolean => item !== null && item.reason === 'in_house' && item.status !== 'waiting';
+
+/** 아직 들어오지 않은 자재 — 시킨 파트와 고객이 보내는 자재(사급). */
 const waitingNames = (a: AdminSmtAssemblyType): string[] => [
   ...a.waiting.map((kind) => SMT_PART_KIND_LABELS[kind]),
   ...a.waitingSupplied.map((kind) => `${SMT_SUPPLIED_KIND_LABELS[kind]}(사급)`),
@@ -100,14 +105,13 @@ export function useSmtFulfillment(source: () => SmtFulfillmentSource | null) {
     },
   );
 
-  // 직접 적는 자재 — 시키지 않은 파트(사급, §13.13)와 직접 주문하는 메탈마스크(§13.16)는 그 파트 줄에서,
+  // 직접 적는 자재 — 시키지 않은 파트(사급, §13.13)와 시킨 메탈마스크(§19)는 그 파트 줄에서,
   // 부품을 시켰지만 일부 줄이 사급이면 따로 선 줄에서 입고를 적는다.
   const supplied = computed(() => source()?.assembly?.supplied ?? []);
   const suppliedOf = (kind: SmtPartKind): AdminSmtSuppliedType | null =>
     supplied.value.find((item) => item.kind === kind && item.reason !== 'customer_lines') ?? null;
   const extraSupplied = computed(() => supplied.value.filter((item) => item.reason === 'customer_lines'));
   const sentItems = computed(() => supplied.value.filter((item) => isSmtCustomerSupplied(item.reason)));
-  const inHouseItems = computed(() => supplied.value.filter((item) => item.reason === 'in_house'));
   // 주문됐고 아직 배송 전이면 적을 수 있다(결제 전에도 — 자재가 입금보다 먼저 올 수 있다).
   const suppliedEditable = computed(() => {
     const assembly = source()?.assembly ?? null;
@@ -117,39 +121,41 @@ export function useSmtFulfillment(source: () => SmtFulfillmentSource | null) {
   // 그 트랙의 Case 로 건너간다 — 그 Case 의 '돌아가기'가 이 의뢰로 오게 지금 주소를 실어 보낸다(§13.8).
   const route = useRoute();
   const caseTo = (part: AdminSmtPartType): RouteLocationRaw | null =>
-    part.refId === null || !isSmtTrackedPartKind(part.kind) ? null : smtTrackCaseTo(part.kind, part.refId, route.fullPath);
+    part.refId === null ? null : smtTrackCaseTo(part.kind, part.refId, route.fullPath);
 
   const partRows = computed<SmtPartProgress[]>(() =>
     (source()?.parts ?? [])
-      .map((part) => ({
-        part,
-        supplied: part.requested && isSmtTrackedPartKind(part.kind) ? null : suppliedOf(part.kind),
-        inHouse: part.requested && !isSmtTrackedPartKind(part.kind),
-        to: caseTo(part),
-        caseName: `${part.kind === 'parts' ? 'BOM' : 'PCB'} Case #${String(part.refId)}`,
-        reason: part.blockReason === null ? '' : smartsmtLabel(SMT_PART_BLOCK_LABELS, part.blockReason, ''),
-      }))
+      .map((part) => {
+        const item = suppliedOf(part.kind);
+        return {
+          part,
+          supplied: item,
+          bySupplied: item !== null && (part.refId === null || isSettled(item)),
+          to: caseTo(part),
+          caseName: `${CASE_NAMES[part.kind]} Case #${String(part.refId)}`,
+          reason: part.blockReason === null ? '' : smartsmtLabel(SMT_PART_BLOCK_LABELS, part.blockReason, ''),
+        };
+      })
       // 시키지 않았고 받을 자재도 아직 없으면(주문 전) 할 일이 없다 — 항목 줄이 "시키지 않음"을 말한다.
       .filter((row) => row.part.requested || row.to !== null || row.supplied !== null),
   );
   const partOf = (group: SmtOrderGroupKey): SmtPartProgress | null => partRows.value.find((row) => row.part.kind === group) ?? null;
   const extraOf = (group: SmtOrderGroupKey): AdminSmtSuppliedType[] => extraSupplied.value.filter((item) => item.kind === group);
 
-  // 트랙에 맡긴 파트(Case)만 센다 — 메탈마스크는 Case 가 없다.
-  const trackedParts = computed(() => (source()?.parts ?? []).filter((part) => isSmtTrackedPartKind(part.kind)));
-  const requestedCount = computed(() => trackedParts.value.filter((part) => part.requested).length);
+  const requestedParts = computed(() => (source()?.parts ?? []).filter((part) => part.requested));
+  /** 협력 Case 로 들이는 파트 — 이미 기록으로 끝낸 메탈마스크(받지 않음 · Case 없이 받음)는 Case 가 필요 없다. */
+  const caseParts = computed(() => requestedParts.value.filter((part) => part.refId !== null || !isSettled(suppliedOf(part.kind))));
+  const requestedCount = computed(() => requestedParts.value.filter((part) => !isSettled(suppliedOf(part.kind))).length);
   /** 카드 머리의 한 줄 — "파트 2 / 2 · 입고 1 / 3 · 사급 0 / 1". 진행을 보일 것이 없으면 빈 글자. */
   const countText = computed(() => {
     if (source() === null) return '';
-    const made = trackedParts.value.filter((part) => part.refId !== null).length;
-    // 입고 — 트랙의 파트와 직접 주문하는 메탈마스크(받지 않음도 끝난 것으로 센다).
-    const total = requestedCount.value + inHouseItems.value.length;
-    const received =
-      trackedParts.value.filter((part) => part.requested && part.received).length +
-      inHouseItems.value.filter((item) => item.status !== 'waiting').length;
+    const made = caseParts.value.filter((part) => part.refId !== null).length;
+    // 입고 — 그 Case 의 입고 확인, 또는 메탈마스크의 기록(받지 않음도 끝난 것으로 센다).
+    const total = requestedParts.value.length;
+    const received = requestedParts.value.filter((part) => part.received || isSettled(suppliedOf(part.kind))).length;
     const sentDone = sentItems.value.filter((item) => item.status !== 'waiting').length;
     return [
-      `파트 ${String(made)} / ${String(requestedCount.value)}`,
+      `파트 ${String(made)} / ${String(caseParts.value.length)}`,
       ...(total > 0 ? [`입고 ${String(received)} / ${String(total)}`] : []),
       ...(sentItems.value.length > 0 ? [`사급 ${String(sentDone)} / ${String(sentItems.value.length)}`] : []),
     ].join(' · ');
@@ -157,8 +163,7 @@ export function useSmtFulfillment(source: () => SmtFulfillmentSource | null) {
 
   async function make(kind: SmtPartKind, recreate = false): Promise<void> {
     const orderRowId = source()?.orderRowId;
-    // 메탈마스크는 Case 를 만들지 않는다(§13.16) — 단추도 없다.
-    if (orderRowId === undefined || create.isPending.value || !isSmtTrackedPartKind(kind)) return;
+    if (orderRowId === undefined || create.isPending.value) return;
     // 다시 만들기 — 옛 Case 가 협력사 견적 · 확정가째 지워진다. 한 번 더 묻는다.
     if (
       recreate &&
@@ -182,7 +187,7 @@ export function useSmtFulfillment(source: () => SmtFulfillmentSource | null) {
     }
   }
 
-  // ── 직접 적는 자재 입고(사급 · 메탈마스크 직접 주문) ──────────────────────────────────
+  // ── 직접 적는 자재 입고(사급 · 시킨 메탈마스크) ──────────────────────────────────
   async function recordSupplied(item: AdminSmtSuppliedType | null, action: SmtSuppliedAction): Promise<void> {
     const orderRowId = source()?.orderRowId;
     if (item === null || orderRowId === undefined || supply.isPending.value) return;
@@ -212,7 +217,7 @@ export function useSmtFulfillment(source: () => SmtFulfillmentSource | null) {
       title: waive ? `${name} — 받지 않음` : `${name} — 입고 확인`,
       description: waive
         ? inHouse
-          ? '새로 만들지 않을 때만 적어 주세요(예: 지난 주문의 메탈마스크 재사용). 조립 시작을 막지 않게 됩니다.'
+          ? `새로 만들지 않을 때만 적어 주세요(예: 지난 주문의 메탈마스크 재사용). 조립 시작을 막지 않게 됩니다.${item.tracked ? ' 메탈마스크 Case 는 남지만 할 일 목록에서 빠집니다.' : ''}`
           : '고객에게서 받을 자재가 없을 때만 적어 주세요(예: 보유 메탈마스크 재사용). 조립 시작을 막지 않게 됩니다.'
         : inHouse
           ? '주문한 메탈마스크가 들어왔을 때 적어 주세요. 업체 · 원가를 메모로 남겨 두면 나중에 찾기 쉽습니다. 고객 주문내역의 진행 표시도 함께 바뀝니다.'
@@ -286,7 +291,7 @@ export function useSmtFulfillment(source: () => SmtFulfillmentSource | null) {
     const fallback = '조립 단계를 바꾸지 못했습니다. 잠시 후 다시 시도해 주세요.';
     if (view.needsForce) {
       const waitingText = view.waitingMaterials
-        ? `아직 입고되지 않은 자재가 있습니다(${waitingNames(view.a).join(' · ')}). 메탈마스크 · 고객이 보낸 자재가 들어왔으면 먼저 그 줄에서 입고 확인을 적어 주세요. 먼저 들어온 자재로 시작하는 경우에만 사유를 적고 진행해 주세요.`
+        ? `아직 입고되지 않은 자재가 있습니다(${waitingNames(view.a).join(' · ')}). 이미 들어온 자재가 있으면 먼저 그 Case(고객이 보낸 자재는 그 줄)에서 입고를 확인해 주세요. 먼저 들어온 자재로 시작하는 경우에만 사유를 적고 진행해 주세요.`
         : '';
       const eqText = view.openEq
         ? `끝나지 않은 고객 확인 요청이 ${String(view.a.openEqs)}건 있습니다. 회신을 기다리지 않고 진행하는 사유를 적어 주세요.`

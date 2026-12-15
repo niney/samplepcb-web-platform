@@ -3,10 +3,11 @@ import { SMT_PART_KINDS } from '@sp/api-contract';
 import type { AdminSmtSuppliedType, AdminSmtSupplyModeType, SmtPartKind, SmtSuppliedReason } from '@sp/api-contract';
 import { prisma } from './prisma';
 
-// ── SMT 의뢰의 직접 적는 자재 — 사급(§13.13) · 메탈마스크 직접 조달(§13.16) (docs/SMARTSMT_INTEGRATION.md) ──────────
-// 트랙에 맡긴 파트(PCB · 부품)의 입고는 그 트랙의 입고 확인을 읽는다(lib/smartsmt-materials.ts). 읽을 데가 없는 자재는 담당자가 적는다(sp_smt_supplied).
+// ── SMT 의뢰의 직접 적는 자재 — 사급(§13.13) · 시킨 메탈마스크(§19) (docs/SMARTSMT_INTEGRATION.md) ──────────────
+// 트랙에 맡긴 파트(PCB · 메탈마스크 · 부품)의 입고는 그 트랙의 입고 확인을 읽는다(lib/smartsmt-materials.ts). 읽을 데가 없는 자재는 담당자가 적는다(sp_smt_supplied).
 //   · 무엇이 사급인가는 견적서가 말한다 — 조립(smt)은 시켰는데 공정 목록에 없는 파트, 그리고 부품을 시켰어도 사급으로 표시된 줄.
-//   · 메탈마스크를 시켰으면 samplepcb 가 국내 업체에 직접 주문한다 — 트랙의 Case 가 없어 같은 기록에 적는다(in_house).
+//   · 시킨 메탈마스크(in_house)는 협력 Case 가 말한다(tracked) — 여기서는 "받지 않음"(보유한 것 재사용)만, 그것도 발주 전에만 적는다.
+//     Case 가 없는 의뢰(제조 파일 없음 · 재사용 · 옛 의뢰)는 입고도 여기서 적는다. 이미 적은 기록은 나중에 Case 가 생겨도 그대로 선다.
 //     메탈마스크는 시켰거나(in_house) 안 시켰거나(not_ordered) 둘 중 하나라 종류(kind)마다 기록이 섞이지 않는다.
 //   · 기록은 덧붙이기만 한다. 종류마다 마지막 줄이 지금 상태다(received 입고 확인 · waived 받지 않음 · undone 되돌림).
 //   · 입고 확인 또는 받지 않음이면 그 자재는 조립 시작을 막지 않는다.
@@ -25,7 +26,7 @@ const asRecord = (value: unknown): JsonRecord => (isRecord(value) ? value : {});
 /**
  * 순수 — 견적서의 공정 목록과 사급 부품 줄 수 → 직접 적을 자재.
  * 공정 목록이 없는 견적서는 전부 시킨 것으로 본다(견적서의 규칙). 조립을 시키지 않은 의뢰에는 사급이 없다 —
- * 시킨 메탈마스크(직접 조달)는 조립과 상관없이 싣는다(만들어 들여야 하는 것은 같다).
+ * 시킨 메탈마스크는 조립과 상관없이 싣는다(만들어 들여야 하는 것은 같다).
  */
 export function expectedSmtSupplied(
   processes: Prisma.JsonValue | null | undefined,
@@ -94,8 +95,18 @@ export interface SmtSuppliedEvent {
   createdAt: Date;
 }
 
+/** 시킨 메탈마스크의 협력 Case(§19) — 없으면 null. */
+export interface SmtStencilCase {
+  /** 협력사에 발주했다 — "받지 않음"으로 돌릴 수 없다. */
+  poIssued: boolean;
+}
+
 /** 순수 — 받을 자재와 기록(오래된 것부터) → 지금 상태. 받을 자재가 아닌 종류의 기록은 보이지 않는다. */
-export function resolveSmtSupplied(expects: readonly SmtSuppliedExpect[], events: readonly SmtSuppliedEvent[]): AdminSmtSuppliedType[] {
+export function resolveSmtSupplied(
+  expects: readonly SmtSuppliedExpect[],
+  events: readonly SmtSuppliedEvent[],
+  stencilCase: SmtStencilCase | null = null,
+): AdminSmtSuppliedType[] {
   return expects.map((expect) => {
     let last: SmtSuppliedEvent | null = null;
     for (const event of events) if (event.kind === expect.kind) last = event;
@@ -107,6 +118,8 @@ export function resolveSmtSupplied(expects: readonly SmtSuppliedExpect[], events
       at: settled?.createdAt.toISOString() ?? null,
       by: settled?.actor ?? null,
       note: settled?.note ?? null,
+      tracked: expect.reason === 'in_house' && stencilCase !== null,
+      waivable: status === 'waiting' && !(expect.reason === 'in_house' && stencilCase?.poIssued === true),
     };
   });
 }
@@ -129,8 +142,22 @@ export async function suppliedPartLinesFor(quote: SmtSuppliedQuote): Promise<num
   return lines;
 }
 
-/** 의뢰의 직접 적는 자재(사급 · 직접 조달)와 그 입고 — 견적이 없으면 빈 목록. */
-export async function loadSmtSupplied(orderRowId: bigint, quote: SmtSuppliedQuote | null): Promise<AdminSmtSuppliedType[]> {
+/** 메탈마스크를 이미 입고 확인 · 받지 않음으로 적었는가(마지막 기록 기준). */
+export async function isSmtStencilSettled(orderRowId: bigint): Promise<boolean> {
+  const last = await prisma.spSmtSupplied.findFirst({
+    where: { orderRefId: orderRowId, kind: 'stencil' },
+    orderBy: { id: 'desc' },
+    select: { action: true },
+  });
+  return last?.action === 'received' || last?.action === 'waived';
+}
+
+/** 의뢰의 직접 적는 자재(사급 · 시킨 메탈마스크)와 그 입고 — 견적이 없으면 빈 목록. */
+export async function loadSmtSupplied(
+  orderRowId: bigint,
+  quote: SmtSuppliedQuote | null,
+  stencilCase: SmtStencilCase | null = null,
+): Promise<AdminSmtSuppliedType[]> {
   if (quote === null) return [];
   const expects = expectedSmtSupplied(quote.processes, needsSuppliedPartLines(quote.processes) ? await suppliedPartLinesFor(quote) : 0);
   if (expects.length === 0) return [];
@@ -139,5 +166,5 @@ export async function loadSmtSupplied(orderRowId: bigint, quote: SmtSuppliedQuot
     orderBy: { id: 'asc' },
     select: { kind: true, action: true, note: true, actor: true, createdAt: true },
   });
-  return resolveSmtSupplied(expects, events);
+  return resolveSmtSupplied(expects, events, stencilCase);
 }

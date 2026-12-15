@@ -3,6 +3,7 @@ import type { SpOrderSpec, SpPartner, SpPcbRfq } from '@prisma/client';
 import type {
   AdminPcbRfqCaseItemType,
   AdminPcbRfqViewType,
+  AdminSmtTagType,
   PartnerPcbRfqDetailType,
   PartnerPcbRfqListItemType,
   PartnerPcbSpecFileType,
@@ -13,9 +14,9 @@ import type {
 import { PCB_CURRENCIES, PCB_RFQ_STATUSES, pcbMdQuoteAmount } from '@sp/api-contract';
 import { prisma } from './prisma';
 import { getPcbExchangeRate, roundPcbAmount } from './exchange-rate';
-import { getCartOrderLinks, getOrderInfoByCtId } from './g5-db';
+import { getCartOrderLinks, getCartStates, getOrderInfoByCtId } from './g5-db';
 import { loadPcbCustomerNames } from './pcb-customer';
-import { loadSmtTags } from './smartsmt-part-gate';
+import { loadSmtParentCtIds, loadSmtTags } from './smartsmt-part-gate';
 import { isPcbOrderFulfillmentClosed } from './pcb-order-cancel';
 import { toCapabilities } from './partner';
 
@@ -862,6 +863,15 @@ export const pcbRfqCaseTabOf = (agg: {
       ? 'quoted'
       : 'pending';
 
+/** SMT 의뢰의 메탈마스크 가운데 그 의뢰가 이미 주문된 것 — key = String(specId). */
+const loadOrderedSmtMasks = async (tags: ReadonlyMap<string, AdminSmtTagType>): Promise<Set<string>> => {
+  const masks = [...tags].flatMap(([key, tag]) => (tag.kind === 'stencil' ? [BigInt(key)] : []));
+  if (masks.length === 0) return new Set();
+  const parentCtIds = await loadSmtParentCtIds('pcb', masks);
+  const states = await getCartStates([...new Set(parentCtIds.values())]);
+  return new Set([...parentCtIds].flatMap(([key, ctId]) => (states.get(ctId) === 'ordered' ? [key] : [])));
+};
+
 export const loadAdminPcbRfqCases = async (): Promise<
   { item: AdminPcbRfqCaseItemType; tab: AdminPcbRfqCaseTab }[]
 > => {
@@ -887,6 +897,7 @@ export const loadAdminPcbRfqCases = async (): Promise<
     }),
   );
   const smtTags = await loadSmtTags('pcb', [...bySpec.keys()].map((key) => BigInt(key)));
+  const orderedMasks = await loadOrderedSmtMasks(smtTags);
   const result: { item: AdminPcbRfqCaseItemType; tab: AdminPcbRfqCaseTab }[] = [];
   for (const list of bySpec.values()) {
     const first = list[0];
@@ -922,7 +933,8 @@ export const loadAdminPcbRfqCases = async (): Promise<
       tab: pcbRfqCaseTabOf({
         anySelected: selected !== undefined,
         anyReplied,
-        priced: spec.finalPrice !== null,
+        // 주문된 SMT 의뢰의 메탈마스크는 확정가가 필요 없다(고객 금액이 정해졌다) — 확정가 대기에 세우지 않는다.
+        priced: spec.finalPrice !== null || orderedMasks.has(spec.id.toString()),
       }),
     });
   }

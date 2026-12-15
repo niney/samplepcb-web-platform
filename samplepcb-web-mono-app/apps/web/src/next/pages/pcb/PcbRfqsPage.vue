@@ -9,7 +9,8 @@ import { useAdminPcbTodoCounts } from '@/admin/useAdminPcbCases';
 import { useListOrigin } from '@/next/lib/admin-origin';
 import { useRowSelection } from '@/admin/useRowSelection';
 import { fmtPcbAmount, pcbKrwSuffix } from '@/lib/pcb-money';
-import { pcbCaseTo, queryPage, queryString, queryTab, replacePcbListQuery } from '@/next/pcb-navigation';
+import { usePcbTrack } from '@/next/lib/pcb-track';
+import { queryPage, queryString, queryTab, replacePcbListQuery } from '@/next/pcb-navigation';
 import { Button } from '@/next/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/next/components/ui/tooltip';
@@ -41,6 +42,7 @@ type RfqTabKey = AdminPcbRfqTabType | 'todo';
 
 const route = useRoute();
 const router = useRouter();
+const track = usePcbTrack();
 const TAB_KEYS: readonly RfqTabKey[] = ['todo', 'pending', 'quoted', 'awaiting_price', 'priced', 'all'];
 const initialTab = queryTab(route.query.tab, TAB_KEYS, 'todo');
 const tab = ref<RfqTabKey>(initialTab);
@@ -66,14 +68,18 @@ const tabs = computed<QueueTab<RfqTabKey>[]>(() => [
   { key: 'todo', label: '요청 대기', count: todoRfq.value, attention: true },
   { key: 'pending', label: '회신 대기', count: counts.value?.pending ?? null },
   { key: 'quoted', label: '선정 대기', count: counts.value?.quoted ?? null, attention: true },
-  { key: 'awaiting_price', label: '확정가 대기', count: counts.value?.awaiting_price ?? null, attention: true },
+  { key: 'awaiting_price', label: `${track.priceLabel} 대기`, count: counts.value?.awaiting_price ?? null, attention: true },
   { key: 'priced', label: '견적 완료', count: counts.value?.priced ?? null },
   { key: 'all', label: '전체', count: counts.value?.all ?? null },
 ]);
 
 // 머리 설명 — 요청 대기 탭은 다른 목록(스펙 축)이라 그 큐가 무엇인지를 말한다.
 const description = computed(() =>
-  tab.value === 'todo'
+  track.mask
+    ? tab.value === 'todo'
+      ? '협력사 견적요청을 아직 보내지 않은 SMT 의뢰의 메탈마스크입니다 — 행을 열어 RFQ 패널에서 시작하세요.'
+      : '협력사 견적요청부터 선정·공급가까지 — 공급가를 등록하면 SMT 견적의 메탈마스크 금액이 그 값으로 바뀝니다(등록 전이어도 SMT 견적은 보낼 수 있습니다).'
+    : tab.value === 'todo'
     ? '협력사 견적요청을 아직 보내지 않은 건입니다 — 행을 열어 RFQ 패널에서 시작하세요. 레거시 이관 건은 이 큐에서 제외됩니다.'
     : '협력사 견적요청부터 선정·확정가까지 — 배정·비교·선정은 Case 상세의 RFQ 패널에서 합니다.',
 );
@@ -128,13 +134,13 @@ const waitingDays = (row: AdminPcbRfqCaseItemType): number | null =>
     : Math.max(0, Math.floor((Date.now() - new Date(row.latestRequestedAt).getTime()) / 86_400_000));
 
 function openCase(specId: number): void {
-  void router.push(pcbCaseTo(specId, 'rfqs', route.fullPath));
+  void router.push(track.caseTo(specId, 'rfqs', route.fullPath));
 }
 </script>
 
 <template>
   <div class="flex flex-col">
-    <PageHeader title="PCB 견적요청" :description="description" inline />
+    <PageHeader :title="`${track.noun} 견적요청`" :description="description" inline />
 
     <QueueTabs v-model="tab" :tabs="tabs" variant="pill" class="mt-[22px]" />
 
@@ -185,7 +191,7 @@ function openCase(specId: number): void {
               <TableHead>고객명</TableHead>
               <TableHead>분류/수량</TableHead>
               <TableHead class="text-center">상태</TableHead>
-              <TableHead>확정가</TableHead>
+              <TableHead>{{ track.priceLabel }}</TableHead>
               <TableHead>선정 협력사</TableHead>
               <TableHead>마진</TableHead>
               <TableHead>최근 요청</TableHead>
@@ -238,7 +244,7 @@ function openCase(specId: number): void {
               </TableCell>
               <TableCell>
                 <span v-if="row.finalPrice !== null" class="text-adm-ink text-sm leading-4 font-bold tabular-nums">
-                  {{ fmtPcbAmount('KRW', row.finalPrice) }}
+                  {{ fmtPcbAmount('KRW', track.priceOf(row.finalPrice)) }}
                 </span>
                 <span v-else class="text-adm-ink-4 text-sm leading-4">-</span>
               </TableCell>

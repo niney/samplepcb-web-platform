@@ -70,6 +70,7 @@ const {
   canSubstituteReopen,
   substituteReopen,
   poColCount,
+  smtMask,
 } = usePcbCaseContext();
 
 const stencil = computed(() => props.po.track === 'stencil');
@@ -155,7 +156,7 @@ const canUpload = computed(() => isLatest.value && props.po.status === 'issued' 
 const uploadKinds = computed<{ type: PcbEqFileTypeType; label: string; title: string }[]>(() =>
   stencil.value
     ? [
-        { type: 'coord', label: '좌표파일', title: '좌표파일 대행 첨부 — 확인 후 고객도 내려받게 됩니다.' },
+        { type: 'coord', label: '좌표파일', title: smtMask.value ? '좌표파일 대행 첨부(선택)' : '좌표파일 대행 첨부 — 확인 후 고객도 내려받게 됩니다.' },
         { type: 'inquiry', label: '문의 사진', title: '고객문의사항에 곁들일 사진 대행 첨부(선택 · 여러 장 가능)' },
       ]
     : [
@@ -345,7 +346,7 @@ const canProxyReopen = computed(() => isLatest.value && proxy.value && canSubsti
                 <Button
                   variant="adm-primary"
                   size="adm-xs"
-                  :title="stencil ? '확인하면 좌표파일이 고객 주문내역에서 내려받기 가능해집니다(통보는 없습니다).' : undefined"
+                  :title="stencil && !smtMask ? '확인하면 좌표파일이 고객 주문내역에서 내려받기 가능해집니다(통보는 없습니다).' : undefined"
                   @click="void approvePo(po)"
                 >
                   {{ pcbEqForwardLabel('eq_requested', po.track) }}

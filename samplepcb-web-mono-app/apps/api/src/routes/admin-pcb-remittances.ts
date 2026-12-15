@@ -4,21 +4,21 @@ import {
   AdminPcbRemittanceDetailResponse,
   AdminPcbRemittanceListQuery,
   AdminPcbRemittanceListResponse,
+  AdminPcbRemittancePartnerQuery,
   AdminPcbRemittancePartnerResponse,
   PcbRemittanceCreateBody,
   PcbRemittanceMutationResponse,
   PcbRemittancePatchBody,
   resolvePcbPoTrack,
-  type AdminPcbRemittanceItemType,
   type AdminPcbRemittancePartnerCurrencyType,
   type AdminPcbRemittancePartnerRowType,
   type PcbRemittanceCurrencyTotalType,
-  type PcbRemittanceStatusType,
 } from '@sp/api-contract';
 import { prisma } from '../lib/prisma';
 import { loadPcbCustomerNames } from '../lib/pcb-customer';
-import { loadSmtTags } from '../lib/smartsmt-part-gate';
+import { loadSmtTags, matchesOrigin } from '../lib/smartsmt-part-gate';
 import { asPcbPoStatus } from '../lib/pcb-po';
+import { isPcbRemittanceInTab, loadAdminPcbRemittanceRows } from '../lib/pcb-remittance-rows';
 import {
   createPcbRemittance,
   deletePcbRemittance,
@@ -36,7 +36,6 @@ import {
 } from '../lib/pcb-remittance';
 import { collectMultipart } from '../lib/market';
 import { downloadFromFileServer } from '../lib/file-server';
-import { matchesPcbLastRemittedRange } from '../lib/pcb-remittance-filter';
 
 // ── 관리자 송금 워크큐(P3.11) — docs/PCB_PARTNER_TRACK.md D15 ────────────────
 // 역할별 워크큐 교리(D12) 그대로: 첫 탭 = 이 역할(경리·재무)이 시작해야 할 대기 큐 =
@@ -54,30 +53,6 @@ const RemittanceParams = PoParams.extend({ remittanceId: z.coerce.bigint() });
 const RemittanceFileParams = RemittanceParams.extend({ fileId: z.coerce.bigint() });
 
 const ApiError = z.object({ error: z.string(), message: z.string() });
-
-const isLegacySpec = (specJson: unknown): boolean =>
-  typeof specJson === 'object' && specJson !== null && '_legacy' in specJson;
-
-/** 검색어가 견적번호면 그 specId — 화면 표기 'Q21145' 와 숫자 '21145' 를 둘 다 받는다. */
-const specIdOf = (q: string): bigint | null => {
-  const m = /^[Qq]?(\d+)$/.exec(q);
-  return m?.[1] === undefined ? null : BigInt(m[1]);
-};
-
-/** 목록 검색 — 프로젝트·협력사·고객명·아이디·견적번호. 고객명은 g5 파생이라 DB where 로
- *  거를 수 없어(prisma 는 sp 스키마만 안다) 행을 만든 뒤 여기서 판정한다. 이 라우트는
- *  검색이 없을 때도 전량을 로드하므로(위 loadRows 주석) 모수 비용은 그대로다. */
-const matchesRemittanceQuery = (row: AdminPcbRemittanceItemType, q: string): boolean => {
-  const needle = q.toLowerCase();
-  const specId = specIdOf(q);
-  return (
-    row.projectName.toLowerCase().includes(needle) ||
-    row.partnerName.toLowerCase().includes(needle) ||
-    row.customerName.toLowerCase().includes(needle) ||
-    (row.mbId ?? '').toLowerCase().includes(needle) ||
-    (specId !== null && BigInt(row.specId) === specId)
-  );
-};
 
 /** 통화별 소계 — 목록(탭·검색 전체 모수)과 협력사별 집계가 같은 방식으로 센다. */
 const sumByCurrency = (
@@ -104,106 +79,14 @@ const sumByCurrency = (
 export const adminPcbRemittanceRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) => {
   fastify.addHook('preHandler', fastify.requireAdmin);
 
-  /** 발주서 + 스펙 + 협력사 + 지급 요약을 한 벌로. 탭 필터는 요약(합계) 기준이라
-   *  여기서 전량을 만든 뒤 걸러낸다. PCB 발주 모수가 작아(수천 단위) 충분하며,
-   *  더 커지면 sp_pcb_po ⟕ sp_pcb_remittance GROUP BY 집계 SQL 로 바꾼다. */
-  const loadRows = async (filters: {
-    q?: string;
-    partnerId?: number;
-    lastRemittedFrom?: string;
-    lastRemittedTo?: string;
-  }): Promise<AdminPcbRemittanceItemType[]> => {
-    const q = filters.q?.trim() ?? '';
-    const pos = await prisma.spPcbPo.findMany({
-      where: {
-        parentPartnerId: 0n, // 관리자 지급분만 — 하위 발주 지급 주체는 MD(이중 지급 방지)
-        ...(filters.partnerId === undefined ? {} : { partnerId: BigInt(filters.partnerId) }),
-      },
-      include: {
-        spec: {
-          select: {
-            id: true,
-            projectName: true,
-            specJson: true,
-            mbId: true,
-            ctId: true,
-            category: true, // 공정 트랙 파생(라벨) — resolvePcbPoTrack
-          },
-        },
-        partner: { select: { id: true, name: true } },
-      },
-      orderBy: { issuedAt: 'desc' },
-    });
-    const [summaries, freeKeys, customerNames, smtTags] = await Promise.all([
-      loadRemittanceSummaries(pos),
-      loadFreeAsRoundKeys(pos),
-      loadPcbCustomerNames(
-        pos.map((po) => ({ specId: po.specId, mbId: po.spec.mbId, ctId: po.spec.ctId })),
-      ),
-      loadSmtTags(
-        'pcb',
-        pos.map((po) => po.specId),
-      ),
-    ]);
-    const rows = pos.map((po) => {
-      const isFreeAs = isFreeAsPo(freeKeys, po);
-      const summary =
-        summaries.get(po.id.toString()) ??
-        summarizePcbRemittances({ currency: po.currency, priceOriginal: po.priceOriginal }, []);
-      return {
-        poId: Number(po.id),
-        specId: Number(po.specId),
-        projectName: po.spec.projectName,
-        mbId: po.spec.mbId,
-        customerName: customerNames.get(po.specId.toString()) ?? '',
-        smt: smtTags.get(po.specId.toString()) ?? null,
-        partnerId: Number(po.partnerId),
-        partnerName: po.partner.name,
-        poStatus: asPcbPoStatus(po.status),
-        poTrack: resolvePcbPoTrack(po.spec.category),
-        paymentTerms: po.paymentTerms,
-        remittanceDueOn:
-          po.remittanceDueOn === null ? null : po.remittanceDueOn.toISOString(),
-        issuedAt: po.issuedAt.toISOString(),
-        deliveryDate: po.deliveryDate === null ? null : po.deliveryDate.toISOString(),
-        reorderRound: po.reorderRound,
-        isLegacy: isLegacySpec(po.spec.specJson),
-        isFreeAs,
-        // 무상 A/S — 지급할 것이 없다: 잔액만 0 으로 눕힌다(발주가·기왕의 송금액은 사실 그대로).
-        summary: isFreeAs ? { ...summary, balance: 0 } : summary,
-      };
-    });
-    // 최근 송금일은 원장 전체에서 만든 summary.lastRemittedOn을 기준으로 한다. 기간 중
-    // 송금 존재 여부로 거르면 화면의 '최근 송금' 날짜와 필터 결과가 서로 달라진다.
-    const dateRows = rows.filter((row) =>
-      matchesPcbLastRemittedRange(
-        row.summary.lastRemittedOn,
-        filters.lastRemittedFrom,
-        filters.lastRemittedTo,
-      ),
-    );
-    return q === '' ? dateRows : dateRows.filter((row) => matchesRemittanceQuery(row, q));
-  };
-
-  // 무상 A/S 행은 지급 대기 축(pending/partial/done) 어디에도 서지 않는다 — '전체' 전용.
-  const inTab = (row: AdminPcbRemittanceItemType, tab: string): boolean => {
-    if (tab === 'all') return true;
-    if (row.isFreeAs) return false;
-    const status: PcbRemittanceStatusType = row.summary.status;
-    return tab === 'pending'
-      ? status === 'unpaid'
-      : tab === 'partial'
-        ? status === 'partial'
-        : status === 'paid' || status === 'over';
-  };
-
   // ── GET /pcb-remittances — 워크큐 목록 ──────────────────────────────────────
   fastify.get(
     '/pcb-remittances',
     { schema: { querystring: AdminPcbRemittanceListQuery, response: { 200: AdminPcbRemittanceListResponse } } },
     async (request) => {
       const { tab, page, pageSize } = request.query;
-      const rows = await loadRows({
+      const rows = await loadAdminPcbRemittanceRows({
+        origin: request.query.origin,
         ...(request.query.q === undefined ? {} : { q: request.query.q }),
         ...(request.query.partnerId === undefined ? {} : { partnerId: request.query.partnerId }),
         ...(request.query.lastRemittedFrom === undefined
@@ -214,12 +97,12 @@ export const adminPcbRemittanceRoutes: FastifyPluginCallbackZod = (fastify, _opt
           : { lastRemittedTo: request.query.lastRemittedTo }),
       });
       const counts = {
-        pending: rows.filter((r) => inTab(r, 'pending')).length,
-        partial: rows.filter((r) => inTab(r, 'partial')).length,
-        done: rows.filter((r) => inTab(r, 'done')).length,
+        pending: rows.filter((r) => isPcbRemittanceInTab(r, 'pending')).length,
+        partial: rows.filter((r) => isPcbRemittanceInTab(r, 'partial')).length,
+        done: rows.filter((r) => isPcbRemittanceInTab(r, 'done')).length,
         all: rows.length,
       };
-      const filtered = rows.filter((r) => inTab(r, tab));
+      const filtered = rows.filter((r) => isPcbRemittanceInTab(r, tab));
       const start = (page - 1) * pageSize;
       return {
         result: true as const,
@@ -240,14 +123,16 @@ export const adminPcbRemittanceRoutes: FastifyPluginCallbackZod = (fastify, _opt
   // 목록과 같은 모수 규율: 관리자 지급분(parentPartnerId=0)만, 무상 A/S 회차는 제외.
   fastify.get(
     '/pcb-remittances/partners',
-    { schema: { response: { 200: AdminPcbRemittancePartnerResponse } } },
-    async () => {
+    { schema: { querystring: AdminPcbRemittancePartnerQuery, response: { 200: AdminPcbRemittancePartnerResponse } } },
+    async (request) => {
       const allPos = await prisma.spPcbPo.findMany({
         where: { parentPartnerId: 0n },
         include: { partner: { select: { id: true, name: true, country: true } } },
       });
-      const freeKeys = await loadFreeAsRoundKeys(allPos);
-      const pos = allPos.filter((po) => !isFreeAsPo(freeKeys, po));
+      const [freeKeys, smtTags] = await Promise.all([loadFreeAsRoundKeys(allPos), loadSmtTags('pcb', allPos.map((po) => po.specId))]);
+      const pos = allPos.filter(
+        (po) => !isFreeAsPo(freeKeys, po) && matchesOrigin(request.query.origin, smtTags.get(po.specId.toString()) ?? null),
+      );
       const [summaries, krwPaidMap] = await Promise.all([
         loadRemittanceSummaries(pos),
         loadRemittanceKrwPaid(pos),

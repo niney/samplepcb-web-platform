@@ -29,6 +29,7 @@ const {
   selectMut,
   selectFinalValid,
   submitSelect,
+  smtMask,
 } = usePcbCaseContext();
 
 const onOpenChange = (open: boolean): void => {
@@ -62,23 +63,28 @@ const onOpenChange = (open: boolean): void => {
           원가(KRW 환산): <b class="text-foreground tabular-nums">₩{{ selectCostKrw.toLocaleString() }}</b>
         </p>
         <Panel v-if="canPriceInSelect" muted>
-          <p class="text-sm font-medium">판매가(확정가) 함께 등록 — 고객 결제액의 기준</p>
+          <p class="text-sm font-medium">{{ smtMask ? '공급가 함께 등록 — SMT 견적의 메탈마스크 금액' : '판매가(확정가) 함께 등록 — 고객 결제액의 기준' }}</p>
           <div class="mt-2 flex gap-2">
             <Field class="w-24 shrink-0">
               <FieldLabel for="pcb-select-margin">마진 %</FieldLabel>
               <Input id="pcb-select-margin" v-model="selectMargin" type="text" inputmode="decimal" @input="syncFinalFromMargin" />
             </Field>
             <Field class="min-w-0 flex-1">
-              <FieldLabel for="pcb-select-final">판매가 (VAT 포함, ₩)</FieldLabel>
+              <FieldLabel for="pcb-select-final">{{ smtMask ? '공급가 (VAT 별도, ₩)' : '판매가 (VAT 포함, ₩)' }}</FieldLabel>
               <Input id="pcb-select-final" v-model="selectFinal" type="text" inputmode="numeric" @input="syncMarginFromFinal" />
             </Field>
           </div>
           <p class="text-muted-foreground mt-2 text-xs">
-            판매가 = 원가 KRW × (1+마진%) × 1.1(VAT). 비워 두고 [선정만] 하면 나중에 [확정가 등록]에서 정합니다.
+            <template v-if="smtMask">
+              공급가 = 원가 KRW × (1+마진%). SMT 견적에서 간접비·이윤이 따로 붙습니다. 비워 두고 [선정만] 하면 나중에 [공급가 등록]에서 정합니다.
+            </template>
+            <template v-else>
+              판매가 = 원가 KRW × (1+마진%) × 1.1(VAT). 비워 두고 [선정만] 하면 나중에 [확정가 등록]에서 정합니다.
+            </template>
           </p>
         </Panel>
         <p class="text-muted-foreground text-xs">
-          선정하면 같은 트랙의 다른 회신은 '미선정'이 됩니다.<template v-if="!canPriceInSelect"> 진행 중 주문 건 — 판매가 없이 원가 선정만 합니다.</template>
+          선정하면 같은 트랙의 다른 회신은 '미선정'이 됩니다.<template v-if="!canPriceInSelect"> {{ smtMask ? '이미 주문된 SMT 의뢰 — 고객 금액이 정해져' : '진행 중 주문 건 —' }} {{ smtMask ? '공급가' : '판매가' }} 없이 원가 선정만 합니다.</template>
         </p>
       </div>
 
@@ -86,7 +92,7 @@ const onOpenChange = (open: boolean): void => {
         <Button variant="outline" @click="selectTarget = null">취소</Button>
         <template v-if="canPriceInSelect">
           <Button variant="secondary" :disabled="selectMut.isPending.value" @click="void submitSelect(false)">선정만</Button>
-          <Button :disabled="selectMut.isPending.value || !selectFinalValid" @click="void submitSelect(true)">선정 + 확정가 등록</Button>
+          <Button :disabled="selectMut.isPending.value || !selectFinalValid" @click="void submitSelect(true)">선정 + {{ smtMask ? '공급가' : '확정가' }} 등록</Button>
         </template>
         <Button v-else :disabled="selectMut.isPending.value" @click="void submitSelect(false)">선정 확정</Button>
       </DialogFooter>
