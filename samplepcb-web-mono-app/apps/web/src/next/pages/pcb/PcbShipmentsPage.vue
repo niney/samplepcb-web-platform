@@ -155,7 +155,7 @@ const SHIP_TAB_DESCRIPTION: Readonly<Record<ShipTabKey, string>> = {
   pending: '자사 차례(입고 확인 · 수취 처리 · Case ID 입력)인 발송입니다 — 조작은 Case 상세의 선적 줄에서 합니다.',
   active: '협력사가 보낸 뒤 이동 중인 발송입니다 — 운송장으로 위치를 확인하세요.',
   received: embedded
-    ? '입고 확인이 끝난 발송입니다 — 자재가 모두 모이면 SMT 「조립·배송」에서 조립을 시작합니다.'
+    ? '입고 확인이 끝난 발송입니다 — 자재가 모두 모이면 SMT 「생산·납품」에서 생산을 시작합니다.'
     : '입고 확인이 끝난 발송입니다 — 그 주문은 아래 고객 배송으로 넘어갑니다.',
   all: '협력사 발송부터 자사 입고까지 모든 발송입니다 — 조작은 Case 상세의 선적 줄에서 합니다.',
 };
@@ -169,7 +169,7 @@ const orderFilters = ref<AdminPcbOrderFilters>({
   tab: queryTab(route.query.customerTab, ['to_ship', 'shipping'] as const, 'to_ship'),
   q: initialSearch,
 });
-// SMT 메뉴의 탭 안(§13.20)에서는 이 칸을 그리지 않는다 — SMT 의뢰의 고객 배송은 SMT 「조립·배송」에서 하고, 이 칸의 주문 축은 출처로 거를 수 없다.
+// SMT 메뉴의 탭 안(§13.20)에서는 이 칸을 그리지 않는다 — SMT 의뢰의 고객 배송은 SMT 「생산·납품」에서 하고, 이 칸의 주문 축은 출처로 거를 수 없다.
 const orderQuery = useAdminPcbOrderWork(orderFilters, !embedded);
 const orderRows = computed(() => orderQuery.data.value?.data.items ?? []);
 const orderTotal = computed(() => orderQuery.data.value?.data.total ?? 0);
@@ -278,7 +278,7 @@ function openCase(specId: number): void {
       inline
       :description="
         embedded
-          ? '협력사 → 자사 입고를 봅니다 — 협력사 선적 조작은 Case 상세에서 합니다. SMT 의뢰의 고객 배송은 「조립·배송」에서 합니다.'
+          ? '협력사 → 자사 입고를 봅니다 — 협력사 선적 조작은 Case 상세에서 합니다. SMT 의뢰의 고객 배송은 「생산·납품」에서 합니다.'
           : '들어오는 것(협력사 → 자사 입고)과 나갈 것(자사 → 고객)을 위아래로 봅니다 — 협력사 선적 조작은 Case 상세, 고객 발송·구매확정은 여기서 합니다.'
       "
     />

@@ -5,7 +5,7 @@ import { Prisma } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import auth from '../plugins/auth';
 import { deleteFromFileServer, downloadFromFileServer } from '../lib/file-server';
-import type { AdminSmtAssemblyType, AdminSmtLogiItemType, AdminSmtOrderTrackType, AdminSmtPoBoardItemType, AdminSmtShopOrderType } from '@sp/api-contract';
+import type { AdminSmtAssemblyType, AdminSmtLogiItemType, AdminSmtOrderTrackType, AdminSmtPoBoardItemType, AdminSmtQueueItemType, AdminSmtShopOrderType, SmtQueueBucket } from '@sp/api-contract';
 import { getMembersByIds } from '../lib/g5-db';
 import type * as G5Db from '../lib/g5-db';
 import { buildSampleEnvelope } from '../lib/smartsmt-sample';
@@ -82,7 +82,7 @@ vi.mock('../lib/smartsmt-pricing', async (original) => ({
 vi.mock('../lib/smartsmt-assembly', () => ({ loadSmtAssembly: vi.fn(), moveSmtAssembly: vi.fn(), recordSmtSupplied: vi.fn() }));
 // 클레임 사진 정리(§13.14) — 의뢰를 지울 때 함께 부른다. 정리 자체는 smartsmt-claim 이 지킨다.
 vi.mock('../lib/smartsmt-claim', () => ({ deleteSmtClaimFilesOfOrders: vi.fn() }));
-// 조립 · 배송 큐 — 줄을 만드는 일은 lib 시험이 본다. 칸 세기(countSmtQueue)는 진짜를 쓴다.
+// 생산 · 납품 목록 — 줄을 만드는 일은 lib 시험이 본다. 칸 세기(countSmtQueue)는 진짜를 쓴다.
 vi.mock('../lib/smartsmt-queue', async (original) => ({ ...(await original<typeof SmartsmtQueue>()), loadSmtQueueItems: vi.fn() }));
 // 발주·EQ 「전체」(§20) — 묶음을 만드는 일은 lib/smartsmt-po-board.test.ts 가 본다. 거르기 · 세기는 진짜를 쓴다.
 vi.mock('../lib/smartsmt-po-board', async (original) => ({ ...(await original<typeof SmartsmtPoBoard>()), loadSmtPoBoard: vi.fn() }));
@@ -470,34 +470,46 @@ describe('SmartSMT 관리자 API — 이행 파트 (docs §13.6)', () => {
   });
 });
 
-describe('SmartSMT 관리자 API — 조립 · 배송 큐 (docs §13.9)', () => {
-  const row = (orderRowId: number, bucket: 'materials' | 'ready' | 'working' | 'to_ship' | 'shipped') => ({
+describe('SmartSMT 관리자 API — 생산 · 납품 목록 (docs §13.9 · §23)', () => {
+  const row = (orderRowId: number, bucket: SmtQueueBucket): AdminSmtQueueItemType => ({
     orderRowId,
     orderId: `O-${String(orderRowId)}`,
     title: `의뢰 ${String(orderRowId)}`,
     quoteRowId: 70,
     odId: '2026120512345678',
-    odStatus: bucket === 'shipped' ? '배송' : '입금',
+    odStatus: bucket === 'shipping' ? '배송' : bucket === 'closed' ? '완료' : '입금',
     orderedAt: '2026-12-05 10:00:00',
     mbId: 'hong123',
     customerName: '홍길동',
-    stage: bucket === 'to_ship' || bucket === 'shipped' ? ('done' as const) : bucket === 'working' ? ('assembling' as const) : ('none' as const),
+    dueOn: null,
+    quantity: 20,
+    stage: bucket === 'materials' || bucket === 'ready' ? 'none' : bucket === 'working' ? 'assembling' : 'done',
+    stageAt: null,
+    stageBy: null,
+    assembled: true,
     materialsReady: bucket !== 'materials',
-    waiting: bucket === 'materials' ? (['pcb'] as ('pcb' | 'stencil' | 'parts')[]) : [],
+    arrived: bucket === 'materials' ? 2 : 3,
+    materialTotal: 3,
+    waiting: bucket === 'materials' ? ['pcb'] : [],
     waitingSupplied: [],
     openEqs: 0,
+    waitingMates: [],
+    delivery: null,
     bucket,
   });
 
   it('칸으로 거르고 칸마다 수를 준다 — 거르기 전 전체에서 센다', async () => {
-    queueItems.mockResolvedValue([row(1, 'materials'), row(2, 'ready'), row(3, 'ready'), row(4, 'to_ship'), row(5, 'shipped')]);
+    queueItems.mockResolvedValue([row(1, 'materials'), row(2, 'ready'), row(3, 'ready'), row(4, 'to_ship'), row(5, 'shipping')]);
     const all = await call('GET', '/smt/assembly-queue');
     expect(all.statusCode).toBe(200);
-    expect(all.json<Body>().data).toMatchObject({ total: 5, counts: { materials: 1, ready: 2, working: 0, toShip: 1, shipped: 1, all: 5 } });
+    expect(all.json<Body>().data).toMatchObject({ total: 5, counts: { ready: 2, working: 0, toShip: 1, shipping: 1, all: 5 } });
     const ready = await call('GET', '/smt/assembly-queue?tab=ready&pageSize=1&page=2');
     expect(ready.json<Body>().data).toMatchObject({ total: 2, page: 2, counts: { ready: 2, all: 5 } });
     expect(ready.json<Body>().data.items).toEqual([expect.objectContaining({ orderRowId: 3, bucket: 'ready' })]);
-    expect((await call('GET', '/smt/assembly-queue?tab=nope')).statusCode).toBe(400);
+    // 자재가 덜 들어온 의뢰는 「전체」에만 있다 — 「선적·입고」의 일이라 탭이 없다(§23).
+    expect((await call('GET', '/smt/assembly-queue?tab=materials')).statusCode).toBe(400);
+    // 건수는 검색어를 건 뒤에 센다.
+    expect((await call('GET', `/smt/assembly-queue?q=${encodeURIComponent('의뢰 4')}`)).json<Body>().data).toMatchObject({ total: 1, counts: { ready: 0, toShip: 1, all: 1 } });
   });
 });
 
@@ -603,12 +615,17 @@ describe('SmartSMT 관리자 API — 메뉴 배지 (docs §13.20)', () => {
 describe('SmartSMT 관리자 API — SMT 조립 (docs §13.7)', () => {
   const assembly = (over: Partial<AdminSmtAssemblyType> = {}): AdminSmtAssemblyType => ({
     stage: 'none',
+    assembled: true,
+    arrived: 0,
+    materialTotal: 0,
     materialsReady: true,
     waiting: [],
     supplied: [],
     waitingSupplied: [],
     openEqs: 0,
-    next: 'assembling',
+    waitingMates: [],
+    delivery: null,
+    next: 'kitting',
     prev: null,
     blockReason: null,
     odId: '2026120512345678',

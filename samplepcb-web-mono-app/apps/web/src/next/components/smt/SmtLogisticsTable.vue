@@ -5,11 +5,9 @@ import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, Undo2Icon } from '@luci
 import type { AdminSmtLogiItemType, AdminSmtLogiRowType, AdminSmtSuppliedType } from '@sp/api-contract';
 import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
-import { Spinner } from '@/next/components/ui/spinner';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
-import CustomerShipDialog from '@/next/components/pcb/CustomerShipDialog.vue';
 import { useSmtFulfillment, type SmtFulfillmentSource } from './smt-fulfillment';
 import {
   SMT_LOGI_KIND_LABELS,
@@ -30,17 +28,17 @@ import {
 } from './smt-logistics-board';
 
 // 입고 현황 — 의뢰 하나의 자재가 어디서 어떻게 오고 있고 들어왔는가(docs/SMARTSMT_INTEGRATION.md §22). 부품은 업체별로 편다.
-// 자재가 모이면 조립을 시작하므로 SMT 조립 줄도 여기 선다.
+// 자재가 모두 들어오면 그다음은 「생산·납품」 탭의 일이다(§23) — 다 들어왔다고 알리고 그리로 보낸다.
 //
 // 선적 처리 · 입고 확인은 그 트랙의 Case 에서 한다 — 통관 · 포장 · 수량 스캔 · 부족분이 거기 있다. 여기서 적는 것은 말해 줄 Case 가
-// 없는 자재(사급 · Case 없는 메탈마스크)의 입고와 조립 · 배송이고, 「견적」 탭의 진행 줄과 같은 함수(useSmtFulfillment)다.
+// 없는 자재(사급 · Case 없는 메탈마스크)의 입고이고, 「견적」 탭의 진행 줄과 같은 함수(useSmtFulfillment)다.
 // 시킨 메탈마스크를 만들지 않기로 하는 [받지 않음…]은 발주 대신 하는 결정이라 「발주·EQ」 탭에 있다.
 const props = defineProps<{
   item: AdminSmtLogiItemType;
-  /** 파트 · 조립의 진행 — 읽지 못했으면 null(Case 로 가는 단추만 남는다). */
+  /** 파트 · 생산의 진행 — 읽지 못했으면 null(Case 로 가는 단추만 남는다). */
   progress: SmtFulfillmentSource | null;
 }>();
-const emit = defineEmits<{ eq: []; po: [] }>();
+const emit = defineEmits<{ po: []; production: [] }>();
 
 const route = useRoute();
 const fulfillment = useSmtFulfillment(() => props.progress);
@@ -110,7 +108,12 @@ const rows = computed(() =>
   }),
 );
 
-const assembly = computed(() => fulfillment.assembly);
+/** 다 들어왔는데 아직 손대지 않았다 — 생산을 시작하거나(조립을 시키지 않았으면) 바로 보낸다. */
+const ready = computed(() => {
+  const a = fulfillment.assembly?.a;
+  if (a?.blockReason !== null || a.stage !== 'none') return null;
+  return a.materialsReady ? { assembled: a.assembled } : null;
+});
 const legsOpen = ref(true);
 </script>
 
@@ -121,6 +124,10 @@ const legsOpen = ref(true);
     </template>
     <template #notice>
       <NoticeBand v-if="fulfillment.error !== null" tone="destructive" role="alert" data-testid="smt-logi-error">{{ fulfillment.error.text }}</NoticeBand>
+      <NoticeBand v-if="ready !== null" tone="success" data-testid="smt-logi-ready">
+        자재가 모두 들어왔습니다 — {{ ready.assembled ? '생산을 시작할 수 있습니다' : '조립을 시키지 않은 의뢰라 바로 배송할 수 있습니다' }}
+        <Button variant="link" size="xs" data-testid="smt-logi-production" @click="emit('production')">생산·납품 보기</Button>
+      </NoticeBand>
     </template>
     <Table class="min-w-[1090px] table-fixed">
       <colgroup>
@@ -223,43 +230,7 @@ const legsOpen = ref(true);
             </TableRow>
           </template>
         </template>
-
-        <!-- SMT 조립 — 직접 한다. 자재가 모이면 시작하고, 끝나면 고객에게 보낸다(§13.7). -->
-        <TableRow v-if="assembly !== null" data-testid="smt-logi-assembly">
-          <TableCell><span class="font-medium">SMT 조립</span></TableCell>
-          <TableCell>
-            <span class="flex flex-wrap items-center gap-1">
-              <Badge v-if="assembly.a.odStatus === '배송'" variant="info">배송 중</Badge>
-              <Badge v-else-if="assembly.a.odStatus === '완료'" variant="success">배송 완료</Badge>
-              <Badge v-else :variant="assembly.stageVariant" data-testid="smt-logi-assembly-stage">{{ assembly.stageLabel }}</Badge>
-              <Badge v-if="assembly.a.openEqs > 0" as="button" type="button" variant="warning" title="누르면 「발주·EQ」 탭의 확인 요청으로 갑니다" data-testid="smt-logi-assembly-eq" @click="emit('eq')">확인 요청 {{ assembly.a.openEqs }}건</Badge>
-            </span>
-          </TableCell>
-          <TableCell :colspan="5"><span class="text-muted-foreground block truncate" :title="assembly.note" data-testid="smt-logi-assembly-note">{{ assembly.note === '' ? '사내' : assembly.note }}</span></TableCell>
-          <TableCell>
-            <span class="flex flex-wrap items-center justify-end gap-x-1.5 gap-y-1">
-              <Button v-if="assembly.a.prev !== null" variant="ghost" size="xs" :disabled="fulfillment.moving" data-testid="smt-logi-assembly-revert" @click="void fulfillment.revert()">
-                <Undo2Icon />
-                되돌리기
-              </Button>
-              <Button v-if="assembly.a.next !== null" size="xs" :variant="assembly.needsForce ? 'outline' : 'default'" :disabled="fulfillment.moving" data-testid="smt-logi-assembly-next" @click="void fulfillment.advance()">
-                <Spinner v-if="fulfillment.moving" />
-                {{ assembly.nextLabel }}
-              </Button>
-              <Button v-if="assembly.a.canShip" size="xs" data-testid="smt-logi-assembly-ship" @click="fulfillment.openShip()">배송 처리</Button>
-              <Button v-if="assembly.a.canComplete" variant="outline" size="xs" :disabled="fulfillment.completing" data-testid="smt-logi-assembly-complete" @click="void fulfillment.finish()">배송 완료 처리</Button>
-            </span>
-          </TableCell>
-        </TableRow>
       </TableBody>
     </Table>
-
-    <CustomerShipDialog
-      :od-id="fulfillment.shipOdId"
-      :incomplete-receipt="false"
-      :customer-label="fulfillment.customerLabel"
-      :project-name="fulfillment.projectName"
-      @close="fulfillment.closeShip()"
-    />
   </SectionCard>
 </template>

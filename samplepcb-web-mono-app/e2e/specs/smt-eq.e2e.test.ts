@@ -1,11 +1,11 @@
-// SMT 고객 확인 요청 · 조립 게이트 · 조립 · 배송 큐 · 출처 단추 (docs/SMARTSMT_INTEGRATION.md §13.9)
+// SMT 고객 확인 요청 · 생산 게이트 · 「생산·납품」 목록 · 출처 단추 (docs/SMARTSMT_INTEGRATION.md §13.9 · §23)
 //
 // 무엇을 지키는가:
 //   ① 주문 전에는 확인 요청을 보낼 수 없다(NOT_ORDERED)
 //   ② PCB 제조 확인 — SMT 의뢰의 PCB 파트는 고객이 없는 스펙이다. PCB 트랙의 제조 확인이 의뢰의 주인에게 가고
 //      SMT 주문의 주문내역에 붙는다. 남은 답할 수 없다
 //   ③ 담당자가 SMT 상세에서 적어 보낸다 — 한 줄이 한 항목. 고객 알림이 발송 원장에 남는다
-//   ④ 조립 게이트 — 끝나지 않은 확인 요청이 있으면 조립을 올릴 수 없다(EQ_OPEN). 조립 · 배송 큐가 그 건을 보인다
+//   ④ 조립 게이트 — 끝나지 않은 확인 요청이 있으면 생산을 올릴 수 없다(EQ_OPEN). 「생산·납품」 목록이 그 건을 보인다
 //   ⑤ 고객 — 주문내역 상세에서 항목마다 회신한다. 사이드바 건수 · /shop/eq 목록이 함께 움직인다. 남의 것 · 빈 회신 · 두 번 회신은 거절
 //   ⑥ 담당자 — SMT 「발주·EQ」의 「SMT 확인 요청」 탭에 회신이 뜨고, SMT 상세에서 확인을 마치면 조립이 열린다
 //   ⑦ 취소 · 회신 없이 마치기(메모 필수) · 부품 주제 · 사유를 적고 먼저 진행(강제 기록)
@@ -95,7 +95,7 @@ const deleteStoredFile = async (pathToken: string): Promise<void> => {
 };
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-describe.skipIf(!RUN)('SMT 고객 확인 요청 — 회신 · 조립 게이트 · 조립 · 배송 큐', () => {
+describe.skipIf(!RUN)('SMT 고객 확인 요청 — 회신 · 생산 게이트 · 「생산·납품」 목록', () => {
   let session: E2eSession;
   let owner = '';
   let partnerId = 0n;
@@ -283,7 +283,7 @@ describe.skipIf(!RUN)('SMT 고객 확인 요청 — 회신 · 조립 게이트 �
     expect(await mailKinds('smt_eq_customer_request')).toBe(1);
   });
 
-  test('④ 조립 게이트 — 끝나지 않은 확인 요청이 있으면 조립을 올릴 수 없다 · 조립 · 배송 큐', async () => {
+  test('④ 조립 게이트 — 끝나지 않은 확인 요청이 있으면 생산을 올릴 수 없다 · 「생산·납품」 목록', async () => {
     const prisma = getPrisma();
     // 자재를 입고시킨다(PCB 생산 완료 → 선적 입고 확인) — 남는 게이트는 확인 요청뿐이다.
     await prisma.spPcbPo.update({ where: { id: poId }, data: { status: 'produced' } });
@@ -297,13 +297,13 @@ describe.skipIf(!RUN)('SMT 고객 확인 요청 — 회신 · 조립 게이트 �
     }
     expect(await assemblyOf()).toMatchObject({ stage: 'none', materialsReady: true, openEqs: 1 });
 
-    const refused = await move({ to: 'assembling' });
+    const refused = await move({ to: 'kitting' });
     expect(refused.status).toBe(409);
     expect(refused.json).toMatchObject({ error: 'EQ_OPEN' });
-    expect((await move({ to: 'assembling', force: true })).json).toMatchObject({ error: 'NOTE_REQUIRED' });
+    expect((await move({ to: 'kitting', force: true })).json).toMatchObject({ error: 'NOTE_REQUIRED' });
     expect((await assemblyOf()).stage).toBe('none');
 
-    // 조립 · 배송 큐 — 자재는 들어왔으니 「조립 대기」 칸, 확인 요청이 걸려 있다.
+    // 「생산·납품」 — 자재는 들어왔으니 「생산 대기」 칸, 확인 요청이 걸려 있다.
     const queue = await api(admin(), 'GET', '/api/admin/smt/assembly-queue?tab=ready');
     expect(queue.status, JSON.stringify(queue.json).slice(0, 300)).toBe(200);
     const queued = (queue.json as { data: { items: { orderRowId: number }[] } }).data.items.find((item) => item.orderRowId === Number(orderRowId));
@@ -315,6 +315,14 @@ describe.skipIf(!RUN)('SMT 고객 확인 요청 — 회신 · 조립 게이트 �
     await row.waitFor();
     expect((await row.getByTestId('smt-queue-eq').innerText()).trim()).toBe('확인 요청 1');
     await snap(page, 'smt-eq-admin-queue');
+    // 줄을 열면 「생산·납품」 탭이다 — 확인 요청이 남았다고 알리고, 누르면 「발주·EQ」 탭의 그 카드로 간다(§23).
+    await row.getByTestId('smt-queue-action').click();
+    await page.getByTestId('smt-production').waitFor();
+    expect((await page.getByTestId('smt-production-next').innerText()).trim()).toBe('키팅 시작…');
+    expect((await page.getByTestId('smt-production-eq').innerText()).trim()).toContain('1건');
+    await page.getByTestId('smt-production-eq-open').click();
+    await page.getByTestId('smt-po-table').waitFor();
+    await page.getByTestId('smt-eq-card').waitFor();
   });
 
   test('⑤ 고객 — 주문내역 상세에서 항목마다 회신한다', async () => {
@@ -388,7 +396,7 @@ describe.skipIf(!RUN)('SMT 고객 확인 요청 — 회신 · 조립 게이트 �
 
   test('⑥ 담당자 — 「SMT 확인 요청」 탭에 회신이 뜨고, 확인을 마치면 조립이 열린다', async () => {
     // 회신이 와도 확인을 마치기 전에는 조립을 올리지 않는다.
-    expect((await move({ to: 'assembling' })).json).toMatchObject({ error: 'EQ_OPEN' });
+    expect((await move({ to: 'kitting' })).json).toMatchObject({ error: 'EQ_OPEN' });
 
     const page = session.page;
     await gotoApp(page, '/admin/smt/pos?track=smt');
@@ -424,9 +432,11 @@ describe.skipIf(!RUN)('SMT 고객 확인 요청 — 회신 · 조립 게이트 �
 
     expect((await eqsOf()).eqs[0]).toMatchObject({ status: 'closed', closeNote: '회신대로 진행' });
     expect(await assemblyOf()).toMatchObject({ openEqs: 0 });
-    // 조립이 열린다.
-    const started = await move({ to: 'assembling' });
-    expect(started.status, JSON.stringify(started.json)).toBe(200);
+    // 생산이 열린다.
+    for (const to of ['kitting', 'assembling']) {
+      const started = await move({ to });
+      expect(started.status, JSON.stringify(started.json)).toBe(200);
+    }
   });
 
   test('⑦ 취소 · 회신 없이 마치기 · 부품 주제 · 사유를 적고 먼저 진행', async () => {
@@ -461,7 +471,8 @@ describe.skipIf(!RUN)('SMT 고객 확인 요청 — 회신 · 조립 게이트 �
     expect(forced.status, JSON.stringify(forced.json)).toBe(200);
     expect((await move({ to: 'assembling' })).status).toBe(200);
     expect((await assemblyOf()).history.map((event) => [event.from, event.to, event.note, event.forced])).toEqual([
-      ['none', 'assembling', null, false],
+      ['none', 'kitting', null, false],
+      ['kitting', 'assembling', null, false],
       ['assembling', 'inspecting', '전화로 먼저 확인', true],
       ['inspecting', 'assembling', null, false],
     ]);

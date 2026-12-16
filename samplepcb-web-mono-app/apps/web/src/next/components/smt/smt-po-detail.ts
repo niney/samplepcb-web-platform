@@ -39,8 +39,8 @@ export interface SmtPoStep {
 const ARRIVED: ReadonlySet<SmtPoRowState> = new Set(['received', 'customer_received', 'waived']);
 
 /**
- * 주문·결제 → 발주·EQ → 입고 → 조립 → 배송. 끝나지 않은 첫 단계가 「지금」이다. 자재가 덜 왔는데 조립을 먼저 시작했으면
- * 조립도 「지금」으로 함께 선다. 조립을 읽지 못했으면(null) 그 단계는 비워 둔다.
+ * 주문·결제 → 발주·EQ → 입고 → 생산 → 배송. 끝나지 않은 첫 단계가 「지금」이다. 자재가 덜 왔는데 생산을 먼저 시작했으면
+ * 생산도 「지금」으로 함께 선다. 생산 단계를 읽지 못했으면(null) 그 단계는 비워 둔다. 조립을 시키지 않은 의뢰의 생산은 다 들어오면 지나간 것이다.
  */
 export function smtPoSteps(item: AdminSmtPoBoardItemType, assembly: AdminSmtAssemblyType | null): SmtPoStep[] {
   const closed = item.bucket === 'closed';
@@ -49,6 +49,7 @@ export function smtPoSteps(item: AdminSmtPoBoardItemType, assembly: AdminSmtAsse
   const arrived = materials.filter((row) => ARRIVED.has(row.state)).length;
   const allArrived = assembly?.materialsReady ?? arrived === materials.length;
   const stage = assembly?.stage ?? null;
+  const assembled = assembly?.assembled !== false;
   const shipText =
     item.odStatus === '완료' ? '배송 완료' : closed ? '배송 중' : item.dueOn === null ? '희망 납기 미지정' : `희망 납기 ${smtPoDay(item.dueOn)}`;
 
@@ -63,10 +64,10 @@ export function smtPoSteps(item: AdminSmtPoBoardItemType, assembly: AdminSmtAsse
     },
     {
       key: 'assembly',
-      label: '조립',
-      text: stage === null ? '' : SMT_ASSEMBLY_STAGE_LABELS[stage],
-      done: closed || stage === 'done',
-      working: stage === 'assembling' || stage === 'inspecting',
+      label: '생산',
+      text: !assembled ? '조립 없음' : stage === null ? '' : closed || stage === 'done' ? '검사 완료' : stage === 'none' && !allArrived ? '자재 대기' : SMT_ASSEMBLY_STAGE_LABELS[stage],
+      done: closed || stage === 'done' || (!assembled && allArrived),
+      working: assembled && stage !== null && stage !== 'none' && stage !== 'done',
     },
     { key: 'ship', label: '배송', text: shipText, done: item.odStatus === '완료' },
   ];

@@ -81,7 +81,16 @@ const queued = (bucket: AdminSmtQueueItemType['bucket']): AdminSmtQueueItemType 
   orderedAt: null,
   mbId: 'kim',
   customerName: '김고객',
+  dueOn: null,
+  quantity: 20,
   stage: 'none',
+  stageAt: null,
+  stageBy: null,
+  assembled: true,
+  arrived: 0,
+  materialTotal: 3,
+  waitingMates: [],
+  delivery: null,
   materialsReady: bucket !== 'materials',
   waiting: [],
   waitingSupplied: [],
@@ -131,7 +140,7 @@ beforeEach(() => {
   arrivals.mockResolvedValue([{ bucket: 'todo' }, { bucket: 'doing' }, { bucket: 'before' }, { bucket: 'arrived' }, { bucket: 'todo' }, { bucket: 'todo' }] as AdminSmtLogiItemType[]);
   claims.mockResolvedValue({ pending: 4, open: 1, reviewing: 1, rework: 2, closed: 0, all: 4 });
   payments.mockResolvedValue([payment('A', '주문'), payment('B', '입금'), payment('C', '주문')]);
-  queue.mockResolvedValue([queued('materials'), queued('ready'), queued('ready'), queued('working'), queued('to_ship'), queued('shipped')]);
+  queue.mockResolvedValue([queued('materials'), queued('ready'), queued('ready'), queued('working'), queued('to_ship'), queued('shipping'), queued('closed')]);
 });
 
 describe('SMT 메뉴 배지 — 지금 관리자 차례', () => {
@@ -145,7 +154,7 @@ describe('SMT 메뉴 배지 — 지금 관리자 차례', () => {
       // 전체 = 할 일이 있는 의뢰 3(§22) · PCB = 입고·처리 대기 가운데 SMT 파트가 낀 상자 1 · 부품 = 내 차례 가운데 SMT 건 1
       logistics: { all: 3, pcb: 1, stencil: 1, parts: 1 },
       orders: 2,
-      // 조립 대기 2 + 배송 대기 1 — 자재 대기 · 작업 중 · 배송함은 세지 않는다
+      // 생산 대기 2 + 배송 준비 1 — 자재 대기 · 생산 중 · 보낸 것은 세지 않는다
       assembly: 3,
       claims: 4,
       // 메탈마스크 메뉴(§19) — 견적요청 = 요청 대기 2 + 회신 검토 1 · 발주·확인 4 · 송금 = 미송금 1 · 선적·입고 = 입고·처리 대기 1 + 선적 등록 대기 1

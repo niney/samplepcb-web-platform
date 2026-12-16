@@ -14,7 +14,7 @@ import { kstDateOnly, kstToday } from '@sp/utils';
 import { loadReceivingTotalsByPo } from './bom-receiving';
 import { prisma } from './prisma';
 import { SMT_BOARD_KINDS, boardKey, compareSmtBoardItems, groupBy, loadSmtBoardOrders, matchesSmtBoardSearch, smtBoardHead } from './smartsmt-board-base';
-import { SHIPPED_OD } from './smartsmt-queue';
+import { SHIPPED_OD } from './smartsmt-paid-lines';
 
 // ── SMT 「선적·입고」의 「전체」와 SMT 상세의 「선적·입고」 탭 — 의뢰 하나의 자재가 들어왔는가 (docs/SMARTSMT_INTEGRATION.md §22) ──
 // 저장 없음: 결제된 SMT 의뢰(「발주·EQ」 「전체」와 같은 바탕)마다 자재가 어디 있는지를 각 트랙의 선적에서 읽는다.

@@ -14,7 +14,7 @@
 //   T07 부품 이행        발주 → 협력사 확인 → 포장 · 발송 → 입고
 //   T08 메탈마스크       협력사 견적요청 → 회신 → 선정 → 발주 → 확인(좌표파일 없이) → 생산 → 선적 → 입고 → 자재가 모인다   [관리자 화면]
 //   T09 고객 확인 요청    열린 요청이 조립을 막는다 → 고객 회신 → 담당자 확인 → 열린다
-//   T10 조립            [조립 시작] → 검사 → [조립 완료] — 고객 주문내역의 스텝퍼가 따라온다                [관리자 · 영카트 화면]
+//   T10 생산            [키팅 시작] → SMT 작업 → 검사 → [검사 완료] — 고객 주문내역의 스텝퍼가 따라온다     [관리자 · 영카트 화면]
 //   T11 배송            [배송 처리] → [배송 완료 처리]                                                [관리자 화면]
 //   T12 A/S            고객이 주문내역에서 접수 → 검토 → 재작업 판정 → 회수 … 재발송                     [영카트 화면]
 //   T13 끝 상태          트랙의 문서 상태 · 발송 원장 · 화면 오류 없음
@@ -239,7 +239,7 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     expect((await tryIssueBomPo(j)).json).toMatchObject({ error: 'NOT_PAID' });
     expect((await tryIssueMaskPo(j)).status).toBe(409);
     expect(await smtAssembly(j)).toMatchObject({ stage: 'none', blockReason: 'NOT_PAID', next: null });
-    expect((await moveSmtAssembly(j, 'assembling', { force: true, note: '미입금 강제' })).json).toMatchObject({ error: 'NOT_PAID' });
+    expect((await moveSmtAssembly(j, 'kitting', { force: true, note: '미입금 강제' })).json).toMatchObject({ error: 'NOT_PAID' });
     expect(await smtCustomerProgress(j)).toEqual([]);
     expect(await bomAwaiting()).toBeUndefined();
     expect(await pcbAwaiting()).toBe(false);
@@ -266,7 +266,7 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     expect(await smtOdStatus(j)).toBe('입금');
 
     // 조립 카드가 열리고, 자재 셋을 기다린다.
-    expect(await smtAssembly(j)).toMatchObject({ stage: 'none', materialsReady: false, waiting: ['pcb', 'stencil', 'parts'], waitingSupplied: [], blockReason: null, next: 'assembling' });
+    expect(await smtAssembly(j)).toMatchObject({ stage: 'none', materialsReady: false, waiting: ['pcb', 'stencil', 'parts'], waitingSupplied: [], blockReason: null, next: 'kitting' });
     expect(await smtQueueBucket(j)).toBe('materials');
     expect(await label()).toBe('자재 준비 중 — PCB 발주 준비 · 메탈마스크 발주 준비 · 부품 조달 준비');
     // 각 트랙의 「발주 대기」 — 결제는 SMT 주문 한 줄이지만 발주는 트랙의 일이다.
@@ -309,7 +309,7 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     await producePcb(j, 'producing');
     expect(await label()).toBe('자재 준비 중 — PCB 생산 중 · 메탈마스크 발주 준비 · 부품 조달 준비');
     // 생산 중에는 조립을 시작할 수 없다.
-    expect((await moveSmtAssembly(j, 'assembling')).json).toMatchObject({ error: 'MATERIALS_NOT_READY' });
+    expect((await moveSmtAssembly(j, 'kitting')).json).toMatchObject({ error: 'MATERIALS_NOT_READY' });
     await completePcbProduction(j);
     await shipPcb(j);
     expect(await label()).toBe('자재 준비 중 — PCB 입고 중 · 메탈마스크 발주 준비 · 부품 조달 준비');
@@ -328,7 +328,7 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     expect(await bomAwaiting()).toBeUndefined();
     await shipBom(j);
     expect((await smtDetail(j)).parts[2]).toMatchObject({ kind: 'parts', received: false });
-    expect((await moveSmtAssembly(j, 'assembling')).json).toMatchObject({ error: 'MATERIALS_NOT_READY' });
+    expect((await moveSmtAssembly(j, 'kitting')).json).toMatchObject({ error: 'MATERIALS_NOT_READY' });
 
     await receiveBomShipment(j);
     const { parts, assembly } = await smtDetail(j);
@@ -364,7 +364,7 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     await page.getByTestId('smt-part-stencil').getByTestId('smt-part-received').waitFor({ timeout: 30_000 });
     await snap(page, 'smt-lifecycle-materials-ready');
 
-    expect(await smtAssembly(j)).toMatchObject({ stage: 'none', materialsReady: true, waiting: [], waitingSupplied: [], next: 'assembling' });
+    expect(await smtAssembly(j)).toMatchObject({ stage: 'none', materialsReady: true, waiting: [], waitingSupplied: [], next: 'kitting' });
     expect(await smtQueueBucket(j)).toBe('ready');
     expect((await smtCustomerProgress(j))[0]).toMatchObject({ stage: 'smt_materials_ready', shortLabel: '자재 입고 완료' });
     expect(await customerView()).toMatchObject({ track: 'smt', current: '자재 입고' });
@@ -375,7 +375,7 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     expect(created.status, JSON.stringify(created.json).slice(0, 300)).toBe(200);
     eqId = Number((created.json as { data: { eq: { id: number } } }).data.eq.id);
     expect(await smtAssembly(j)).toMatchObject({ materialsReady: true, openEqs: 1 });
-    expect((await moveSmtAssembly(j, 'assembling')).json).toMatchObject({ error: 'EQ_OPEN' });
+    expect((await moveSmtAssembly(j, 'kitting')).json).toMatchObject({ error: 'EQ_OPEN' });
     expect(await mailCount('smt_order', String(j.orderRowId), 'smt_eq_customer_request')).toBe(1);
 
     // 고객 — 내 주문의 요청만 보이고, 항목마다 회신한다.
@@ -385,23 +385,28 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     const answered = await api(j.C(), 'POST', `/api/smt/eqs/${String(eqId)}/answer`, { expectedVersion: eq?.version ?? 0, answers: ['네, 실크 기준으로 맞춰 주세요.', '동의합니다.'] });
     expect(answered.status, JSON.stringify(answered.json).slice(0, 300)).toBe(200);
     // 회신이 와도 담당자가 확인을 마치기 전에는 조립을 올리지 않는다.
-    expect((await moveSmtAssembly(j, 'assembling')).json).toMatchObject({ error: 'EQ_OPEN' });
+    expect((await moveSmtAssembly(j, 'kitting')).json).toMatchObject({ error: 'EQ_OPEN' });
     const closed = await api(j.A(), 'POST', `/api/admin/smt/eqs/${String(eqId)}/close`, { note: '회신대로 진행' });
     expect(closed.status, JSON.stringify(closed.json).slice(0, 300)).toBe(200);
     expect(await smtAssembly(j)).toMatchObject({ openEqs: 0, materialsReady: true });
   });
 
-  step('T10 조립 — [조립 시작] → 검사 → [조립 완료], 고객 주문내역의 스텝퍼가 따라온다', async () => {
+  step('T10 생산 — [키팅 시작] → SMT 작업 → 검사 → [검사 완료], 고객 주문내역의 스텝퍼가 따라온다', async () => {
     const { page } = admin;
     await gotoApp(page, `/admin/smt/quotes/${String(j.quoteRowId)}`);
     const row = page.getByTestId('smt-assembly-track');
     await row.waitFor();
     expect((await page.getByTestId('smt-fulfillment-count').innerText()).trim()).toContain('파트 3 / 3 · 입고 3 / 3');
     expect(await page.getByTestId('smt-assembly-eq').count()).toBe(0);
-    await row.getByTestId('smt-assembly-next').click();
-    await expect.poll(async () => (await smtAssembly(j)).stage, { timeout: 30_000 }).toBe('assembling');
-    await expect.poll(async () => (await row.getByTestId('smt-assembly-stage').innerText()).trim(), { timeout: 15_000 }).toBe('조립 중');
-    expect(await smtQueueBucket(j)).toBe('working');
+    for (const [button, stage, label] of [['키팅 시작', 'kitting', '키팅 중'], ['SMT 작업 시작', 'assembling', 'SMT 작업 중']] as const) {
+      await expect.poll(async () => (await row.getByTestId('smt-assembly-next').innerText()).trim(), { timeout: 15_000 }).toBe(button);
+      await row.getByTestId('smt-assembly-next').click();
+      await expect.poll(async () => (await smtAssembly(j)).stage, { timeout: 30_000 }).toBe(stage);
+      await expect.poll(async () => (await row.getByTestId('smt-assembly-stage').innerText()).trim(), { timeout: 15_000 }).toBe(label);
+      expect(await smtQueueBucket(j)).toBe('working');
+      // 키팅은 고객에게 보이지 않는다(§23).
+      if (stage === 'kitting') expect(await customerView()).toMatchObject({ track: 'smt', current: '자재 입고' });
+    }
 
     expect((await moveSmtAssembly(j, 'inspecting')).status).toBe(200);
     const view = await customerView();
@@ -414,7 +419,7 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     await row.getByTestId('smt-assembly-ship').waitFor({ timeout: 30_000 });
     expect(await smtAssembly(j)).toMatchObject({ stage: 'done', canShip: true });
     expect(await smtQueueBucket(j)).toBe('to_ship');
-    expect((await smtAssembly(j)).history.map((entry) => `${entry.from}>${entry.to}`)).toEqual(['none>assembling', 'assembling>inspecting', 'inspecting>done']);
+    expect((await smtAssembly(j)).history.map((entry) => `${entry.from}>${entry.to}`)).toEqual(['none>kitting', 'kitting>assembling', 'assembling>inspecting', 'inspecting>done']);
   });
 
   step('T11 배송 — [배송 처리] → [배송 완료 처리]', async () => {
@@ -428,7 +433,7 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     await dialog.getByRole('button', { name: '배송 처리', exact: true }).click();
     await row.getByTestId('smt-assembly-complete').waitFor({ timeout: 30_000 });
     expect(await smtOdStatus(j)).toBe('배송');
-    expect(await smtQueueBucket(j)).toBe('shipped');
+    expect(await smtQueueBucket(j)).toBe('shipping');
     expect((await moveSmtAssembly(j, 'inspecting')).json).toMatchObject({ error: 'ORDER_SHIPPED' });
     expect((await customerView()).current).toBe('상품배송');
 

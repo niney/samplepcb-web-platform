@@ -2,13 +2,14 @@ import type { AdminSmtPaymentItemType, AdminSmtPaymentLineType } from '@sp/api-c
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SmtQueueState } from './smartsmt-assembly';
 
-// SMT 조립 · 배송 큐(docs §13.9) — 결제된 의뢰를 할 차례로 가른다. 주문 · 결제 큐와 조립 상태는 흉내다.
-const { payments, states } = vi.hoisted(() => ({ payments: vi.fn(), states: vi.fn() }));
+// SMT 「생산·납품」 목록(docs §13.9 · §23) — 결제된 의뢰를 할 차례로 가른다. 주문 · 결제 큐 · 생산 상태 · 송장은 흉내다.
+const { payments, states, deliveries } = vi.hoisted(() => ({ payments: vi.fn(), states: vi.fn(), deliveries: vi.fn() }));
 vi.mock('./prisma', () => ({ prisma: {} }));
 vi.mock('./smartsmt-payments', () => ({ loadSmtPaymentItems: payments }));
 vi.mock('./smartsmt-assembly', () => ({ loadSmtQueueStates: states }));
+vi.mock('./smartsmt-delivery', () => ({ loadSmtDeliveries: deliveries }));
 
-const { countSmtQueue, loadSmtQueueItems, smtQueueBucketOf } = await import('./smartsmt-queue');
+const { countSmtQueue, loadSmtQueueItems, matchesSmtQueueSearch, smtQueueBucketOf } = await import('./smartsmt-queue');
 
 const line = (orderRowId: number, over: Partial<AdminSmtPaymentLineType> = {}): AdminSmtPaymentLineType => ({
   orderRowId,
@@ -38,26 +39,50 @@ const item = (odId: string, lines: AdminSmtPaymentLineType[], over: Partial<Admi
 });
 const state = (over: Partial<SmtQueueState> = {}): SmtQueueState => ({
   stage: 'none',
+  stageAt: null,
+  stageBy: null,
+  assembled: true,
+  finished: over.stage === 'done',
   materialsReady: true,
+  arrived: 3,
+  materialTotal: 3,
   waiting: [],
   waitingSupplied: [],
   openEqs: 0,
+  dueOn: null,
+  quantity: 20,
   ...over,
 });
+const SENT = { recipientName: '김고객', recipientTel: '010-0000-0000', address: '(04524) 서울시 중구', company: 'CJ대한통운', invoiceNo: '6543-2100', shippedAt: '2026-12-10 11:00:00' };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  deliveries.mockResolvedValue(new Map());
 });
 
 describe('칸 고르기', () => {
-  it('배송했으면 배송함, 그 밖에는 조립 단계와 자재가 정한다', () => {
-    expect(smtQueueBucketOf('입금', 'none', false)).toBe('materials');
-    expect(smtQueueBucketOf('입금', 'none', true)).toBe('ready');
-    expect(smtQueueBucketOf('준비', 'assembling', false)).toBe('working');
-    expect(smtQueueBucketOf('준비', 'inspecting', true)).toBe('working');
-    expect(smtQueueBucketOf('준비', 'done', true)).toBe('to_ship');
-    expect(smtQueueBucketOf('배송', 'done', true)).toBe('shipped');
-    expect(smtQueueBucketOf('완료', 'done', true)).toBe('shipped');
+  it('보낸 뒤에는 주문 상태가, 그 전에는 생산 단계와 자재가 정한다', () => {
+    expect(smtQueueBucketOf('입금', state({ materialsReady: false }), false)).toBe('materials');
+    expect(smtQueueBucketOf('입금', state(), false)).toBe('ready');
+    expect(smtQueueBucketOf('입금', state({ stage: 'kitting', materialsReady: false }), false)).toBe('working');
+    expect(smtQueueBucketOf('준비', state({ stage: 'assembling' }), false)).toBe('working');
+    expect(smtQueueBucketOf('준비', state({ stage: 'inspecting' }), false)).toBe('working');
+    expect(smtQueueBucketOf('준비', state({ stage: 'done' }), false)).toBe('to_ship');
+    expect(smtQueueBucketOf('배송', state({ stage: 'done' }), false)).toBe('shipping');
+    expect(smtQueueBucketOf('완료', state({ stage: 'done' }), false)).toBe('closed');
+  });
+
+  it('끝났어도 같은 주문의 다른 의뢰가 남았으면 생산 중이다', () => {
+    expect(smtQueueBucketOf('입금', state({ stage: 'done' }), true)).toBe('working');
+    // 이미 보낸 주문은 기다릴 것이 없다.
+    expect(smtQueueBucketOf('배송', state({ stage: 'done' }), true)).toBe('shipping');
+  });
+
+  it('조립을 시키지 않은 의뢰는 생산을 거치지 않는다 — 자재가 다 들어오면 배송 준비', () => {
+    expect(smtQueueBucketOf('입금', state({ assembled: false, materialsReady: false }), false)).toBe('materials');
+    expect(smtQueueBucketOf('입금', state({ assembled: false, finished: true }), false)).toBe('to_ship');
+    // 예전에 눌러 둔 단계가 있어도 자재가 정한다.
+    expect(smtQueueBucketOf('입금', state({ assembled: false, stage: 'assembling', materialsReady: false }), false)).toBe('materials');
   });
 });
 
@@ -71,16 +96,60 @@ describe('큐 만들기', () => {
     ]);
     states.mockResolvedValue(
       new Map<bigint, SmtQueueState>([
-        [1n, state({ materialsReady: false, waiting: ['pcb'], openEqs: 1 })],
-        [6n, state({ stage: 'done' })],
+        [1n, state({ materialsReady: false, arrived: 2, waiting: ['pcb'], openEqs: 1, dueOn: '2026-12-20' })],
+        [6n, state({ stage: 'done', stageAt: '2026-12-09T01:00:00.000Z', stageBy: 'kim' })],
       ]),
     );
+    deliveries.mockResolvedValue(new Map([['OD-3', SENT]]));
     const items = await loadSmtQueueItems();
     expect(states).toHaveBeenCalledWith([1n, 6n, 7n]);
     expect(items).toEqual([
-      expect.objectContaining({ orderRowId: 1, odId: 'OD-1', quoteRowId: 10, customerName: '김고객', bucket: 'materials', waiting: ['pcb'], openEqs: 1 }),
-      expect.objectContaining({ orderRowId: 6, odId: 'OD-3', odStatus: '배송', stage: 'done', bucket: 'shipped' }),
+      expect.objectContaining({ orderRowId: 1, odId: 'OD-1', quoteRowId: 10, customerName: '김고객', bucket: 'materials', waiting: ['pcb'], openEqs: 1, arrived: 2, materialTotal: 3, dueOn: '2026-12-20', quantity: 20, delivery: null }),
+      expect.objectContaining({ orderRowId: 6, odId: 'OD-3', odStatus: '배송', stage: 'done', stageBy: 'kim', bucket: 'shipping', delivery: SENT }),
     ]);
-    expect(countSmtQueue(items)).toEqual({ materials: 1, ready: 0, working: 0, toShip: 0, shipped: 1, all: 2 });
+    // 송장은 보낸 주문만 읽는다. 자재가 덜 들어온 의뢰는 「전체」에만 있다.
+    expect(deliveries).toHaveBeenCalledWith(['OD-3']);
+    expect(countSmtQueue(items)).toEqual({ ready: 0, working: 0, toShip: 0, shipping: 1, all: 2 });
+  });
+
+  it('한 주문에 의뢰가 둘 — 하나만 끝났으면 다른 의뢰를 기다린다고 말하고, 둘 다 끝나야 배송 준비다', async () => {
+    payments.mockResolvedValue([item('OD-1', [line(1), line(2)])]);
+    states.mockResolvedValue(new Map([[1n, state({ stage: 'done' })], [2n, state({ stage: 'inspecting' })]]));
+    const [first, second] = await loadSmtQueueItems();
+    expect(first).toMatchObject({ orderRowId: 1, bucket: 'working', waitingMates: [{ orderRowId: 2, orderId: 'O-2', title: '의뢰 2', quoteRowId: 20 }] });
+    expect(second).toMatchObject({ orderRowId: 2, bucket: 'working', waitingMates: [] });
+    states.mockResolvedValue(new Map([[1n, state({ stage: 'done' })], [2n, state({ assembled: false, finished: true })]]));
+    expect((await loadSmtQueueItems()).map((row) => row.bucket)).toEqual(['to_ship', 'to_ship']);
+    expect(deliveries).not.toHaveBeenCalled();
+  });
+
+  it('희망 납기가 빠른 것부터 — 보낸 의뢰는 그 뒤, 배송이 끝난 의뢰는 맨 뒤', async () => {
+    payments.mockResolvedValue([
+      item('OD-1', [line(1)], { odStatus: '완료' }),
+      item('OD-2', [line(2)], { odStatus: '배송' }),
+      item('OD-3', [line(3)]),
+      item('OD-4', [line(4)]),
+      item('OD-5', [line(5)]),
+    ]);
+    states.mockResolvedValue(
+      new Map([
+        [1n, state({ stage: 'done', dueOn: '2026-12-01' })],
+        [2n, state({ stage: 'done', dueOn: '2026-12-02' })],
+        [3n, state()],
+        [4n, state({ dueOn: '2026-12-25' })],
+        [5n, state({ dueOn: '2026-12-18' })],
+      ]),
+    );
+    expect((await loadSmtQueueItems()).map((row) => row.orderRowId)).toEqual([5, 4, 3, 2, 1]);
+  });
+
+  it('찾기 — 의뢰 · 고객 · 주문번호 · 송장', async () => {
+    payments.mockResolvedValue([item('OD-3', [line(6)], { odStatus: '배송' })]);
+    states.mockResolvedValue(new Map([[6n, state({ stage: 'done' })]]));
+    deliveries.mockResolvedValue(new Map([['OD-3', SENT]]));
+    const [row] = await loadSmtQueueItems();
+    if (row === undefined) throw new Error('줄이 없다');
+    for (const q of ['', '의뢰 6', 'o-6', '김고객', 'od-3', '6543']) expect(matchesSmtQueueSearch(row, q)).toBe(true);
+    expect(matchesSmtQueueSearch(row, '없는 것')).toBe(false);
   });
 });

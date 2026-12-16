@@ -287,29 +287,32 @@ export const AdminSmtTrackPrice = z.object({
 });
 export type AdminSmtTrackPriceType = z.infer<typeof AdminSmtTrackPrice>;
 
-// ── 관리자 — SMT 조립 (docs §13.7) ───────────────────────────────────────────────────────
-// SMT 조립은 samplepcb 가 직접 한다 — 협력 트랙이 없어 단계를 의뢰(sp_smt_order.assemblyStatus)에 직접 적는다.
-//   조립 전(none) → 조립 중 → 검사 중 → 조립 완료. 한 칸씩 올리고 내린다.
-//   조립 시작은 자재가 모두 들어온 뒤에 열린다 — 시킨 파트(PCB · 메탈마스크 · 부품)는 그 트랙의 입고 확인, 고객이 보내는 자재는
+// ── 관리자 — SMT 생산 (docs §13.7 · §23) ──────────────────────────────────────────────────
+// SMT 생산(조립)은 samplepcb 가 직접 한다 — 협력 트랙이 없어 단계를 의뢰(sp_smt_order.assemblyStatus)에 직접 적는다.
+//   생산 대기(none) → 키팅 → SMT 작업 → 검사 → 배송 준비(done). 한 칸씩 올리고 내린다. 키팅은 자재를 모아 세는 준비라 고객 화면에는 보이지 않는다.
+//   시작(키팅)은 자재가 모두 들어온 뒤에 열린다 — 시킨 파트(PCB · 메탈마스크 · 부품)는 그 트랙의 입고 확인, 고객이 보내는 자재는
 //   담당자가 적은 사급 입고(§13.13). 부분 입고처럼 먼저 시작해야 하면 사유를 적고 강제로 시작한다(force).
-//   조립 완료 뒤에 고객 배송(통합 주문의 force-status '배송')이 열린다.
+//   검사를 마치면(done) 고객 배송(통합 주문의 force-status '배송')이 열린다. 한 주문에 SMT 의뢰가 여럿이면 모두 마쳐야 열린다.
+//   조립을 시키지 않은 의뢰(공정 목록에 smt 가 없다)에는 이 단계가 없다 — 시킨 것이 모두 들어오면 바로 배송할 수 있다.
 
-export const SMT_ASSEMBLY_STAGES = ['none', 'assembling', 'inspecting', 'done'] as const;
+export const SMT_ASSEMBLY_STAGES = ['none', 'kitting', 'assembling', 'inspecting', 'done'] as const;
 export type SmtAssemblyStage = (typeof SMT_ASSEMBLY_STAGES)[number];
 
 export const SMT_ASSEMBLY_STAGE_LABELS: Readonly<Record<SmtAssemblyStage, string>> = {
-  none: '조립 전',
-  assembling: '조립 중',
+  none: '생산 대기',
+  kitting: '키팅 중',
+  assembling: 'SMT 작업 중',
   inspecting: '검사 중',
-  done: '조립 완료',
+  done: '배송 준비',
 };
 
 /**
- * 조립 단계를 바꿀 수 없는 이유.
+ * 생산 단계를 바꿀 수 없는 이유.
  *  NOT_FOUND            없는 의뢰
  *  NOT_PAID             결제(입금 확인) 전
  *  ORDER_CLOSED         주문이 취소됐다
  *  ORDER_SHIPPED        이미 고객에게 배송했다(배송 · 완료) — 단계를 더 바꾸지 않는다
+ *  NOT_ASSEMBLED        조립을 시키지 않은 의뢰다 — 올릴 단계가 없다(§23)
  *  INVALID_TRANSITION   한 칸씩만 올리고 내린다 · 그사이 다른 사람이 바꿨다
  *  MATERIALS_NOT_READY  자재(시킨 파트 · 사급)가 다 들어오지 않았다(force 로 넘길 수 있다)
  *  EQ_OPEN              끝나지 않은 고객 확인 요청이 있다(force 로 넘길 수 있다, §13.9)
@@ -320,6 +323,7 @@ export const SMT_ASSEMBLY_ERRORS = [
   'NOT_PAID',
   'ORDER_CLOSED',
   'ORDER_SHIPPED',
+  'NOT_ASSEMBLED',
   'INVALID_TRANSITION',
   'MATERIALS_NOT_READY',
   'EQ_OPEN',
@@ -329,19 +333,20 @@ export type SmtAssemblyError = (typeof SMT_ASSEMBLY_ERRORS)[number];
 
 export const SMT_ASSEMBLY_ERROR_LABELS: Readonly<Record<SmtAssemblyError, string>> = {
   NOT_FOUND: '의뢰를 찾을 수 없습니다',
-  NOT_PAID: '결제(입금 확인) 뒤에 조립을 진행할 수 있습니다',
+  NOT_PAID: '결제(입금 확인) 뒤에 생산을 진행할 수 있습니다',
   ORDER_CLOSED: '주문이 취소됐습니다',
-  ORDER_SHIPPED: '이미 고객에게 배송한 주문입니다 — 조립 단계를 바꿀 수 없습니다',
-  INVALID_TRANSITION: '조립 단계는 한 칸씩 바꿉니다 — 화면을 새로 고쳐 지금 단계를 확인해 주세요',
+  ORDER_SHIPPED: '이미 고객에게 배송한 주문입니다 — 생산 단계를 바꿀 수 없습니다',
+  NOT_ASSEMBLED: '조립을 시키지 않은 의뢰입니다 — 자재가 모두 들어오면 바로 배송할 수 있습니다',
+  INVALID_TRANSITION: '생산 단계는 한 칸씩 바꿉니다 — 화면을 새로 고쳐 지금 단계를 확인해 주세요',
   MATERIALS_NOT_READY: '자재가 모두 입고되지 않았습니다 — 입고 확인 뒤에 시작하거나, 사유를 적고 먼저 시작해 주세요',
   EQ_OPEN: '끝나지 않은 고객 확인 요청이 있습니다 — 확인을 마친 뒤에 올리거나, 사유를 적고 먼저 올려 주세요',
   NOTE_REQUIRED: '먼저 진행하는 사유를 적어 주세요',
 };
 
-/** 배송 · 완료 처리(통합 주문 force-status)를 막는 오류 코드 — 조립이 끝나지 않은 SMT 주문. */
+/** 배송 · 완료 처리(통합 주문 force-status)를 막는 오류 코드 — 생산이 끝나지 않은 의뢰가 있는 SMT 주문. */
 export const SMT_ASSEMBLY_INCOMPLETE = 'SMT_ASSEMBLY_INCOMPLETE';
 export const SMT_ASSEMBLY_INCOMPLETE_MESSAGE =
-  'SMT 조립이 끝나지 않았습니다 — SMT 견적의 「주요 내용」 PCBA 묶음에서 조립 완료로 올린 뒤 배송 처리해 주세요';
+  'SMT 생산이 끝나지 않은 의뢰가 있습니다 — SMT 「생산·납품」에서 검사까지 마친 뒤 배송 처리해 주세요';
 
 export const AdminSmtAssemblyEvent = z.object({
   from: z.enum(SMT_ASSEMBLY_STAGES),
@@ -452,8 +457,38 @@ export const AdminSmtSuppliedBody = z.object({
 });
 export type AdminSmtSuppliedBodyType = z.infer<typeof AdminSmtSuppliedBody>;
 
+/** 같은 주문에 담긴 다른 의뢰 가운데 아직 보낼 수 없는 것 — 배송은 주문 하나로 나간다(§23). */
+export const AdminSmtOrderMate = z.object({
+  /** sp_smt_order.id */
+  orderRowId: z.number(),
+  orderId: z.string(),
+  title: z.string(),
+  quoteRowId: z.number().nullable(),
+});
+export type AdminSmtOrderMateType = z.infer<typeof AdminSmtOrderMate>;
+
+/** 고객 배송 — 주문의 받는 곳과 배송 처리한 값. 보내기 전이면 company 부터 비어 있다. */
+export const AdminSmtDelivery = z.object({
+  recipientName: z.string(),
+  /** 휴대전화가 먼저, 없으면 전화. */
+  recipientTel: z.string(),
+  /** '(우편번호) 주소' 한 줄. */
+  address: z.string(),
+  /** 택배사 — 택배가 아니면 방법 이름(퀵서비스(착불) · 방문수령 · 직배송). */
+  company: z.string().nullable(),
+  invoiceNo: z.string().nullable(),
+  /** 배송 처리한 때 'YYYY-MM-DD HH:mm:ss'(한국 시각). */
+  shippedAt: z.string().nullable(),
+});
+export type AdminSmtDeliveryType = z.infer<typeof AdminSmtDelivery>;
+
 export const AdminSmtAssembly = z.object({
   stage: z.enum(SMT_ASSEMBLY_STAGES),
+  /** 조립을 시킨 의뢰인가 — 아니면 생산 단계가 없고, 자재가 모두 들어오면 바로 배송한다(§23). */
+  assembled: z.boolean(),
+  /** 들어온 자재 수 / 받을 자재 수 — 「선적·입고」의 '입고 n / m' 과 같은 셈(받지 않기로 한 것도 끝난 것이다). */
+  arrived: z.number(),
+  materialTotal: z.number(),
   /** 자재가 모두 들어왔는가 — 트랙의 파트는 입고 확인, 직접 적는 자재(사급 · 메탈마스크)는 입고 확인 또는 받지 않음(§13.13 · §19). */
   materialsReady: z.boolean(),
   /** 아직 입고되지 않은 시킨 파트 — 트랙의 파트와 Case 없는 메탈마스크. */
@@ -472,10 +507,14 @@ export const AdminSmtAssembly = z.object({
   /** 영카트 주문 번호 · 상태 — 배송 처리에 쓴다. */
   odId: z.string().nullable(),
   odStatus: z.string().nullable(),
-  /** 고객 배송을 열 수 있는가(조립 완료 · 결제됨 · 아직 배송 전). */
+  /** 같은 주문의 아직 끝나지 않은 다른 의뢰 — 있으면 이 의뢰가 끝나도 배송할 수 없다(§23). */
+  waitingMates: z.array(AdminSmtOrderMate),
+  /** 고객 배송을 열 수 있는가(생산이 끝남 — 조립을 시키지 않았으면 자재가 다 들어옴 · 결제됨 · 아직 배송 전 · 기다릴 다른 의뢰 없음). */
   canShip: z.boolean(),
   /** 배송 완료(구매확정)로 올릴 수 있는가(주문이 '배송'). */
   canComplete: z.boolean(),
+  /** 받는 곳 · 송장 — 주문을 읽지 못했으면 null. */
+  delivery: AdminSmtDelivery.nullable(),
   /** 단계 변경 기록 — 오래된 것부터. */
   history: z.array(AdminSmtAssemblyEvent),
 });
@@ -496,17 +535,23 @@ export const AdminSmtAssemblyResponse = z.object({
 });
 export type AdminSmtAssemblyResponseType = z.infer<typeof AdminSmtAssemblyResponse>;
 
-// ── 관리자 — GET /api/admin/smt/assembly-queue (조립 · 배송 큐, §13.9) ──────────────────────
-// 결제된 SMT 의뢰를 "지금 무엇을 할 차례인가"로 가른다. 단계를 바꾸고 배송 처리하는 일은 SMT 상세의 「주요 내용」 PCBA 묶음에서 한다.
-//   materials 자재 대기 · ready 조립 대기(자재가 다 들어왔다) · working 조립 · 검사 중 · to_ship 배송 대기(조립 완료) · shipped 배송함
+// ── 관리자 — GET /api/admin/smt/assembly-queue (생산 · 납품 목록, §13.9 · §23) ──────────────────
+// 결제된 SMT 의뢰를 "지금 무엇을 할 차례인가"로 가른다. 단계를 바꾸고 배송 처리하는 일은 SMT 상세의 「생산·납품」 탭에서 한다.
+//   ready 생산 대기(자재가 다 들어왔다) · working 생산 중(키팅 · SMT 작업 · 검사, 그리고 끝났지만 같은 주문의 다른 의뢰를 기다리는 것) ·
+//   to_ship 배송 준비(지금 보낼 수 있다) · shipping 배송 중
+// 탭에 없는 칸이 둘 있다 — materials(자재가 덜 들어왔다: 「선적·입고」의 일) · closed(배송 완료). 「전체」에만 보인다.
 
-export const ADMIN_SMT_QUEUE_TABS = ['materials', 'ready', 'working', 'to_ship', 'shipped', 'all'] as const;
+export const ADMIN_SMT_QUEUE_TABS = ['ready', 'working', 'to_ship', 'shipping', 'all'] as const;
 export type AdminSmtQueueTab = (typeof ADMIN_SMT_QUEUE_TABS)[number];
+export const SMT_QUEUE_BUCKETS = ['materials', 'ready', 'working', 'to_ship', 'shipping', 'closed'] as const;
+export type SmtQueueBucket = (typeof SMT_QUEUE_BUCKETS)[number];
 
 export const AdminSmtQueueListQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   tab: z.enum(ADMIN_SMT_QUEUE_TABS).default('all'),
+  /** 의뢰 · 고객 · 주문번호 · 송장. */
+  q: z.string().trim().max(100).default(''),
 });
 export type AdminSmtQueueListQueryType = z.infer<typeof AdminSmtQueueListQuery>;
 
@@ -523,25 +568,40 @@ export const AdminSmtQueueItem = z.object({
   orderedAt: z.string().nullable(),
   mbId: z.string(),
   customerName: z.string(),
+  /** 희망 납기 'YYYY-MM-DD' — 정하지 않았으면 null. */
+  dueOn: z.string().nullable(),
+  /** 조립 수량(세트). */
+  quantity: z.number().nullable(),
   stage: z.enum(SMT_ASSEMBLY_STAGES),
+  /** 지금 단계로 바꾼 때와 사람 — 바꾼 적이 없으면 null. */
+  stageAt: z.string().nullable(),
+  stageBy: z.string().nullable(),
+  /** 조립을 시킨 의뢰인가 — 아니면 생산 단계가 없다(§23). */
+  assembled: z.boolean(),
   materialsReady: z.boolean(),
+  /** 들어온 자재 수 / 받을 자재 수. */
+  arrived: z.number(),
+  materialTotal: z.number(),
   /** 아직 입고되지 않은 시킨 파트 — 트랙의 파트와 Case 없는 메탈마스크. */
   waiting: z.array(z.enum(SMT_PART_KINDS)),
   /** 아직 들어오지 않은 사급 자재(§13.13). */
   waitingSupplied: z.array(z.enum(SMT_PART_KINDS)).default([]),
   /** 끝나지 않은 고객 확인 요청(회신 대기 + 회신 옴). */
   openEqs: z.number(),
+  /** 같은 주문의 아직 끝나지 않은 다른 의뢰(§23). */
+  waitingMates: z.array(AdminSmtOrderMate),
+  /** 배송 처리한 값 — 보내기 전이면 null. */
+  delivery: AdminSmtDelivery.nullable(),
   /** 이 줄이 놓인 칸. */
-  bucket: z.enum(['materials', 'ready', 'working', 'to_ship', 'shipped']),
+  bucket: z.enum(SMT_QUEUE_BUCKETS),
 });
 export type AdminSmtQueueItemType = z.infer<typeof AdminSmtQueueItem>;
 
 export const AdminSmtQueueCounts = z.object({
-  materials: z.number(),
   ready: z.number(),
   working: z.number(),
   toShip: z.number(),
-  shipped: z.number(),
+  shipping: z.number(),
   all: z.number(),
 });
 export type AdminSmtQueueCountsType = z.infer<typeof AdminSmtQueueCounts>;
@@ -585,7 +645,7 @@ export const AdminSmtPaymentLine = z.object({
   /** 지금 그 의뢰가 가리키는 카트 줄인가(취소 뒤 다시 주문하면 옛 줄은 false). */
   isCurrentAttempt: z.boolean(),
   isCanceled: z.boolean(),
-  /** 이행 진행의 짧은 문구(자재 준비 · 자재 입고 완료 · 조립 중 · 검사 중 · 조립 완료) — 결제 전 · 취소 · 옛 줄이면 null. */
+  /** 이행 진행의 짧은 문구 — 고객 화면과 같은 말(자재 준비 · 자재 입고 완료 · 조립 중 · 검사 중 · 조립 완료) — 결제 전 · 취소 · 옛 줄이면 null. */
   progress: z.string().nullable().default(null),
 });
 export type AdminSmtPaymentLineType = z.infer<typeof AdminSmtPaymentLine>;
@@ -646,7 +706,7 @@ export const AdminSmtBadgeCounts = z.object({
   logistics: z.object({ all: z.number(), pcb: z.number(), stencil: z.number(), parts: z.number() }),
   /** 주문·결제 — 입금 대기. */
   orders: z.number(),
-  /** 조립·배송 — 조립 대기 + 배송 대기. */
+  /** 생산·납품 — 생산 대기 + 배송 준비(§23). */
   assembly: z.number(),
   /** 클레임·A/S — 할 일(접수됨 + 검토 중 + 재작업 중). */
   claims: z.number(),

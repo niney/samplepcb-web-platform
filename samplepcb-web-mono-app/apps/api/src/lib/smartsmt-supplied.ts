@@ -19,6 +19,10 @@ export interface SmtSuppliedExpect {
   lines: number | null;
 }
 
+/** 순수 — 조립을 시킨 견적인가. 공정 목록이 없는 견적서는 전부 시킨 것으로 본다(견적서의 규칙). */
+export const isSmtAssembled = (processes: Prisma.JsonValue | null | undefined): boolean =>
+  !Array.isArray(processes) || processes.includes('smt');
+
 type JsonRecord = Record<string, unknown>;
 const isRecord = (value: unknown): value is JsonRecord => typeof value === 'object' && value !== null && !Array.isArray(value);
 const asRecord = (value: unknown): JsonRecord => (isRecord(value) ? value : {});
@@ -33,7 +37,7 @@ export function expectedSmtSupplied(
   suppliedPartLines: number | null | undefined,
 ): SmtSuppliedExpect[] {
   const listed = Array.isArray(processes) ? processes.filter((item): item is string => typeof item === 'string') : null;
-  const assembled = listed === null || listed.includes('smt');
+  const assembled = isSmtAssembled(processes);
   const out: SmtSuppliedExpect[] = [];
   for (const kind of SMT_PART_KINDS) {
     const ordered = listed === null || listed.includes(kind);

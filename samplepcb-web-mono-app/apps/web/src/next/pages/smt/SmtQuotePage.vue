@@ -62,6 +62,7 @@ import SmtPoEqList from '@/next/components/smt/SmtPoEqList.vue';
 import SmtPoFiles from '@/next/components/smt/SmtPoFiles.vue';
 import SmtPoSteps from '@/next/components/smt/SmtPoSteps.vue';
 import SmtPoTable from '@/next/components/smt/SmtPoTable.vue';
+import SmtProductionCard from '@/next/components/smt/SmtProductionCard.vue';
 import SmtQuoteSheet from '@/next/components/smt/SmtQuoteSheet.vue';
 import SmtReviewPanel from '@/next/components/smt/SmtReviewPanel.vue';
 import SmtClaimCard from '@/next/components/smt/SmtClaimCard.vue';
@@ -98,6 +99,8 @@ import { smtPoDue } from '@/next/components/smt/smt-po-board';
 import { smtDeleteConfirmMessage, smtDeleteOutcome } from '@/next/components/smt/smt-delete';
 import { smtAmount, smtBytes, smtDateTime, smtEstimate, smtPullReplayNote } from '@/next/components/smt/smt-format';
 import type { SmtFulfillmentSource } from '@/next/components/smt/smt-fulfillment';
+import type { SmtWorkSource } from '@/next/components/smt/smt-production';
+import { readSmtRequest } from '@/next/components/smt/smt-request';
 import {
   downloadAdminSmtFile,
   findSmtQuoteRowId,
@@ -117,8 +120,9 @@ import { useAdminSmtClaimsOfOrder } from '@/next/components/smt/useAdminSmtClaim
 // 견적 확정(§9 · §12.21) — 항목별 금액을 고쳐 [임시 저장] · [확정]. 입력 상태 한 벌(useSmtReviewDraft)을 세 곳이 고친다:
 // 「견적 확정」 표, 「추가 작업 · 검사」 상세의 체크, 「부품 구매」 상세의 [BOM 단가 가져오기]. 「주요 내용」의 나머지는 받은 견적서를 보기만 한다.
 // 견적서(envelope)는 바깥 JSON 이라 칸이 없거나 모양이 달라도 죽지 않게 smt-envelope.ts 가 타입 가드로 읽는다.
-// 결제된 의뢰에는 보기가 셋이다: [견적] 위의 화면 그대로 · [발주·EQ](§21) 단계 줄 → 고객 요청 한 줄 → 발주 현황 표 → EQ · 확인 요청 → 발주 자료 ·
-// [선적·입고](§22) 단계 줄 → 고객 요청 한 줄 → 입고 현황 표(조립 · 배송까지).
+// 결제된 의뢰에는 보기가 넷이다: [견적] 위의 화면 그대로 · [발주·EQ](§21) 단계 줄 → 고객 요청 한 줄 → 발주 현황 표 → EQ · 확인 요청 → 발주 자료 ·
+// [선적·입고](§22) 단계 줄 → 고객 요청 한 줄 → 입고 현황 표 ·
+// [생산·납품](§23) 단계 줄 → 고객 요청 한 줄 → 생산 현황(단계 · 배송) → 작업 내용 → 배송 정보.
 // 견적서의 글자는 글자로만 넣는다(v-html 없음). 이 화면은 관리자 전용 값(labor_charge·user_edits)을 담은
 // 원문까지 보인다 — 고객 화면에 재사용하지 않는다.
 
@@ -150,7 +154,7 @@ const returnTo = computed(() => safeSmtReturnTo(route.query.returnTo));
 const backTo = computed<RouteLocationRaw>(() => returnTo.value ?? { name: NEXT_SMT_ROUTES.quotes });
 
 const quote = computed(() => detail.value?.quote ?? null);
-// ── 보기(§21 · §22) — 결제된 의뢰는 [견적 | 발주·EQ | 선적·입고] 탭으로 나눈다. 발주와 입고는 의뢰의 것이라 주문한 견적의 화면에만 선다 —
+// ── 보기(§21 ~ §23) — 결제된 의뢰는 [견적 | 발주·EQ | 선적·입고 | 생산·납품] 탭으로 나눈다. 뒤의 셋은 의뢰의 것이라 주문한 견적의 화면에만 선다 —
 // 이력의 다른 견적을 보다가 누르면 주문한 견적으로 옮겨 간다(판매가가 그 견적의 것이다).
 const paidQuoteRowId = computed(() => {
   const shop = detail.value?.shopOrder ?? null;
@@ -159,10 +163,11 @@ const paidQuoteRowId = computed(() => {
 const openView = computed<SmtQuoteView>(() =>
   paidQuoteRowId.value !== null && paidQuoteRowId.value === quoteRowId.value ? smtQuoteViewOf(route.query) : 'quote',
 );
-/** 견적을 보는 자리가 아니다 — 결제 뒤의 일(발주 · 입고)을 하는 탭. 견적의 상태와 견적을 고치는 단추를 숨긴다. */
+/** 견적을 보는 자리가 아니다 — 결제 뒤의 일(발주 · 입고 · 생산)을 하는 탭. 견적의 상태와 견적을 고치는 단추를 숨긴다. */
 const workView = computed(() => openView.value !== 'quote');
 const poView = computed(() => openView.value === 'po');
 const logiView = computed(() => openView.value === 'logistics');
+const productionView = computed(() => openView.value === 'production');
 const paidOrderRowId = computed(() => (paidQuoteRowId.value === null ? null : (detail.value?.order.id ?? null)));
 const poQuery = useAdminSmtPoDetail(paidOrderRowId);
 const poDetail = computed(() => poQuery.data.value ?? null);
@@ -174,10 +179,14 @@ const viewTabs = computed<QueueTab<SmtQuoteView>[]>(() => {
   // 할 일이 있는 줄 수 — 없거나 배송을 마쳤으면 숫자를 두지 않는다.
   const poMine = po === null || po.bucket === 'closed' ? 0 : po.rows.filter((row) => smtPoRowTurn(row) === 'admin').length;
   const logiMine = logi === null || logi.bucket === 'closed' ? 0 : logi.rows.filter((row) => smtLogiRowTurn(row) === 'admin').length;
+  // 생산 · 납품은 의뢰 하나의 일이다 — 시작할 수 있거나 보낼 수 있으면 1(목록의 생산 대기 · 배송 준비).
+  const make = detail.value?.assembly ?? null;
+  const makeMine = make !== null && (make.canShip || (make.next !== null && make.stage === 'none' && make.materialsReady));
   return [
     { key: 'quote', label: '견적' },
     { key: 'po', label: '발주·EQ', count: poMine === 0 ? null : poMine, attention: true },
     { key: 'logistics', label: '선적·입고', count: logiMine === 0 ? null : logiMine, attention: true },
+    { key: 'production', label: '생산·납품', count: makeMine ? 1 : null, attention: true },
   ];
 });
 const viewTab = computed<SmtQuoteView>({
@@ -193,7 +202,7 @@ async function showView(view: SmtQuoteView, section?: SmtQuoteSection): Promise<
   const to = smtQuoteTo(target, returnTo.value, { view, debug: showDebug.value, ...(section === undefined ? {} : { section }) });
   await (target === quoteRowId.value ? router.replace(to) : router.push(to));
 }
-/** 이 화면의 다른 견적으로 — 「발주·EQ」 · 「선적·입고」에서 들어온 주소라도 견적을 보던 자리다. */
+/** 이 화면의 다른 견적으로 — 단계 화면에서 들어온 주소라도 견적을 보던 자리다. */
 const siblingOptions = computed(() => ({ debug: showDebug.value, ...(paidQuoteRowId.value === null ? {} : { view: 'quote' as const }) }));
 const currency = computed(() => quote.value?.currency ?? view.value?.currency ?? null);
 const blockedBadge = computed(() => (quote.value === null ? null : smtBlockedBadge(quote.value.blockedBy)));
@@ -259,7 +268,7 @@ const draft = useSmtReviewDraft({
 // [SmartSMT 원본]: SmartSMT 가 보낸 값 · 상태 그대로(고치지 못한다). 견적 확정 표 · 패널은 두 기준을 늘 나란히 보인다.
 type SmtViewMode = 'applied' | 'source';
 const viewMode = ref<SmtViewMode>('applied');
-/** 발주 · 입고 탭의 금액은 늘 반영 금액이다 — 보기 기준은 「견적」 탭의 것이다. */
+/** 결제 뒤의 탭의 금액은 늘 반영 금액이다 — 보기 기준은 「견적」 탭의 것이다. */
 const sourceView = computed(() => viewMode.value === 'source' && !workView.value);
 const shownEnvelope = computed<Readonly<Record<string, unknown>> | null>(() =>
   detail.value === null ? null : sourceView.value ? detail.value.envelope : draft.appliedEnvelope,
@@ -323,7 +332,7 @@ const eqEl = ref<HTMLElement | null>(null);
 const claimEl = ref<HTMLElement | null>(null);
 function showSection(section: SmtQuoteSection, behavior: ScrollBehavior = 'smooth'): void {
   // 카드가 없는 탭이면 있는 탭으로 바꾼다 — 클레임은 「견적」, 확인 요청은 「발주·EQ」. 주소의 # 이 그 자리로 옮긴다(아래 watch).
-  if (section === 'claims' ? workView.value : logiView.value) {
+  if (section === 'claims' ? workView.value : logiView.value || productionView.value) {
     void showView(section === 'claims' ? 'quote' : 'po', section);
     return;
   }
@@ -389,6 +398,12 @@ async function openPartLines(): Promise<void> {
   await nextTick();
   openPartsSignal.value += 1;
 }
+// 「생산·납품」 탭의 작업 내용 — 받은 견적서에서 현장이 찾는 것만(수량 · 조립 조건 · 실장 점수 · 수삽 · 추가 작업).
+const work = computed<SmtWorkSource | null>(() =>
+  !productionView.value || detail.value === null
+    ? null
+    : { request: readSmtRequest(detail.value.envelope, detail.value.quote.quantity), assembly: assembly.value, handSolder: handSolder.value, addons: addons.value },
+);
 // 분석 결과 — smteyes 오른쪽 패널(주문 정보 · 확인 필요 · 합계). 화면 오른쪽에 붙어 스크롤을 따라온다.
 // 반영 금액으로 보면 금액을 넣은 SMT 줄은 "금액 없는 줄" 경고에서 빠진다(입력하는 대로).
 const analysis = computed(() => (shownEnvelope.value === null ? null : readSmtAnalysis(shownEnvelope.value)));
@@ -414,7 +429,7 @@ const stencilNote = computed(() => {
   const spec = [stencil.value?.sidesText ?? null, stencil.value?.sets == null ? null : `${String(stencil.value.sets)}개`].filter((text) => text !== null).join(' ');
   return spec === '' ? '' : `제작 사양 ${spec}`;
 });
-/** 희망 납기 옆에 붙이는 남은 날 — 발주 · 입고 탭의 고객 요청 한 줄. */
+/** 희망 납기 옆에 붙이는 남은 날 — 결제 뒤의 탭의 고객 요청 한 줄. */
 const poDueNote = computed(() => {
   const item = poDetail.value?.item ?? logiDetail.value;
   const due = item === null ? null : smtPoDue(item);
@@ -564,7 +579,7 @@ async function copyRaw(): Promise<void> {
           <span v-if="quote !== null" class="text-muted-foreground font-mono text-sm font-medium">{{ quote.quoteId }}</span>
         </h1>
         <template v-if="quote !== null">
-          <!-- 견적의 상태 · 출처는 「견적」 탭에서만 — 발주 · 입고 탭에서는 주문과 남은 할 일만 말한다. -->
+          <!-- 견적의 상태 · 출처는 「견적」 탭에서만 — 결제 뒤의 탭에서는 주문과 남은 할 일만 말한다. -->
           <template v-if="workView" />
           <template v-else-if="viewMode === 'applied' && reviewBadge !== null">
             <Badge :variant="reviewBadge.variant" data-testid="smt-review-badge">{{ reviewBadge.label }}</Badge>
@@ -786,7 +801,33 @@ async function copyRaw(): Promise<void> {
       </template>
     </template>
 
-    <!-- 「선적·입고」 탭(§22) — 자재가 들어왔는가, 모이면 조립하고 고객에게 보낸다. -->
+    <!-- 「생산·납품」 탭(§23) — 만들어 고객에게 보낸다. 단계 줄은 발주 현황이 오면 선다. -->
+    <template v-else-if="detail !== null && productionView">
+      <SmtPoSteps v-if="poDetail !== null" :item="poDetail.item" :assembly="detail.assembly" />
+      <SmtRequestCard :key="detail.order.id" :detail="detail" compact :due-note="poDueNote" />
+      <SmtProductionCard
+        v-if="progress !== null && detail.assembly !== null"
+        :progress="progress"
+        :assembly="detail.assembly"
+        :work="work"
+        @eq="showSection('eq')"
+        @logistics="void showView('logistics')"
+      />
+      <Alert v-else variant="destructive">
+        <TriangleAlertIcon />
+        <AlertDescription>
+          <div class="flex flex-wrap items-center gap-3">
+            <span>생산 현황을 불러오지 못했습니다.</span>
+            <Button variant="outline" size="sm" :disabled="detailQuery.isFetching.value" @click="void detailQuery.refetch()">
+              <RotateCwIcon />
+              다시 시도
+            </Button>
+          </div>
+        </AlertDescription>
+      </Alert>
+    </template>
+
+    <!-- 「선적·입고」 탭(§22) — 자재가 들어왔는가. -->
     <template v-else-if="detail !== null && logiView">
       <p v-if="logiQuery.isPending.value" class="text-muted-foreground flex items-center gap-2 text-sm">
         <Spinner />
@@ -807,7 +848,7 @@ async function copyRaw(): Promise<void> {
       <template v-else>
         <SmtPoSteps v-if="poDetail !== null" :item="poDetail.item" :assembly="detail.assembly" />
         <SmtRequestCard :key="detail.order.id" :detail="detail" compact :due-note="poDueNote" />
-        <SmtLogisticsTable :item="logiDetail" :progress="progress" @eq="showSection('eq')" @po="void showView('po')" />
+        <SmtLogisticsTable :item="logiDetail" :progress="progress" @po="void showView('po')" @production="void showView('production')" />
       </template>
     </template>
 

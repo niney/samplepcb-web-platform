@@ -261,7 +261,7 @@ const smartbomModule: NextModule = {
   ],
 };
 
-// SmartSMT(docs/SMARTSMT_INTEGRATION.md §4.6 · §13) — 견적관리(목록·상세) → 주문·결제 → 발주·EQ → 선적·입고 → 조립·배송 → 클레임, 아래에 연동 상태.
+// SmartSMT(docs/SMARTSMT_INTEGRATION.md §4.6 · §13) — 견적관리(목록·상세) → 주문·결제 → 발주·EQ → 선적·입고 → 생산·납품 → 클레임, 아래에 연동 상태.
 // 배지는 메뉴마다 「지금 관리자 차례」(§13.20) — 단계 화면(발주·EQ · 선적·입고)은 「전체」 탭의 할 일(의뢰 수, §20 · §22), 견적관리는 견적 보내기 전. 연동 상태는 배지가 없다.
 // 발주·EQ · 선적·입고는 탭으로 PCB · 메탈마스크 · 부품 · SMT 를 가르는 단계 화면이다(§13.8) — 그 트랙의 목록을 SMT 의뢰의 파트만으로 띄운다.
 const smtModule: NextModule = {
@@ -409,10 +409,10 @@ export const nextModuleLinks = (ctx: NextMenuContext): NextModuleLink[] =>
 /** Case 상세는 ?from= 의 워크큐 메뉴를 켠다(옛 셸 CASE_FROM_MENU 와 같은 규칙). */
 export const effectiveMenuRouteName = (routeName: string, query: LocationQuery): string => {
   const { from } = query;
-  // SMT 상세는 보고 있는 탭의 메뉴를 켠다 — 견적이면 견적관리(activeRouteNames), 발주·EQ · 선적·입고면 그 메뉴(docs/SMARTSMT_INTEGRATION.md §21 · §22).
+  // SMT 상세는 보고 있는 탭의 메뉴를 켠다 — 견적이면 견적관리(activeRouteNames), 발주·EQ · 선적·입고 · 생산·납품이면 그 메뉴(docs/SMARTSMT_INTEGRATION.md §21 ~ §23).
   if (routeName === NEXT_SMT_ROUTES.quote) {
-    const view = smtQuoteViewOf(query);
-    return view === 'po' ? NEXT_SMT_ROUTES.pos : view === 'logistics' ? NEXT_SMT_ROUTES.logistics : routeName;
+    const routes = { quote: routeName, po: NEXT_SMT_ROUTES.pos, logistics: NEXT_SMT_ROUTES.logistics, production: NEXT_SMT_ROUTES.assembly };
+    return routes[smtQuoteViewOf(query)];
   }
   if (routeName === NEXT_PCB_ROUTES.case) {
     const section = PCB_ADMIN_SECTIONS.find((entry) => entry === from);

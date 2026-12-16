@@ -22,26 +22,29 @@ import { usePcbCompleteCustomerOrder } from '@/admin/useAdminPcbOrders';
 import { confirmDialog, promptDialog } from '@/next/lib/dialog';
 import { smtTrackCaseTo } from '@/next/smt-navigation';
 import type { SmtOrderGroupKey } from './smt-order-items';
+import { smtMatesText, smtStageVariant, smtWaitingNames } from './smt-production';
 import { useCreateSmtPart, useMoveSmtAssembly, useRecordSmtSupplied, useRefreshSmt } from './useAdminSmt';
 
 // 「주요 내용」의 묶음마다 서는 진행 줄(SmtGroupProgress.vue)의 상태와 동작 — 결제된 SMT 의뢰가 끝까지 가는 길
 // (docs/SMARTSMT_INTEGRATION.md §13.6 · §13.7 · §18. 12-15 까지는 「이행」이라는 따로 선 카드였다).
+// 결제 뒤의 탭(「발주·EQ」 · 「선적·입고」 · 「생산·납품」)도 같은 함수로 적는다 — 어디서 눌러도 같은 일이다.
 //   ① 자재: PCB · 메탈마스크 · 부품을 기존 트랙에 맡긴다. 파트마다 그 트랙의 Case 하나(PCB · 메탈마스크 = PCB 협력 Case, 부품 = 스마트 BOM Case)를
 //      만들고, 거기서 하던 대로 협력사 견적 → 발주 → 입고를 한다. 여기는 만들기와 가는 길, 진행 한 줄, 입고 여부만 보인다 —
 //      일은 그 Case 에서 한다.
 //      메탈마스크(§19)는 보유한 것을 다시 쓸 수 있다 — 협력사에 발주하기 전이면 여기서 "받지 않음"으로 적는다. Case 가 없는 의뢰(제조 파일
 //      없음 · 재사용 · 옛 의뢰)는 입고도 여기서 적는다.
 //      고객이 보내는 자재(사급 — 시키지 않은 파트 · 사급으로 표시된 부품 줄)도 말해 줄 Case 가 없어 여기서 입고를 적는다(§13.13).
-//   ② 조립: samplepcb 가 직접 한다. 자재가 모두 입고되면 조립 시작 → 검사 → 조립 완료로 한 칸씩 올린다(내릴 수도 있다).
-//      자재가 덜 들어왔는데 시작해야 하면(부분 입고) 사유를 적고 시작한다.
-//   ③ 배송: 조립 완료 뒤에 고객에게 보낸다(통합 주문의 배송 처리 — PCB 고객 배송과 같은 대화상자).
+//   ② 생산(§23): samplepcb 가 직접 한다. 자재가 모두 입고되면 키팅 → SMT 작업 → 검사 → 배송 준비로 한 칸씩 올린다(내릴 수도 있다).
+//      자재가 덜 들어왔는데 시작해야 하면(부분 입고) 사유를 적고 시작한다. 조립을 시키지 않은 의뢰에는 이 단계가 없다.
+//   ③ 배송: 검사를 마친 뒤(조립을 시키지 않았으면 다 들어온 뒤) 고객에게 보낸다(통합 주문의 배송 처리 — PCB 고객 배송과 같은 대화상자).
+//      배송은 주문 하나로 나간다 — 같은 주문의 다른 의뢰가 남았으면 기다린다.
 // 판매가는 이 견적의 확정 금액 하나다. 파트의 Case 는 원가만 다룬다.
 
 export interface SmtFulfillmentSource {
   /** 의뢰 행 번호(sp_smt_order.id). */
   orderRowId: number;
   parts: readonly AdminSmtPartType[];
-  /** SMT 조립 — 주문되지 않은 의뢰 · 읽지 못했으면 null(조립 줄을 그리지 않는다). */
+  /** SMT 생산 — 주문되지 않은 의뢰 · 읽지 못했으면 null(PCBA 줄을 그리지 않는다). */
   assembly: AdminSmtAssemblyType | null;
   /** 배송 대화상자에 보일 고객 · 의뢰 이름. */
   customerLabel: string;
@@ -66,23 +69,42 @@ const CASE_NAMES: Readonly<Record<SmtPartKind, string>> = { pcb: 'PCB', stencil:
 
 const failText = (e: unknown, fallback: string): string => (e instanceof ApiRequestError && e.message !== '' ? e.message : fallback);
 
+/** 그 단계로 올리는 단추. */
 const NEXT_LABELS: Readonly<Record<SmtAssemblyStage, string>> = {
-  none: '조립 전으로',
-  assembling: '조립 시작',
+  none: '생산 대기로',
+  kitting: '키팅 시작',
+  assembling: 'SMT 작업 시작',
   inspecting: '검사 시작',
-  done: '조립 완료',
+  done: '검사 완료',
 };
-const stageVariant = (stage: SmtAssemblyStage): 'secondary' | 'info' | 'warning' | 'success' =>
-  stage === 'done' ? 'success' : stage === 'inspecting' ? 'warning' : stage === 'assembling' ? 'info' : 'secondary';
 
 /** 시킨 메탈마스크를 이미 입고 확인 · 받지 않음으로 적었는가 — 그 기록이 Case 보다 앞선다. */
 const isSettled = (item: AdminSmtSuppliedType | null): boolean => item !== null && item.reason === 'in_house' && item.status !== 'waiting';
 
-/** 아직 들어오지 않은 자재 — 시킨 파트와 고객이 보내는 자재(사급). */
-const waitingNames = (a: AdminSmtAssemblyType): string[] => [
-  ...a.waiting.map((kind) => SMT_PART_KIND_LABELS[kind]),
-  ...a.waitingSupplied.map((kind) => `${SMT_SUPPLIED_KIND_LABELS[kind]}(사급)`),
-];
+/** 이 의뢰에서 할 일이 끝났는가 — 검사를 마쳤거나, 조립을 시키지 않았고 다 들어왔다(서버의 판정과 같다). */
+const isFinished = (a: AdminSmtAssemblyType): boolean => a.stage === 'done' || (!a.assembled && a.materialsReady);
+
+/**
+ * 지금 단계 — 「생산·납품」 목록의 배지와 같은 말이다: 자재가 덜 왔고 시작하지 않았으면 자재 대기, 시작할 수 있으면 생산 대기.
+ * 조립을 시키지 않은 의뢰에는 생산 단계가 없다 — 다 들어왔으면 배송 준비다. 결제 전이면 무엇을 기다리는지 말하지 않는다.
+ */
+const stageBadgeOf = (a: AdminSmtAssemblyType): { stageLabel: string; stageVariant: 'secondary' | 'info' | 'success' | 'warning' } => {
+  const stage = isFinished(a) ? 'done' : a.assembled ? a.stage : 'none';
+  if (stage !== 'none' || a.blockReason !== null) return { stageLabel: SMT_ASSEMBLY_STAGE_LABELS[stage], stageVariant: smtStageVariant(stage) };
+  return a.materialsReady ? { stageLabel: SMT_ASSEMBLY_STAGE_LABELS.none, stageVariant: 'warning' } : { stageLabel: '자재 대기', stageVariant: 'secondary' };
+};
+
+/** 단계 옆의 한 줄 — 무엇을 기다리는가. 생산 중에는 단계가 말하므로 빈 글자다. */
+const assemblyNote = (a: AdminSmtAssemblyType, nothingToReceive: boolean): string => {
+  if (a.blockReason !== null) return smartsmtLabel(SMT_ASSEMBLY_ERROR_LABELS, a.blockReason, '');
+  if (isFinished(a) && a.waitingMates.length > 0) return `같은 주문의 「${smtMatesText(a.waitingMates)}」가 끝나면 함께 배송합니다`;
+  if (!a.assembled) {
+    return `조립을 시키지 않은 의뢰입니다 — ${a.materialsReady ? '바로 배송할 수 있습니다' : `입고 대기: ${smtWaitingNames(a)}`}`;
+  }
+  if (a.stage !== 'none') return a.materialsReady || a.stage === 'done' ? '' : `덜 들어온 자재: ${smtWaitingNames(a)}`;
+  if (!a.materialsReady) return `입고 대기: ${smtWaitingNames(a)}`;
+  return nothingToReceive ? '받을 자재가 없습니다 — 준비되면 시작해 주세요' : '자재가 모두 입고됐습니다 — 생산을 시작할 수 있습니다';
+};
 
 /** 의뢰가 없으면(아직 못 읽음 · 진행을 보일 것이 없음) null 을 돌려주는 함수를 받는다 — 그때는 진행 줄이 하나도 없다. */
 export function useSmtFulfillment(source: () => SmtFulfillmentSource | null) {
@@ -217,8 +239,8 @@ export function useSmtFulfillment(source: () => SmtFulfillmentSource | null) {
       title: waive ? `${name} — 받지 않음` : `${name} — 입고 확인`,
       description: waive
         ? inHouse
-          ? `새로 만들지 않을 때만 적어 주세요(예: 지난 주문의 메탈마스크 재사용). 조립 시작을 막지 않게 됩니다.${item.tracked ? ' 메탈마스크 Case 는 남지만 할 일 목록에서 빠집니다.' : ''}`
-          : '고객에게서 받을 자재가 없을 때만 적어 주세요(예: 보유 메탈마스크 재사용). 조립 시작을 막지 않게 됩니다.'
+          ? `새로 만들지 않을 때만 적어 주세요(예: 지난 주문의 메탈마스크 재사용). 생산 시작을 막지 않게 됩니다.${item.tracked ? ' 메탈마스크 Case 는 남지만 할 일 목록에서 빠집니다.' : ''}`
+          : '고객에게서 받을 자재가 없을 때만 적어 주세요(예: 보유 메탈마스크 재사용). 생산 시작을 막지 않게 됩니다.'
         : inHouse
           ? '주문한 메탈마스크가 들어왔을 때 적어 주세요. 업체 · 원가를 메모로 남겨 두면 나중에 찾기 쉽습니다. 고객 주문내역의 진행 표시도 함께 바뀝니다.'
           : '고객이 보낸 자재가 들어와 수량 · 상태를 확인했을 때 적어 주세요. 고객 주문내역의 진행 표시도 함께 바뀝니다.',
@@ -242,34 +264,25 @@ export function useSmtFulfillment(source: () => SmtFulfillmentSource | null) {
     });
   }
 
-  // ── 조립 ─────────────────────────────────────────────────────────────────────────────
+  // ── 생산 ─────────────────────────────────────────────────────────────────────────────
   const assemblyView = computed(() => {
     const a = source()?.assembly ?? null;
     if (a === null) return null;
-    // 자재가 덜 들어온 조립 전 — 시작하려면 사유를 적는다(강제 시작).
-    const waitingMaterials = a.stage === 'none' && !a.materialsReady;
+    // 자재가 덜 들어온 생산 대기 — 시작하려면 사유를 적는다(강제 시작). 시작한 뒤에는 다시 묻지 않는다.
+    const waitingMaterials = a.assembled && a.stage === 'none' && !a.materialsReady;
     // 끝나지 않은 고객 확인 요청(§13.9) — 회신을 기다리지 않고 올리려면 사유를 적는다.
     const openEq = a.openEqs > 0;
     const needsForce = waitingMaterials || openEq;
     return {
       a,
-      stageLabel: SMT_ASSEMBLY_STAGE_LABELS[a.stage],
-      stageVariant: stageVariant(a.stage),
+      ...stageBadgeOf(a),
+      /** 끝났지만 같은 주문의 다른 의뢰를 기다린다. */
+      waitsForMates: a.blockReason === null && isFinished(a) && a.waitingMates.length > 0,
       needsForce,
       waitingMaterials,
       openEq,
       nextLabel: a.next === null ? '' : waitingMaterials ? '자재 입고 전 시작…' : openEq ? `${NEXT_LABELS[a.next]}…` : NEXT_LABELS[a.next],
-      // 조립 전에는 자재가, 그 뒤에는 단계가 말한다.
-      note:
-        a.blockReason !== null
-          ? smartsmtLabel(SMT_ASSEMBLY_ERROR_LABELS, a.blockReason, '')
-          : a.stage !== 'none'
-            ? ''
-            : a.materialsReady
-              ? requestedCount.value === 0 && a.supplied.every((item) => item.status === 'waived')
-                ? '받을 자재가 없습니다 — 준비되면 시작해 주세요'
-                : '자재가 모두 입고됐습니다 — 조립을 시작할 수 있습니다'
-              : `입고 대기: ${waitingNames(a).join(' · ')}`,
+      note: assemblyNote(a, requestedCount.value === 0 && a.supplied.every((item) => item.status === 'waived')),
       // 가장 최근 것부터.
       history: [...a.history].reverse(),
     };
@@ -288,20 +301,20 @@ export function useSmtFulfillment(source: () => SmtFulfillmentSource | null) {
     if (view?.a.next == null || move.isPending.value) return;
     error.value = null;
     const to = view.a.next;
-    const fallback = '조립 단계를 바꾸지 못했습니다. 잠시 후 다시 시도해 주세요.';
+    const fallback = '생산 단계를 바꾸지 못했습니다. 잠시 후 다시 시도해 주세요.';
     if (view.needsForce) {
       const waitingText = view.waitingMaterials
-        ? `아직 입고되지 않은 자재가 있습니다(${waitingNames(view.a).join(' · ')}). 이미 들어온 자재가 있으면 먼저 그 Case(고객이 보낸 자재는 그 줄)에서 입고를 확인해 주세요. 먼저 들어온 자재로 시작하는 경우에만 사유를 적고 진행해 주세요.`
+        ? `아직 입고되지 않은 자재가 있습니다(${smtWaitingNames(view.a)}). 이미 들어온 자재가 있으면 먼저 그 Case(고객이 보낸 자재는 그 줄)에서 입고를 확인해 주세요. 먼저 들어온 자재로 시작하는 경우에만 사유를 적고 진행해 주세요.`
         : '';
       const eqText = view.openEq
         ? `끝나지 않은 고객 확인 요청이 ${String(view.a.openEqs)}건 있습니다. 회신을 기다리지 않고 진행하는 사유를 적어 주세요.`
         : '';
       // 사유를 받는 대화상자가 열린 채로 저장한다 — 실패하면 적은 사유가 남는다.
       await promptDialog({
-        title: view.waitingMaterials ? '자재 입고 전에 조립 시작' : '고객 확인이 끝나기 전에 진행',
+        title: view.waitingMaterials ? '자재 입고 전에 생산 시작' : '고객 확인이 끝나기 전에 진행',
         description: [waitingText, eqText].filter((text) => text !== '').join(' '),
-        confirmLabel: view.waitingMaterials ? '조립 시작' : NEXT_LABELS[to],
-        fields: [{ name: 'note', label: '사유', type: 'textarea', required: true, maxlength: 500, placeholder: '예: 부품 일부는 다음 주 입고 — TOP 면부터 조립' }],
+        confirmLabel: NEXT_LABELS[to],
+        fields: [{ name: 'note', label: '사유', type: 'textarea', required: true, maxlength: 500, placeholder: '예: 부품 일부는 다음 주 입고 — TOP 면부터 작업' }],
         submit: (values) => sendMove({ to, force: true, note: values.note ?? '' }, fallback),
         errorFallback: fallback,
       });
@@ -318,9 +331,11 @@ export function useSmtFulfillment(source: () => SmtFulfillmentSource | null) {
     const view = assemblyView.value;
     if (view?.a.prev == null || move.isPending.value) return;
     const to = view.a.prev;
-    if (!(await confirmDialog(`조립 단계를 「${SMT_ASSEMBLY_STAGE_LABELS[to]}」(으)로 되돌릴까요? 고객 주문내역의 진행 표시도 함께 바뀝니다.`))) return;
+    // 키팅은 고객 화면에 보이지 않는다 — 거기서 내리는 것은 고객에게 아무것도 바꾸지 않는다.
+    const seen = view.a.stage === 'kitting' ? '' : ' 고객 주문내역의 진행 표시도 함께 바뀝니다.';
+    if (!(await confirmDialog(`생산 단계를 「${SMT_ASSEMBLY_STAGE_LABELS[to]}」(으)로 되돌릴까요?${seen}`))) return;
     error.value = null;
-    const fallback = '조립 단계를 되돌리지 못했습니다. 잠시 후 다시 시도해 주세요.';
+    const fallback = '생산 단계를 되돌리지 못했습니다. 잠시 후 다시 시도해 주세요.';
     try {
       await sendMove({ to }, fallback);
     } catch (e) {
@@ -335,7 +350,7 @@ export function useSmtFulfillment(source: () => SmtFulfillmentSource | null) {
 
   function closeShip(): void {
     shipOdId.value = null;
-    // 대화상자는 PCB 주문 훅으로 주문을 바꾼다 — SMT 화면(주문 상태 배지 · 조립 줄)은 따로 다시 부른다.
+    // 대화상자는 PCB 주문 훅으로 주문을 바꾼다 — SMT 화면(주문 상태 배지 · 생산 단계)은 따로 다시 부른다.
     refresh();
   }
 

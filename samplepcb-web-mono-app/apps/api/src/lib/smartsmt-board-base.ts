@@ -3,7 +3,7 @@ import type { AdminSmtPaymentItemType, AdminSmtPaymentLineType, AdminSmtSupplied
 import { prisma } from './prisma';
 import { requestedSmtKinds } from './smartsmt-materials';
 import { loadSmtPaymentItems } from './smartsmt-payments';
-import { paidSmtLines } from './smartsmt-queue';
+import { paidSmtLines } from './smartsmt-paid-lines';
 import { expectedSmtSupplied, needsSuppliedPartLines, resolveSmtSupplied, suppliedPartLinesFor } from './smartsmt-supplied';
 
 // ── SMT 단계 화면 「전체」의 바탕 — 결제된 의뢰 하나를 한 묶음으로 (docs/SMARTSMT_INTEGRATION.md §20 · §22) ─────────────

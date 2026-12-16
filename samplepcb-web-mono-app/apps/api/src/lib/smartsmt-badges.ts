@@ -26,7 +26,7 @@ import { countSmtQueue, loadSmtQueueItems } from './smartsmt-queue';
 //   발주·EQ    전체 할 일(smt/po-board todo) · PCB 발주 대기(pcb-cases todoPo) + EQ 승인 대기(pcb-pos eq_pending) ·
 //              부품 발주 대기(bom-orders paid_unissued) + 구매 확인 대기(bom-pos purchase) · SMT 확인 요청 회신 옴(smt/eqs answered)
 //   선적·입고  전체 할 일(smt/logistics-board todo) · PCB 입고·처리 대기(pcb-shipments pending) · 부품 내 차례(bom-shipments admin_pending)
-//   주문·결제  입금 대기 · 조립·배송 조립 대기 + 배송 대기 · 클레임·A/S 할 일
+//   주문·결제  입금 대기 · 생산·납품 생산 대기 + 배송 준비(§23) · 클레임·A/S 할 일
 //
 // 메탈마스크(§19)는 PCB 와 같은 조건을 출처만 바꿔(stencil) 센다. 메탈마스크 메뉴의 배지(mask)도 여기서 같이 준다 — PCB 메뉴의
 // 배지와 같은 셈법이다(웹 useNextMenuBadges 의 pcb* 합산식): 견적요청 = 요청 대기 + 회신 검토, 발주·확인 = 발주 대기 + 확인 승인 대기,

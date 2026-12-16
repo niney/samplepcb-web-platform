@@ -19,7 +19,7 @@ export const NEXT_SMT_ROUTES = {
   /** 단계 화면(§13.8) — 발주·EQ · 선적·입고. 탭으로 PCB · 메탈마스크 · 부품 · SMT 를 가른다. */
   pos: 'admin-smt-pos',
   logistics: 'admin-smt-logistics',
-  /** 조립 · 배송 큐(§13.9) — 결제된 의뢰를 할 차례로 가른다. */
+  /** 「생산·납품」(§13.9 · §23) — 결제된 의뢰를 할 차례로 가른다. 라우트 이름과 주소는 옛 이름(assembly) 그대로다. */
   assembly: 'admin-smt-assembly',
   /** 클레임 · A/S 큐(§13.14) — 배송한 뒤 접수된 문제. */
   claims: 'admin-smt-claims',
@@ -48,14 +48,18 @@ export const smtQuoteSectionOf = (hash: string): SmtQuoteSection | null =>
   SMT_QUOTE_SECTIONS.find((section) => hash === `#${section}`) ?? null;
 
 /**
- * 상세의 보기(§21 · §22) — quote 견적(검토 · 확정) · po 발주·EQ · logistics 선적·입고(입고 · 조립 · 배송). 뒤의 둘은 결제된 의뢰에만 있다.
- * 주소의 view 가 먼저고, 없으면 떠나온 곳이 정한다: 「발주·EQ」에서 들어왔으면 po, 「선적·입고」에서 들어왔으면 logistics. 탭을 누르면 view 가 주소에 남아
+ * 상세의 보기(§21 · §22 · §23) — quote 견적(검토 · 확정) · po 발주·EQ · logistics 선적·입고 · production 생산·납품. 뒤의 셋은 결제된 의뢰에만 있다.
+ * 주소의 view 가 먼저고, 없으면 떠나온 곳이 정한다: 「발주·EQ」에서 들어왔으면 po, 「선적·입고」면 logistics, 「생산·납품」이면 production. 탭을 누르면 view 가 주소에 남아
  * Case 로 건너갔다 돌아와도 보던 탭이다. 결제 전이면 견적만 있다 — 화면이 견적을 보인다.
  */
-const SMT_QUOTE_VIEWS = ['quote', 'po', 'logistics'] as const;
+const SMT_QUOTE_VIEWS = ['quote', 'po', 'logistics', 'production'] as const;
 export type SmtQuoteView = (typeof SMT_QUOTE_VIEWS)[number];
 /** 단계 화면 → 그 화면에서 들어왔을 때의 보기. */
-const VIEW_OF_PATH: Readonly<Record<string, SmtQuoteView>> = { [`${NEXT_SMT_BASE_PATH}/pos`]: 'po', [`${NEXT_SMT_BASE_PATH}/logistics`]: 'logistics' };
+const VIEW_OF_PATH: Readonly<Record<string, SmtQuoteView>> = {
+  [`${NEXT_SMT_BASE_PATH}/pos`]: 'po',
+  [`${NEXT_SMT_BASE_PATH}/logistics`]: 'logistics',
+  [`${NEXT_SMT_BASE_PATH}/assembly`]: 'production',
+};
 export const smtQuoteViewOf = (query: { view?: MaybeQueryValue; returnTo?: MaybeQueryValue }): SmtQuoteView => {
   const view = SMT_QUOTE_VIEWS.find((entry) => entry === queryString(query.view));
   if (view !== undefined) return view;
@@ -92,7 +96,7 @@ export const smtQuoteTo = (
  */
 export const smtQuotesSearchTo = (q: string): RouteLocationRaw => ({ name: NEXT_SMT_ROUTES.quotes, query: { tab: 'all', q } });
 
-/** 상세가 돌아갈 수 있는 목록 — 견적관리 · 주문·결제 · 발주·EQ · 선적·입고 · 조립·배송 · 클레임·A/S. */
+/** 상세가 돌아갈 수 있는 목록 — 견적관리 · 주문·결제 · 발주·EQ · 선적·입고 · 생산·납품 · 클레임·A/S. */
 const SMT_RETURN_PATHS: readonly string[] = [
   `${NEXT_SMT_BASE_PATH}/quotes`,
   `${NEXT_SMT_BASE_PATH}/orders`,
@@ -126,7 +130,7 @@ export const smtReturnLabel = (target: string | null): string => {
   if (cross !== undefined) return cross.label;
   if (path === `${NEXT_SMT_BASE_PATH}/pos`) return '발주·EQ로';
   if (path === `${NEXT_SMT_BASE_PATH}/logistics`) return '선적·입고로';
-  if (path === `${NEXT_SMT_BASE_PATH}/assembly`) return '조립·배송으로';
+  if (path === `${NEXT_SMT_BASE_PATH}/assembly`) return '생산·납품으로';
   if (path === `${NEXT_SMT_BASE_PATH}/claims`) return '클레임·A/S로';
   return path === `${NEXT_SMT_BASE_PATH}/orders` ? '주문·결제로' : '견적관리로';
 };

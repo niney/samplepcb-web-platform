@@ -170,7 +170,7 @@ export function useCreateSmtPart() {
 }
 
 /**
- * SMT 조립 단계(docs §13.7) — 한 칸씩 올리고 내린다. 조립 시작은 자재가 모두 입고된 뒤(또는 사유를 적은 강제 시작).
+ * SMT 생산 단계(docs §13.7 · §23) — 한 칸씩 올리고 내린다. 시작(키팅)은 자재가 모두 입고된 뒤(또는 사유를 적은 강제 시작).
  * 서버가 409 로 이유를 준다. 성공하면 상세 · 주문 · 결제 큐를 다시 부른다.
  */
 export function useMoveSmtAssembly() {
@@ -184,7 +184,7 @@ export function useMoveSmtAssembly() {
   });
 }
 
-/** 사급 자재 입고(§13.13) — 고객이 보낸 자재의 입고 확인 · 받지 않음 · 되돌리기. 조립 카드가 새로 온다. */
+/** 사급 자재 입고(§13.13) — 고객이 보낸 자재의 입고 확인 · 받지 않음 · 되돌리기. 생산 카드가 새로 온다. */
 export function useRecordSmtSupplied() {
   const qc = useQueryClient();
   return useMutation({
@@ -196,12 +196,13 @@ export function useRecordSmtSupplied() {
   });
 }
 
-// ── 조립 · 배송 큐(docs §13.9) — 결제된 의뢰를 할 차례로 가른다 ─────────────────────────────
+// ── 「생산·납품」 목록(docs §13.9 · §23) — 결제된 의뢰를 할 차례로 가른다 ────────────────────────
 
 export interface AdminSmtQueueFilters {
   page: number;
   pageSize: number;
   tab: AdminSmtQueueTab;
+  q: string;
 }
 
 export function useAdminSmtQueue(filters: Ref<AdminSmtQueueFilters>) {
@@ -209,7 +210,7 @@ export function useAdminSmtQueue(filters: Ref<AdminSmtQueueFilters>) {
     queryKey: [...SMT_KEY, 'queue', filters],
     queryFn: () =>
       apiGet(
-        `${base}/assembly-queue?${new URLSearchParams({ page: String(filters.value.page), pageSize: String(filters.value.pageSize), tab: filters.value.tab }).toString()}`,
+        `${base}/assembly-queue?${new URLSearchParams({ page: String(filters.value.page), pageSize: String(filters.value.pageSize), tab: filters.value.tab, q: filters.value.q }).toString()}`,
         AdminSmtQueueListResponse,
       ),
     placeholderData: keepPreviousData,

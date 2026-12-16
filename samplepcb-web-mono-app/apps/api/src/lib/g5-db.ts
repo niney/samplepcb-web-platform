@@ -695,6 +695,10 @@ export interface OrderHeaderLite {
   vatMny: number;
   freeMny: number;
   orderedAt: string | null; // od_time(zero-date → null)
+  /** 배송 처리한 값 — 택배가 아니면 company 가 방법 이름이고 송장이 없다(docs/DELIVERY_METHOD.md). 보내기 전이면 null. */
+  deliveryCompany: string | null;
+  invoiceNo: string | null;
+  shippedAt: string | null; // od_invoice_time(zero-date → null)
 }
 
 // 관리자 PCB·SmartBOM Case 상세의 주문 시점 연락처. 현재 g5_member 와 섞지 않고
@@ -738,7 +742,8 @@ export async function getOrderHeadersLite(odIds: string[]): Promise<Map<string, 
             od_status, od_settle_case, od_cart_price, od_cancel_price,
             od_cart_coupon, od_coupon, od_send_coupon, od_send_cost, od_send_cost2,
             od_receipt_price, od_receipt_point, od_refund_price, od_misu,
-            od_tax_mny, od_vat_mny, od_free_mny,
+            od_tax_mny, od_vat_mny, od_free_mny, od_delivery_company, od_invoice,
+            DATE_FORMAT(NULLIF(od_invoice_time, '0000-00-00 00:00:00'), '%Y-%m-%d %H:%i:%s') AS invoice_time,
             DATE_FORMAT(od_time, '%Y-%m-%d %H:%i:%s') AS od_time
        FROM g5_shop_order WHERE od_id IN (${odIds.map(() => '?').join(',')})`,
     odIds,
@@ -788,6 +793,9 @@ export async function getOrderHeadersLite(odIds: string[]): Promise<Map<string, 
       vatMny: Number(row.od_vat_mny ?? 0),
       freeMny: Number(row.od_free_mny ?? 0),
       orderedAt: odTime.startsWith('0000') || odTime === '' ? null : odTime,
+      deliveryCompany: emptyToNull(String(row.od_delivery_company ?? '')),
+      invoiceNo: emptyToNull(String(row.od_invoice ?? '')),
+      shippedAt: emptyToNull(String(row.invoice_time ?? '')),
     });
   }
   return headers;

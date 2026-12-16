@@ -61,7 +61,7 @@ import { smtQuoteTo } from '@/next/smt-navigation';
 //  - 조달 선적 표 머리의 '납기' 두 칸은 출고예정 · 입고일로 둔다(시안이 같은 이름을 두 번 썼다 — 값은 출고예정 · 입고일).
 //  - 고객 배송 표 머리는 시안이 조달 선적 표 머리를 그대로 복사한 것이라, 주문 축의 기존 칸(주문번호 · 고객 · 받는 분 ·
 //    연결 Case · 금액 · 상태 · 작업)을 같은 틀에 옮겨 담는다.
-//  - 고객 배송의 출처 고르기는 그리지 않는다 — SMT 의뢰의 고객 배송은 SMT 「조립·배송」에서 해 이 주문 축에 SMT 건이 없다.
+//  - 고객 배송의 출처 고르기는 그리지 않는다 — SMT 의뢰의 고객 배송은 SMT 「생산·납품」에서 해 이 주문 축에 SMT 건이 없다.
 //    위 칸에서 고른 출처(주소의 ?origin=)는 두 칸이 함께 쓴다.
 //  - 조달 선적 행 끝은 시안의 [배송 상세 >](Case 상세 · from=logistics) 앞에, 내 차례 행에만 [처리](선적 대화상자)를 둔다.
 
@@ -178,7 +178,7 @@ const bareTitle = (title: string): string => title.replace(/^\[SMT\]\s*/, '');
 // ── ② 고객 배송 — 주문 축(to_ship=배송 처리 대기 / shipping=배송 중) ─────────
 type OrderTab = 'to_ship' | 'shipping';
 const orderFilters = ref<AdminBomOrderFilters>({ page: 1, pageSize: 20, tab: 'to_ship' });
-// SMT 메뉴의 탭 안(§13.20)에서는 이 칸을 그리지 않는다 — SMT 의뢰의 고객 배송은 SMT 「조립·배송」에서 한다(SMT 파트는 이 주문 축에 없다).
+// SMT 메뉴의 탭 안(§13.20)에서는 이 칸을 그리지 않는다 — SMT 의뢰의 고객 배송은 SMT 「생산·납품」에서 한다(SMT 파트는 이 주문 축에 없다).
 const embedded = useAdminOrigin() !== null;
 const listOrigin = useListOrigin();
 const orderQuery = useAdminBomOrders(orderFilters, !embedded);
@@ -242,7 +242,7 @@ const shipStateBadge = (item: AdminBomOrderListItemType) =>
       inline
       :description="
         embedded
-          ? '조달 선적을 입고까지 처리합니다. SMT 의뢰의 고객 배송은 「조립·배송」에서 합니다.'
+          ? '조달 선적을 입고까지 처리합니다. SMT 의뢰의 고객 배송은 「생산·납품」에서 합니다.'
           : '위에서 아래로 이어지는 물류 흐름 — 조달 선적을 입고까지 처리하고, 입고 끝난 주문을 고객에게 발송합니다.'
       "
     />
@@ -556,7 +556,7 @@ const shipStateBadge = (item: AdminBomOrderListItemType) =>
               :loading="orderQuery.isFetching.value"
               text="해당 상태의 주문이 없습니다."
             >
-              <template v-if="listOrigin === 'smt'">SMT 의뢰의 고객 배송은 SMT 「조립·배송」에서 합니다.</template>
+              <template v-if="listOrigin === 'smt'">SMT 의뢰의 고객 배송은 SMT 「생산·납품」에서 합니다.</template>
               <template v-else-if="orderTab === 'to_ship'">
                 배송 처리 대기 주문이 없습니다.<br>
                 입고확인이 끝나면 여기로 들어옵니다.

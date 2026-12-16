@@ -19,7 +19,7 @@ import { readSmtPoTableRows, smtPoCountText, smtPoDueTitle, smtPoTotals, type Sm
 // 업체 · 발주일 · 납기 · EQ · 입고일 · 발주가와 판매가가 한 줄에 선다. 부품은 업체별 발주서를 펴 보인다.
 //
 // 발주 · EQ 승인 · 구매 확인은 그 Case 에서 한다. 여기서 하는 것은 Case 만들기와, 시킨 메탈마스크를 만들지 않기로 하는 [받지 않음…]
-// (발주 대신 하는 결정)뿐이다. 자재의 입고와 조립 · 배송은 「선적·입고」 탭(SmtLogisticsTable, §22)에서 적는다 — 같은 단추를 두 탭에 두지 않는다.
+// (발주 대신 하는 결정)뿐이다. 자재의 입고는 「선적·입고」 탭(SmtLogisticsTable, §22), 생산과 배송은 「생산·납품」 탭(SmtProductionCard, §23)에서 적는다 — 같은 단추를 두 탭에 두지 않는다.
 const props = defineProps<{
   detail: AdminSmtPoDetailType;
   /** 묶음마다의 판매가(공급가) — 「주요 내용」과 같은 합. */
@@ -28,7 +28,7 @@ const props = defineProps<{
   currency: string | null;
   /** 메탈마스크 제작 사양 — Case 가 없을 때 무엇을 만들지 적는다. */
   stencilNote: string;
-  /** 파트 · 조립의 진행 — 읽지 못했으면 null(Case 로 가는 단추만 남는다). */
+  /** 파트 · 생산의 진행 — 읽지 못했으면 null(Case 로 가는 단추만 남는다). */
   progress: SmtFulfillmentSource | null;
 }>();
 const emit = defineEmits<{ eq: []; logistics: [] }>();

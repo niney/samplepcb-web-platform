@@ -16,10 +16,10 @@ import { resolvePcbProgressStage } from './pcb-customer-progress';
 import { loadAdminPcbPoWorkItems } from './pcb-po';
 import { prisma } from './prisma';
 import { SMT_BOARD_KINDS, boardKey as key, compareSmtBoardItems, groupBy, loadSmtBoardOrders, matchesSmtBoardSearch, smtBoardHead, type SmtBoardOrder } from './smartsmt-board-base';
-import { SHIPPED_OD } from './smartsmt-queue';
+import { SHIPPED_OD } from './smartsmt-paid-lines';
 
 // ── SMT 「발주·EQ」의 「전체」 — 의뢰 하나를 한 묶음으로 (docs/SMARTSMT_INTEGRATION.md §20) ─────────────────────
-// 저장 없음: 결제된 SMT 의뢰(조립 · 배송 큐와 같은 모수)마다 PCB · 부품 · 메탈마스크가 지금 어디까지 왔는지를 각 트랙에서 읽는다.
+// 저장 없음: 결제된 SMT 의뢰(「생산·납품」 목록과 같은 모수)마다 PCB · 부품 · 메탈마스크가 지금 어디까지 왔는지를 각 트랙에서 읽는다.
 //
 // 모수가 **의뢰**다 — 트랙의 목록은 Case 를 세므로 Case 가 없는 자재(제조 파일이 없거나 재사용이거나 옛 의뢰인 메탈마스크)가
 // 어느 탭에도 나오지 않는다. 여기서는 "시켰는데 Case 없음"도 한 줄로 서서 할 일이 된다.

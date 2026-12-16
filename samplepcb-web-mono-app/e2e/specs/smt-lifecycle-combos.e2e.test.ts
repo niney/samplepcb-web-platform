@@ -13,7 +13,8 @@
 //   ② 견적 → 확정 → 주문 — 트랙의 확정가만 SMT 합계에 들고(사지 않는 블록은 들지 않는다), 결제된 주문이 된다
 //   ③ 자재 게이트 — 기다리는 자재가 조합대로다. 조립은 막혀 있고 큐의 「자재 대기」 칸에 선다
 //   ④ 이행 — 자재를 하나씩 들인다. 마지막 하나가 들어오기 전에는 조립이 열리지 않는다
-//   ⑤ 조립 → 배송 → 완료 — 큐의 칸이 단계를 따라 옮겨 가고, 배송 뒤에는 조립을 바꿀 수 없다
+//   ⑤ 생산 → 배송 → 완료 — 목록의 칸이 단계를 따라 옮겨 가고, 배송 뒤에는 단계를 바꿀 수 없다.
+//      조립을 시키지 않은 의뢰에는 생산 단계가 없다 — 시킨 것이 다 들어오면 바로 배송 준비다(§23)
 // 끝나면 이 실행이 만든 것(발주 · 선적 · 파일 · 주문 포함)을 지우고 잔재 0 을 확인한다.
 //
 // 주문 · 결제는 지름길(시험용 주문 헤더)로 건넌다 — 실제 주문서 · 입금확인은 smt-lifecycle-turnkey 가 화면으로 탄다.
@@ -160,6 +161,9 @@ describe.skipIf(!RUN)('SMT 의뢰 — 공정 조합마다 처음부터 끝까지
     const hasPcb = combo.parts[0]?.[2] === true;
     const hasMask = combo.parts[1]?.[2] === true;
     const hasBom = combo.parts[2]?.[2] === true;
+    const assembled = combo.processes?.includes('smt') !== false;
+    /** 자재가 덜 왔을 때 시작하려 하면 — 조립을 시키지 않았으면 시작할 단계 자체가 없다. */
+    const closedError = assembled ? 'MATERIALS_NOT_READY' : 'NOT_ASSEMBLED';
 
     beforeAll(async () => {
       j = await openSmtJourney({
@@ -233,14 +237,14 @@ describe.skipIf(!RUN)('SMT 의뢰 — 공정 조합마다 처음부터 끝까지
 
     step('③ 자재 게이트 — 기다리는 자재가 조합대로다', async () => {
       const assembly = await smtAssembly(j);
-      expect(assembly).toMatchObject({ stage: 'none', materialsReady: false, waiting: combo.waiting, waitingSupplied: combo.waitingSupplied, openEqs: 0, next: 'assembling', blockReason: null, canShip: false });
+      expect(assembly).toMatchObject({ stage: 'none', materialsReady: false, waiting: combo.waiting, waitingSupplied: combo.waitingSupplied, openEqs: 0, assembled, arrived: 0, materialTotal: combo.waiting.length + combo.waitingSupplied.length, next: assembled ? 'kitting' : null, blockReason: null, canShip: false });
       expect(assembly.supplied.map((item) => [item.kind, item.reason, item.status])).toEqual(combo.supplied.map(([kind, reason]) => [kind, reason, 'waiting']));
       if (combo.customerPartLines !== undefined) {
         expect(assembly.supplied.find((item) => item.reason === 'customer_lines')?.lines).toBe(combo.customerPartLines);
       }
-      // 조립을 시작할 수 없다 — 사유를 적어야만 먼저 올릴 수 있다.
-      expect((await moveSmtAssembly(j, 'assembling')).json).toMatchObject({ error: 'MATERIALS_NOT_READY' });
-      expect((await moveSmtAssembly(j, 'assembling', { force: true })).json).toMatchObject({ error: 'NOTE_REQUIRED' });
+      // 생산을 시작할 수 없다 — 사유를 적어야만 먼저 올릴 수 있다.
+      expect((await moveSmtAssembly(j, 'kitting')).json).toMatchObject({ error: closedError });
+      expect((await moveSmtAssembly(j, 'kitting', { force: true })).json).toMatchObject({ error: assembled ? 'NOTE_REQUIRED' : 'NOT_ASSEMBLED' });
       expect(await smtQueueBucket(j)).toBe('materials');
 
       // 고객 주문내역 — SMT 한 줄, 자재마다의 단계를 말한다.
@@ -252,9 +256,10 @@ describe.skipIf(!RUN)('SMT 의뢰 — 공정 조합마다 처음부터 끝까지
       if (combo.waitingSupplied.length === 0) expect(progress[0]?.label).not.toContain('보내 주실 자재');
     });
 
-    step('④ 이행 — 마지막 자재가 들어오기 전에는 조립이 열리지 않는다', async () => {
+    step('④ 이행 — 마지막 자재가 들어오기 전에는 생산도 배송도 열리지 않는다', async () => {
       const stillClosed = async (): Promise<void> => {
-        expect((await moveSmtAssembly(j, 'assembling')).json).toMatchObject({ error: 'MATERIALS_NOT_READY' });
+        expect((await moveSmtAssembly(j, 'kitting')).json).toMatchObject({ error: closedError });
+        expect((await smtAssembly(j)).canShip).toBe(false);
       };
       let waiting = [...combo.waiting];
       let waitingSupplied = [...combo.waitingSupplied];
@@ -313,51 +318,56 @@ describe.skipIf(!RUN)('SMT 의뢰 — 공정 조합마다 처음부터 끝까지
       }
 
       const ready = await smtAssembly(j);
-      expect(ready).toMatchObject({ stage: 'none', materialsReady: true, waiting: [], waitingSupplied: [], next: 'assembling' });
+      expect(ready).toMatchObject({ stage: 'none', materialsReady: true, waiting: [], waitingSupplied: [], next: assembled ? 'kitting' : null, canShip: !assembled });
+      expect(ready.arrived).toBe(ready.materialTotal);
       // Case 로 들인 메탈마스크에는 기록이 없다 — 그 Case 의 입고가 말한다.
       const settled = new Map(sent.map(([kind], index) => [kind, index % 2 === 1 ? 'waived' : 'received']));
       expect(ready.supplied.map((item) => item.status)).toEqual(
         combo.supplied.map(([kind, reason]) => (reason === 'in_house' ? (combo.mask === 'waive' ? 'waived' : 'waiting') : settled.get(kind))),
       );
-      expect(await smtQueueBucket(j)).toBe('ready');
-      expect((await smtCustomerProgress(j))[0]).toMatchObject({ stage: 'smt_materials_ready', shortLabel: '자재 입고 완료' });
+      expect(await smtQueueBucket(j)).toBe(assembled ? 'ready' : 'to_ship');
+      expect((await smtCustomerProgress(j))[0]).toMatchObject({ stage: 'smt_materials_ready', shortLabel: assembled ? '자재 입고 완료' : '배송 준비' });
     }, 180_000);
 
-    step('⑤ 조립 → 배송 → 완료 — 큐의 칸이 단계를 따라 옮겨 간다', async () => {
-      // 조립이 끝나기 전에는 배송할 수 없다.
-      const early = await shipSmtOrder(j, `E2E-${RUN_TAG}-${combo.key}`);
-      expect(early.status).toBe(409);
-      expect(await smtOdStatus(j)).toBe('입금');
+    step('⑤ 생산 → 배송 → 완료 — 목록의 칸이 단계를 따라 옮겨 간다', async () => {
+      if (assembled) {
+        // 생산이 끝나기 전에는 배송할 수 없다.
+        const early = await shipSmtOrder(j, `E2E-${RUN_TAG}-${combo.key}`);
+        expect(early.status).toBe(409);
+        expect(await smtOdStatus(j)).toBe('입금');
 
-      for (const [to, bucket] of [['assembling', 'working'], ['inspecting', 'working'], ['done', 'to_ship']] as const) {
-        const moved = await moveSmtAssembly(j, to);
-        expect(moved.status, `${to}: ${JSON.stringify(moved.json).slice(0, 300)}`).toBe(200);
-        expect(await smtQueueBucket(j)).toBe(bucket);
+        for (const [to, bucket] of [['kitting', 'working'], ['assembling', 'working'], ['inspecting', 'working'], ['done', 'to_ship']] as const) {
+          const moved = await moveSmtAssembly(j, to);
+          expect(moved.status, `${to}: ${JSON.stringify(moved.json).slice(0, 300)}`).toBe(200);
+          expect(await smtQueueBucket(j)).toBe(bucket);
+        }
+        // 한 칸씩만 — 두 칸을 건너뛸 수 없었다는 기록이 순서대로 남는다.
+        const done = await smtAssembly(j);
+        expect(done).toMatchObject({ stage: 'done', canShip: true, canComplete: false });
+        expect(done.history.map((entry) => `${entry.from}>${entry.to}`)).toEqual(['none>kitting', 'kitting>assembling', 'assembling>inspecting', 'inspecting>done']);
+        expect(done.history.every((entry) => !entry.forced)).toBe(true);
+        expect((await smtCustomerProgress(j))[0]).toMatchObject({ stage: 'smt_assembled', shortLabel: '조립 완료' });
       }
-      // 한 칸씩만 — 두 칸을 건너뛸 수 없었다는 기록이 순서대로 남는다.
-      const done = await smtAssembly(j);
-      expect(done).toMatchObject({ stage: 'done', canShip: true, canComplete: false });
-      expect(done.history.map((entry) => `${entry.from}>${entry.to}`)).toEqual(['none>assembling', 'assembling>inspecting', 'inspecting>done']);
-      expect(done.history.every((entry) => !entry.forced)).toBe(true);
-      expect((await smtCustomerProgress(j))[0]).toMatchObject({ stage: 'smt_assembled', shortLabel: '조립 완료' });
 
       const shipped = await shipSmtOrder(j, `E2E-${RUN_TAG}-${combo.key}`);
       expect(shipped.status, JSON.stringify(shipped.json).slice(0, 300)).toBe(200);
       expect(await smtOdStatus(j)).toBe('배송');
-      expect(await smtQueueBucket(j)).toBe('shipped');
-      // 배송한 뒤에는 조립 · 자재 기록을 바꿀 수 없다.
+      expect(await smtQueueBucket(j)).toBe('shipping');
+      // 배송한 뒤에는 생산 · 자재 기록을 바꿀 수 없다.
       expect((await moveSmtAssembly(j, 'inspecting')).json).toMatchObject({ error: 'ORDER_SHIPPED' });
       if (combo.supplied[0] !== undefined) {
         expect((await recordSmtSupplied(j, combo.supplied[0][0], 'undone')).json).toMatchObject({ error: 'ORDER_SHIPPED' });
       }
-      expect(await smtAssembly(j)).toMatchObject({ stage: 'done', blockReason: 'ORDER_SHIPPED', canShip: false, canComplete: true });
+      const stage = assembled ? 'done' : 'none';
+      expect(await smtAssembly(j)).toMatchObject({ stage, blockReason: 'ORDER_SHIPPED', canShip: false, canComplete: true, delivery: { company: 'CJ대한통운', invoiceNo: `E2E-${RUN_TAG}-${combo.key}` } });
       // 배송 뒤에는 주문 상태가 정본 — 진행 카드를 접는다.
       expect(await smtCustomerProgress(j)).toEqual([]);
 
       const completed = await completeSmtOrder(j);
       expect(completed.status, JSON.stringify(completed.json).slice(0, 300)).toBe(200);
       expect(await smtOdStatus(j)).toBe('완료');
-      expect(await smtAssembly(j)).toMatchObject({ stage: 'done', canShip: false, canComplete: false, odStatus: '완료' });
+      expect(await smtAssembly(j)).toMatchObject({ stage, canShip: false, canComplete: false, odStatus: '완료' });
+      expect(await smtQueueBucket(j)).toBe('closed');
     });
   });
 });

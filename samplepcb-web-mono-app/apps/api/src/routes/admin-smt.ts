@@ -68,7 +68,7 @@ import { loadSmtOrderTracks, loadSmtTrackPrices, smtTrackAmountsOf, smtTrackLine
 import { SMT_PAYMENT_TAB_FILTERS, countSmtPayments, loadSmtPaymentItems } from '../lib/smartsmt-payments';
 import { pullSmartsmtQuote, smartsmtBaseUrl, smartsmtTimeoutMs } from '../lib/smartsmt-pull';
 import { fillSmartsmtPulledQuote } from '../lib/smartsmt-replay';
-import { countSmtQueue, loadSmtQueueItems } from '../lib/smartsmt-queue';
+import { countSmtQueue, loadSmtQueueItems, matchesSmtQueueSearch } from '../lib/smartsmt-queue';
 import { SMT_ORDER_TAB_WHERE } from '../lib/smartsmt-order-tabs';
 import { liveSmtOrderRequest, smtOrderTitle } from '../lib/smartsmt-orders';
 import { countSmtLogiBoard, isSmtLogiInTab, loadSmtLogiBoard, matchesSmtLogiSearch } from '../lib/smartsmt-logistics-board';
@@ -385,8 +385,8 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
     },
   );
 
-  // SMT 조립 단계(§13.7) — 한 칸씩 올리고 내린다. 조립 시작은 자재가 모두 입고된 뒤(또는 사유를 적은 강제 시작).
-  // 고객 배송은 여기서 하지 않는다 — 조립 완료 뒤 통합 주문의 PATCH /api/admin/orders/:odId/force-status '배송'.
+  // SMT 생산 단계(§13.7 · §23) — 한 칸씩 올리고 내린다. 시작(키팅)은 자재가 모두 입고된 뒤(또는 사유를 적은 강제 시작).
+  // 고객 배송은 여기서 하지 않는다 — 검사를 마친 뒤 통합 주문의 PATCH /api/admin/orders/:odId/force-status '배송'.
   fastify.post(
     '/smt/orders/:id/assembly',
     {
@@ -423,13 +423,13 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
     },
   );
 
-  // 조립 · 배송 큐(§13.9) — 결제된 의뢰를 할 차례로 가른다. 규모가 작아 전체를 파생한 뒤 메모리에서 쪽을 나눈다.
+  // 생산 · 납품 목록(§13.9 · §23) — 결제된 의뢰를 할 차례로 가른다. 규모가 작아 전체를 파생한 뒤 메모리에서 쪽을 나눈다. 건수는 검색어를 건 뒤에 센다.
   fastify.get(
     '/smt/assembly-queue',
     { schema: { querystring: AdminSmtQueueListQuery, response: { 200: AdminSmtQueueListResponse } } },
     async (request, reply) => {
-      const { page, pageSize, tab } = request.query;
-      const all = await loadSmtQueueItems();
+      const { page, pageSize, tab, q } = request.query;
+      const all = (await loadSmtQueueItems()).filter((item) => matchesSmtQueueSearch(item, q));
       const filtered = tab === 'all' ? all : all.filter((item) => item.bucket === tab);
       reply.header('cache-control', 'no-store');
       return {

@@ -254,6 +254,13 @@ export async function receiveSmtQuote(j: SmtJourney, edit?: (envelope: any) => v
 
 export interface SmtJourneyAssembly {
   stage: string;
+  /** 조립을 시킨 의뢰인가 — 아니면 생산 단계가 없다(§23). */
+  assembled: boolean;
+  arrived: number;
+  materialTotal: number;
+  /** 같은 주문의 아직 끝나지 않은 다른 의뢰. */
+  waitingMates: { orderRowId: number; title: string }[];
+  delivery: { recipientName: string; company: string | null; invoiceNo: string | null; shippedAt: string | null } | null;
   materialsReady: boolean;
   waiting: string[];
   supplied: { kind: string; reason: string; lines: number | null; status: string; by: string | null; note: string | null; tracked: boolean; waivable: boolean }[];
@@ -297,9 +304,9 @@ export interface SmtJourneyProgress {
 export async function smtCustomerProgress(j: SmtJourney): Promise<SmtJourneyProgress[]> {
   return (ok(await api(j.C(), 'GET', `/api/order-progress?odId=${j.odId}`), '고객 진행') as { items: SmtJourneyProgress[] }).items;
 }
-/** 조립 · 배송 큐에서 이 의뢰가 어느 칸에 있는가 — 없으면 null. */
+/** 「생산·납품」 목록에서 이 의뢰가 어느 칸에 있는가 — 없으면 null. */
 export async function smtQueueBucket(j: SmtJourney): Promise<string | null> {
-  const data = ok(await api(j.A(), 'GET', '/api/admin/smt/assembly-queue?tab=all&pageSize=100'), '조립·배송 큐') as { items: { orderRowId: number; bucket: string }[] };
+  const data = ok(await api(j.A(), 'GET', '/api/admin/smt/assembly-queue?tab=all&pageSize=100'), '생산·납품 목록') as { items: { orderRowId: number; bucket: string }[] };
   return data.items.find((item) => item.orderRowId === Number(j.orderRowId))?.bucket ?? null;
 }
 
@@ -409,6 +416,15 @@ export async function orderSmtByFixture(j: SmtJourney, buyer: string): Promise<v
   j.buyer = buyer;
   await prisma.$executeRawUnsafe(`DELETE FROM g5_shop_cart WHERE ct_id = ?`, fixture.ctId);
   await prisma.$executeRawUnsafe(`UPDATE g5_shop_cart SET od_id = ?, ct_status = '입금' WHERE ct_id = ?`, j.odId, j.smtCtId);
+}
+
+/** 다른 여정의 주문에 함께 담는다 — 한 주문에 SMT 의뢰가 둘. 정리는 이 여정부터 한다(주문은 host 가 지운다). */
+export async function orderSmtInto(j: SmtJourney, host: SmtJourney): Promise<void> {
+  const cartId = `7${String(Date.now())}`;
+  const placed = ok(await api(signJwt({ mbId: j.owner, cartId }), 'POST', '/api/smt/orders/order', { orderIds: [j.orderId] }), 'SMT 주문 담기') as { orderedCtIds: number[] };
+  j.smtCtId = placed.orderedCtIds[0] ?? 0;
+  expect(j.smtCtId, 'SMT 카트 줄').toBeGreaterThan(0);
+  await getPrisma().$executeRawUnsafe(`UPDATE g5_shop_cart SET od_id = ?, ct_status = '입금' WHERE ct_id = ?`, host.odId, j.smtCtId);
 }
 
 /**
@@ -654,7 +670,7 @@ export async function fulfillBomPart(j: SmtJourney): Promise<void> {
 export function recordSmtSupplied(j: SmtJourney, kind: string, action: 'received' | 'waived' | 'undone', note?: string): Promise<ApiResult> {
   return api(j.A(), 'POST', `/api/admin/smt/orders/${String(j.orderRowId)}/supplied`, { kind, action, ...(note === undefined ? {} : { note }) });
 }
-/** 조립 단계 이동 — 결과를 그대로 돌려준다. */
+/** 생산 단계 이동 — 결과를 그대로 돌려준다. */
 export function moveSmtAssembly(j: SmtJourney, to: string, extra: { force?: boolean; note?: string } = {}): Promise<ApiResult> {
   return api(j.A(), 'POST', `/api/admin/smt/orders/${String(j.orderRowId)}/assembly`, { to, ...extra });
 }

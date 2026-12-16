@@ -151,7 +151,7 @@ export const ko = {
       smtOrders: '주문·결제',
       smtPos: '발주·EQ',
       smtLogistics: '선적·입고',
-      smtAssembly: '조립·배송',
+      smtAssembly: '생산·납품',
       smtClaims: '클레임·A/S',
       smtLink: '연동 상태',
 

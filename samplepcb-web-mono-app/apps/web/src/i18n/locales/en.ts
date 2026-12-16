@@ -150,7 +150,7 @@ export const en = {
       smtOrders: 'Orders & payment',
       smtPos: 'POs & EQ',
       smtLogistics: 'Shipping & receiving',
-      smtAssembly: 'Assembly & delivery',
+      smtAssembly: 'Production & delivery',
       smtClaims: 'Claims & A/S',
       smtLink: 'Link status',
 

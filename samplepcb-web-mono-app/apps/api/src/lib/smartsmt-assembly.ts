@@ -5,6 +5,7 @@ import type {
   AdminSmtAssemblyBodyType,
   AdminSmtAssemblyEventType,
   AdminSmtAssemblyType,
+  AdminSmtOrderMateType,
   AdminSmtSuppliedBodyType,
   AdminSmtSuppliedType,
   CustomerOrderProgressItemType,
@@ -16,27 +17,29 @@ import type {
 } from '@sp/api-contract';
 import { getCartRowsByOdId, isCanceledCartStatus } from './g5-db';
 import { prisma } from './prisma';
+import { loadSmtDeliveries } from './smartsmt-delivery';
 import { countOpenSmtEqs } from './smartsmt-eq';
 import { loadSmtMaterials, requestedSmtKinds } from './smartsmt-materials';
 import type { SmtMaterialRow } from './smartsmt-materials';
 import { smtOrderTitle } from './smartsmt-orders';
+import { SHIPPED_OD } from './smartsmt-paid-lines';
 import { loadSmtShopOrders } from './smartsmt-shop-order';
-import { loadSmtSupplied } from './smartsmt-supplied';
+import { isSmtAssembled, loadSmtSupplied } from './smartsmt-supplied';
 
-// ── SMT 조립 — samplepcb 가 직접 하는 단계 (docs/SMARTSMT_INTEGRATION.md §13.7) ─────────────────────
-// PCB · 메탈마스크 · 부품은 협력 트랙이 단계를 말해 주지만 조립은 우리 손의 일이라 의뢰(sp_smt_order.assemblyStatus)에 직접 적는다.
-//   조립 전(null) → 조립 중 → 검사 중 → 조립 완료. 한 칸씩 올리고 내린다(실수는 내려서 고친다).
-//   · 시작은 자재가 모두 들어온 뒤에 열린다 — 트랙에 맡긴 파트(PCB · 메탈마스크 · 부품)는 그 트랙의 입고 확인(lib/smartsmt-materials.ts),
+// ── SMT 생산 — samplepcb 가 직접 하는 단계 (docs/SMARTSMT_INTEGRATION.md §13.7 · §23) ───────────────────
+// PCB · 메탈마스크 · 부품은 협력 트랙이 단계를 말해 주지만 생산(조립)은 우리 손의 일이라 의뢰(sp_smt_order.assemblyStatus)에 직접 적는다.
+//   생산 대기(null) → 키팅 → SMT 작업 → 검사 → 배송 준비(done). 한 칸씩 올리고 내린다(실수는 내려서 고친다).
+//   · 시작(키팅)은 자재가 모두 들어온 뒤에 열린다 — 트랙에 맡긴 파트(PCB · 메탈마스크 · 부품)는 그 트랙의 입고 확인(lib/smartsmt-materials.ts),
 //     고객이 보내는 자재(사급, §13.13)와 협력 Case 없는 메탈마스크(§19)는 담당자가 적은 입고(lib/smartsmt-supplied.ts). 부분 입고처럼 먼저 시작해야 하면 사유를 적고 강제로 시작한다 —
 //     기록(assemblyHistory)에 forced 로 남는다.
 //   · 끝나지 않은 고객 확인 요청(§13.9)이 있으면 단계를 올릴 때도 사유를 적는다 — 회신을 기다리지 않고 진행한 기록이 남는다.
 //   · 결제된 주문에서만 바꾼다. 고객에게 배송한 뒤(배송 · 완료)에는 바꾸지 않는다.
-//   · 조립 완료가 고객 배송을 연다 — 통합 주문의 force-status 가 이 값을 다시 본다(loadSmtOrderShippingReadiness).
-// 주문 상태(od)는 건드리지 않는다. 고객 화면은 이 단계를 /api/order-progress 의 smt 트랙으로 읽는다.
+//   · 검사를 마치면(done) 고객 배송이 열린다 — 배송은 주문 하나로 나가므로 같은 주문의 다른 의뢰도 끝나 있어야 한다.
+//     통합 주문의 force-status 가 같은 판정(isSmtFinished)으로 다시 본다(loadSmtOrderShippingReadiness).
+//   · 조립을 시키지 않은 의뢰(공정 목록에 smt 가 없다)에는 이 단계가 없다 — 시킨 것이 모두 들어오면 바로 배송한다.
+// 주문 상태(od)는 건드리지 않는다. 고객 화면은 이 단계를 /api/order-progress 의 smt 트랙으로 읽는다(키팅은 우리 안의 준비라 보이지 않는다).
 
 const HISTORY_LIMIT = 50;
-/** 고객에게 배송한 뒤 — 조립 단계를 더 바꾸지 않는다. */
-const SHIPPED_OD = new Set(['배송', '완료']);
 
 export const smtAssemblyStageOf = (value: string | null | undefined): SmtAssemblyStage =>
   SMT_ASSEMBLY_STAGES.find((stage) => stage === value) ?? 'none';
@@ -79,7 +82,8 @@ export interface SmtProgressView {
 }
 
 /**
- * 순수 판정 — 조립 단계 + 트랙 파트의 자재 상태 + 직접 적는 자재의 입고 → 고객 단계. 조립을 시작했으면 조립 단계가 말한다.
+ * 순수 판정 — 생산 단계 + 트랙 파트의 자재 상태 + 직접 적는 자재의 입고 → 고객 단계. SMT 작업을 시작했으면 그 단계가 말한다
+ * (키팅까지는 자재가 말한다). 조립을 시키지 않은 의뢰(assembled=false)에는 조립을 기다린다고 말하지 않는다.
  * 사급 자재는 고객이 보내는 것이라 문구가 그렇게 말한다("보내 주실 자재"). 협력 Case 없는 메탈마스크는 우리 일이라
  * 트랙의 파트처럼 "메탈마스크 준비 중 · 입고 완료"로 말한다(Case 가 있으면 materials 가 말한다). 받지 않기로 한 자재는 싣지 않는다.
  */
@@ -87,6 +91,7 @@ export function resolveSmtProgress(
   stage: SmtAssemblyStage,
   materials: readonly SmtMaterialRow[],
   supplied: readonly AdminSmtSuppliedType[] = [],
+  assembled = true,
 ): SmtProgressView {
   if (stage === 'done') return { stage: 'smt_assembled', label: '조립 완료 — 배송 준비 중', shortLabel: '조립 완료', partial: false };
   if (stage === 'inspecting') return { stage: 'smt_inspecting', label: 'SMT 조립 검사 중', shortLabel: '검사 중', partial: false };
@@ -100,6 +105,10 @@ export function resolveSmtProgress(
       .filter((row) => !isSmtCustomerSupplied(row.reason))
       .map((row) => ({ kind: row.kind, received: row.status === 'received', text: row.status === 'received' ? '입고 완료' : '준비 중' })),
   ].sort((a, b) => SMT_PART_KINDS.indexOf(a.kind) - SMT_PART_KINDS.indexOf(b.kind));
+  // 조립을 시키지 않은 의뢰 — 시킨 것이 들어오면 바로 보낸다. 조립을 기다린다고 말하지 않는다(§23).
+  if (!assembled && own.every((row) => row.received) && sent.every((row) => row.status === 'received')) {
+    return { stage: 'smt_materials_ready', label: '입고 완료 — 배송 준비 중', shortLabel: '배송 준비', partial: false };
+  }
   // 받을 자재가 없다(조립만 · 사급을 모두 받지 않기로 했다) — '입고 완료'라고 말하지 않는다.
   if (own.length === 0 && sent.length === 0) {
     return { stage: 'smt_materials_ready', label: '조립 준비 중', shortLabel: '조립 준비', partial: false };
@@ -144,19 +153,29 @@ type StateOrder = Prisma.SpSmtOrderGetPayload<{ select: typeof STATE_SELECT }>;
 
 interface SmtAssemblyState {
   stage: SmtAssemblyStage;
+  /** 조립을 시킨 의뢰인가. */
+  assembled: boolean;
   materials: SmtMaterialRow[];
   /** 직접 적는 자재와 그 입고 — 사급(§13.13) · 시킨 메탈마스크(§19). */
   supplied: AdminSmtSuppliedType[];
   materialsReady: boolean;
+  /** 들어온 자재 수 / 받을 자재 수 — 「선적·입고」의 줄 수와 같다. 받지 않기로 한 것도 끝난 것이다. */
+  arrived: number;
+  materialTotal: number;
+  dueOn: string | null;
+  quantity: number | null;
 }
 
-/** 의뢰의 조립 단계와 자재 — 시킨 파트 · 사급 자재는 주문한 견적(없으면 마지막 견적)의 공정으로 본다. */
+/** 이 의뢰에서 할 일이 끝나 보낼 수 있는가 — 검사를 마쳤거나, 조립을 시키지 않았고 시킨 것이 모두 들어왔다. */
+const isSmtFinished = (state: SmtAssemblyState): boolean => state.stage === 'done' || (!state.assembled && state.materialsReady);
+
+/** 의뢰의 생산 단계와 자재 — 시킨 파트 · 사급 자재는 주문한 견적(없으면 마지막 견적)의 공정으로 본다. */
 async function loadState(order: StateOrder): Promise<SmtAssemblyState> {
   const quoteRowId = order.orderedQuoteId ?? order.latestQuoteId;
   const quote =
     quoteRowId === null
       ? null
-      : await prisma.spSmtQuote.findUnique({ where: { id: quoteRowId }, select: { id: true, processes: true, suppliedPartLines: true } });
+      : await prisma.spSmtQuote.findUnique({ where: { id: quoteRowId }, select: { id: true, processes: true, suppliedPartLines: true, quantity: true, dueOn: true } });
   const tracked = await loadSmtMaterials(requestedSmtKinds(quote?.processes), order.parts);
   const stencilRefId = tracked.find((row) => row.kind === 'stencil')?.refId ?? null;
   const supplied = await loadSmtSupplied(
@@ -167,11 +186,19 @@ async function loadState(order: StateOrder): Promise<SmtAssemblyState> {
   // 이미 입고 확인 · 받지 않음으로 적은 메탈마스크는 그 기록이 Case 보다 앞선다 — 두 번 세지 않는다.
   const settled = supplied.some((row) => row.reason === 'in_house' && row.status !== 'waiting');
   const materials = settled ? tracked.filter((row) => row.kind !== 'stencil') : tracked;
+  const recorded = supplied.filter((row) => !isSmtTrackWaiting(row));
+  const arrived = materials.filter((row) => row.received).length + recorded.filter((row) => row.status !== 'waiting').length;
+  const materialTotal = materials.length + recorded.length;
   return {
     stage: smtAssemblyStageOf(order.assemblyStatus),
+    assembled: isSmtAssembled(quote?.processes),
     materials,
     supplied,
-    materialsReady: materials.every((row) => row.received) && supplied.every((row) => row.status !== 'waiting' || isSmtTrackWaiting(row)),
+    materialsReady: arrived === materialTotal,
+    arrived,
+    materialTotal,
+    dueOn: quote?.dueOn ?? null,
+    quantity: quote?.quantity ?? null,
   };
 }
 
@@ -193,7 +220,7 @@ export async function loadSmtProgressByOrderIds(orderRowIds: readonly bigint[]):
   const orders = await prisma.spSmtOrder.findMany({ where: { id: { in: [...new Set(orderRowIds)] } }, select: STATE_SELECT });
   for (const order of orders) {
     const state = await loadState(order);
-    out.set(order.id, resolveSmtProgress(state.stage, state.materials, state.supplied));
+    out.set(order.id, resolveSmtProgress(state.stage, state.materials, state.supplied, state.assembled));
   }
   return out;
 }
@@ -215,7 +242,7 @@ export async function listSmtProgressForLines(
   const out: CustomerOrderProgressItemType[] = [];
   for (const order of orders) {
     const state = await loadState(order);
-    const view = resolveSmtProgress(state.stage, state.materials, state.supplied);
+    const view = resolveSmtProgress(state.stage, state.materials, state.supplied, state.assembled);
     out.push({
       track: 'smt',
       refId: String(order.id),
@@ -232,18 +259,28 @@ export async function listSmtProgressForLines(
   return out;
 }
 
-// ── 관리자 — 조립 · 배송 큐 ──────────────────────────────────────────────────────────────
+// ── 관리자 — 생산 · 납품 목록 ────────────────────────────────────────────────────────────
 
 export interface SmtQueueState {
   stage: SmtAssemblyStage;
+  /** 지금 단계로 바꾼 때와 사람 — 생산 대기면 null. */
+  stageAt: string | null;
+  stageBy: string | null;
+  assembled: boolean;
+  /** 이 의뢰에서 할 일이 끝났다 — 같은 주문의 다른 의뢰까지 끝나야 배송한다. */
+  finished: boolean;
   materialsReady: boolean;
+  arrived: number;
+  materialTotal: number;
   waiting: SmtPartKind[];
   /** 아직 들어오지 않은 사급 자재. */
   waitingSupplied: SmtPartKind[];
   openEqs: number;
+  dueOn: string | null;
+  quantity: number | null;
 }
 
-/** 의뢰 행 번호 → 조립 단계 · 자재 · 열린 확인 요청. 조립 · 배송 큐(lib/smartsmt-queue.ts)가 줄마다 붙인다. */
+/** 의뢰 행 번호 → 생산 단계 · 자재 · 열린 확인 요청. 「생산·납품」 목록(lib/smartsmt-queue.ts)이 줄마다 붙인다. */
 export async function loadSmtQueueStates(orderRowIds: readonly bigint[]): Promise<Map<bigint, SmtQueueState>> {
   const out = new Map<bigint, SmtQueueState>();
   const ids = [...new Set(orderRowIds)];
@@ -256,47 +293,103 @@ export async function loadSmtQueueStates(orderRowIds: readonly bigint[]): Promis
   for (const row of open) openEqs.set(row.orderRefId, (openEqs.get(row.orderRefId) ?? 0) + 1);
   for (const order of orders) {
     const state = await loadState(order);
+    const reached = state.stage === 'none' ? undefined : readSmtAssemblyHistory(order.assemblyHistory).filter((event) => event.to === state.stage).at(-1);
     out.set(order.id, {
       stage: state.stage,
+      stageAt: reached?.at ?? null,
+      stageBy: reached?.by ?? null,
+      assembled: state.assembled,
+      finished: isSmtFinished(state),
       materialsReady: state.materialsReady,
+      arrived: state.arrived,
+      materialTotal: state.materialTotal,
       waiting: waitingOf(state),
       waitingSupplied: waitingSuppliedOf(state.supplied),
       openEqs: openEqs.get(order.id) ?? 0,
+      dueOn: state.dueOn,
+      quantity: state.quantity,
     });
   }
   return out;
 }
 
-// ── 관리자 — 조립 카드 ───────────────────────────────────────────────────────────────────
+// ── 같은 주문의 다른 의뢰 ──────────────────────────────────────────────────────────────────
+
+interface SmtOrderMates {
+  /** 이 주문에 담긴 SMT 의뢰 수. */
+  total: number;
+  /** 아직 끝나지 않은 의뢰. */
+  unfinished: { id: bigint; mate: AdminSmtOrderMateType }[];
+}
+
+/** 이 주문에 담긴 SMT 의뢰 가운데 아직 끝나지 않은 것 — 배송은 주문 하나로 나가므로 화면과 게이트가 같은 것을 본다. */
+async function loadSmtOrderMates(odId: string): Promise<SmtOrderMates> {
+  const ctIds = (await getCartRowsByOdId(odId))
+    .filter((row) => row.ctStatus !== '쇼핑' && !isCanceledCartStatus(row.ctStatus))
+    .map((row) => row.ctId);
+  if (ctIds.length === 0) return { total: 0, unfinished: [] };
+  const orders = await prisma.spSmtOrder.findMany({ where: { ctId: { in: ctIds } }, select: STATE_SELECT });
+  const unfinished: SmtOrderMates['unfinished'] = [];
+  for (const order of orders) {
+    if (isSmtFinished(await loadState(order))) continue;
+    const quoteRowId = order.orderedQuoteId ?? order.latestQuoteId;
+    unfinished.push({
+      id: order.id,
+      mate: {
+        orderRowId: Number(order.id),
+        orderId: order.orderId,
+        title: smtOrderTitle(order.title, order.latestQuote?.files ?? null, order.orderId),
+        quoteRowId: quoteRowId === null ? null : Number(quoteRowId),
+      },
+    });
+  }
+  return { total: orders.length, unfinished };
+}
+
+// ── 관리자 — 생산 카드 ───────────────────────────────────────────────────────────────────
 
 async function buildAssembly(order: StateOrder): Promise<AdminSmtAssemblyType | null> {
   const shop = (await loadSmtShopOrders([order])).get(order.id);
-  // 주문되지 않은 의뢰(담지 않음 · 장바구니)에는 조립이 없다.
+  // 주문되지 않은 의뢰(담지 않음 · 장바구니)에는 생산이 없다.
   if (shop === undefined || (shop.state !== 'ordered' && shop.state !== 'canceled')) return null;
-  const [state, openEqs] = await Promise.all([loadState(order), countOpenSmtEqs(order.id)]);
   const shipped = shop.odStatus !== null && SHIPPED_OD.has(shop.odStatus);
   const blockReason: SmtAssemblyError | null =
     shop.state === 'canceled' ? 'ORDER_CLOSED' : !shop.isPaid ? 'NOT_PAID' : shipped ? 'ORDER_SHIPPED' : null;
+  // 기다릴 다른 의뢰는 배송을 앞둔 주문에만 뜻이 있다.
+  const [state, openEqs, mates, deliveries] = await Promise.all([
+    loadState(order),
+    countOpenSmtEqs(order.id),
+    blockReason !== null || shop.odId === null ? null : loadSmtOrderMates(shop.odId),
+    shop.odId === null ? null : loadSmtDeliveries([shop.odId]),
+  ]);
+  const waitingMates = (mates?.unfinished ?? []).filter(({ id }) => id !== order.id).map(({ mate }) => mate);
   const index = SMT_ASSEMBLY_STAGES.indexOf(state.stage);
+  // 조립을 시키지 않은 의뢰에는 올리고 내릴 단계가 없다.
+  const movable = blockReason === null && state.assembled;
   return {
     stage: state.stage,
+    assembled: state.assembled,
+    arrived: state.arrived,
+    materialTotal: state.materialTotal,
     materialsReady: state.materialsReady,
     waiting: waitingOf(state),
     supplied: state.supplied,
     waitingSupplied: waitingSuppliedOf(state.supplied),
     openEqs,
-    next: blockReason === null ? (SMT_ASSEMBLY_STAGES[index + 1] ?? null) : null,
-    prev: blockReason === null && index > 0 ? (SMT_ASSEMBLY_STAGES[index - 1] ?? null) : null,
+    next: movable ? (SMT_ASSEMBLY_STAGES[index + 1] ?? null) : null,
+    prev: movable && index > 0 ? (SMT_ASSEMBLY_STAGES[index - 1] ?? null) : null,
     blockReason,
     odId: shop.odId,
     odStatus: shop.odStatus,
-    canShip: blockReason === null && state.stage === 'done',
+    waitingMates,
+    canShip: blockReason === null && isSmtFinished(state) && waitingMates.length === 0,
     canComplete: shop.state === 'ordered' && shop.odStatus === '배송',
+    delivery: shop.odId === null ? null : (deliveries?.get(shop.odId) ?? null),
     history: readSmtAssemblyHistory(order.assemblyHistory),
   };
 }
 
-/** 의뢰의 조립 카드 — 주문되지 않은 의뢰 · 없는 의뢰는 null. */
+/** 의뢰의 생산 카드 — 주문되지 않은 의뢰 · 없는 의뢰는 null. */
 export async function loadSmtAssembly(orderRowId: bigint): Promise<AdminSmtAssemblyType | null> {
   const order = await prisma.spSmtOrder.findUnique({ where: { id: orderRowId }, select: STATE_SELECT });
   return order === null ? null : buildAssembly(order);
@@ -305,9 +398,9 @@ export async function loadSmtAssembly(orderRowId: bigint): Promise<AdminSmtAssem
 export type SmtAssemblyMoveResult = { ok: true; assembly: AdminSmtAssemblyType } | { ok: false; error: SmtAssemblyError };
 
 /**
- * 조립 단계를 한 칸 올리거나 내린다. 결제된 · 아직 배송하지 않은 주문에서만 된다.
- * 조립 시작(조립 전 → 조립 중)은 자재가 모두 입고돼야 하고, 올릴 때는 끝나지 않은 고객 확인 요청이 없어야 한다 —
- * 둘 다 force + 사유로 넘길 수 있다(내리는 것은 막지 않는다).
+ * 생산 단계를 한 칸 올리거나 내린다. 결제된 · 아직 배송하지 않은 주문에서만 된다.
+ * 시작(생산 대기 → 키팅)은 자재가 모두 입고돼야 하고, 올릴 때는 끝나지 않은 고객 확인 요청이 없어야 한다 —
+ * 둘 다 force + 사유로 넘길 수 있다(내리는 것은 막지 않는다). 사유를 적고 시작한 뒤에는 자재를 다시 묻지 않는다.
  */
 export async function moveSmtAssembly(
   orderRowId: bigint,
@@ -320,6 +413,7 @@ export async function moveSmtAssembly(
   const view = await buildAssembly(order);
   if (view === null) return { ok: false, error: 'NOT_PAID' };
   if (view.blockReason !== null) return { ok: false, error: view.blockReason as SmtAssemblyError };
+  if (!view.assembled) return { ok: false, error: 'NOT_ASSEMBLED' };
 
   const from = SMT_ASSEMBLY_STAGES.indexOf(view.stage);
   const to = SMT_ASSEMBLY_STAGES.indexOf(body.to);
@@ -350,7 +444,7 @@ export async function moveSmtAssembly(
     data: { assemblyStatus: body.to === 'none' ? null : body.to, assemblyHistory: history },
   });
   if (updated.count === 0) return { ok: false, error: 'INVALID_TRANSITION' };
-  log.info({ orderId: order.orderId, from: view.stage, to: body.to, forced, by: actor }, 'smartsmt: 조립 단계 변경');
+  log.info({ orderId: order.orderId, from: view.stage, to: body.to, forced, by: actor }, 'smartsmt: 생산 단계 변경');
 
   const fresh = await loadSmtAssembly(order.id);
   return fresh === null ? { ok: false, error: 'NOT_FOUND' } : { ok: true, assembly: fresh };
@@ -403,14 +497,10 @@ export interface SmtOrderShippingReadiness {
 }
 
 /**
- * 이 주문에 SMT 의뢰가 있으면 조립이 모두 끝났는가 — 통합 주문의 배송 · 완료 전이가 다시 본다
- * (화면을 거치지 않고 force-status 를 직접 불러도 조립 전 주문이 배송되지 않게). SMT 가 없는 주문은 대상이 아니다.
+ * 이 주문에 SMT 의뢰가 있으면 모두 끝났는가 — 통합 주문의 배송 · 완료 전이가 다시 본다
+ * (화면을 거치지 않고 force-status 를 직접 불러도 생산 전 주문이 배송되지 않게). SMT 가 없는 주문은 대상이 아니다.
  */
 export async function loadSmtOrderShippingReadiness(odId: string): Promise<SmtOrderShippingReadiness> {
-  const ctIds = (await getCartRowsByOdId(odId))
-    .filter((row) => row.ctStatus !== '쇼핑' && !isCanceledCartStatus(row.ctStatus))
-    .map((row) => row.ctId);
-  if (ctIds.length === 0) return { hasSmt: false, ready: true };
-  const orders = await prisma.spSmtOrder.findMany({ where: { ctId: { in: ctIds } }, select: { assemblyStatus: true } });
-  return { hasSmt: orders.length > 0, ready: orders.every((order) => order.assemblyStatus === 'done') };
+  const { total, unfinished } = await loadSmtOrderMates(odId);
+  return { hasSmt: total > 0, ready: unfinished.length === 0 };
 }

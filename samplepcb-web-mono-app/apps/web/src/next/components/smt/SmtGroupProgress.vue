@@ -16,8 +16,8 @@ import type { SmtOrderGroupKey } from './smt-order-items';
 //                  부품을 시켰지만 일부가 사급이면 줄이 하나 더 선다.
 //   · 메탈마스크   PCB 와 같이 그 Case 를 보인다(§19). 발주 전이면 [받지 않음…](보유한 것 재사용)을 적을 수 있다. Case 가 없거나 고객이
 //                  보내면 입고를 여기서 적는다.
-//   · PCBA         조립 단계 → 고객 배송. 지난 이력은 접어 둔다.
-// 보일 것이 없는 묶음(주문 전의 시키지 않은 공정 · 주문 전의 조립)은 아무것도 그리지 않는다.
+//   · PCBA         생산 단계 → 고객 배송(「생산·납품」 탭과 같은 단추, §23). 지난 이력은 접어 둔다.
+// 보일 것이 없는 묶음(주문 전의 시키지 않은 공정 · 주문 전의 생산)은 아무것도 그리지 않는다.
 const props = defineProps<{ group: SmtOrderGroupKey; progress: SmtFulfillment }>();
 
 const row = computed(() => props.progress.partOf(props.group));
@@ -122,7 +122,7 @@ const historyOpen = ref(false);
       />
     </li>
 
-    <!-- SMT 조립(§13.7) — 자재가 모이면 직접 조립하고, 끝나면 고객에게 보낸다. -->
+    <!-- SMT 생산(§13.7 · §23) — 자재가 모이면 직접 만들고, 끝나면 고객에게 보낸다. -->
     <li v-if="assembly !== null" class="flex flex-col gap-1.5" data-testid="smt-assembly-track">
       <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
         <Badge :variant="assembly.stageVariant" data-testid="smt-assembly-stage">{{ assembly.stageLabel }}</Badge>
