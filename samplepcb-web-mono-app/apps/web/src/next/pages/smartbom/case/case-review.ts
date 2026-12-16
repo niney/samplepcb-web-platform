@@ -73,6 +73,9 @@ export function useCaseReview(core: CaseCore, rfq: CaseRfq, items: CaseItems) {
   );
   const resendEmailValid = computed(() => validRecipientEmail(resendEmail.value) !== null);
 
+  // immediate — 같은 견적을 조금 전에 본 적이 있으면(SMT 상세 ↔ Case 열기 왕복, SMT 상세의 부품 품목 확인) 상세가 캐시에서
+  // 이미 채워진 채 시작하고, 다시 불러도 내용이 같으면 같은 객체라 감시가 한 번도 돌지 않는다. 그러면 폼이 빈 초기값으로 남아
+  // 저장된 확정가가 「확정가 없음」으로 보이고, 그대로 저장 · 회신 확정하면 확정가와 내부 메모가 null 로 덮어써진다(2026-12-16 Case #1874).
   watch(detail, (d) => {
     if (d === null) return;
     const saved = d.confirmedShippingFee !== null || d.confirmedManagementFee !== null || d.confirmedTotal !== null;
@@ -92,7 +95,7 @@ export function useCaseReview(core: CaseCore, rfq: CaseRfq, items: CaseItems) {
         d.confirmedManagementFee !== d.managementFee ||
         d.confirmedTotal !== d.finalTotal);
     actionError.value = '';
-  });
+  }, { immediate: true });
 
   function fillConfirmedFromExpected(): void {
     const d = detail.value;

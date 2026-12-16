@@ -1203,7 +1203,8 @@ watch(detail, (d) => {
       d.confirmedManagementFee !== d.managementFee ||
       d.confirmedTotal !== d.finalTotal);
   actionError.value = '';
-});
+  // immediate — 상세가 캐시에서 이미 채워진 채 시작하면 감시가 돌지 않아 폼이 빈 초기값으로 남는다(새 화면 case-review.ts 와 같은 결함).
+}, { immediate: true });
 
 function fillConfirmedFromExpected(): void {
   const d = detail.value;
