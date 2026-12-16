@@ -430,16 +430,20 @@ export async function orderSmtInto(j: SmtJourney, host: SmtJourney): Promise<voi
 /**
  * 실제 길 — 고객이 견적관리(/shop/quotes)에서 그 SMT 줄을 골라 [바로 주문] → 주문서를 채워 무통장으로 낸다.
  * `page` 는 고객의 진짜 로그인 세션(newPhpSession)이다. 끝나면 '주문'(미입금) 상태의 영카트 주문이 있다.
+ * `also` 를 주면 그 의뢰들도 함께 골라 한 주문으로 낸다 — 주문을 지우는 일은 `j` 가 맡는다(`also` 에는 주문자를 적지 않는다).
  */
-export async function orderSmtViaShop(j: SmtJourney, page: any, buyer: string): Promise<void> {
+export async function orderSmtViaShop(j: SmtJourney, page: any, buyer: string, also: readonly SmtJourney[] = []): Promise<void> {
   const prisma = getPrisma();
   await page.goto(`/shop/quotes?_t=${String(Date.now())}`);
-  const row = page.locator('#sp-quotes-rows li[data-type="smt"]').filter({ hasText: j.title });
-  await row.waitFor();
-  const check = row.locator('input.sp-smt__check');
-  expect(await check.isDisabled(), '확정된 의뢰의 체크').toBe(false);
-  await row.locator('label[for^="sp-smt-check-"]').click();
-  expect(await check.isChecked()).toBe(true);
+  for (const picked of [j, ...also]) {
+    // 줄은 의뢰 번호(체크 값)로 고른다 — 이름은 겹칠 수 있다(같은 보드를 다시 주문 · 견본을 여러 번 만든다).
+    const row = page.locator('#sp-quotes-rows li[data-type="smt"]').filter({ has: page.locator(`input.sp-smt__check[value="${picked.orderId}"]`) });
+    await row.waitFor();
+    const check = row.locator('input.sp-smt__check');
+    expect(await check.isDisabled(), `확정된 의뢰의 체크(${picked.title})`).toBe(false);
+    await row.locator('label[for^="sp-smt-check-"]').click();
+    expect(await check.isChecked()).toBe(true);
+  }
   await page.locator('.js-sp-quotes-direct:visible').first().click();
   await page.waitForURL('**/shop/orderform*', { timeout: 30_000 });
   await page.locator('#sod_list tbody tr').filter({ hasText: j.title }).first().waitFor({ state: 'visible', timeout: 15_000 });
@@ -470,17 +474,20 @@ export async function orderSmtViaShop(j: SmtJourney, page: any, buyer: string): 
   page.once('dialog', (dialog: any) => void dialog.accept());
   await page.getByText(/주문하기|결제하기/).last().click();
 
-  const ctId = async (): Promise<number> => Number(((await prisma.spSmtOrder.findUnique({ where: { orderId: j.orderId }, select: { ctId: true } })) as { ctId: number | null } | null)?.ctId ?? 0);
-  const cart = async (): Promise<{ od_id: string; ct_status: string } | undefined> =>
-    ((await prisma.$queryRawUnsafe(`SELECT od_id, ct_status FROM g5_shop_cart WHERE ct_id = ?`, await ctId())) as { od_id: string | bigint; ct_status: string }[]).map((found) => ({
-      od_id: String(found.od_id),
-      ct_status: found.ct_status,
-    }))[0];
-  await expect.poll(async () => (await cart())?.ct_status ?? '', { timeout: 30_000, message: '주문서를 냈는데 카트 줄이 주문으로 바뀌지 않았습니다' }).toBe('주문');
-  j.smtCtId = await ctId();
-  j.odId = (await cart())?.od_id ?? '';
+  for (const placed of [j, ...also]) {
+    const ctId = async (): Promise<number> => Number(((await prisma.spSmtOrder.findUnique({ where: { orderId: placed.orderId }, select: { ctId: true } })) as { ctId: number | null } | null)?.ctId ?? 0);
+    const cart = async (): Promise<{ od_id: string; ct_status: string } | undefined> =>
+      ((await prisma.$queryRawUnsafe(`SELECT od_id, ct_status FROM g5_shop_cart WHERE ct_id = ?`, await ctId())) as { od_id: string | bigint; ct_status: string }[]).map((found) => ({
+        od_id: String(found.od_id),
+        ct_status: found.ct_status,
+      }))[0];
+    await expect.poll(async () => (await cart())?.ct_status ?? '', { timeout: 30_000, message: '주문서를 냈는데 카트 줄이 주문으로 바뀌지 않았습니다' }).toBe('주문');
+    placed.smtCtId = await ctId();
+    placed.odId = (await cart())?.od_id ?? '';
+    expect(placed.odId, '영카트 주문 번호').toMatch(/^\d{10,}$/);
+  }
   j.buyer = buyer;
-  expect(j.odId, '영카트 주문 번호').toMatch(/^\d{10,}$/);
+  for (const placed of also) expect(placed.odId, '한 주문').toBe(j.odId);
 }
 
 // ── PCB 이행 — 협력 트랙의 실제 경로 ────────────────────────────────────────────────────────────────
