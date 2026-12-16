@@ -22,6 +22,7 @@ import {
 } from './g5-db';
 import type { CartRowInfo, CartState, OrderDeletionInfo } from './g5-db';
 import { prisma } from './prisma';
+import { loadSmtPaidRefIds } from './smartsmt-part-gate';
 
 const QUOTE_FILE_REF_TYPE = 'sp_bom_quote';
 const SHIPMENT_FILE_REF_TYPE = 'sp_bom_shipment';
@@ -103,6 +104,11 @@ export function validateBomCaseDeleteRequest(
 export interface BomCaseDeletePolicyInput {
   orderExists: boolean;
   paidOrder: boolean;
+  /**
+   * 결제된 SMT 의뢰의 부품 파트인가(docs/SMARTSMT_INTEGRATION.md §13.12) — 파트의 Case 는 자기 카트 줄이 없어 위 주문 조회에 걸리지 않는다.
+   * 고객이 낸 돈은 상위 SMT 주문에 있으므로 결제된 주문과 같이 막는다(PCB · 메탈마스크 Case 삭제와 같은 규칙). 강제로 지워도 그 주문은 남는다.
+   */
+  smtOrderPaid?: boolean;
   orderSiblingCount: number;
   openClaimCount: number;
   /** 진행 중인 결제 후 부품 확인 요청(D43) 수. */
@@ -117,7 +123,7 @@ export function deriveBomCaseDeletePolicy(input: BomCaseDeletePolicyInput): {
   blockers: AdminBomCaseDeleteBlockerType[];
 } {
   const blockers: AdminBomCaseDeleteBlockerType[] = [];
-  if (input.paidOrder) pushUnique(blockers, 'PAID_ORDER');
+  if (input.paidOrder || input.smtOrderPaid === true) pushUnique(blockers, 'PAID_ORDER');
   if (input.orderExists && input.orderSiblingCount > 0) {
     pushUnique(blockers, 'SHARED_ORDER');
   }
@@ -379,9 +385,11 @@ export async function loadBomCaseDeletePlan(
         ? 'remove-cart-row'
         : 'none';
 
+  const smtOrderPaid = (await loadSmtPaidRefIds('bom', [quote.id])).has(String(quote.id));
   const { blockers } = deriveBomCaseDeletePolicy({
     orderExists: orderInfo !== null,
     paidOrder: paymentProtected,
+    smtOrderPaid,
     orderSiblingCount: orderInfo?.siblingCarts.length ?? 0,
     openClaimCount: activeClaims.length,
     openConfirmCount,

@@ -46,7 +46,7 @@ const due = computed(() => smtPoDue(props.item));
         {{ item.title }}
       </RouterLink>
       <span v-else class="text-adm-ink max-w-full truncate text-sm leading-5 font-bold">{{ item.title }}</span>
-      <span class="text-adm-ink-4 font-mono text-xs leading-4">{{ item.orderId }}</span>
+      <span class="text-adm-ink-4 max-w-full truncate font-mono text-xs leading-4">{{ item.orderId }}</span>
       <StatusChip v-if="closed && !single" variant="secondary" class="mt-1">{{ item.odStatus === '완료' ? '배송 완료' : '배송 중' }}</StatusChip>
     </span>
   </TableCell>

@@ -121,14 +121,16 @@ if($od['od_pg'] == 'lg') {
     // 스텝퍼(Figma 103:4561) — 트랙별 칸 세트 + od 축 + 가장 느린 진행. 지난 칸·앞 칸은 같은 회색, 현재 칸만 검정(시안대로).
     if (function_exists('sp_order_customer_steps')):
         $sp_track = sp_order_track($od_id);
+        // 칸 세트는 트랙과 같되, 조립을 시키지 않은 SMT 주문은 조립 칸이 없다(§23). data-track 은 트랙 그대로 둔다.
+        $sp_steps_track = function_exists('sp_order_steps_track') ? sp_order_steps_track($sp_track, $sp_progress) : $sp_track;
         $sp_slowest = sp_order_slowest_progress($sp_progress);
-        $sp_steps = sp_order_customer_steps($od['od_status'], $sp_track, $sp_slowest ? $sp_slowest['stage'] : null);
+        $sp_steps = sp_order_customer_steps($od['od_status'], $sp_steps_track, $sp_slowest ? $sp_slowest['stage'] : null);
         // 단계 설명(옛 '상태설명보기' 재배치 — 기능은 남기고 자리만 옮겼다) — 트랙별 문구(PCB/부품이 다르다).
         // 취소 주문은 칸이 없으니 트랙의 전체 칸을 빌려 설명만 보인다.
-        $sp_step_notes = function_exists('sp_order_customer_step_notes') ? sp_order_customer_step_notes($sp_track) : array();
-        $sp_step_labels = $sp_steps['mode'] === 'steps' ? $sp_steps['steps'] : sp_order_customer_steps('입금', $sp_track, null)['steps'];
+        $sp_step_notes = function_exists('sp_order_customer_step_notes') ? sp_order_customer_step_notes($sp_steps_track) : array();
+        $sp_step_labels = $sp_steps['mode'] === 'steps' ? $sp_steps['steps'] : sp_order_customer_steps('입금', $sp_steps_track, null)['steps'];
     ?>
-    <section class="sp-steps-wrap" aria-label="주문 진행 단계" data-track="<?php echo $sp_track; ?>">
+    <section class="sp-steps-wrap" aria-label="주문 진행 단계" data-track="<?php echo $sp_track; ?>" data-steps="<?php echo $sp_steps_track; ?>">
         <?php if ($sp_steps['mode'] === 'cancel'): ?>
         <div class="sp-steps__cancel"><span class="status_06 sp-steps__cancel-badge"><?php echo $sp_steps['label']; ?></span> <span class="sp-steps__note">이 주문은 종료되었습니다. 아래 내역은 참고용입니다.</span></div>
         <?php else: $sp_step_last = count($sp_steps['steps']) - 1; ?>

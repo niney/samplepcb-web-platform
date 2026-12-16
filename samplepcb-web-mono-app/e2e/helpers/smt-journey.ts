@@ -294,6 +294,8 @@ export async function smtAssembly(j: SmtJourney): Promise<SmtJourneyAssembly> {
 }
 export interface SmtJourneyProgress {
   track: string;
+  /** smt 만 — 조립을 시키지 않은 의뢰(§23). */
+  noAssembly?: boolean;
   ctId: number | null;
   projectName: string;
   stage: string;

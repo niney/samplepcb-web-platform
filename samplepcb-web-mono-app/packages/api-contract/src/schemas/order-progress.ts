@@ -48,6 +48,11 @@ export const CustomerOrderProgressItem = z.object({
   stage: OrderProgressStage,
   label: z.string(),
   shortLabel: z.string(),
+  /**
+   * smt 만 — 조립을 시키지 않은 의뢰(공정 목록에 smt 가 없다, docs/SMARTSMT_INTEGRATION.md §23). 주문의 smt 항목이 모두 그러면
+   * 고객 스텝퍼가 조립 칸(조립 · 검사 · 조립 완료) 없이 그린다(PHP extend/sp_order_status.extend.php sp_order_steps_track).
+   */
+  noAssembly: z.boolean().optional(),
   /** 여러 발주 중 일부가 앞서 있다(가장 느린 것을 기준으로 삼되 사실은 알린다). */
   partial: z.boolean().default(false),
   /** pcb 좌표파일(P4.13 계약 참조) — bom 은 null. */

@@ -216,6 +216,7 @@ describe('고객에게 보이는 진행', () => {
         shortLabel: '조립 중',
         partial: false,
         coordFile: null,
+        noAssembly: false,
       },
     ]);
     // 시킨 파트는 주문한 견적의 공정으로 본다.

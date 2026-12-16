@@ -82,7 +82,8 @@ export const SMARTBOM_STATUS_META: Record<BomQuoteStatusType, { label: string; c
 
 /** 단건·일괄 영구 삭제 경고 레이어가 공유하는 서버 판정 설명. */
 export const SMARTBOM_DELETE_BLOCKER_TEXT: Record<AdminBomCaseDeleteBlockerType, string> = {
-  PAID_ORDER: '결제 이력이 있는 주문입니다. 별도 강제 삭제 확인 시 로컬 주문·결제 기록까지 삭제할 수 있습니다.',
+  PAID_ORDER:
+    '결제 이력이 있는 주문입니다. 별도 강제 삭제 확인 시 로컬 주문·결제 기록까지 삭제할 수 있습니다. 결제된 SMT 의뢰의 부품이면 SMT 주문은 남고 이 Case 만 지워집니다 — SMT 의뢰의 부품 진행이 끊깁니다.',
   SHARED_ORDER: '같은 주문에 다른 품목 또는 Case가 함께 있어 단건 삭제할 수 없습니다.',
   OPEN_CLAIM: '고객 문제 접수가 처리 중입니다. 해결 또는 반려로 닫은 뒤 다시 확인해 주세요.',
   OPEN_CONFIRM: '고객 부품 확인 요청이 진행 중입니다. 처리 완료 또는 요청 취소 뒤 다시 확인해 주세요.',

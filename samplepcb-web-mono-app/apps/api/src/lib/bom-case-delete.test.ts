@@ -77,6 +77,21 @@ describe('SmartBOM Case 영구 삭제 정책', () => {
     expect(policy.blockers).toEqual(['PAID_ORDER']);
   });
 
+  it('결제된 SMT 의뢰의 부품 파트 — 자기 주문이 없어도 결제 주문처럼 막는다', () => {
+    const base = {
+      orderExists: false,
+      paidOrder: false,
+      orderSiblingCount: 0,
+      openClaimCount: 0,
+      orderLinkInconsistent: false,
+      engineJobInProgress: false,
+      shipmentLinkInconsistent: false,
+    };
+    expect(deriveBomCaseDeletePolicy({ ...base, smtOrderPaid: true }).blockers).toEqual(['PAID_ORDER']);
+    expect(deriveBomCaseDeletePolicy({ ...base, smtOrderPaid: false }).blockers).toEqual([]);
+    expect(deriveBomCaseDeletePolicy(base).blockers).toEqual([]);
+  });
+
   it('다른 Case가 같은 주문에 있으면 결제 여부와 관계없이 단건 삭제를 차단한다', () => {
     const policy = deriveBomCaseDeletePolicy({
       orderExists: true,

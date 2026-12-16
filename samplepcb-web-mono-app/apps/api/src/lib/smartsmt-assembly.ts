@@ -254,6 +254,7 @@ export async function listSmtProgressForLines(
       shortLabel: view.shortLabel,
       partial: view.partial,
       coordFile: null,
+      noAssembly: !state.assembled,
     });
   }
   return out;

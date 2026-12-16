@@ -69,6 +69,22 @@ if (!function_exists('sp_order_status_customer')) {
         return $track;
     }
 
+    /**
+     * 스텝퍼의 칸 세트 — 트랙과 같되, SMT 주문의 의뢰가 **모두** 조립을 시키지 않았으면(진행 항목의 noAssembly) 'smt_parts' —
+     * 조립 칸 없이 자재가 모이면 바로 배송한다(docs/SMARTSMT_INTEGRATION.md §23). 하나라도 조립하면 그대로 'smt'.
+     */
+    function sp_order_steps_track($track, $items)
+    {
+        if ($track !== 'smt') return $track;
+        $smt = 0;
+        foreach ((array) $items as $it) {
+            if (!is_array($it) || !isset($it['track']) || $it['track'] !== 'smt') continue;
+            if (empty($it['noAssembly'])) return 'smt';
+            $smt++;
+        }
+        return $smt > 0 ? 'smt_parts' : 'smt';
+    }
+
     /** 진행 항목들 중 **가장 느린** 것 — 트랙별 순서표(sp-node 계약 배열 순서 사본). */
     function sp_order_slowest_progress($items)
     {
@@ -108,6 +124,11 @@ if (!function_exists('sp_order_status_customer')) {
             $steps = array('입금확인', '입금완료', '자재 준비', '자재 입고', '조립 · 검사', '조립 완료', '상품배송', '배송완료');
             $byStage = array('smt_materials' => 2, 'smt_materials_ready' => 3, 'smt_assembling' => 4, 'smt_inspecting' => 4, 'smt_assembled' => 5);
             $byOd = array('입금' => 1, '준비' => 2, '가격확인' => 2, '파일검사' => 2, 'EQ' => 2, '생산시작' => 4, '생산중' => 4, '품질시험' => 4, '생산완료' => 5, 'A/S' => 6);
+        } else if ($track === 'smt_parts') {
+            // 조립을 시키지 않은 SMT 주문(12-16, §23) — 시킨 자재(PCB · 부품 · 메탈마스크)가 모이면 바로 보낸다.
+            $steps = array('입금확인', '입금완료', '자재 준비', '자재 입고', '상품배송', '배송완료');
+            $byStage = array('smt_materials' => 2, 'smt_materials_ready' => 3);
+            $byOd = array('입금' => 1, '준비' => 2, '가격확인' => 2, '파일검사' => 2, 'EQ' => 2, '생산시작' => 2, '생산중' => 2, '품질시험' => 2, '생산완료' => 3, 'A/S' => 4);
         } else if ($track === 'pcb') {
             $steps = array('입금확인', '입금완료', '제조 확인', '생산', '생산완료', '입고 완료', '상품배송', '배송완료');
             $byStage = array('eq_pending' => 2, 'eq' => 2, 'eq_done' => 2, 'producing' => 3, 'produced' => 4, 'shipping' => 4, 'received' => 5);
@@ -167,6 +188,12 @@ if (!function_exists('sp_order_status_customer')) {
                 '자재 입고' => '자재가 모두 도착했습니다. 조립 순서를 기다리고 있습니다.',
                 '조립 · 검사' => '부품을 실장(SMT)하고 검사하는 중입니다.',
                 '조립 완료' => '조립과 검사가 끝나 포장 · 출고를 준비합니다.',
+            );
+        } else if ($track === 'smt_parts') {
+            $mid = array(
+                '입금완료' => '입금(결제)이 확인되었습니다. 주문하신 자재(PCB · 부품 · 메탈마스크) 준비를 시작합니다.',
+                '자재 준비' => 'PCB 를 제작하고 부품 · 메탈마스크를 확보하는 중입니다. 가장 늦은 자재를 기준으로 표시됩니다.',
+                '자재 입고' => '주문하신 자재가 모두 도착해 검수 · 포장하고 있습니다. 곧 발송됩니다.',
             );
         } else if ($track === 'pcb') {
             $mid = array(

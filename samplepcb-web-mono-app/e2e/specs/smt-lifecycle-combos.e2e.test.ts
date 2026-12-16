@@ -22,8 +22,10 @@
 // 사전: API(3333) · 파일서버 · apps/api/.env 의 SMARTSMT_SHARED_SECRET · 결제용 고정 상품(smartsmt:seed-anchor) · 협력1 조직 · e2e 고객 계정
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
+  BASE_URL,
   RUN,
   cleanupSmtJourney,
+  closeBrowser,
   completeSmtOrder,
   confirmSmtReview,
   disconnectPrisma,
@@ -31,6 +33,7 @@ import {
   fulfillMaskPart,
   fulfillPcbPart,
   moveSmtAssembly,
+  newPhpSession,
   openSmtJourney,
   orderSmtByFixture,
   quoteBomPartByPartner,
@@ -38,6 +41,7 @@ import {
   quotePcbPartByPartner,
   receiveSmtQuote,
   recordSmtSupplied,
+  requireCustomerCreds,
   saveSmtReview,
   shipSmtOrder,
   smtAssembly,
@@ -48,6 +52,7 @@ import {
   smtResidueTotal,
   tryIssueBomPo,
   tryIssuePcbPo,
+  type PhpLoginResult,
   type SmtJourney,
   type SmtProcess,
 } from '../helpers';
@@ -139,9 +144,26 @@ const COMBOS: Combo[] = [
 ];
 
 describe.skipIf(!RUN)('SMT 의뢰 — 공정 조합마다 처음부터 끝까지', () => {
+  /** 고객 주문내역(PHP)을 볼 때만 연다. */
+  let customer: PhpLoginResult | undefined;
   afterAll(async () => {
+    await customer?.close();
+    await closeBrowser();
     await disconnectPrisma();
   });
+  /** 고객 주문내역 상세의 스텝퍼 — 칸 세트(data-steps) · 칸 이름 · 지금 칸. */
+  const customerSteps = async (odId: string): Promise<{ steps: string | null; dots: string[]; current: string }> => {
+    customer ??= await newPhpSession(requireCustomerCreds());
+    await customer.page.goto(`${BASE_URL}/shop/orderinquiryview.php?od_id=${odId}&_t=${String(Date.now())}`, { waitUntil: 'domcontentloaded' });
+    return customer.page.evaluate(() => {
+      const text = (el: Element | null): string => (el?.textContent ?? '').trim().replace(/\s+/g, ' ');
+      return {
+        steps: document.querySelector('.sp-steps-wrap')?.getAttribute('data-steps') ?? null,
+        dots: [...document.querySelectorAll('.sp-steps__item .sp-steps__dot')].map((el) => text(el)),
+        current: text(document.querySelector('.sp-steps__item.is-current .sp-steps__dot')),
+      };
+    });
+  };
 
   describe.each(COMBOS)('$key · $name', (combo) => {
     let j: SmtJourney;
@@ -326,7 +348,11 @@ describe.skipIf(!RUN)('SMT 의뢰 — 공정 조합마다 처음부터 끝까지
         combo.supplied.map(([kind, reason]) => (reason === 'in_house' ? (combo.mask === 'waive' ? 'waived' : 'waiting') : settled.get(kind))),
       );
       expect(await smtQueueBucket(j)).toBe(assembled ? 'ready' : 'to_ship');
-      expect((await smtCustomerProgress(j))[0]).toMatchObject({ stage: 'smt_materials_ready', shortLabel: assembled ? '자재 입고 완료' : '배송 준비' });
+      expect((await smtCustomerProgress(j))[0]).toMatchObject({ stage: 'smt_materials_ready', shortLabel: assembled ? '자재 입고 완료' : '배송 준비', noAssembly: !assembled });
+      // 고객 스텝퍼 — 조립을 시키지 않은 주문은 조립 칸이 없다(§23).
+      if (!assembled) {
+        expect(await customerSteps(j.odId)).toEqual({ steps: 'smt_parts', dots: ['입금확인', '입금완료', '자재 준비', '자재 입고', '상품배송', '배송완료'], current: '자재 입고' });
+      }
     }, 180_000);
 
     step('⑤ 생산 → 배송 → 완료 — 목록의 칸이 단계를 따라 옮겨 간다', async () => {

@@ -29,6 +29,8 @@ describe.skipIf(!RUN)('주문내역 유형 탭 — 전체/PCB/부품 + 다크 �
   let cntAll = 0;
   let cntPcb = 0;
   let cntBom = 0;
+  /** SMT 주문이 있는 회원에게만 SMT 탭이 선다(2026-12-05 — 단계 견본 등 SMT 주문을 남기는 스펙이 있다). */
+  let hasSmt = false;
 
   beforeAll(async () => {
     const health = await fetch(`${API_URL}/api/health`).catch(() => null);
@@ -50,6 +52,7 @@ describe.skipIf(!RUN)('주문내역 유형 탭 — 전체/PCB/부품 + 다크 �
     cntBom = await q(
       `AND EXISTS (SELECT 1 FROM g5_shop_cart c WHERE c.od_id = a.od_id AND c.it_id = 'sp-bom-parts')`,
     );
+    hasSmt = (await q(`AND EXISTS (SELECT 1 FROM g5_shop_cart c WHERE c.od_id = a.od_id AND c.it_id = 'sp-smt-assy')`)) > 0;
     expect(cntAll, '전체 주문').toBeGreaterThan(0);
     expect(cntPcb, 'PCB 주문').toBeGreaterThan(0);
     expect(cntBom, '부품 주문').toBeGreaterThan(0);
@@ -81,9 +84,9 @@ describe.skipIf(!RUN)('주문내역 유형 탭 — 전체/PCB/부품 + 다크 �
     }));
   };
 
-  test('T1. 전체 탭 — 총건 = 전체 주문 수, 탭 3개(설계·SMT 없음)', async () => {
+  test('T1. 전체 탭 — 총건 = 전체 주문 수, 탭 3개(설계 없음 · SMT 는 SMT 주문이 있을 때만)', async () => {
     const v = await read('');
-    expect(v.tabs.map((t) => t.text)).toEqual(['전체', 'PCB', '부품']);
+    expect(v.tabs.map((t) => t.text)).toEqual(['전체', 'PCB', '부품', ...(hasSmt ? ['SMT'] : [])]);
     expect(v.tabs.find((t) => t.text === '전체')?.active).toBe(true);
     expect(v.count, '총건 = 전체').toBe(cntAll);
     await snap(customer.page, 'oi-tabs/all');

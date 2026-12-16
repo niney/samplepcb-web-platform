@@ -484,12 +484,15 @@ describe.skipIf(!RUN)('SMT 조립 — 자재 입고 게이트 · 고객 진행 �
       expect(view.card).toEqual([{ label: 'SMT 조립 검사 중', cls: expect.stringContaining('sp_stage_smt_inspecting') }]);
       await snap(page, 'smt-assembly-customer-detail');
 
-      // SMT 탭 — 시험용 주문 번호는 자릿수가 달라 전체 목록의 첫 쪽에 없을 수 있다.
-      await page.goto(`${BASE_URL}/shop/orderinquiry.php?track=smt`, { waitUntil: 'domcontentloaded' });
-      const listed = await page.evaluate((id: string) => {
-        const row = [...document.querySelectorAll('tr')].find((tr) => (tr.textContent ?? '').includes(id));
-        return (row?.querySelector('.sod_col_status span')?.textContent ?? '').trim();
-      }, odId);
+      // SMT 탭 — 시험용 주문 번호는 자릿수가 달라 첫 쪽에 없을 수 있고, 같은 고객의 SMT 주문(단계 견본 등)이 많으면 뒤로 밀린다. 쪽을 넘겨 찾는다.
+      let listed = '';
+      for (let at = 1; at <= 10 && listed === ''; at += 1) {
+        await page.goto(`${BASE_URL}/shop/orderinquiry.php?track=smt&page=${String(at)}`, { waitUntil: 'domcontentloaded' });
+        listed = await page.evaluate((id: string) => {
+          const row = [...document.querySelectorAll('tr')].find((tr) => (tr.textContent ?? '').includes(id));
+          return (row?.querySelector('.sod_col_status span')?.textContent ?? '').trim();
+        }, odId);
+      }
       expect(listed).toBe('검사 중');
       await snap(page, 'smt-assembly-customer-list');
     } finally {

@@ -118,19 +118,20 @@ const groups = computed(() =>
       </template>
     </QueueTabs>
 
-    <!-- 표 — 1632px 기준 열 폭. 업체 칸이 남는 폭을 갖는다. 의뢰 단위 칸은 rowspan 으로 묶고, 의뢰 사이는 진한 선으로 가른다. -->
-    <Table variant="adm" class="mt-5 min-w-[1360px] table-fixed">
+    <!-- 표 — 의뢰 단위 칸은 rowspan 으로 묶고, 의뢰 사이는 진한 선으로 가른다. 업체 칸이 남는 폭을 갖는다.
+         열 폭은 1440 화면(본문 1152px)에서도 단추까지 보이게 잡고, 넓으면 늘린다(「선적·입고 전체」와 같은 방식). -->
+    <Table variant="adm" class="mt-5 min-w-[1152px] table-fixed">
       <colgroup>
-        <col class="w-[206px]">
-        <col class="w-[112px]">
-        <col class="w-[104px]">
-        <col class="w-[100px]">
-        <col class="w-[164px]">
+        <col class="w-[168px] 2xl:w-[206px]">
+        <col class="w-[98px] 2xl:w-[112px]">
+        <col class="w-[100px] 2xl:w-[104px]">
+        <col class="w-[88px] 2xl:w-[100px]">
+        <col class="w-[152px] 2xl:w-[164px]">
         <col>
-        <col class="w-[126px]">
-        <col class="w-[104px]">
-        <col class="w-[160px]">
-        <col class="w-[96px]">
+        <col class="w-[108px] 2xl:w-[126px]">
+        <col class="w-[92px] 2xl:w-[104px]">
+        <col class="w-[144px] 2xl:w-[160px]">
+        <col class="w-[98px] 2xl:w-[104px]">
       </colgroup>
       <TableHeader>
         <TableRow>
