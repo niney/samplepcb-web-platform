@@ -32,6 +32,7 @@ import {
   issueBomPo,
   issueMaskPo,
   issuePcbPo,
+  confirmSmtWorkOrder,
   moveSmtAssembly,
   newSession,
   openSmtJourney,
@@ -132,7 +133,7 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
       },
       logistics: { all: arrivals.todo, pcb: pcbShip.pending, stencil: maskShip.pending, parts: bomShip.adminPending },
       orders: payments.awaitingPayment,
-      assembly: queue.ready + queue.toShip,
+      assembly: queue.check + queue.toShip,
       claims: claims.pending,
       mask: {
         rfqs: maskCases.todoRfq + maskRfqs.quoted,
@@ -313,7 +314,7 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     const expected = await consistent();
 
     /** 안쪽 화면의 탭 — 바깥 탭(smt-track-tabs)은 뺀다. 건수가 모두 오면 돌려준다. */
-    const innerTabs = async (): Promise<{ key: string; count: number | null; attention: boolean; active: boolean }[]> =>
+    const innerTabs = async (): Promise<{ key: string; count: number | null; todo: number | null; attention: boolean; active: boolean }[]> =>
       page.evaluate(() => {
         const outer = document.querySelector('[data-testid="smt-track-tabs"]');
         return [...document.querySelectorAll('main [role="tab"][data-tab]')]
@@ -321,6 +322,8 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
           .map((el) => ({
             key: el.getAttribute('data-tab') ?? '',
             count: el.hasAttribute('data-count') ? Number(el.getAttribute('data-count')) : null,
+            // 칸의 일부만 내 차례인 탭(생산·납품의 배송) — 노란 알약의 수.
+            todo: el.hasAttribute('data-todo') ? Number(el.getAttribute('data-todo')) : null,
             attention: el.getAttribute('data-attention') === 'true',
             active: el.getAttribute('data-state') === 'active',
           }));
@@ -333,7 +336,7 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
           return tabs.length > 0 && tabs.filter((tab) => tab.attention).every((tab) => tab.count !== null);
         }, { timeout: 20_000, message: '안쪽 화면의 탭 건수가 오지 않았습니다' })
         .toBe(true);
-      return tabs.filter((tab) => tab.attention).reduce((sum, tab) => sum + (tab.count ?? 0), 0);
+      return tabs.filter((tab) => tab.attention).reduce((sum, tab) => sum + (tab.todo ?? tab.count ?? 0), 0);
     };
     const activeIsAttention = async (): Promise<boolean> => (await innerTabs()).some((tab) => tab.active && tab.attention);
     const menuBadge = async (key: string): Promise<number> => {
@@ -631,7 +634,7 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     expect(await inPartsShipPending(), '입고 뒤 내 차례').toBe(false);
   });
 
-  step('B10 메탈마스크 — 발주 · 확인 · 선적마다 그 칸에 들고 나며, 입고로 자재가 모이면 「생산 대기」에 든다', async () => {
+  step('B10 메탈마스크 — 발주 · 확인 · 선적마다 그 칸에 들고 나며, 입고로 자재가 모이면 「자재 검수」에 든다', async () => {
     await issueMaskPo(j);
     expect(await inMaskTodo('todo_po'), '발주 뒤 메탈마스크 발주 대기').toBe(false);
     await boardIs('doing', { pcb: 'received', parts: 'received', stencil: 'po_waiting' }, '메탈마스크까지 발주 — 협력사를 기다린다');
@@ -648,12 +651,14 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     expect(await smtQueueBucket(j)).toBe('materials');
     await receiveMask(j);
     expect(await inMaskShipPending(), '입고 뒤').toBe(false);
-    expect(await smtQueueBucket(j)).toBe('ready');
+    expect(await smtQueueBucket(j)).toBe('check');
     await boardIs('ordered', { pcb: 'received', parts: 'received', stencil: 'received' }, '모두 입고');
     await logiIs('arrived', { pcb: 'received', parts: 'received', stencil: 'received' }, '모두 입고');
     await openPoTab();
     expect(await stepStates(), '자재가 모이면 생산이 지금').toEqual({ order: 'done', po: 'done', receive: 'done', assembly: 'now', ship: 'todo' });
     expect((await admin.page.getByTestId('smt-po-count').innerText()).trim()).toBe('발주 3 / 3 · 입고 3 / 3');
+    // 「모두 입고」는 발주한 것만 본다 — 사지 않은 부품은 여기서 미리 알린다(§23.6).
+    expect((await admin.page.getByTestId('smt-po-missing').innerText()).trim()).toContain('발주하지 않은 부품 3종');
     expect(await admin.page.locator('[data-testid="smt-view-tabs"] [data-tab="po"]').getAttribute('data-count'), '할 일이 없으면 숫자도 없다').toBeNull();
     for (const kind of ['pcb', 'parts', 'stencil']) {
       expect(await poLine(kind).getByTestId('smt-po-line-state').innerText(), kind).toBe('입고 완료');
@@ -673,7 +678,10 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     await admin.page.getByTestId('smt-logi-production').click();
     await admin.page.getByTestId('smt-production').waitFor();
     expect([await activeView(), await activeMenu()]).toEqual(['production', 'smt-assembly']);
-    expect((await admin.page.getByTestId('smt-production-next').innerText()).trim()).toBe('키팅 시작');
+    // 작업지시서를 확인하기 전에는 검수를 마칠 수 없다(§23.6).
+    expect((await admin.page.getByTestId('smt-production-next').innerText()).trim()).toBe('검수 완료');
+    expect(await admin.page.getByTestId('smt-production-next').isDisabled()).toBe(true);
+    expect((await moveSmtAssembly(j, 'kitting')).json).toMatchObject({ error: 'CHECK_INCOMPLETE' });
     expect(await admin.page.locator('[data-testid="smt-view-tabs"] [data-tab="production"]').getAttribute('data-count'), '지금 할 일').toBe('1');
     await consistent();
   });
@@ -706,8 +714,8 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     await request.waitFor();
     expect(await request.getByTestId('smt-eq-answer').innerText()).toContain('네, 실크 기준으로 맞춰 주세요.');
     expect(await admin.page.getByTestId('smt-po-eqs').count(), 'PCB EQ · 메탈마스크 확인과 한 카드에 있다').toBe(1);
-    // 열린 확인 요청이 있어도 생산 대기 칸에는 남는다 — 배지는 탭 숫자와 같아야 한다(§13.20).
-    expect(await smtQueueBucket(j)).toBe('ready');
+    // 열린 확인 요청이 있어도 자재 검수 칸에는 남는다 — 배지는 탭 숫자와 같아야 한다(§13.20).
+    expect(await smtQueueBucket(j)).toBe('check');
     await consistent();
     const closed = await api(j.A(), 'POST', `/api/admin/smt/eqs/${String(eqId)}/close`, { note: '회신대로 진행' });
     expect(closed.status, JSON.stringify(closed.json).slice(0, 300)).toBe(200);
@@ -715,11 +723,13 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     expect((await board())?.rows, '확인을 마치면 조립 줄이 사라진다').toEqual({ pcb: 'received', parts: 'received', stencil: 'received' });
   });
 
-  step('B12 생산 · 납품 — 생산 중에는 빠지고, 검사를 마치면 「배송 준비」에 들고, 보내면 빠진다', async () => {
+  step('B12 생산 · 납품 — 생산 중에는 빠지고, 조립 검사를 마치면 「배송 준비」에 들고, 보내면 빠진다', async () => {
+    await confirmSmtWorkOrder(j.A(), j.orderRowId);
+    await consistent();
     for (const to of ['kitting', 'assembling', 'inspecting', 'done']) {
       const moved = await moveSmtAssembly(j, to);
       expect(moved.status, `${to}: ${JSON.stringify(moved.json).slice(0, 300)}`).toBe(200);
-      if (to !== 'done') expect(await smtQueueBucket(j), to).toBe('working');
+      if (to !== 'done') expect(await smtQueueBucket(j), to).toBe(to);
     }
     expect(await smtQueueBucket(j)).toBe('to_ship');
     await consistent();

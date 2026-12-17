@@ -12,10 +12,16 @@ import type { QueueTab } from './queue-tabs';
 // 건수는 알약 대신 라벨 뒤에 '·건수'로 붙는다(예: 견적·67). 새 디자인으로 옮긴 화면만 켠다.
 // 다만 attention 탭에 건수가 있으면 '·건수' 대신 옅은 노랑 작은 알약으로 띄운다 — 시안은 한 모양뿐이지만 "지금 내가
 // 움직여야 하는 칸"을 옛 밑줄 탭(노란 건수 알약)처럼 갈라 보여야 한다(2026-12-06 사용자 결정). 선택된 파란 탭 위에서도 읽힌다.
+// 칸의 일부만 내 차례면(todo) '·건수' 뒤에 그 수만 노란 알약으로 붙는다 — SMT 생산·납품의 배송(보낼 것 + 이미 보낸 것).
 const props = withDefaults(defineProps<{ tabs: readonly QueueTab<T>[]; variant?: 'line' | 'pill' }>(), {
   variant: 'line',
 });
 const model = defineModel<T>({ required: true });
+
+/** 노란 알약의 수 — 내 차례가 없으면 0. */
+const todoOf = (tab: QueueTab<T>): number => (tab.attention === true ? (tab.todo ?? tab.count ?? 0) : 0);
+/** '·건수'를 적는가 — 알약이 칸 전체를 말하고 있으면 겹쳐 적지 않는다. */
+const showsCount = (tab: QueueTab<T>): boolean => tab.count !== null && tab.count !== undefined && (todoOf(tab) === 0 || todoOf(tab) !== tab.count);
 
 const select = (value: string | number): void => {
   const match = props.tabs.find((tab) => tab.key === value);
@@ -30,26 +36,27 @@ const select = (value: string | number): void => {
   >
     <Tabs :model-value="model" class="min-w-0" @update:model-value="select">
       <TabsList :variant="variant === 'pill' ? 'pill' : 'line'">
-        <!-- data-tab · data-count · data-attention — 배지 숫자와 탭 숫자를 대조하는 e2e 가 읽는다(docs/SMARTSMT_INTEGRATION.md §13.20). -->
+        <!-- data-tab · data-count · data-todo · data-attention — 배지 숫자와 탭 숫자를 대조하는 e2e 가 읽는다(docs/SMARTSMT_INTEGRATION.md §13.20). -->
         <TabsTrigger
           v-for="tab in tabs"
           :key="tab.key"
           :value="tab.key"
           :data-tab="tab.key"
           :data-count="tab.count ?? undefined"
+          :data-todo="tab.todo ?? undefined"
           :data-attention="tab.attention === true ? 'true' : undefined"
         >
           <template v-if="variant === 'pill'">
-            {{ tab.label }}<span
-              v-if="tab.attention === true && tab.count !== null && tab.count !== undefined && tab.count > 0"
+            {{ tab.label }}<template v-if="showsCount(tab)"><span class="font-normal" aria-hidden="true">·</span><span class="tabular-nums">{{ tab.count }}</span></template><span
+              v-if="todoOf(tab) > 0"
               class="bg-adm-chip-warning-soft text-adm-chip-warning ml-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-xs font-bold tabular-nums"
-            >{{ tab.count }}</span><template v-else-if="tab.count !== null && tab.count !== undefined"><span class="font-normal" aria-hidden="true">·</span><span class="tabular-nums">{{ tab.count }}</span></template>
+            >{{ todoOf(tab) }}</span>
           </template>
           <template v-else>
             {{ tab.label }}
             <Badge
               v-if="tab.count !== null && tab.count !== undefined"
-              :variant="tab.attention === true && tab.count > 0 ? 'warning' : 'secondary'"
+              :variant="todoOf(tab) > 0 ? 'warning' : 'secondary'"
               class="tabular-nums"
             >
               {{ tab.count }}

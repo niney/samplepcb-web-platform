@@ -12,26 +12,30 @@ import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
 import CustomerShipDialog from '@/next/components/pcb/CustomerShipDialog.vue';
 import { smtDateTime } from './smt-format';
+import SmtWorkOrderCard from './SmtWorkOrderCard.vue';
 import { useSmtFulfillment, type SmtFulfillmentSource } from './smt-fulfillment';
 import { readSmtWork, smtProductionRows, smtStamp, smtWaitingNames, type SmtWorkSource } from './smt-production';
 
-// 「생산·납품」 탭(docs/SMARTSMT_INTEGRATION.md §23) — 키팅 → SMT 작업 → 검사를 한 칸씩 올리고, 끝나면 고객에게 보낸다.
+// 「생산·납품」 탭(docs/SMARTSMT_INTEGRATION.md §23) — 자재 검수 → 키팅 → SMT 작업 → 조립 검사를 한 칸씩 올리고, 끝나면 고객에게 보낸다.
 //   ① 생산 현황  단계마다 언제 누가 시작하고 끝냈는가 + 다음 단계 단추. 누른 사람과 시각은 저절로 적힌다.
-//   ② 작업 내용  수량 · 조립 조건 · 실장 점수 · 수삽 · 추가 작업 — 받은 견적서의 값(조립을 시킨 의뢰만)
-//   ③ 배송 정보  받는 곳 · 송장
+//   ② 작업지시서  자재 검수 — 줄마다 확인하고, 모두 확인해야 [검수 완료]가 열린다(§23.6, SmtWorkOrderCard). 조립을 시킨 의뢰만
+//   ③ 작업 내용  수량 · 조립 조건 · 실장 점수 · 수삽 · 추가 작업 — 받은 견적서의 값(조립을 시킨 의뢰만)
+//   ④ 배송 정보  받는 곳 · 송장
 // 자재의 입고는 「선적·입고」, 고객 확인 요청은 「발주·EQ」 탭에서 한다 — 여기서는 남아 있다고 알리고 보낸다.
 // 배송은 주문 하나로 나간다: 같은 주문에 다른 의뢰가 있으면 모두 끝나야 [배송 처리]가 열린다.
 const props = defineProps<{
   progress: SmtFulfillmentSource;
   assembly: AdminSmtAssemblyType;
   work: SmtWorkSource | null;
+  /** 자재가 모두 들어온 때 — 「선적·입고」의 값. 아직이거나 모르면 null. */
+  arrivedAt: string | null;
 }>();
 const emit = defineEmits<{ eq: []; logistics: [] }>();
 
 const route = useRoute();
 const fulfillment = useSmtFulfillment(() => props.progress);
 const view = computed(() => fulfillment.assembly);
-const rows = computed(() => smtProductionRows(props.assembly));
+const rows = computed(() => smtProductionRows(props.assembly, props.arrivedAt));
 const historyOpen = ref(false);
 
 const open = computed(() => props.assembly.blockReason === null);
@@ -50,6 +54,8 @@ const mates = computed(() =>
 /** 머리의 한 줄 — 아래 띠가 같은 말을 하면 비운다. */
 const note = computed(() => (lacking.value !== '' || mates.value.length > 0 ? '' : (view.value?.note ?? '')));
 
+/** 작업지시서는 결제된, 조립을 시킨 의뢰에만 있다 — 배송한 뒤에도 본다. */
+const hasWorkOrder = computed(() => props.assembly.assembled && (props.assembly.blockReason === null || props.assembly.blockReason === 'ORDER_SHIPPED'));
 const work = computed(() => (props.work === null || !props.assembly.assembled ? null : readSmtWork(props.work)));
 const delivery = computed(() => {
   const found = props.assembly.delivery;
@@ -78,7 +84,7 @@ const delivery = computed(() => {
         <Undo2Icon />
         되돌리기
       </Button>
-      <Button v-if="assembly.next !== null" size="sm" :variant="view.needsForce ? 'outline' : 'default'" :disabled="fulfillment.moving" data-testid="smt-production-next" @click="void fulfillment.advance()">
+      <Button v-if="assembly.next !== null" size="sm" :variant="view.needsForce ? 'outline' : 'default'" :disabled="fulfillment.moving || view.checkLeft > 0" data-testid="smt-production-next" @click="void fulfillment.advance()">
         <Spinner v-if="fulfillment.moving" />
         {{ view.nextLabel }}
       </Button>
@@ -155,6 +161,14 @@ const delivery = computed(() => {
       @close="fulfillment.closeShip()"
     />
   </SectionCard>
+
+  <SmtWorkOrderCard
+    v-if="hasWorkOrder"
+    :key="progress.orderRowId"
+    :order-row-id="progress.orderRowId"
+    :stage="assembly.stage"
+    :parts-case-to="fulfillment.partOf('parts')?.to ?? null"
+  />
 
   <SectionCard v-if="work !== null" title="작업 내용" data-testid="smt-production-work">
     <template #meta>받은 견적서의 값입니다</template>

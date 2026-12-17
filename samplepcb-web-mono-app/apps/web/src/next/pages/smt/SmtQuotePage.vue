@@ -95,6 +95,7 @@ import { readSmtPcb } from '@/next/components/smt/smt-pcb';
 import { readSmtPcba } from '@/next/components/smt/smt-pcba';
 import { useSmtReviewDraft } from '@/next/components/smt/smt-review-draft';
 import { readSmtStencil } from '@/next/components/smt/smt-stencil';
+import { smtLogiArrivedAt } from '@/next/components/smt/smt-logistics-board';
 import { smtPoDue } from '@/next/components/smt/smt-po-board';
 import { smtDeleteConfirmMessage, smtDeleteOutcome } from '@/next/components/smt/smt-delete';
 import { smtAmount, smtBytes, smtDateTime, smtEstimate, smtPullReplayNote } from '@/next/components/smt/smt-format';
@@ -122,7 +123,7 @@ import { useAdminSmtClaimsOfOrder } from '@/next/components/smt/useAdminSmtClaim
 // 견적서(envelope)는 바깥 JSON 이라 칸이 없거나 모양이 달라도 죽지 않게 smt-envelope.ts 가 타입 가드로 읽는다.
 // 결제된 의뢰에는 보기가 넷이다: [견적] 위의 화면 그대로 · [발주·EQ](§21) 단계 줄 → 고객 요청 한 줄 → 발주 현황 표 → EQ · 확인 요청 → 발주 자료 ·
 // [선적·입고](§22) 단계 줄 → 고객 요청 한 줄 → 입고 현황 표 ·
-// [생산·납품](§23) 단계 줄 → 고객 요청 한 줄 → 생산 현황(단계 · 배송) → 작업 내용 → 배송 정보.
+// [생산·납품](§23) 단계 줄 → 고객 요청 한 줄 → 생산 현황(단계 · 배송) → 작업지시서(자재 검수, §23.6) → 작업 내용 → 배송 정보.
 // 견적서의 글자는 글자로만 넣는다(v-html 없음). 이 화면은 관리자 전용 값(labor_charge·user_edits)을 담은
 // 원문까지 보인다 — 고객 화면에 재사용하지 않는다.
 
@@ -179,7 +180,7 @@ const viewTabs = computed<QueueTab<SmtQuoteView>[]>(() => {
   // 할 일이 있는 줄 수 — 없거나 배송을 마쳤으면 숫자를 두지 않는다.
   const poMine = po === null || po.bucket === 'closed' ? 0 : po.rows.filter((row) => smtPoRowTurn(row) === 'admin').length;
   const logiMine = logi === null || logi.bucket === 'closed' ? 0 : logi.rows.filter((row) => smtLogiRowTurn(row) === 'admin').length;
-  // 생산 · 납품은 의뢰 하나의 일이다 — 시작할 수 있거나 보낼 수 있으면 1(목록의 생산 대기 · 배송 준비).
+  // 생산 · 납품은 의뢰 하나의 일이다 — 자재를 검수할 차례이거나 보낼 수 있으면 1(목록의 자재 검수 · 배송 준비).
   const make = detail.value?.assembly ?? null;
   const makeMine = make !== null && (make.canShip || (make.next !== null && make.stage === 'none' && make.materialsReady));
   return [
@@ -299,6 +300,8 @@ const progress = computed<SmtFulfillmentSource | null>(() => {
     assembly: track,
     customerLabel: order.ownerName ?? order.ownerMbId ?? '',
     projectName: `SMT 의뢰 ${order.orderId}`,
+    workOrderTo:
+      paidQuoteRowId.value === null || productionView.value ? null : smtQuoteTo(paidQuoteRowId.value, returnTo.value, { view: 'production', debug: showDebug.value }),
   };
 });
 // 고객 확인 요청(§13.9) — 고객이 회신하는 자리가 주문내역이라 주문된(또는 주문했다 취소된) 의뢰에만 보인다.
@@ -398,6 +401,7 @@ async function openPartLines(): Promise<void> {
   await nextTick();
   openPartsSignal.value += 1;
 }
+const arrivedAt = computed(() => (logiDetail.value === null ? null : smtLogiArrivedAt(logiDetail.value)));
 // 「생산·납품」 탭의 작업 내용 — 받은 견적서에서 현장이 찾는 것만(수량 · 조립 조건 · 실장 점수 · 수삽 · 추가 작업).
 const work = computed<SmtWorkSource | null>(() =>
   !productionView.value || detail.value === null
@@ -789,7 +793,7 @@ async function copyRaw(): Promise<void> {
       <template v-else>
         <SmtPoSteps :item="poDetail.item" :assembly="detail.assembly" />
         <SmtRequestCard :key="detail.order.id" :detail="detail" compact :due-note="poDueNote" />
-        <SmtPoTable :detail="poDetail" :sales="poSales" :currency="currency" :stencil-note="stencilNote" :progress="progress" @eq="showSection('eq')" @logistics="void showView('logistics')" />
+        <SmtPoTable :detail="poDetail" :sales="poSales" :currency="currency" :stencil-note="stencilNote" :progress="progress" @eq="showSection('eq')" @logistics="void showView('logistics')" @work-order="void showView('production')" />
         <div ref="eqEl" class="scroll-mt-20">
           <SmtEqCard :order-row-id="detail.order.id" :lead="poDetail.eqs.length > 0">
             <template #lead>
@@ -810,6 +814,7 @@ async function copyRaw(): Promise<void> {
         :progress="progress"
         :assembly="detail.assembly"
         :work="work"
+        :arrived-at="arrivedAt"
         @eq="showSection('eq')"
         @logistics="void showView('logistics')"
       />

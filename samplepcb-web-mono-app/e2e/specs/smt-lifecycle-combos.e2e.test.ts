@@ -32,6 +32,7 @@ import {
   fulfillBomPart,
   fulfillMaskPart,
   fulfillPcbPart,
+  confirmSmtWorkOrder,
   moveSmtAssembly,
   newPhpSession,
   openSmtJourney,
@@ -347,7 +348,7 @@ describe.skipIf(!RUN)('SMT 의뢰 — 공정 조합마다 처음부터 끝까지
       expect(ready.supplied.map((item) => item.status)).toEqual(
         combo.supplied.map(([kind, reason]) => (reason === 'in_house' ? (combo.mask === 'waive' ? 'waived' : 'waiting') : settled.get(kind))),
       );
-      expect(await smtQueueBucket(j)).toBe(assembled ? 'ready' : 'to_ship');
+      expect(await smtQueueBucket(j)).toBe(assembled ? 'check' : 'to_ship');
       expect((await smtCustomerProgress(j))[0]).toMatchObject({ stage: 'smt_materials_ready', shortLabel: assembled ? '자재 입고 완료' : '배송 준비', noAssembly: !assembled });
       // 고객 스텝퍼 — 조립을 시키지 않은 주문은 조립 칸이 없다(§23).
       if (!assembled) {
@@ -362,7 +363,10 @@ describe.skipIf(!RUN)('SMT 의뢰 — 공정 조합마다 처음부터 끝까지
         expect(early.status).toBe(409);
         expect(await smtOdStatus(j)).toBe('입금');
 
-        for (const [to, bucket] of [['kitting', 'working'], ['assembling', 'working'], ['inspecting', 'working'], ['done', 'to_ship']] as const) {
+        // 자재 검수 — 작업지시서를 모두 확인해야 키팅으로 넘어간다(§23.6).
+        expect((await moveSmtAssembly(j, 'kitting')).json).toMatchObject({ error: 'CHECK_INCOMPLETE' });
+        await confirmSmtWorkOrder(j.A(), j.orderRowId);
+        for (const [to, bucket] of [['kitting', 'kitting'], ['assembling', 'assembling'], ['inspecting', 'inspecting'], ['done', 'to_ship']] as const) {
           const moved = await moveSmtAssembly(j, to);
           expect(moved.status, `${to}: ${JSON.stringify(moved.json).slice(0, 300)}`).toBe(200);
           expect(await smtQueueBucket(j)).toBe(bucket);

@@ -8,6 +8,7 @@ import {
   type AdminSmtDeliveryType,
   type AdminSmtOrderMateType,
   type AdminSmtQueueItemType,
+  type AdminSmtWorkProgressType,
   type SmtAssemblyStage,
   type SmtPartKind,
 } from '@sp/api-contract';
@@ -21,8 +22,8 @@ import type { SmtHandSolderView } from './smt-handsolder';
 import type { SmtRequestFact, SmtRequestView } from './smt-request';
 
 // SMT 「생산·납품」 — 목록(SmtQueuePage)과 상세 탭(SmtProductionCard)이 함께 쓰는 말과 값(docs/SMARTSMT_INTEGRATION.md §23).
-// 단계는 생산 대기 → 키팅 → SMT 작업 → 검사 → 배송 준비 → 배송 중 → 배송 완료. 앞의 다섯은 의뢰에 적고(계약 SMT_ASSEMBLY_STAGES),
-// 뒤의 둘은 주문 상태(od)가 말한다.
+// 단계는 자재 검수 → 키팅 → SMT 작업 → 조립 검사 → 배송 준비 → 배송 중 → 배송 완료. 앞의 다섯은 의뢰에 적고(계약 SMT_ASSEMBLY_STAGES),
+// 뒤의 둘은 주문 상태(od)가 말한다. 자재 검수는 작업지시서의 줄을 모두 확인해야 끝난다(§23.6).
 
 /** 단계 배지의 색 — 생산 중은 파랑, 보낼 수 있으면 초록. */
 export const smtStageVariant = (stage: SmtAssemblyStage): 'secondary' | 'info' | 'success' =>
@@ -46,6 +47,10 @@ export const smtStamp = (value: string | null, today = kstToday()): string => {
   return text.startsWith(`${today.slice(0, 4)}-`) ? text.slice(5) : text;
 };
 
+/** 작업지시서를 어디까지 확인했나 — '작업지시서 확인 48 / 127'. 작업지시서가 없으면 빈 글자. */
+export const smtWorkCheckText = (work: AdminSmtWorkProgressType | null): string =>
+  work === null ? '' : `작업지시서 확인 ${String(work.done)} / ${String(work.total)}`;
+
 /** 송장 한 줄 — 'CJ대한통운 1234'. 택배가 아니면 방법 이름만 있다. 보내기 전이면 빈 글자. */
 export const smtInvoiceText = (delivery: AdminSmtDeliveryType | null): string =>
   delivery === null ? '' : [delivery.company, delivery.invoiceNo].filter((text) => text !== null && text !== '').join(' ');
@@ -61,25 +66,37 @@ export const smtQueueBadge = (item: AdminSmtQueueItemType): StatusBadge => {
       return { label: '배송 중', variant: 'info' };
     case 'materials':
       return { label: '자재 대기', variant: 'secondary' };
-    case 'ready':
+    case 'check':
       return { label: SMT_ASSEMBLY_STAGE_LABELS.none, variant: 'warning' };
+    case 'kitting':
+    case 'assembling':
+    case 'inspecting':
+      return { label: SMT_ASSEMBLY_STAGE_LABELS[item.bucket], variant: smtStageVariant(item.bucket) };
     case 'to_ship':
+    case 'mates':
       return { label: SMT_ASSEMBLY_STAGE_LABELS.done, variant: 'success' };
-    case 'working':
-      // 조립을 시키지 않은 의뢰가 여기 있으면 할 일은 끝났고 다른 의뢰를 기다리는 것이다.
-      return item.assembled
-        ? { label: SMT_ASSEMBLY_STAGE_LABELS[item.stage], variant: smtStageVariant(item.stage) }
-        : { label: SMT_ASSEMBLY_STAGE_LABELS.done, variant: 'success' };
   }
 };
 
 /** 배지 아래 한 줄 — 무엇을 기다리는가. 말할 것이 없으면 빈 글자. */
 export const smtQueueNote = (item: AdminSmtQueueItemType): string => {
-  if (item.bucket === 'materials') return `입고 대기: ${smtWaitingNames(item)}`;
-  if (item.bucket === 'to_ship') return item.assembled ? '' : '조립을 시키지 않은 의뢰';
-  if (item.bucket !== 'working') return '';
-  if (item.waitingMates.length > 0 && (item.stage === 'done' || !item.assembled)) return `같은 주문의 「${smtMatesText(item.waitingMates)}」를 기다림`;
-  return item.materialsReady ? '' : `덜 들어온 자재: ${smtWaitingNames(item)}`;
+  switch (item.bucket) {
+    case 'materials':
+      return `입고 대기: ${smtWaitingNames(item)}`;
+    case 'check':
+      return smtWorkCheckText(item.workCheck);
+    case 'kitting':
+    case 'assembling':
+    case 'inspecting':
+      return item.materialsReady ? '' : `덜 들어온 자재: ${smtWaitingNames(item)}`;
+    case 'to_ship':
+      return item.assembled ? '' : '조립을 시키지 않은 의뢰';
+    case 'mates':
+      return `같은 주문의 「${smtMatesText(item.waitingMates)}」를 기다림`;
+    case 'shipping':
+    case 'closed':
+      return '';
+  }
 };
 
 export interface SmtQueueAction {
@@ -89,17 +106,24 @@ export interface SmtQueueAction {
   to: RouteLocationRaw | null;
 }
 
-/** 줄의 단추 — 일은 SMT 상세에서 한다. 자재가 덜 왔으면 「선적·입고」 탭으로 보낸다. */
+/** 줄의 단추 — 다음에 할 일을 적는다. 일은 SMT 상세에서 한다. 자재가 덜 왔으면 「선적·입고」 탭으로 보낸다. */
 export const smtQueueAction = (item: AdminSmtQueueItemType, currentFullPath: string): SmtQueueAction => {
   const view = item.bucket === 'materials' ? 'logistics' : 'production';
   const to = item.quoteRowId === null ? null : smtQuoteTo(item.quoteRowId, currentFullPath, { view });
   switch (item.bucket) {
-    case 'ready':
-      return { label: '생산 시작', primary: true, to };
+    case 'check':
+      // 확인할 줄이 남았으면 검수를 마칠 수 없다.
+      return { label: item.workCheck !== null && item.workCheck.done < item.workCheck.total ? '자재 검수' : '검수 완료', primary: true, to };
+    case 'kitting':
+      return { label: 'SMT 작업 시작', primary: false, to };
+    case 'assembling':
+      return { label: '조립 검사 시작', primary: false, to };
+    case 'inspecting':
+      return { label: '조립 검사 완료', primary: false, to };
     case 'to_ship':
       return { label: '배송 처리', primary: true, to };
-    case 'working':
-      return { label: '단계 변경', primary: false, to };
+    case 'mates':
+      return { label: '보기', primary: false, to };
     case 'shipping':
       return { label: '배송 완료', primary: false, to };
     case 'materials':
@@ -112,12 +136,12 @@ export const smtQueueAction = (item: AdminSmtQueueItemType, currentFullPath: str
 // ── 상세 — 단계별 기록 ────────────────────────────────────────────────────────────────────
 
 type WorkStage = Exclude<SmtAssemblyStage, 'none' | 'done'>;
-const WORK_LABELS: Readonly<Record<WorkStage, string>> = { kitting: '키팅', assembling: 'SMT 작업', inspecting: '검사' };
+const WORK_LABELS: Readonly<Record<WorkStage, string>> = { kitting: '키팅', assembling: 'SMT 작업', inspecting: '조립 검사' };
 const WORK_STAGES: readonly WorkStage[] = ['kitting', 'assembling', 'inspecting'];
 const isWorkStage = (stage: SmtAssemblyStage): stage is WorkStage => stage !== 'none' && stage !== 'done';
 
 export interface SmtProductionRow {
-  key: WorkStage | 'ship';
+  key: 'check' | WorkStage | 'ship';
   label: string;
   state: 'done' | 'now' | 'todo';
   badge: StatusBadge;
@@ -161,8 +185,27 @@ const ROW_BADGES: Readonly<Record<SmtProductionRow['state'], StatusBadge>> = {
   todo: { label: '대기', variant: 'secondary' },
 };
 
-/** 키팅 · SMT 작업 · 검사 · 배송 — 언제 누가 시작하고 끝냈는가. 조립을 시키지 않은 의뢰에는 배송 줄만 있다. */
-export function smtProductionRows(assembly: AdminSmtAssemblyType): SmtProductionRow[] {
+/** 자재 검수 — 자재가 모두 들어온 때부터 키팅으로 넘긴 때까지. 사유를 적고 먼저 시작했으면 확인하지 않은 줄이 남아 있을 수 있다. */
+function checkRow(assembly: AdminSmtAssemblyType, arrivedAt: string | null): SmtProductionRow {
+  const state = assembly.stage !== 'none' ? 'done' : assembly.materialsReady ? 'now' : 'todo';
+  // 되돌린 뒤 다시 넘겼으면 마지막에 넘긴 때다.
+  const passed = state === 'done' ? assembly.history.filter((event) => event.from === 'none').at(-1) : undefined;
+  return {
+    key: 'check',
+    label: '자재 검수',
+    state,
+    badge: ROW_BADGES[state],
+    startedAt: arrivedAt === null || state === 'todo' ? '—' : `${smtStamp(arrivedAt)} · 모두 입고`,
+    endedAt: eventText(passed),
+    note: state === 'todo' ? '' : smtWorkCheckText(assembly.workCheck),
+  };
+}
+
+/**
+ * 자재 검수 · 키팅 · SMT 작업 · 조립 검사 · 배송 — 언제 누가 시작하고 끝냈는가. 조립을 시키지 않은 의뢰에는 배송 줄만 있다.
+ * arrivedAt 은 자재가 모두 들어온 때(「선적·입고」의 값) — 아직이거나 모르면 null.
+ */
+export function smtProductionRows(assembly: AdminSmtAssemblyType, arrivedAt: string | null): SmtProductionRow[] {
   const at = SMT_ASSEMBLY_STAGES.indexOf(assembly.stage);
   const records = recordsOf(assembly.history);
   const work = !assembly.assembled
@@ -193,7 +236,7 @@ export function smtProductionRows(assembly: AdminSmtAssemblyType): SmtProduction
     endedAt: '—',
     note: sent ? smtInvoiceText(delivery) : '',
   };
-  return [...work, ship];
+  return [...(assembly.assembled ? [checkRow(assembly, arrivedAt)] : []), ...work, ship];
 }
 
 // ── 상세 — 작업 내용 ─────────────────────────────────────────────────────────────────────

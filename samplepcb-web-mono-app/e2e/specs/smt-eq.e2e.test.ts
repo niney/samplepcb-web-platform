@@ -27,6 +27,7 @@ import {
   apiDir,
   cleanupPcbPos,
   cleanupSmtPartCases,
+  confirmSmtWorkOrder,
   closeBrowser,
   createG5OrderFixture,
   createPcbPo,
@@ -296,6 +297,9 @@ describe.skipIf(!RUN)('SMT 고객 확인 요청 — 회신 · 생산 게이트 �
       expect(recorded.status, JSON.stringify(recorded.json)).toBe(200);
     }
     expect(await assemblyOf()).toMatchObject({ stage: 'none', materialsReady: true, openEqs: 1 });
+    // 작업지시서도 확인해 둔다(§23.6) — 남는 게이트는 확인 요청이다.
+    expect((await move({ to: 'kitting' })).json).toMatchObject({ error: 'CHECK_INCOMPLETE' });
+    await confirmSmtWorkOrder(admin(), orderRowId);
 
     const refused = await move({ to: 'kitting' });
     expect(refused.status).toBe(409);
@@ -303,14 +307,14 @@ describe.skipIf(!RUN)('SMT 고객 확인 요청 — 회신 · 생산 게이트 �
     expect((await move({ to: 'kitting', force: true })).json).toMatchObject({ error: 'NOTE_REQUIRED' });
     expect((await assemblyOf()).stage).toBe('none');
 
-    // 「생산·납품」 — 자재는 들어왔으니 「생산 대기」 칸, 확인 요청이 걸려 있다.
-    const queue = await api(admin(), 'GET', '/api/admin/smt/assembly-queue?tab=ready');
+    // 「생산·납품」 — 자재는 들어왔으니 「자재 검수」 칸, 확인 요청이 걸려 있다.
+    const queue = await api(admin(), 'GET', '/api/admin/smt/assembly-queue?tab=check');
     expect(queue.status, JSON.stringify(queue.json).slice(0, 300)).toBe(200);
     const queued = (queue.json as { data: { items: { orderRowId: number }[] } }).data.items.find((item) => item.orderRowId === Number(orderRowId));
-    expect(queued).toMatchObject({ odId, bucket: 'ready', stage: 'none', materialsReady: true, openEqs: 1, quoteRowId: Number(quoteRowId) });
+    expect(queued).toMatchObject({ odId, bucket: 'check', stage: 'none', materialsReady: true, openEqs: 1, quoteRowId: Number(quoteRowId) });
 
     const page = session.page;
-    await gotoApp(page, '/admin/smt/assembly?tab=ready');
+    await gotoApp(page, '/admin/smt/assembly?tab=check');
     const row = page.getByTestId(`smt-queue-${String(orderRowId)}`);
     await row.waitFor();
     expect((await row.getByTestId('smt-queue-eq').innerText()).trim()).toBe('확인 요청 1');
@@ -318,7 +322,7 @@ describe.skipIf(!RUN)('SMT 고객 확인 요청 — 회신 · 생산 게이트 �
     // 줄을 열면 「생산·납품」 탭이다 — 확인 요청이 남았다고 알리고, 누르면 「발주·EQ」 탭의 그 카드로 간다(§23).
     await row.getByTestId('smt-queue-action').click();
     await page.getByTestId('smt-production').waitFor();
-    expect((await page.getByTestId('smt-production-next').innerText()).trim()).toBe('키팅 시작…');
+    expect((await page.getByTestId('smt-production-next').innerText()).trim()).toBe('검수 완료…');
     expect((await page.getByTestId('smt-production-eq').innerText()).trim()).toContain('1건');
     await page.getByTestId('smt-production-eq-open').click();
     await page.getByTestId('smt-po-table').waitFor();

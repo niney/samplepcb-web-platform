@@ -2589,6 +2589,7 @@ model SpSmtOrder {
   // 단계는 관리자가 올리고 내린다. 누가 언제 바꿨는지는 assemblyHistory([{from,to,at,by,note,forced}])에 쌓는다.
   assemblyStatus  String?      @db.VarChar(16)
   assemblyHistory Json?
+  workPlannedOn   String?      @db.VarChar(10) // 작업예정일 YYYY-MM-DD — 작업지시서에 적는다(docs §23.6). 정하지 않았으면 null
   // 고객의 주문 요청(docs §14.3) — 고객이 SmartSMT 화면에서 확정 견적을 보고 "이대로 주문"을 눌렀다는 기록(SmartSMT 가 보낸다).
   // 결제는 견적관리에서 한다(카트 줄은 ctId). 요청은 그때의 확정(견적 + 확정 시각)에 묶인다 —
   // 그 뒤 확정이 바뀌거나 새 견적이 오면 지난 요청이다(지우지 않고 읽을 때 가린다, lib/smartsmt-orders.ts liveSmtOrderRequest).
@@ -2606,6 +2607,7 @@ model SpSmtOrder {
   eqs             SpSmtEq[]
   supplied        SpSmtSupplied[]
   claims          SpSmtClaim[]
+  workChecks      SpSmtWorkCheck[]
 
   @@index([lastReceivedAt])
   @@index([ownerMbId])
@@ -2674,6 +2676,24 @@ model SpSmtSupplied {
 
   @@index([orderRefId, id])
   @@map("sp_smt_supplied")
+}
+
+/// 작업지시서의 줄마다 한 확인(docs/SMARTSMT_INTEGRATION.md §23.6) — 자재 검수. 모든 줄을 확인해야 키팅으로 넘어간다.
+/// 지금 확인된 줄만 있다(풀면 지운다). 확인한 뒤 품번 · 소요 수량이 바뀌면 그 확인은 맞지 않는 것으로 읽는다 — 그래서 함께 적는다.
+model SpSmtWorkCheck {
+  id         BigInt     @id @default(autoincrement())
+  orderRefId BigInt // sp_smt_order.id
+  quoteRefId BigInt // 주문한 견적(sp_smt_quote.id) — 다른 견적으로 다시 주문하면 지난 확인은 쓰지 않는다
+  lineKey    String     @db.VarChar(16) // pcb · stencil · l<견적서 부품 줄의 자리>
+  partNo     String     @db.VarChar(191) // 확인할 때의 품번
+  needQty    Int // 확인할 때의 소요 수량
+  note       String?    @db.VarChar(500) // 모자라거나 발주하지 않은 줄을 확인한 사유
+  actor      String     @db.VarChar(60)
+  checkedAt  DateTime   @default(now())
+  order      SpSmtOrder @relation(fields: [orderRefId], references: [id], onDelete: Cascade)
+
+  @@unique([orderRefId, lineKey])
+  @@map("sp_smt_work_check")
 }
 
 // SMT 의뢰의 클레임 · A/S(docs/SMARTSMT_INTEGRATION.md §13.14) — 고객에게 배송한 뒤 조립 불량 · 부품 · PCB 문제를 접수 → 검토 →

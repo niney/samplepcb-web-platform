@@ -46,6 +46,7 @@ export * from './schemas/smartsmt';
 export * from './schemas/smartsmt-review';
 export * from './schemas/smartsmt-orders';
 export * from './schemas/smartsmt-shop-order';
+export * from './schemas/smartsmt-work-order';
 export * from './schemas/smartsmt-po-board';
 export * from './schemas/smartsmt-logistics-board';
 export * from './schemas/smartsmt-eq';

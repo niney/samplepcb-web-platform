@@ -30,6 +30,7 @@ import {
   issueBomPo,
   issueMaskPo,
   issuePcbPo,
+  confirmSmtWorkOrder,
   moveSmtAssembly,
   newPhpSession,
   openSmtJourney,
@@ -172,6 +173,8 @@ describe.skipIf(!MAKE)('SMT 단계 견본 — 메뉴마다 · 단계마다 하�
     await fulfill.bom(j);
   };
   const move = async (j: SmtJourney, stages: readonly string[], extra: { force?: boolean; note?: string } = {}): Promise<void> => {
+    // 사유를 적고 먼저 시작하는 것이 아니면 작업지시서를 확인하고 넘긴다(§23.6).
+    if (stages[0] === 'kitting' && extra.force !== true) await confirmSmtWorkOrder(j.A(), j.orderRowId);
     for (const to of stages) ok(await moveSmtAssembly(j, to, to === stages[0] ? extra : {}), `생산 단계 ${to}`);
   };
   /** 고객 확인 요청 — 보내고, 고객이 회신한다(회신 옴 · 확인 전). */
@@ -279,11 +282,11 @@ describe.skipIf(!MAKE)('SMT 단계 견본 — 메뉴마다 · 단계마다 하�
   });
 
   // ── 생산·납품 ─────────────────────────────────────────────────────────────────────────────
-  test('S10 생산·납품 — 생산 대기(자재 모두 입고)', async () => {
-    const j = await open('10', '생산·납품', '생산 대기', 'THERMO_LOGGER_V2', { due: 12, note: '온도 센서 방향 실크 기준입니다.' });
+  test('S10 생산·납품 — 자재 검수(자재 모두 입고)', async () => {
+    const j = await open('10', '생산·납품', '자재 검수', 'THERMO_LOGGER_V2', { due: 12, note: '온도 센서 방향 실크 기준입니다.' });
     await orderOf(j, '한서윤');
     await fulfillAll(j);
-    expect(await smtQueueBucket(j)).toBe('ready');
+    expect(await smtQueueBucket(j)).toBe('check');
   });
 
   test('S11 생산·납품 — 키팅(부품 덜 와서 사유 적고 먼저 시작)', async () => {
@@ -294,7 +297,7 @@ describe.skipIf(!MAKE)('SMT 단계 견본 — 메뉴마다 · 단계마다 하�
     await issueBomPo(j);
     await shipBom(j);
     await move(j, ['kitting'], { force: true, note: '부품 1차분 도착 — TOP 면 키팅부터 진행' });
-    expect(await smtQueueBucket(j)).toBe('working');
+    expect(await smtQueueBucket(j)).toBe('kitting');
   });
 
   test('S12 생산·납품 — SMT 작업 중', async () => {
@@ -304,8 +307,8 @@ describe.skipIf(!MAKE)('SMT 단계 견본 — 메뉴마다 · 단계마다 하�
     await move(j, ['kitting', 'assembling']);
   });
 
-  test('S13 생산·납품 — 검사 중 · 고객 확인 요청 회신 옴', async () => {
-    const j = await open('13', '생산·납품', '검사 중 · 확인 요청 회신 옴', 'VFD_CONTROL_BD', { due: 5, note: '커넥터 방향 확인 부탁드립니다.' });
+  test('S13 생산·납품 — 조립 검사 중 · 고객 확인 요청 회신 옴', async () => {
+    const j = await open('13', '생산·납품', '조립 검사 중 · 확인 요청 회신 옴', 'VFD_CONTROL_BD', { due: 5, note: '커넥터 방향 확인 부탁드립니다.' });
     await orderOf(j, '서지호');
     await fulfillAll(j);
     await move(j, ['kitting', 'assembling', 'inspecting']);
@@ -389,7 +392,7 @@ describe.skipIf(!MAKE)('SMT 단계 견본 — 메뉴마다 · 단계마다 하�
 
   test('S20 · S21 생산·납품 — 한 주문에 의뢰 둘: 하나는 끝나고 다른 하나를 기다린다', async () => {
     const a = await open('20', '생산·납품', '한 주문 · 다른 의뢰 기다림', 'ROBOT_ARM_MAIN', { due: 11, note: '두 보드는 함께 보내 주세요.' });
-    const b = await open('21', '생산·납품', '한 주문 · 검사 중', 'ROBOT_ARM_SUB', { due: 11, note: '메탈마스크는 지난번 것 재사용, 부품은 보내 드립니다.', processes: ['pcb', 'smt'] });
+    const b = await open('21', '생산·납품', '한 주문 · 조립 검사 중', 'ROBOT_ARM_SUB', { due: 11, note: '메탈마스크는 지난번 것 재사용, 부품은 보내 드립니다.', processes: ['pcb', 'smt'] });
     await orderOf(a, '배수아', true, [b]);
     await fulfillAll(a);
     await move(a, ['kitting', 'assembling', 'inspecting', 'done']);
@@ -397,7 +400,7 @@ describe.skipIf(!MAKE)('SMT 단계 견본 — 메뉴마다 · 단계마다 하�
     ok(await recordSmtSupplied(b, 'stencil', 'waived', '지난 주문의 메탈마스크 재사용'), '메탈마스크 받지 않음');
     ok(await recordSmtSupplied(b, 'parts', 'received', '부품 박스 2개 도착 · 수량 확인'), '사급 부품 입고');
     await move(b, ['kitting', 'assembling', 'inspecting']);
-    expect(await smtQueueBucket(a)).toBe('working');
+    expect(await smtQueueBucket(a)).toBe('mates');
   });
 
   test('S22 선적·입고 — 조립만(자재 전부 사급) · 고객 자재 일부 도착', async () => {

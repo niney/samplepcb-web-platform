@@ -29,6 +29,7 @@ import {
   apiDir,
   cleanupPcbPos,
   cleanupSmtPartCases,
+  confirmSmtWorkOrder,
   closeBrowser,
   createG5OrderFixture,
   createPcbPo,
@@ -369,7 +370,7 @@ describe.skipIf(!RUN)('SMT 조립 — 자재 입고 게이트 · 고객 진행 �
     expect((await partsRow.getByTestId('smt-supplied-status').innerText()).trim()).toBe('입고 확인');
     expect((await partsRow.getByTestId('smt-supplied-text').innerText()).trim()).toContain('부품 박스 1개 도착, 수량 확인');
     expect((await page.getByTestId('smt-fulfillment-count').innerText()).trim()).toContain('사급 2 / 2');
-    expect((await page.getByTestId('smt-assembly-note').innerText()).trim()).toBe('자재가 모두 입고됐습니다 — 생산을 시작할 수 있습니다');
+    expect((await page.getByTestId('smt-assembly-note').innerText()).trim()).toMatch(/^작업지시서의 남은 \d+줄을 확인하면 검수를 마칠 수 있습니다$/);
     await snap(page, 'smt-supplied-received');
 
     // 견적서에 메탈마스크가 아예 없어도(줄 · 조달 칸 없음) 고객이 보내는 자재의 입고를 적는 자리라 묶음이 남는다 — 금액은 없다.
@@ -409,6 +410,9 @@ describe.skipIf(!RUN)('SMT 조립 — 자재 입고 게이트 · 고객 진행 �
   });
 
   test('③ 생산 단계는 한 칸씩 올리고 내린다 — 기록이 쌓인다', async () => {
+    // 자재 검수 — 작업지시서를 모두 확인해야 넘어간다(§23.6).
+    expect((await move({ to: 'kitting' })).json).toMatchObject({ error: 'CHECK_INCOMPLETE' });
+    await confirmSmtWorkOrder(admin(), orderRowId);
     // 키팅 — 우리 안의 준비라 고객에게는 그대로 자재가 말한다(§23).
     const kitting = await move({ to: 'kitting' });
     expect(kitting.status, JSON.stringify(kitting.json)).toBe(200);
@@ -500,7 +504,7 @@ describe.skipIf(!RUN)('SMT 조립 — 자재 입고 게이트 · 고객 진행 �
     }
   });
 
-  test('⑥ 관리자 화면 — 검사 완료 → 배송 처리 → 배송 완료, 배송 뒤에는 단계를 바꿀 수 없다', async () => {
+  test('⑥ 관리자 화면 — 조립 검사 완료 → 배송 처리 → 배송 완료, 배송 뒤에는 단계를 바꿀 수 없다', async () => {
     const page = session.page;
     // 주문 · 결제 큐가 이행 진행을 보인다.
     await gotoApp(page, '/admin/smt/orders?tab=paid');
@@ -514,7 +518,7 @@ describe.skipIf(!RUN)('SMT 조립 — 자재 입고 게이트 · 고객 진행 �
     await row.waitFor();
     expect((await page.getByTestId('smt-fulfillment-count').innerText()).trim()).toContain('파트 1 / 1 · 입고 1 / 1');
     expect(await page.getByTestId('smt-part-pcb').getByTestId('smt-part-received').count()).toBe(1);
-    expect((await row.getByTestId('smt-assembly-stage').innerText()).trim()).toBe('검사 중');
+    expect((await row.getByTestId('smt-assembly-stage').innerText()).trim()).toBe('조립 검사 중');
     expect(await row.getByTestId('smt-assembly-ship').count()).toBe(0);
     // 「견적」 탭에서는 생산이 PCBA 묶음의 진행 줄이다(§18). 지난 이력은 접혀 있다 — 눌러야 보인다.
     expect(await page.getByTestId('smt-group-pcba').getByTestId('smt-assembly-track').count()).toBe(1);
@@ -524,8 +528,8 @@ describe.skipIf(!RUN)('SMT 조립 — 자재 입고 게이트 · 고객 진행 �
     expect(await row.getByTestId('smt-assembly-history').locator('> li').count()).toBe(5);
     await snap(page, 'smt-assembly-admin-inspecting');
 
-    // 검사 완료 → 배송 처리가 열린다.
-    expect((await row.getByTestId('smt-assembly-next').innerText()).trim()).toBe('검사 완료');
+    // 조립 검사 완료 → 배송 처리가 열린다.
+    expect((await row.getByTestId('smt-assembly-next').innerText()).trim()).toBe('조립 검사 완료');
     await row.getByTestId('smt-assembly-next').click();
     await row.getByTestId('smt-assembly-ship').waitFor({ timeout: 30_000 });
     expect((await row.getByTestId('smt-assembly-stage').innerText()).trim()).toBe('배송 준비');

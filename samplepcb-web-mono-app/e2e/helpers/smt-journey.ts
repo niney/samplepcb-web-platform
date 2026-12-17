@@ -13,7 +13,7 @@
 //   메탈마스크(§19) — 견적(선택) → 발주 → 확인 → 생산 → 선적 → 입고 확인      quoteMaskByPartner · fulfillMaskPart
 //   부품 이행 — 발주 → 협력사 확인 → 포장 · 발송 → 입고 확인          issueBomPo … receiveBomShipment
 //   사급 자재 입고 · 메탈마스크 받지 않음         recordSmtSupplied
-//   조립 → 고객 배송 → 완료                     moveSmtAssembly · shipSmtOrder · completeSmtOrder
+//   자재 검수(작업지시서 확인, §23.6) → 생산 → 고객 배송 → 완료   confirmSmtWorkOrder · moveSmtAssembly · shipSmtOrder · completeSmtOrder
 //
 // 각 단계는 스스로 200 을 확인하고 다음 단계가 쓸 번호를 여정(SmtJourney)에 적는다. 정리(cleanupSmtJourney)는
 // 이 여정이 만든 것만 지우고 남은 행 수를 돌려준다 — 스펙은 0 을 단언한다.
@@ -679,7 +679,40 @@ export async function fulfillBomPart(j: SmtJourney): Promise<void> {
 export function recordSmtSupplied(j: SmtJourney, kind: string, action: 'received' | 'waived' | 'undone', note?: string): Promise<ApiResult> {
   return api(j.A(), 'POST', `/api/admin/smt/orders/${String(j.orderRowId)}/supplied`, { kind, action, ...(note === undefined ? {} : { note }) });
 }
-/** 생산 단계 이동 — 결과를 그대로 돌려준다. */
+export interface SmtJourneyWorkLine {
+  key: string;
+  kind: string;
+  partNo: string;
+  needQty: number;
+  state: string;
+  basis: string;
+  check: { at: string; by: string; note: string | null } | null;
+}
+export interface SmtJourneyWorkOrder {
+  lines: SmtJourneyWorkLine[];
+  progress: { done: number; total: number; unordered: number; short: number };
+  plannedOn: string | null;
+  editable: boolean;
+}
+/** 작업지시서(§23.6) — 결제된, 조립을 시킨 의뢰에만 있다. */
+export async function smtWorkOrder(token: string, orderRowId: bigint | number): Promise<SmtJourneyWorkOrder> {
+  return ok(await api(token, 'GET', `/api/admin/smt/orders/${String(orderRowId)}/work-order`), '작업지시서') as SmtJourneyWorkOrder;
+}
+/** 작업지시서의 남은 줄을 모두 확인한다 — 모자라거나 발주하지 않은 줄은 사유를 함께 적는다. 확인해야 키팅으로 넘어간다. */
+export async function confirmSmtWorkOrder(token: string, orderRowId: bigint | number): Promise<SmtJourneyWorkOrder> {
+  const path = `/api/admin/smt/orders/${String(orderRowId)}/work-order/checks`;
+  const open = (await smtWorkOrder(token, orderRowId)).lines.filter((line) => line.check === null);
+  const problem = (line: SmtJourneyWorkLine): boolean => line.state === 'short' || line.state === 'unordered';
+  const pick = (lines: SmtJourneyWorkLine[]) => lines.map(({ key, basis }) => ({ key, basis }));
+  const plain = open.filter((line) => !problem(line));
+  const noted = open.filter(problem);
+  if (plain.length > 0) ok(await api(token, 'POST', path, { lines: pick(plain), checked: true }), '작업지시서 확인');
+  if (noted.length > 0) ok(await api(token, 'POST', path, { lines: pick(noted), checked: true, note: '보유 재고 사용' }), '작업지시서 확인(사유)');
+  const done = await smtWorkOrder(token, orderRowId);
+  if (done.progress.done !== done.progress.total) throw new Error(`작업지시서에 남은 줄이 있습니다: ${JSON.stringify(done.progress)}`);
+  return done;
+}
+/** 생산 단계 이동 — 결과를 그대로 돌려준다. 키팅으로 올리려면 먼저 confirmSmtWorkOrder 로 확인한다. */
 export function moveSmtAssembly(j: SmtJourney, to: string, extra: { force?: boolean; note?: string } = {}): Promise<ApiResult> {
   return api(j.A(), 'POST', `/api/admin/smt/orders/${String(j.orderRowId)}/assembly`, { to, ...extra });
 }

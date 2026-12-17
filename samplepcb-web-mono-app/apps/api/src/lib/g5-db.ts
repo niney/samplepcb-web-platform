@@ -39,6 +39,7 @@
 // od_cancel_price·od_send_cost·od_send_cost2·od_settle_case·od_tno·od_pg·od_misu·od_tax_mny·
 // od_vat_mny·od_free_mny(`getOrderHeadersLite` 주문 세액·결제대상·순결제 표시) +
 // od_memo(`getOrderHeadersLite` PCB Case 주문자 전하실 말씀 표시) +
+// od_receipt_time(`getOrderHeadersLite` SMT 작업지시서의 매출일자 = 결제 확인일) +
 // od_name·od_email·od_tel·od_hp·mb_id(`getOrdererContactByOdId` PCB·BOM Case 주문자 표시) +
 // od_b_name·od_b_tel·od_b_hp·od_b_zip1/2·od_b_addr1~3(`getOrderHeadersLite` SmartBOM
 // 고객 배송 워크큐의 주문 시점 수령인·배송지·배송 메일 수신처 표시) +
@@ -687,6 +688,8 @@ export interface OrderHeaderLite {
   sendCost2: number;
   receiptPrice: number;
   receiptPoint: number;
+  /** 결제(입금)를 확인한 때 od_receipt_time(zero-date → null) — SMT 작업지시서의 매출일자. */
+  receiptAt: string | null;
   refundPrice: number;
   /** 취소·쿠폰·배송비까지 반영한 현재 주문 결제 대상액. */
   orderPrice: number;
@@ -743,6 +746,7 @@ export async function getOrderHeadersLite(odIds: string[]): Promise<Map<string, 
             od_cart_coupon, od_coupon, od_send_coupon, od_send_cost, od_send_cost2,
             od_receipt_price, od_receipt_point, od_refund_price, od_misu,
             od_tax_mny, od_vat_mny, od_free_mny, od_delivery_company, od_invoice,
+            DATE_FORMAT(NULLIF(od_receipt_time, '0000-00-00 00:00:00'), '%Y-%m-%d %H:%i:%s') AS receipt_time,
             DATE_FORMAT(NULLIF(od_invoice_time, '0000-00-00 00:00:00'), '%Y-%m-%d %H:%i:%s') AS invoice_time,
             DATE_FORMAT(od_time, '%Y-%m-%d %H:%i:%s') AS od_time
        FROM g5_shop_order WHERE od_id IN (${odIds.map(() => '?').join(',')})`,
@@ -785,6 +789,7 @@ export async function getOrderHeadersLite(odIds: string[]): Promise<Map<string, 
       sendCost2,
       receiptPrice: Number(row.od_receipt_price ?? 0),
       receiptPoint: Number(row.od_receipt_point ?? 0),
+      receiptAt: emptyToNull(String(row.receipt_time ?? '')),
       refundPrice: Number(row.od_refund_price ?? 0),
       orderPrice:
         cartPrice + sendCost + sendCost2 - cartCoupon - orderCoupon - sendCoupon - cancelPrice,

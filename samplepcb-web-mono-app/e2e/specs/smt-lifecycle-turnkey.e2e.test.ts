@@ -13,8 +13,9 @@
 //   T06 PCB 이행        발주 → 협력사 EQ → **고객 제조 확인(SMT 주문의 주문내역에서 승인)** → 생산 → 선적 → 입고  [영카트 화면]
 //   T07 부품 이행        발주 → 협력사 확인 → 포장 · 발송 → 입고
 //   T08 메탈마스크       협력사 견적요청 → 회신 → 선정 → 발주 → 확인(좌표파일 없이) → 생산 → 선적 → 입고 → 자재가 모인다   [관리자 화면]
+//   T08-2 자재 검수      작업지시서의 줄을 확인해야(모자란 줄은 사유) [검수 완료]가 열린다(§23.6)              [관리자 화면]
 //   T09 고객 확인 요청    열린 요청이 조립을 막는다 → 고객 회신 → 담당자 확인 → 열린다
-//   T10 생산            [키팅 시작] → SMT 작업 → 검사 → [검사 완료] — 고객 주문내역의 스텝퍼가 따라온다     [관리자 · 영카트 화면]
+//   T10 생산            [검수 완료] → SMT 작업 → 조립 검사 → [조립 검사 완료] — 고객 주문내역의 스텝퍼가 따라온다     [관리자 · 영카트 화면]
 //   T11 배송            [배송 처리] → [배송 완료 처리]                                                [관리자 화면]
 //   T12 A/S            고객이 주문내역에서 접수 → 검토 → 재작업 판정 → 회수 … 재발송                     [영카트 화면]
 //   T13 끝 상태          트랙의 문서 상태 · 발송 원장 · 화면 오류 없음
@@ -67,6 +68,7 @@ import {
   smtDetail,
   smtOdStatus,
   smtQueueBucket,
+  smtWorkOrder,
   smtResidueTotal,
   snap,
   tryIssueBomPo,
@@ -365,8 +367,103 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     await snap(page, 'smt-lifecycle-materials-ready');
 
     expect(await smtAssembly(j)).toMatchObject({ stage: 'none', materialsReady: true, waiting: [], waitingSupplied: [], next: 'kitting' });
-    expect(await smtQueueBucket(j)).toBe('ready');
+    expect(await smtQueueBucket(j)).toBe('check');
     expect((await smtCustomerProgress(j))[0]).toMatchObject({ stage: 'smt_materials_ready', shortLabel: '자재 입고 완료' });
+    expect(await customerView()).toMatchObject({ track: 'smt', current: '자재 입고' });
+  });
+
+  step('T08-2 자재 검수 — 작업지시서의 줄을 모두 확인해야 [검수 완료]가 열린다. 모자란 줄은 사유를 적는다', async () => {
+    const { page } = admin;
+    const progress = async (): Promise<string> => (await page.getByTestId('smt-work-progress').innerText()).trim();
+    const sheet = await smtWorkOrder(j.A(), j.orderRowId);
+    const total = sheet.progress.total;
+    const missing = sheet.lines.filter((line) => line.state === 'unordered');
+    expect(sheet.progress).toMatchObject({ done: 0, unordered: missing.length });
+    expect(missing.length, '발주하지 않은 부품이 있는 의뢰다').toBeGreaterThan(0);
+    // 「견적」 탭의 진행 줄 — 올리는 단추 대신 확인하는 자리로 보낸다.
+    await gotoApp(page, `/admin/smt/quotes/${String(j.quoteRowId)}?_t=${String(Date.now())}`);
+    const row = page.getByTestId('smt-assembly-track');
+    await row.waitFor();
+    expect((await row.getByTestId('smt-assembly-stage').innerText()).trim()).toBe('자재 검수');
+    expect((await row.getByTestId('smt-assembly-note').innerText()).trim()).toBe(`작업지시서의 남은 ${String(total)}줄을 확인하면 검수를 마칠 수 있습니다`);
+    expect(await row.getByTestId('smt-assembly-next').count()).toBe(0);
+    // 사유로도 넘기지 않는다.
+    expect((await moveSmtAssembly(j, 'kitting', { force: true, note: '급해서' })).json).toMatchObject({ error: 'CHECK_INCOMPLETE' });
+    await row.getByTestId('smt-assembly-work-order').click();
+    await page.getByTestId('smt-work-order').waitFor();
+    await expect.poll(progress, { timeout: 15_000 }).toBe(`확인 0 / ${String(total)}`);
+    expect(await page.getByTestId('smt-production-next').isDisabled()).toBe(true);
+    expect((await page.getByTestId('smt-work-missing').innerText()).trim()).toContain(`발주하지 않은 자재 ${String(missing.length)}종`);
+
+    // 한 줄 — 확인하고 푼다. 누가 언제가 저절로 적힌다.
+    const line = (key: string) => page.getByTestId(`smt-work-line-${key}`);
+    await line('pcb').getByRole('checkbox').click();
+    await expect.poll(progress, { timeout: 15_000 }).toBe(`확인 1 / ${String(total)}`);
+    expect((await line('pcb').getByTestId('smt-work-line-check').innerText()).trim()).toMatch(/^\d{2}-\d{2} \d{2}:\d{2} · e2e-admin$/);
+    await line('pcb').getByRole('checkbox').click();
+    await expect.poll(progress, { timeout: 15_000 }).toBe(`확인 0 / ${String(total)}`);
+
+    // 사유가 필요한 줄을 누르면 사유를 묻는다 — 닫으면 확인되지 않는다.
+    const first = missing[0]?.key ?? '';
+    await line(first).getByRole('checkbox').click();
+    const dialog = page.getByRole('dialog');
+    await dialog.waitFor();
+    expect(await dialog.innerText()).toContain('발주하지 않았습니다');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    expect(await line(first).getAttribute('data-checked')).toBe('false');
+
+    // 보이는 줄 모두 — 사유가 필요한 줄은 빼고 적는다.
+    await page.getByTestId('smt-work-check-all').click();
+    const confirm = page.getByRole('alertdialog');
+    await confirm.waitFor();
+    expect(await confirm.innerText()).toContain(`${String(missing.length)}줄은 사유가 필요해 빼고 적습니다`);
+    await confirm.getByRole('button', { name: '모두 확인', exact: true }).click();
+    await expect.poll(progress, { timeout: 15_000 }).toBe(`확인 ${String(total - missing.length)} / ${String(total)}`);
+    expect(await page.getByTestId('smt-production-next').isDisabled()).toBe(true);
+
+    // 「남은 것」에는 사유가 필요한 줄만 — 「부족 · 발주 없음」에서 같은 사유로 한 번에 적는다. 적은 줄은 자리에 남는다.
+    const card = page.getByTestId('smt-work-order');
+    await card.locator('[role="tab"][data-tab="left"]').click();
+    await expect.poll(() => card.locator('[data-testid^="smt-work-line-"][data-checked]').count()).toBe(missing.length);
+    await card.locator('[role="tab"][data-tab="problem"]').click();
+    await page.getByTestId('smt-work-check-all').click();
+    await dialog.waitFor();
+    await dialog.locator('#next-prompt-note').fill('보유 재고 사용 — 2번 선반');
+    await snap(page, 'smt-lifecycle-work-order-note');
+    await dialog.getByRole('button', { name: '확인', exact: true }).click();
+    await dialog.waitFor({ state: 'detached', timeout: 30_000 });
+    await expect.poll(progress, { timeout: 15_000 }).toBe(`확인 ${String(total)} / ${String(total)}`);
+    expect(await card.locator('[data-testid^="smt-work-line-"][data-checked="true"]').count()).toBe(missing.length);
+    expect((await line(first).getByTestId('smt-work-line-check').innerText()).trim()).toContain('보유 재고 사용 — 2번 선반');
+    expect(await page.getByTestId('smt-work-missing').count()).toBe(0);
+    await expect.poll(() => page.getByTestId('smt-production-next').isDisabled(), { timeout: 15_000 }).toBe(false);
+    expect((await page.getByTestId('smt-production-note').innerText()).trim()).toBe('작업지시서를 모두 확인했습니다 — 검수를 마칠 수 있습니다');
+
+    // 작업예정일 — 저장하면 다시 열어도 남는다.
+    await page.getByTestId('smt-work-plan').fill('2027-01-15');
+    await page.getByTestId('smt-work-plan-save').click();
+    await page.getByTestId('smt-work-plan-save').waitFor({ state: 'detached', timeout: 15_000 });
+    expect(await smtWorkOrder(j.A(), j.orderRowId)).toMatchObject({ plannedOn: '2027-01-15', progress: { done: total, total } });
+
+    // 인쇄 — 양식의 칸에 지금까지의 확인이 찍힌다.
+    await page.getByTestId('smt-work-print').click();
+    const paper = page.getByTestId('smt-work-sheet');
+    await paper.waitFor();
+    expect(await paper.getByTestId('smt-work-sheet-head').innerText()).toContain('2027-01-15');
+    expect((await paper.getByTestId('smt-work-sheet-parts').locator('tbody tr').count()) + 2, '부품 줄 + PCB · 메탈마스크').toBe(total);
+    expect(await paper.getByTestId('smt-work-sheet-parts').innerText()).not.toContain('☐');
+    expect(await paper.getByTestId('smt-work-sheet-notes').innerText()).toContain('보유 재고 사용 — 2번 선반');
+    await snap(page, 'smt-lifecycle-work-order-print');
+    await page.getByTestId('smt-work-dialog-close').click();
+    await paper.waitFor({ state: 'detached' });
+
+    // 목록 — 어디까지 확인했는지와 다음 할 일. 고객에게는 그대로 자재 입고다.
+    await gotoApp(page, '/admin/smt/assembly?tab=check');
+    const listed = page.getByTestId(`smt-queue-${String(j.orderRowId)}`);
+    await listed.waitFor();
+    expect((await listed.getByTestId('smt-queue-note').innerText()).trim()).toBe(`작업지시서 확인 ${String(total)} / ${String(total)}`);
+    expect((await listed.getByTestId('smt-queue-action').innerText()).trim()).toBe('검수 완료');
     expect(await customerView()).toMatchObject({ track: 'smt', current: '자재 입고' });
   });
 
@@ -391,19 +488,19 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     expect(await smtAssembly(j)).toMatchObject({ openEqs: 0, materialsReady: true });
   });
 
-  step('T10 생산 — [키팅 시작] → SMT 작업 → 검사 → [검사 완료], 고객 주문내역의 스텝퍼가 따라온다', async () => {
+  step('T10 생산 — [검수 완료] → SMT 작업 → 조립 검사 → [조립 검사 완료], 고객 주문내역의 스텝퍼가 따라온다', async () => {
     const { page } = admin;
     await gotoApp(page, `/admin/smt/quotes/${String(j.quoteRowId)}`);
     const row = page.getByTestId('smt-assembly-track');
     await row.waitFor();
     expect((await page.getByTestId('smt-fulfillment-count').innerText()).trim()).toContain('파트 3 / 3 · 입고 3 / 3');
     expect(await page.getByTestId('smt-assembly-eq').count()).toBe(0);
-    for (const [button, stage, label] of [['키팅 시작', 'kitting', '키팅 중'], ['SMT 작업 시작', 'assembling', 'SMT 작업 중']] as const) {
+    for (const [button, stage, label] of [['검수 완료', 'kitting', '키팅 중'], ['SMT 작업 시작', 'assembling', 'SMT 작업 중']] as const) {
       await expect.poll(async () => (await row.getByTestId('smt-assembly-next').innerText()).trim(), { timeout: 15_000 }).toBe(button);
       await row.getByTestId('smt-assembly-next').click();
       await expect.poll(async () => (await smtAssembly(j)).stage, { timeout: 30_000 }).toBe(stage);
       await expect.poll(async () => (await row.getByTestId('smt-assembly-stage').innerText()).trim(), { timeout: 15_000 }).toBe(label);
-      expect(await smtQueueBucket(j)).toBe('working');
+      expect(await smtQueueBucket(j)).toBe(stage);
       // 키팅은 고객에게 보이지 않는다(§23).
       if (stage === 'kitting') expect(await customerView()).toMatchObject({ track: 'smt', current: '자재 입고' });
     }

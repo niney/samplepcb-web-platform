@@ -25,19 +25,22 @@ import { smtOrderTitle } from './smartsmt-orders';
 import { SHIPPED_OD } from './smartsmt-paid-lines';
 import { loadSmtShopOrders } from './smartsmt-shop-order';
 import { isSmtAssembled, loadSmtSupplied } from './smartsmt-supplied';
+import { loadSmtWorkLines } from './smartsmt-work-order';
 
 // ── SMT 생산 — samplepcb 가 직접 하는 단계 (docs/SMARTSMT_INTEGRATION.md §13.7 · §23) ───────────────────
 // PCB · 메탈마스크 · 부품은 협력 트랙이 단계를 말해 주지만 생산(조립)은 우리 손의 일이라 의뢰(sp_smt_order.assemblyStatus)에 직접 적는다.
-//   생산 대기(null) → 키팅 → SMT 작업 → 검사 → 배송 준비(done). 한 칸씩 올리고 내린다(실수는 내려서 고친다).
-//   · 시작(키팅)은 자재가 모두 들어온 뒤에 열린다 — 트랙에 맡긴 파트(PCB · 메탈마스크 · 부품)는 그 트랙의 입고 확인(lib/smartsmt-materials.ts),
+//   자재 검수(null) → 키팅 → SMT 작업 → 조립 검사 → 배송 준비(done). 한 칸씩 올리고 내린다(실수는 내려서 고친다).
+//   · 자재 검수는 작업지시서의 줄을 모두 확인하면 끝난다(§23.6, lib/smartsmt-work-order.ts) — 확인하지 않은 줄이 있으면 넘어가지 못한다.
+//     모자란 줄도 사유를 적으면 확인되므로 여기에는 넘기는 길(force)을 두지 않는다.
+//   · 검수는 자재가 모두 들어온 뒤에 마친다 — 트랙에 맡긴 파트(PCB · 메탈마스크 · 부품)는 그 트랙의 입고 확인(lib/smartsmt-materials.ts),
 //     고객이 보내는 자재(사급, §13.13)와 협력 Case 없는 메탈마스크(§19)는 담당자가 적은 입고(lib/smartsmt-supplied.ts). 부분 입고처럼 먼저 시작해야 하면 사유를 적고 강제로 시작한다 —
-//     기록(assemblyHistory)에 forced 로 남는다.
+//     기록(assemblyHistory)에 forced 로 남는다. 그때는 오지 않은 것을 확인할 수 없으므로 작업지시서를 묻지 않는다.
 //   · 끝나지 않은 고객 확인 요청(§13.9)이 있으면 단계를 올릴 때도 사유를 적는다 — 회신을 기다리지 않고 진행한 기록이 남는다.
 //   · 결제된 주문에서만 바꾼다. 고객에게 배송한 뒤(배송 · 완료)에는 바꾸지 않는다.
-//   · 검사를 마치면(done) 고객 배송이 열린다 — 배송은 주문 하나로 나가므로 같은 주문의 다른 의뢰도 끝나 있어야 한다.
+//   · 조립 검사를 마치면(done) 고객 배송이 열린다 — 배송은 주문 하나로 나가므로 같은 주문의 다른 의뢰도 끝나 있어야 한다.
 //     통합 주문의 force-status 가 같은 판정(isSmtFinished)으로 다시 본다(loadSmtOrderShippingReadiness).
 //   · 조립을 시키지 않은 의뢰(공정 목록에 smt 가 없다)에는 이 단계가 없다 — 시킨 것이 모두 들어오면 바로 배송한다.
-// 주문 상태(od)는 건드리지 않는다. 고객 화면은 이 단계를 /api/order-progress 의 smt 트랙으로 읽는다(키팅은 우리 안의 준비라 보이지 않는다).
+// 주문 상태(od)는 건드리지 않는다. 고객 화면은 이 단계를 /api/order-progress 의 smt 트랙으로 읽는다(자재 검수 · 키팅은 우리 안의 준비라 보이지 않는다).
 
 const HISTORY_LIMIT = 50;
 
@@ -166,7 +169,7 @@ interface SmtAssemblyState {
   quantity: number | null;
 }
 
-/** 이 의뢰에서 할 일이 끝나 보낼 수 있는가 — 검사를 마쳤거나, 조립을 시키지 않았고 시킨 것이 모두 들어왔다. */
+/** 이 의뢰에서 할 일이 끝나 보낼 수 있는가 — 조립 검사를 마쳤거나, 조립을 시키지 않았고 시킨 것이 모두 들어왔다. */
 const isSmtFinished = (state: SmtAssemblyState): boolean => state.stage === 'done' || (!state.assembled && state.materialsReady);
 
 /** 의뢰의 생산 단계와 자재 — 시킨 파트 · 사급 자재는 주문한 견적(없으면 마지막 견적)의 공정으로 본다. */
@@ -264,7 +267,7 @@ export async function listSmtProgressForLines(
 
 export interface SmtQueueState {
   stage: SmtAssemblyStage;
-  /** 지금 단계로 바꾼 때와 사람 — 생산 대기면 null. */
+  /** 지금 단계로 바꾼 때와 사람 — 자재 검수면 null. */
   stageAt: string | null;
   stageBy: string | null;
   assembled: boolean;
@@ -356,12 +359,13 @@ async function buildAssembly(order: StateOrder): Promise<AdminSmtAssemblyType | 
   const shipped = shop.odStatus !== null && SHIPPED_OD.has(shop.odStatus);
   const blockReason: SmtAssemblyError | null =
     shop.state === 'canceled' ? 'ORDER_CLOSED' : !shop.isPaid ? 'NOT_PAID' : shipped ? 'ORDER_SHIPPED' : null;
-  // 기다릴 다른 의뢰는 배송을 앞둔 주문에만 뜻이 있다.
-  const [state, openEqs, mates, deliveries] = await Promise.all([
+  // 기다릴 다른 의뢰는 배송을 앞둔 주문에만 뜻이 있다. 작업지시서(§23.6)도 생산을 움직일 수 있는 의뢰에서만 센다.
+  const [state, openEqs, mates, deliveries, work] = await Promise.all([
     loadState(order),
     countOpenSmtEqs(order.id),
     blockReason !== null || shop.odId === null ? null : loadSmtOrderMates(shop.odId),
     shop.odId === null ? null : loadSmtDeliveries([shop.odId]),
+    blockReason !== null ? null : loadSmtWorkLines(order.id),
   ]);
   const waitingMates = (mates?.unfinished ?? []).filter(({ id }) => id !== order.id).map(({ mate }) => mate);
   const index = SMT_ASSEMBLY_STAGES.indexOf(state.stage);
@@ -377,6 +381,7 @@ async function buildAssembly(order: StateOrder): Promise<AdminSmtAssemblyType | 
     supplied: state.supplied,
     waitingSupplied: waitingSuppliedOf(state.supplied),
     openEqs,
+    workCheck: work?.progress ?? null,
     next: movable ? (SMT_ASSEMBLY_STAGES[index + 1] ?? null) : null,
     prev: movable && index > 0 ? (SMT_ASSEMBLY_STAGES[index - 1] ?? null) : null,
     blockReason,
@@ -400,8 +405,8 @@ export type SmtAssemblyMoveResult = { ok: true; assembly: AdminSmtAssemblyType }
 
 /**
  * 생산 단계를 한 칸 올리거나 내린다. 결제된 · 아직 배송하지 않은 주문에서만 된다.
- * 시작(생산 대기 → 키팅)은 자재가 모두 입고돼야 하고, 올릴 때는 끝나지 않은 고객 확인 요청이 없어야 한다 —
- * 둘 다 force + 사유로 넘길 수 있다(내리는 것은 막지 않는다). 사유를 적고 시작한 뒤에는 자재를 다시 묻지 않는다.
+ * 검수 완료(자재 검수 → 키팅)는 자재가 모두 입고되고 작업지시서를 모두 확인해야 하고, 올릴 때는 끝나지 않은 고객 확인 요청이 없어야 한다.
+ * 자재와 확인 요청은 force + 사유로 넘길 수 있다(내리는 것은 막지 않는다). 사유를 적고 시작한 뒤에는 자재를 다시 묻지 않는다.
  */
 export async function moveSmtAssembly(
   orderRowId: bigint,
@@ -419,6 +424,11 @@ export async function moveSmtAssembly(
   const from = SMT_ASSEMBLY_STAGES.indexOf(view.stage);
   const to = SMT_ASSEMBLY_STAGES.indexOf(body.to);
   if (Math.abs(to - from) !== 1) return { ok: false, error: 'INVALID_TRANSITION' };
+
+  // 자재는 다 왔는데 확인하지 않은 줄이 있다 — 사유로 넘기지 않는다(모자란 줄은 그 줄에 사유를 적고 확인한다).
+  if (to > from && view.stage === 'none' && view.materialsReady && view.workCheck !== null && view.workCheck.done < view.workCheck.total) {
+    return { ok: false, error: 'CHECK_INCOMPLETE' };
+  }
 
   const note = body.note === undefined || body.note === '' ? null : body.note;
   let forced = false;

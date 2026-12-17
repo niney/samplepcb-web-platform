@@ -153,11 +153,18 @@ const historyOpen = ref(false);
           <Undo2Icon />
           되돌리기
         </Button>
+        <!-- 자재 검수 — 작업지시서를 다 확인하기 전에는 올릴 수 없다. 확인하는 자리로 보낸다(§23.6). -->
+        <Button v-if="assembly.checkLeft > 0 && progress.workOrderTo !== null" size="xs" as-child>
+          <RouterLink :to="progress.workOrderTo" data-testid="smt-assembly-work-order">
+            작업지시서 확인
+            <ArrowRightIcon />
+          </RouterLink>
+        </Button>
         <Button
-          v-if="assembly.a.next !== null"
+          v-else-if="assembly.a.next !== null"
           size="xs"
           :variant="assembly.needsForce ? 'outline' : 'default'"
-          :disabled="progress.moving"
+          :disabled="progress.moving || assembly.checkLeft > 0"
           data-testid="smt-assembly-next"
           @click="void progress.advance()"
         >

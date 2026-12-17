@@ -13,7 +13,7 @@ import { smtAmount } from './smt-format';
 import { useSmtFulfillment, type SmtFulfillmentSource } from './smt-fulfillment';
 import type { SmtOrderGroup } from './smt-order-items';
 import SmtPoSale from './SmtPoSale.vue';
-import { readSmtPoTableRows, smtPoCountText, smtPoDueTitle, smtPoTotals, type SmtPoMaterialKind, type SmtPoTableRow } from './smt-po-detail';
+import { readSmtPoTableRows, smtPoCountText, smtPoDueTitle, smtPoMissingText, smtPoTotals, type SmtPoMaterialKind, type SmtPoTableRow } from './smt-po-detail';
 
 // 발주 현황 — 의뢰 하나의 자재(PCB · 부품 · 메탈마스크)를 한 표로(docs/SMARTSMT_INTEGRATION.md §21).
 // 업체 · 발주일 · 납기 · EQ · 입고일 · 발주가와 판매가가 한 줄에 선다. 부품은 업체별 발주서를 펴 보인다.
@@ -31,7 +31,7 @@ const props = defineProps<{
   /** 파트 · 생산의 진행 — 읽지 못했으면 null(Case 로 가는 단추만 남는다). */
   progress: SmtFulfillmentSource | null;
 }>();
-const emit = defineEmits<{ eq: []; logistics: [] }>();
+const emit = defineEmits<{ eq: []; logistics: []; workOrder: [] }>();
 
 const route = useRoute();
 const fulfillment = useSmtFulfillment(() => props.progress);
@@ -53,6 +53,8 @@ const rows = computed(() =>
 const totals = computed(() => smtPoTotals(rows.value));
 const countText = computed(() => smtPoCountText(rows.value));
 const closed = computed(() => props.detail.item.bucket === 'closed');
+/** 사지 않았거나 모자란 부품 — 자재 검수에서 처음 알게 되면 늦다(§23.6). */
+const missing = computed(() => smtPoMissingText(props.progress?.assembly ?? null, rows.value));
 
 /** 그 줄에서 할 수 있는 일 — 시킨 메탈마스크만 여기서 적는다(만들지 않기로 했을 때). 사급과 입고는 「선적·입고」 탭이다. */
 const controlsOf = (entry: SmtPoTableRow) => {
@@ -85,6 +87,10 @@ const won = (value: number | null): string => (value === null ? '—' : smtAmoun
     </template>
     <template #notice>
       <NoticeBand v-if="fulfillment.error !== null" tone="destructive" role="alert" data-testid="smt-po-error">{{ fulfillment.error.text }}</NoticeBand>
+      <NoticeBand v-if="missing !== ''" tone="warning" data-testid="smt-po-missing">
+        {{ missing }}이 있습니다 — 더 발주하거나, 보유 재고를 쓰면 작업지시서에 사유를 적어 주세요
+        <Button variant="link" size="xs" data-testid="smt-po-missing-open" @click="emit('workOrder')">작업지시서 보기</Button>
+      </NoticeBand>
     </template>
     <!-- 열 폭 — 1440 화면(본문 1152px)에서도 단추까지 한눈에 들어오게 잡고, 넓으면 EQ 와 단추 칸을 늘린다. -->
     <Table class="min-w-[1090px] table-fixed">

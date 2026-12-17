@@ -32,6 +32,9 @@ import {
   AdminSmtReceiveLogResponse,
   AdminSmtReviewBody,
   AdminSmtReviewResponse,
+  AdminSmtWorkCheckBody,
+  AdminSmtWorkOrderResponse,
+  AdminSmtWorkPlanBody,
   ApiError,
   SMT_ASSEMBLY_ERROR_LABELS,
   SMT_SUPPLIED_ERROR_LABELS,
@@ -39,6 +42,7 @@ import {
   SMT_ORDER_LOCKED_MESSAGE,
   SMT_PART_BLOCK_LABELS,
   SMT_PART_KIND_LABELS,
+  SMT_WORK_CHECK_ERROR_LABELS,
   SmartsmtSheetTotals,
   applySmartsmtTrackAmounts,
   computeSmartsmtSheet,
@@ -68,7 +72,7 @@ import { loadSmtOrderTracks, loadSmtTrackPrices, smtTrackAmountsOf, smtTrackLine
 import { SMT_PAYMENT_TAB_FILTERS, countSmtPayments, loadSmtPaymentItems } from '../lib/smartsmt-payments';
 import { pullSmartsmtQuote, smartsmtBaseUrl, smartsmtTimeoutMs } from '../lib/smartsmt-pull';
 import { fillSmartsmtPulledQuote } from '../lib/smartsmt-replay';
-import { countSmtQueue, loadSmtQueueItems, matchesSmtQueueSearch } from '../lib/smartsmt-queue';
+import { countSmtQueue, loadSmtQueueItems, matchesSmtQueueSearch, smtQueueTabItems } from '../lib/smartsmt-queue';
 import { SMT_ORDER_TAB_WHERE } from '../lib/smartsmt-order-tabs';
 import { liveSmtOrderRequest, smtOrderTitle } from '../lib/smartsmt-orders';
 import { countSmtLogiBoard, isSmtLogiInTab, loadSmtLogiBoard, matchesSmtLogiSearch } from '../lib/smartsmt-logistics-board';
@@ -80,6 +84,9 @@ import { loadSmtBadgeCounts } from '../lib/smartsmt-badges';
 import { isSmtOrderedQuote, loadSmtShopOrders, releaseSmtCart, smtShopLinkOf } from '../lib/smartsmt-shop-order';
 import type { SmtOrderCartRef } from '../lib/smartsmt-shop-order';
 import { smartsmtSecret } from '../lib/smartsmt-token';
+import { loadSmtWorkOrder, recordSmtWorkChecks, setSmtWorkPlan } from '../lib/smartsmt-work-check';
+import type { SmtWorkCheckResult } from '../lib/smartsmt-work-check';
+import { loadSmtWorkProgress } from '../lib/smartsmt-work-order';
 
 // ── /api/admin/smt — SmartSMT 모듈의 관리자 API (docs/SMARTSMT_INTEGRATION.md §4.5) ──────────
 // 전 라우트 requireAdmin. 견적관리 목록 · 주문 삭제 · 견적 상세 · 동봉 파일 내려받기 · 견적서 가져오기 · 수신 기록 · 연동 상태 ·
@@ -252,6 +259,11 @@ function toQuoteFiles(
   });
 }
 
+const workCheckError = ({ error }: Extract<SmtWorkCheckResult, { ok: false }>): { error: string; message: string } => ({
+  error,
+  message: SMT_WORK_CHECK_ERROR_LABELS[error],
+});
+
 export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) => {
   fastify.addHook('preHandler', fastify.requireAdmin);
 
@@ -423,6 +435,36 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
     },
   );
 
+  // 작업지시서(§23.6) — 자재 검수. 줄마다 확인하고, 모두 확인해야 키팅으로 넘어간다(게이트는 moveSmtAssembly).
+  fastify.get(
+    '/smt/orders/:id/work-order',
+    { schema: { params: IdParams, response: { 200: AdminSmtWorkOrderResponse, 404: ApiError } } },
+    async (request, reply) => {
+      reply.header('cache-control', 'no-store');
+      const data = await loadSmtWorkOrder(request.params.id);
+      if (data === null) return reply.notFound('작업지시서가 없는 의뢰입니다 — 결제된, 조립을 시킨 의뢰에만 있습니다');
+      return { result: true as const, data };
+    },
+  );
+  fastify.post(
+    '/smt/orders/:id/work-order/checks',
+    { schema: { params: IdParams, body: AdminSmtWorkCheckBody, response: { 200: AdminSmtWorkOrderResponse, 404: ApiError, 409: ApiError } } },
+    async (request, reply) => {
+      const result = await recordSmtWorkChecks(request.params.id, request.body, request.user.mbId, request.log);
+      if (result.ok) return { result: true as const, data: result.workOrder };
+      return result.error === 'NOT_FOUND' ? reply.notFound(SMT_WORK_CHECK_ERROR_LABELS.NOT_FOUND) : reply.status(409).send(workCheckError(result));
+    },
+  );
+  fastify.put(
+    '/smt/orders/:id/work-order/plan',
+    { schema: { params: IdParams, body: AdminSmtWorkPlanBody, response: { 200: AdminSmtWorkOrderResponse, 404: ApiError, 409: ApiError } } },
+    async (request, reply) => {
+      const result = await setSmtWorkPlan(request.params.id, request.body.plannedOn, request.user.mbId, request.log);
+      if (result.ok) return { result: true as const, data: result.workOrder };
+      return result.error === 'NOT_FOUND' ? reply.notFound(SMT_WORK_CHECK_ERROR_LABELS.NOT_FOUND) : reply.status(409).send(workCheckError(result));
+    },
+  );
+
   // 생산 · 납품 목록(§13.9 · §23) — 결제된 의뢰를 할 차례로 가른다. 규모가 작아 전체를 파생한 뒤 메모리에서 쪽을 나눈다. 건수는 검색어를 건 뒤에 센다.
   fastify.get(
     '/smt/assembly-queue',
@@ -430,12 +472,18 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
     async (request, reply) => {
       const { page, pageSize, tab, q } = request.query;
       const all = (await loadSmtQueueItems()).filter((item) => matchesSmtQueueSearch(item, q));
-      const filtered = tab === 'all' ? all : all.filter((item) => item.bucket === tab);
+      const filtered = smtQueueTabItems(all, tab);
+      const shown = filtered.slice((page - 1) * pageSize, page * pageSize);
+      // 자재 검수 칸의 줄에는 작업지시서를 어디까지 확인했는지 붙인다(§23.6) — 보이는 쪽만. 읽지 못해도 목록은 뜬다.
+      const checks = await loadSmtWorkProgress(shown.filter((item) => item.bucket === 'check').map((item) => BigInt(item.orderRowId))).catch((err: unknown) => {
+        request.log.warn({ err }, 'smartsmt: 작업지시서 확인을 읽지 못했습니다');
+        return null;
+      });
       reply.header('cache-control', 'no-store');
       return {
         result: true as const,
         data: {
-          items: filtered.slice((page - 1) * pageSize, page * pageSize),
+          items: shown.map((item) => ({ ...item, workCheck: checks?.get(BigInt(item.orderRowId)) ?? null })),
           total: filtered.length,
           page,
           pageSize,

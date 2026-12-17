@@ -65,7 +65,7 @@ export function smtPoSteps(item: AdminSmtPoBoardItemType, assembly: AdminSmtAsse
     {
       key: 'assembly',
       label: '생산',
-      text: !assembled ? '조립 없음' : stage === null ? '' : closed || stage === 'done' ? '검사 완료' : stage === 'none' && !allArrived ? '자재 대기' : SMT_ASSEMBLY_STAGE_LABELS[stage],
+      text: !assembled ? '조립 없음' : stage === null ? '' : closed || stage === 'done' ? '조립 검사 완료' : stage === 'none' && !allArrived ? '자재 대기' : SMT_ASSEMBLY_STAGE_LABELS[stage],
       done: closed || stage === 'done' || (!assembled && allArrived),
       working: assembled && stage !== null && stage !== 'none' && stage !== 'done',
     },
@@ -219,6 +219,17 @@ export function smtPoCountText(rows: readonly SmtPoTableRow[]): string {
   return [toOrder.length === 0 ? null : `발주 ${String(ordered)} / ${String(toOrder.length)}`, rows.length === 0 ? null : `입고 ${String(arrived)} / ${String(rows.length)}`]
     .filter((part) => part !== null)
     .join(' · ');
+}
+
+/**
+ * 발주 현황 아래의 알림 — 부품을 발주했는데 작업지시서에 사지 않은 부품이 남았다(§23.6). 「모두 입고」는 발주한 것만 보므로 여기서 미리 알린다.
+ * 사유를 적고 확인한 줄은 세지 않는다. 키팅을 시작한 뒤에는 말하지 않는다.
+ */
+export function smtPoMissingText(assembly: AdminSmtAssemblyType | null, rows: readonly SmtPoTableRow[]): string {
+  const work = assembly?.stage === 'none' ? assembly.workCheck : null;
+  if (work === null || !rows.some(({ kind, row }) => kind === 'parts' && row.partnerName !== null)) return '';
+  const { unordered, short } = work;
+  return [unordered === 0 ? null : `발주하지 않은 부품 ${String(unordered)}종`, short === 0 ? null : `모자란 부품 ${String(short)}종`].filter((part) => part !== null).join(' · ');
 }
 
 // ── EQ · 확인 요청 ───────────────────────────────────────────────────────────────────────

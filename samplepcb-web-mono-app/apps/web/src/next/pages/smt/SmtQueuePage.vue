@@ -20,25 +20,33 @@ import { smtInvoiceText, smtQueueAction, smtQueueBadge, smtQueueNote, smtStamp }
 import { useAdminSmtQueue, type AdminSmtQueueFilters } from '@/next/components/smt/useAdminSmt';
 
 // SMT 「생산·납품」 — 결제된 의뢰마다 한 줄, 자재가 모두 들어온 뒤부터 고객에게 보낼 때까지(docs/SMARTSMT_INTEGRATION.md §13.9 · §23).
-//   생산 대기 → 생산 중(키팅 · SMT 작업 · 검사) → 배송 준비 → 배송 중
+//   탭은 단계 그대로다: 자재 검수 → 키팅 → SMT 작업 → 조립 검사 → 배송(보낼 것 · 같은 주문의 다른 의뢰를 기다리는 것 · 보낸 것)
 // 자재가 들어오는 일은 앞 메뉴 「선적·입고」의 것이라 여기 탭이 없다 — 그 의뢰는 「전체」에만 흐리게 서고 누르면 「선적·입고」 탭으로 간다.
-// 자재를 기다리지 않고 사유를 적어 먼저 시작한 의뢰는 「생산 중」에 있다.
+// 자재를 기다리지 않고 사유를 적어 먼저 시작한 의뢰는 그 단계의 탭에 있다.
 // 여기는 찾는 곳이다: 단계를 바꾸고 배송 처리하는 일은 SMT 상세의 「생산·납품」 탭에서 한다.
 
-const TAB_LABELS: Readonly<Record<AdminSmtQueueTab, string>> = { ready: '생산 대기', working: '생산 중', to_ship: '배송 준비', shipping: '배송 중', all: '전체' };
+const TAB_LABELS: Readonly<Record<AdminSmtQueueTab, string>> = {
+  check: '자재 검수',
+  kitting: '키팅',
+  assembling: 'SMT 작업',
+  inspecting: '조립 검사',
+  delivery: '배송',
+  all: '전체',
+};
 const EMPTY_TEXT: Readonly<Record<AdminSmtQueueTab, string>> = {
-  ready: '생산을 시작할 의뢰가 없습니다.',
-  working: '생산 중인 의뢰가 없습니다.',
-  to_ship: '보낼 의뢰가 없습니다.',
-  shipping: '배송 중인 의뢰가 없습니다.',
+  check: '자재를 검수할 의뢰가 없습니다.',
+  kitting: '키팅 중인 의뢰가 없습니다.',
+  assembling: 'SMT 작업 중인 의뢰가 없습니다.',
+  inspecting: '조립 검사 중인 의뢰가 없습니다.',
+  delivery: '보낼 의뢰도, 배송 중인 의뢰도 없습니다.',
   all: '결제된 SMT 의뢰가 없습니다.',
 };
-/** 메뉴 배지가 세는 칸 — 지금 우리가 할 일(§13.20). */
-const ATTENTION: readonly AdminSmtQueueTab[] = ['ready', 'to_ship'];
+/** 메뉴 배지가 세는 칸 — 지금 우리가 할 일(§13.20). 배송 탭은 보낼 수 있는 것만 센다(toShip). */
+const ATTENTION: readonly AdminSmtQueueTab[] = ['check', 'delivery'];
 
 const route = useRoute();
 const router = useRouter();
-const tab = ref<AdminSmtQueueTab>(queryTab(route.query.tab, ADMIN_SMT_QUEUE_TABS, 'ready'));
+const tab = ref<AdminSmtQueueTab>(queryTab(route.query.tab, ADMIN_SMT_QUEUE_TABS, 'check'));
 const filters = ref<AdminSmtQueueFilters>({
   page: queryPage(route.query.page),
   pageSize: 20,
@@ -49,12 +57,14 @@ const { data, isFetching } = useAdminSmtQueue(filters);
 
 const total = computed(() => data.value?.data.total ?? 0);
 const counts = computed(() => data.value?.data.counts ?? null);
-const tabCount = (key: AdminSmtQueueTab): number | null => {
-  const found = counts.value;
-  return found === null ? null : key === 'to_ship' ? found.toShip : found[key];
-};
 const tabs = computed<QueueTab<AdminSmtQueueTab>[]>(() =>
-  ADMIN_SMT_QUEUE_TABS.map((key) => ({ key, label: TAB_LABELS[key], count: tabCount(key), attention: ATTENTION.includes(key) })),
+  ADMIN_SMT_QUEUE_TABS.map((key) => ({
+    key,
+    label: TAB_LABELS[key],
+    count: counts.value?.[key] ?? null,
+    attention: ATTENTION.includes(key),
+    ...(key === 'delivery' ? { todo: counts.value?.toShip ?? null } : {}),
+  })),
 );
 
 watch(tab, (key) => {
@@ -129,7 +139,7 @@ const emptyText = computed(() => {
         <col>
         <col class="w-[116px] 2xl:w-[140px]">
         <col class="w-[154px] 2xl:w-[210px]">
-        <col class="w-[112px]">
+        <col class="w-[126px]">
       </colgroup>
       <TableHeader>
         <TableRow>

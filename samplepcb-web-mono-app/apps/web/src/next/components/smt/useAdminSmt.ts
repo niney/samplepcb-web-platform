@@ -1,5 +1,5 @@
 import { computed, type Ref } from 'vue';
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/vue-query';
 import {
   AdminSmtAssemblyResponse,
   AdminSmtBadgeCountsResponse,
@@ -22,6 +22,7 @@ import {
   AdminSmtQuoteDetailResponse,
   AdminSmtReceiveLogResponse,
   AdminSmtReviewResponse,
+  AdminSmtWorkOrderResponse,
   apiRoutes,
   type AdminSmtAssemblyBodyType,
   type AdminSmtSuppliedBodyType,
@@ -33,7 +34,11 @@ import {
   type AdminSmtPaymentTab,
   type AdminSmtLogiTab,
   type AdminSmtPoBoardTab,
+  type AdminSmtQuoteDetailResponseType,
   type AdminSmtReviewBodyType,
+  type AdminSmtWorkCheckBodyType,
+  type AdminSmtWorkOrderResponseType,
+  type AdminSmtWorkPlanBodyType,
   type SmartsmtReceiveResult,
   type SmtPartKind,
 } from '@sp/api-contract';
@@ -192,6 +197,62 @@ export function useRecordSmtSupplied() {
       apiSend('POST', `${base}/orders/${String(input.orderRowId)}/supplied`, input.body, AdminSmtAssemblyResponse),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: SMT_KEY });
+    },
+  });
+}
+
+// ── 작업지시서(docs §23.6) — 자재 검수. 줄마다 확인하고, 모두 확인해야 키팅으로 넘어간다 ─────────────────
+
+const workOrderKey = (orderRowId: number) => [...SMT_KEY, 'work-order', orderRowId] as const;
+
+/** 의뢰의 작업지시서 — 결제된, 조립을 시킨 의뢰에만 있다(아니면 404). */
+export function useAdminSmtWorkOrder(orderRowId: Ref<number>) {
+  return useQuery({
+    queryKey: computed(() => workOrderKey(orderRowId.value)),
+    queryFn: () => apiGet(`${base}/orders/${String(orderRowId.value)}/work-order`, AdminSmtWorkOrderResponse),
+    select: (res) => res.data,
+  });
+}
+
+/**
+ * 응답으로 받은 새 작업지시서를 그 자리에 놓는다. 줄 하나를 누를 때마다 SMT 화면 전체를 다시 부르지 않게, 생산 카드가 읽는
+ * 확인 수(상세의 assembly.workCheck)만 함께 고치고 목록은 다음에 열 때 새로 읽게 둔다.
+ */
+function putWorkOrder(qc: QueryClient, res: AdminSmtWorkOrderResponseType): void {
+  const { orderRowId, progress } = res.data;
+  qc.setQueryData(workOrderKey(orderRowId), res);
+  qc.setQueriesData<AdminSmtQuoteDetailResponseType>({ queryKey: [...SMT_KEY, 'quote'] }, (old) =>
+    old?.data.assembly == null || old.data.order.id !== orderRowId
+      ? old
+      : { ...old, data: { ...old.data, assembly: { ...old.data.assembly, workCheck: progress } } },
+  );
+  void qc.invalidateQueries({ queryKey: [...SMT_KEY, 'queue'], refetchType: 'none' });
+}
+
+/** 줄을 확인하거나 푼다. 빠르게 여러 줄을 눌러도 한 번에 하나씩 나간다 — 늦게 온 앞의 답이 뒤의 답을 덮지 않게. */
+export function useCheckSmtWork(orderRowId: Ref<number>) {
+  const qc = useQueryClient();
+  return useMutation({
+    scope: { id: 'smt-work-check' },
+    mutationFn: (body: AdminSmtWorkCheckBodyType) => apiSend('POST', `${base}/orders/${String(orderRowId.value)}/work-order/checks`, body, AdminSmtWorkOrderResponse),
+    onSuccess: (res) => {
+      putWorkOrder(qc, res);
+    },
+    // 그사이 발주가 바뀌었을 수 있다 — 지금 값을 다시 읽는다.
+    onError: () => {
+      void qc.invalidateQueries({ queryKey: workOrderKey(orderRowId.value) });
+    },
+  });
+}
+
+/** 작업예정일을 적거나 지운다. */
+export function usePlanSmtWork(orderRowId: Ref<number>) {
+  const qc = useQueryClient();
+  return useMutation({
+    scope: { id: 'smt-work-check' },
+    mutationFn: (body: AdminSmtWorkPlanBodyType) => apiSend('PUT', `${base}/orders/${String(orderRowId.value)}/work-order/plan`, body, AdminSmtWorkOrderResponse),
+    onSuccess: (res) => {
+      putWorkOrder(qc, res);
     },
   });
 }

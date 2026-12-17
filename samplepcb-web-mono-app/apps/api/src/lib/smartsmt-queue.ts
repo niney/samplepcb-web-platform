@@ -1,4 +1,5 @@
-import type { AdminSmtPaymentItemType, AdminSmtQueueCountsType, AdminSmtQueueItemType, SmtQueueBucket } from '@sp/api-contract';
+import { SMT_QUEUE_BUCKETS, SMT_QUEUE_BUCKET_TABS } from '@sp/api-contract';
+import type { AdminSmtPaymentItemType, AdminSmtQueueCountsType, AdminSmtQueueItemType, AdminSmtQueueTab, SmtQueueBucket } from '@sp/api-contract';
 import { loadSmtQueueStates, type SmtQueueState } from './smartsmt-assembly';
 import { compareSmtBoardItems, groupBy, matchesSmtBoardSearch } from './smartsmt-board-base';
 import { loadSmtDeliveries } from './smartsmt-delivery';
@@ -11,7 +12,7 @@ import { loadSmtPaymentItems } from './smartsmt-payments';
 
 /**
  * 순수 — 이 줄이 놓일 칸. 보낸 뒤에는 주문 상태가, 그 전에는 생산 단계와 자재가 정한다.
- * 끝났어도 같은 주문의 다른 의뢰가 남았으면 생산 중이다 — 「배송 준비」에는 지금 보낼 수 있는 것만 있다.
+ * 끝났어도 같은 주문의 다른 의뢰가 남았으면 배송 탭에서 기다린다(mates) — to_ship 은 지금 보낼 수 있는 것만이다.
  */
 export function smtQueueBucketOf(
   odStatus: string,
@@ -19,15 +20,30 @@ export function smtQueueBucketOf(
   waitsForMates: boolean,
 ): SmtQueueBucket {
   if (SHIPPED_OD.has(odStatus)) return odStatus === '완료' ? 'closed' : 'shipping';
-  if (state.finished) return waitsForMates ? 'working' : 'to_ship';
-  if (state.assembled && state.stage !== 'none') return 'working';
-  return state.materialsReady ? 'ready' : 'materials';
+  if (state.finished) return waitsForMates ? 'mates' : 'to_ship';
+  if (state.assembled && state.stage !== 'none' && state.stage !== 'done') return state.stage;
+  return state.materialsReady ? 'check' : 'materials';
 }
 
 export const countSmtQueue = (items: readonly AdminSmtQueueItemType[]): AdminSmtQueueCountsType => {
   const of = (bucket: SmtQueueBucket): number => items.filter((item) => item.bucket === bucket).length;
-  return { ready: of('ready'), working: of('working'), toShip: of('to_ship'), shipping: of('shipping'), all: items.length };
+  return {
+    check: of('check'),
+    kitting: of('kitting'),
+    assembling: of('assembling'),
+    inspecting: of('inspecting'),
+    delivery: of('to_ship') + of('mates') + of('shipping'),
+    toShip: of('to_ship'),
+    all: items.length,
+  };
 };
+
+/** 순수 — 그 탭의 줄. 배송 탭은 지금 보낼 수 있는 것 · 기다리는 것 · 배송 중 순으로 다시 세우고, 나머지는 받은 순서(희망 납기)를 지킨다. */
+export function smtQueueTabItems(items: readonly AdminSmtQueueItemType[], tab: AdminSmtQueueTab): AdminSmtQueueItemType[] {
+  if (tab === 'all') return [...items];
+  const shown = items.filter((item) => SMT_QUEUE_BUCKET_TABS[item.bucket] === tab);
+  return tab === 'delivery' ? shown.sort((a, b) => SMT_QUEUE_BUCKETS.indexOf(a.bucket) - SMT_QUEUE_BUCKETS.indexOf(b.bucket)) : shown;
+}
 
 /** 찾기 — 의뢰 · 고객 · 주문번호 · 송장. */
 export const matchesSmtQueueSearch = (item: AdminSmtQueueItemType, q: string): boolean =>
@@ -82,6 +98,8 @@ export async function loadSmtQueueItems(loaded?: readonly AdminSmtPaymentItemTyp
         waiting: state.waiting,
         waitingSupplied: state.waitingSupplied,
         openEqs: state.openEqs,
+        // 확인 진행은 보이는 쪽의 줄에만 라우트가 붙인다 — 견적서를 통째로 읽는 일이라 배지가 셀 때는 하지 않는다.
+        workCheck: null,
         waitingMates,
         delivery: deliveries?.get(item.odId) ?? null,
         bucket: smtQueueBucketOf(item.odStatus, state, waitingMates.length > 0),

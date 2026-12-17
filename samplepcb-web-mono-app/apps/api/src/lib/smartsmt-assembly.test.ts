@@ -6,7 +6,7 @@ import type { SmtMaterialRow } from './smartsmt-materials';
 import type * as SmtSupplied from './smartsmt-supplied';
 
 // SMT 생산 단계 · 고객 진행 · 배송 게이트(docs §13.7 · §23). DB · 자재 판정 · 주문 상태는 흉내다.
-const { db, materialsOf, suppliedOf, shopOrders, cartRows, deliveries } = vi.hoisted(() => ({
+const { db, materialsOf, suppliedOf, shopOrders, cartRows, deliveries, workLines } = vi.hoisted(() => ({
   db: {
     spSmtOrder: { findUnique: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
     spSmtQuote: { findUnique: vi.fn() },
@@ -19,6 +19,7 @@ const { db, materialsOf, suppliedOf, shopOrders, cartRows, deliveries } = vi.hoi
   shopOrders: vi.fn(),
   cartRows: vi.fn(),
   deliveries: vi.fn(),
+  workLines: vi.fn(),
 }));
 vi.mock('./prisma', () => ({ prisma: db }));
 vi.mock('./file-server', () => ({ uploadToFileServer: vi.fn(), deleteFromFileServer: vi.fn() }));
@@ -33,6 +34,8 @@ vi.mock('./smartsmt-shop-order', () => ({ loadSmtShopOrders: shopOrders, smtOrde
 // 사급 자재의 판정은 lib/smartsmt-supplied.test.ts 가 본다.
 vi.mock('./smartsmt-supplied', async (original) => ({ ...(await original<typeof SmtSupplied>()), loadSmtSupplied: suppliedOf }));
 vi.mock('./smartsmt-delivery', () => ({ loadSmtDeliveries: deliveries }));
+// 작업지시서의 줄과 확인 세기는 lib/smartsmt-work-order.test.ts 가 본다.
+vi.mock('./smartsmt-work-order', () => ({ loadSmtWorkLines: workLines }));
 
 const {
   listSmtProgressForLines,
@@ -94,6 +97,8 @@ const sent = (kind: AdminSmtSuppliedType['kind'], status: AdminSmtSuppliedType['
   waivable: status === 'waiting',
   ...over,
 });
+/** 작업지시서를 어디까지 확인했나 — 47줄 가운데. */
+const checked = (done: number) => ({ progress: { done, total: 47, unordered: 0, short: 0 } });
 const QUOTE = { id: 70n, processes: ['pcb', 'parts', 'smt'], suppliedPartLines: 0, quantity: 20, dueOn: '2026-12-20' };
 /** 조립을 시키지 않은 의뢰 — PCB 만. */
 const PCB_ONLY = { ...QUOTE, processes: ['pcb'] };
@@ -113,6 +118,7 @@ beforeEach(() => {
   setShop(shop());
   cartRows.mockResolvedValue([]);
   deliveries.mockResolvedValue(new Map());
+  workLines.mockResolvedValue(checked(47));
 });
 
 describe('고객에게 보이는 진행', () => {
@@ -270,6 +276,7 @@ describe('생산 카드', () => {
       supplied: [],
       waitingSupplied: [],
       openEqs: 0,
+      workCheck: { done: 47, total: 47, unordered: 0, short: 0 },
       next: 'kitting',
       prev: null,
       blockReason: null,
@@ -295,10 +302,13 @@ describe('생산 카드', () => {
     setShop(shop({ odStatus: '배송' }));
     expect(await loadSmtAssembly(7n)).toMatchObject({ stage: 'done', blockReason: 'ORDER_SHIPPED', next: null, prev: null, canShip: false, canComplete: true });
     setShop(shop({ odStatus: '완료' }));
-    expect(await loadSmtAssembly(7n)).toMatchObject({ blockReason: 'ORDER_SHIPPED', canShip: false, canComplete: false });
+    workLines.mockClear();
+    expect(await loadSmtAssembly(7n)).toMatchObject({ blockReason: 'ORDER_SHIPPED', canShip: false, canComplete: false, workCheck: null });
+    // 움직일 수 없는 의뢰의 작업지시서는 세지 않는다.
+    expect(workLines).not.toHaveBeenCalled();
   });
 
-  it('검사를 마치면 고객 배송이 열린다 — 끝에서는 내릴 수만 있다', async () => {
+  it('조립 검사를 마치면 고객 배송이 열린다 — 끝에서는 내릴 수만 있다', async () => {
     db.spSmtOrder.findUnique.mockResolvedValue(order({ assemblyStatus: 'done' }));
     expect(await loadSmtAssembly(7n)).toMatchObject({ stage: 'done', next: null, prev: 'inspecting', canShip: true, canComplete: false });
     db.spSmtOrder.findUnique.mockResolvedValue(order({ assemblyStatus: 'inspecting' }));
@@ -309,8 +319,9 @@ describe('생산 카드', () => {
 
   it('조립을 시키지 않은 의뢰 — 올릴 단계가 없고, 시킨 것이 다 들어오면 바로 배송할 수 있다 (§23)', async () => {
     db.spSmtQuote.findUnique.mockResolvedValue(PCB_ONLY);
+    workLines.mockResolvedValue(null);
     materialsOf.mockResolvedValue([material('pcb', false)]);
-    expect(await loadSmtAssembly(7n)).toMatchObject({ assembled: false, next: null, prev: null, canShip: false, arrived: 0, materialTotal: 1 });
+    expect(await loadSmtAssembly(7n)).toMatchObject({ assembled: false, next: null, prev: null, canShip: false, arrived: 0, materialTotal: 1, workCheck: null });
     materialsOf.mockResolvedValue([material('pcb', true)]);
     expect(await loadSmtAssembly(7n)).toMatchObject({ assembled: false, next: null, canShip: true });
     expect(await moveSmtAssembly(7n, { to: 'kitting' }, 'admin', log)).toEqual({ ok: false, error: 'NOT_ASSEMBLED' });
@@ -492,6 +503,23 @@ describe('생산 단계 바꾸기', () => {
     expect(updateArg().data.assemblyHistory).toEqual([expect.objectContaining({ forced: true, note: '고객 사급 PCB 도착' })]);
   });
 
+  it('작업지시서를 모두 확인해야 검수가 끝난다 — 사유로 넘기지 않고, 자재보다 나중에 묻는다 (§23.6)', async () => {
+    workLines.mockResolvedValue(checked(46));
+    expect(await moveSmtAssembly(7n, { to: 'kitting' }, 'admin', log)).toEqual({ ok: false, error: 'CHECK_INCOMPLETE' });
+    expect(await moveSmtAssembly(7n, { to: 'kitting', force: true, note: '급해서' }, 'admin', log)).toEqual({ ok: false, error: 'CHECK_INCOMPLETE' });
+    expect(db.spSmtOrder.updateMany).not.toHaveBeenCalled();
+
+    // 자재가 덜 들어왔으면 그쪽을 먼저 말하고, 사유를 적고 먼저 시작할 때는 오지 않은 것을 확인하라고 하지 않는다.
+    materialsOf.mockResolvedValue([material('pcb', false)]);
+    expect(await moveSmtAssembly(7n, { to: 'kitting' }, 'admin', log)).toEqual({ ok: false, error: 'MATERIALS_NOT_READY' });
+    expect((await moveSmtAssembly(7n, { to: 'kitting', force: true, note: 'PCB 먼저 도착' }, 'admin', log)).ok).toBe(true);
+
+    // 키팅 뒤의 단계에서는 묻지 않는다.
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ assemblyStatus: 'kitting' }));
+    expect((await moveSmtAssembly(7n, { to: 'assembling' }, 'admin', log)).ok).toBe(true);
+    expect((await moveSmtAssembly(7n, { to: 'none' }, 'admin', log)).ok).toBe(true);
+  });
+
   it('시작한 뒤에는 자재를 다시 묻지 않는다 — 한 칸씩 올리고 내린다', async () => {
     materialsOf.mockResolvedValue([material('pcb', false)]);
     db.spSmtOrder.findUnique.mockResolvedValue(order({ assemblyStatus: 'kitting' }));
@@ -525,7 +553,7 @@ describe('생산 단계 바꾸기', () => {
     expect(updateArg().data.assemblyHistory).toEqual([expect.objectContaining({ from: 'assembling', to: 'kitting', forced: false })]);
   });
 
-  it('생산 대기로 내리면 칸을 비운다', async () => {
+  it('자재 검수로 내리면 칸을 비운다', async () => {
     db.spSmtOrder.findUnique.mockResolvedValue(order({ assemblyStatus: 'kitting' }));
     expect((await moveSmtAssembly(7n, { to: 'none' }, 'admin', log)).ok).toBe(true);
     expect(updateArg().data.assemblyStatus).toBeNull();
@@ -625,7 +653,7 @@ describe('「생산·납품」 목록이 읽는 상태', () => {
       stage: 'kitting', stageAt: '2026-12-06T01:00:00.000Z', stageBy: 'park', assembled: true, finished: false,
       materialsReady: false, arrived: 2, materialTotal: 3, waiting: ['stencil'], openEqs: 2, dueOn: '2026-12-20', quantity: 20,
     });
-    // 생산 대기에는 바꾼 때를 적지 않는다 — 되돌린 기록이지 시작이 아니다.
+    // 자재 검수에는 바꾼 때를 적지 않는다 — 되돌린 기록이지 시작이 아니다.
     expect(states.get(8n)).toMatchObject({ stage: 'none', stageAt: null, stageBy: null, openEqs: 0 });
   });
 });
