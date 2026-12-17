@@ -64,6 +64,17 @@ export const AdminSmtWorkLine = z.object({
 });
 export type AdminSmtWorkLineType = z.infer<typeof AdminSmtWorkLine>;
 
+/** 미실장(NC) 줄 — 보드에 올리지 않는 부품. 어느 자리를 비워 두는지 알리려고 적을 뿐, 챙길 자재가 없어 확인하지 않는다. */
+export const AdminSmtWorkNcLine = z.object({
+  key: z.string(),
+  /** 순번 — 실장하는 부품 다음 번호로 잇는다. */
+  no: z.number().int(),
+  partNo: z.string(),
+  refs: z.array(z.string()),
+  package: z.string().nullable(),
+});
+export type AdminSmtWorkNcLineType = z.infer<typeof AdminSmtWorkNcLine>;
+
 /** 확인이 어디까지 됐나 — 생산 카드 · 목록 · 발주 화면이 같은 수를 쓴다. */
 export const AdminSmtWorkProgress = z.object({
   /** 확인한 줄 수 / 확인할 줄 수. */
@@ -101,9 +112,10 @@ export const AdminSmtWorkOrder = z.object({
   thtKinds: z.number().int(),
   /** 수삽 핀 수(보드 1장) — 모르는 부품이 있으면 null. */
   pins: z.number().int().nullable(),
-  /** 확인 목록에서 뺀 미실장(NC) 줄 수. */
-  ncKinds: z.number().int(),
+  /** 확인할 줄 — 실장하는 부품과 PCB · 메탈마스크. */
   lines: z.array(AdminSmtWorkLine),
+  /** 미실장(NC) 줄 — 종수 · 점수 · 확인 수에 들지 않는다. */
+  ncLines: z.array(AdminSmtWorkNcLine),
   progress: AdminSmtWorkProgress,
   /** 확인 · 작업예정일을 바꿀 수 있는가 — 취소됐거나 배송한 의뢰는 보기만 한다. */
   editable: z.boolean(),

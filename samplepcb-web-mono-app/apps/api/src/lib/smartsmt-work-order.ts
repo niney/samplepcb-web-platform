@@ -1,5 +1,5 @@
 import { smtWorkNeedsNote } from '@sp/api-contract';
-import type { AdminSmtSuppliedType, AdminSmtWorkLineType, AdminSmtWorkProgressType, SmtWorkLineState } from '@sp/api-contract';
+import type { AdminSmtSuppliedType, AdminSmtWorkLineType, AdminSmtWorkNcLineType, AdminSmtWorkProgressType, SmtWorkLineState } from '@sp/api-contract';
 import { filterActiveQuoteItems } from './bom-quote';
 import { prisma } from './prisma';
 import { requestedSmtKinds } from './smartsmt-materials';
@@ -8,7 +8,7 @@ import { isSmtAssembled, loadSmtSupplied } from './smartsmt-supplied';
 // ── SMT 작업지시서 — 줄 만들기와 확인 세기 (docs/SMARTSMT_INTEGRATION.md §23.6) ──────────────────────────
 // 무엇을 몇 개 실장하는가는 주문한 견적서의 부품 줄(PARTS 블록 detail.lines)이 정한다. 그 줄을 부품 Case(BOM 견적의 복제본)의 행에 잇고,
 // 그 행의 발주 품목에서 구매수량 · 구매처 · 단가를 읽는다 — SmartSMT 는 이 값을 모른다(양식 0.1 의 「없음」 칸).
-//   · 미실장(NC) 줄은 확인할 것이 없어 뺀다. BOM 의 빈 줄(이름도 REF 도 없다)도 뺀다.
+//   · 미실장(NC) 줄은 챙길 자재가 없어 확인하지 않는다 — 어느 자리를 비우는지 알리려고 따로 싣는다. BOM 의 빈 줄(이름도 REF 도 없다)은 뺀다.
 //   · 양식에는 부품만 있지만 PCB · 메탈마스크도 함께 확인한다 — 조립에 똑같이 필요하다.
 //   · 확인(sp_smt_work_check)은 그때의 품번 · 소요수량에 묶인다. 바뀌었으면 확인하지 않은 것으로 읽는다(지우지는 않는다).
 //     사유 없이 확인한 줄이 나중에 모자라게 됐을 때도(발주 취소 · 부족 신고) 다시 확인한다.
@@ -178,8 +178,8 @@ function boardLine(kind: 'pcb' | 'stencil', need: number, source: SmtWorkBoardSo
   return { ...base, vendor, boughtQty: qty, leftQty: qty - need, state: stateOf(need, qty) };
 }
 
-/** 순수 — 작업지시서의 줄. PCB · 메탈마스크 다음에 견적서의 부품 줄 차례다. */
-export function buildSmtWorkLines(source: SmtWorkSource): { lines: AdminSmtWorkLineType[]; ncKinds: number } {
+/** 순수 — 작업지시서의 줄. PCB · 메탈마스크 다음에 견적서의 부품 줄 차례다. 미실장(NC) 줄은 따로, 번호는 부품 다음으로 잇는다. */
+export function buildSmtWorkLines(source: SmtWorkSource): { lines: AdminSmtWorkLineType[]; ncLines: AdminSmtWorkNcLineType[] } {
   const { sheet } = source;
   const sets = sheet.sets ?? 0;
   const matched = matchSmtWorkItems(sheet.parts, source.items);
@@ -187,16 +187,18 @@ export function buildSmtWorkLines(source: SmtWorkSource): { lines: AdminSmtWorkL
   for (const item of source.poItems) bought.set(String(item.quoteItemId), [...(bought.get(String(item.quoteItemId)) ?? []), item]);
 
   const drafts: LineDraft[] = [boardLine('pcb', sets, source.pcb), boardLine('stencil', sheet.maskSets ?? 0, source.stencil)];
-  let ncKinds = 0;
+  const ncLines: Omit<AdminSmtWorkNcLineType, 'no'>[] = [];
   let no = 0;
   sheet.parts.forEach((part, index) => {
+    if (part.refs.length === 0 && part.name === '' && part.mpn === '') return;
+    const item = matched[index] ?? null;
+    const packageName = firstText(part.package, asText(asRecord(item?.sourceRow).packageCode)) || null;
     if (part.mount === 'NC') {
-      ncKinds += 1;
+      // 사지 않는 부품이라 산 품번이 없다 — BOM 에 적힌 이름으로 적는다(「견적」 탭의 NC 줄과 같은 말).
+      ncLines.push({ key: `l${String(index)}`, partNo: firstText(part.name, part.mpn) || '(이름 없음)', refs: part.refs, package: packageName });
       return;
     }
-    if (part.refs.length === 0 && part.name === '' && part.mpn === '') return;
     no += 1;
-    const item = matched[index] ?? null;
     // 금액이 큰 발주가 그 줄의 얼굴이다(품번 · 단가).
     const orders = [...(item === null ? [] : (bought.get(String(item.id)) ?? []))].sort((a, b) => b.qty * b.unitPrice - a.qty * a.unitPrice);
     const need = part.refs.length > 0 ? part.refs.length * sets : Math.round(part.qty ?? 0);
@@ -210,7 +212,6 @@ export function buildSmtWorkLines(source: SmtWorkSource): { lines: AdminSmtWorkL
         part.name,
         item?.mpn.trim() ?? '',
       ) || '(이름 없음)';
-    const fromItem = asText(asRecord(item?.sourceRow).packageCode);
     drafts.push({
       key: `l${String(index)}`,
       kind: 'part',
@@ -219,7 +220,7 @@ export function buildSmtWorkLines(source: SmtWorkSource): { lines: AdminSmtWorkL
       partNo,
       bomName: part.name === '' || part.name === partNo ? null : part.name,
       refs: part.refs,
-      package: firstText(part.package, fromItem) || null,
+      package: packageName,
       setQty: part.refs.length,
       needQty: need,
       supply: customer ? 'customer' : 'turnkey',
@@ -238,7 +239,7 @@ export function buildSmtWorkLines(source: SmtWorkSource): { lines: AdminSmtWorkL
     const valid = found !== undefined && smtWorkBasis(found.partNo, found.needQty) === basis && !(smtWorkNeedsNote(draft.state) && found.note === null);
     return { ...draft, basis, check: valid ? { at: found.checkedAt.toISOString(), by: found.actor, note: found.note } : null };
   });
-  return { lines, ncKinds };
+  return { lines, ncLines: ncLines.map((line, index) => ({ ...line, no: no + index + 1 })) };
 }
 
 /** 순수 — 확인이 어디까지 됐나. 발주 없음 · 모자람은 부품만 센다 — PCB · 메탈마스크는 발주 현황의 줄이 말한다. */
@@ -320,7 +321,7 @@ export interface SmtWorkOrderCore {
   partsRequested: boolean;
   plannedOn: string | null;
   lines: AdminSmtWorkLineType[];
-  ncKinds: number;
+  ncLines: AdminSmtWorkNcLineType[];
   progress: AdminSmtWorkProgressType;
 }
 
@@ -354,7 +355,7 @@ export async function loadSmtWorkLines(orderRowId: bigint): Promise<SmtWorkOrder
   const envelope = parseJson(quote.envelope);
   const sheet = readSmtWorkSheet(envelope, quote.quantity);
   const partsRequested = requested.includes('parts');
-  const { lines, ncKinds } = buildSmtWorkLines({
+  const { lines, ncLines } = buildSmtWorkLines({
     sheet,
     partsRequested,
     ...bom,
@@ -371,7 +372,7 @@ export async function loadSmtWorkLines(orderRowId: bigint): Promise<SmtWorkOrder
     partsRequested,
     plannedOn: order.workPlannedOn,
     lines,
-    ncKinds,
+    ncLines,
     progress: smtWorkProgressOf(lines),
   };
 }

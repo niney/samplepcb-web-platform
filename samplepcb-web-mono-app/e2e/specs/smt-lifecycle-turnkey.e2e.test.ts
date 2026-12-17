@@ -395,6 +395,14 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     expect(await page.getByTestId('smt-production-next').isDisabled()).toBe(true);
     expect((await page.getByTestId('smt-work-missing').innerText()).trim()).toContain(`발주하지 않은 자재 ${String(missing.length)}종`);
 
+    // 미실장(NC) — 표 끝에 비워 둘 자리를 적는다. 확인할 줄이 아니라 확인 수에 들지 않는다.
+    expect(sheet.ncLines).toEqual([expect.objectContaining({ partNo: '0R (1608)', refs: ['R9', 'R10', 'R11', 'R12'] })]);
+    const nc = page.getByTestId(`smt-work-nc-${sheet.ncLines[0]?.key ?? ''}`);
+    expect((await nc.innerText()).replace(/\s+/g, ' ')).toContain('R9, R10, R11, R12');
+    expect(await nc.innerText()).toContain('미실장 (NC)');
+    expect(await nc.getByRole('checkbox').count()).toBe(0);
+    expect(await page.getByTestId('smt-work-order').locator('[role="tab"][data-tab="all"]').getAttribute('data-count')).toBe(String(total + 1));
+
     // 한 줄 — 확인하고 푼다. 누가 언제가 저절로 적힌다.
     const line = (key: string) => page.getByTestId(`smt-work-line-${key}`);
     await line('pcb').getByRole('checkbox').click();
@@ -451,7 +459,9 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     const paper = page.getByTestId('smt-work-sheet');
     await paper.waitFor();
     expect(await paper.getByTestId('smt-work-sheet-head').innerText()).toContain('2027-01-15');
-    expect((await paper.getByTestId('smt-work-sheet-parts').locator('tbody tr').count()) + 2, '부품 줄 + PCB · 메탈마스크').toBe(total);
+    const printed = paper.getByTestId('smt-work-sheet-parts').locator('tbody tr');
+    expect((await printed.count()) - 1 + 2, '부품 줄 + PCB · 메탈마스크(미실장 한 줄은 뺀다)').toBe(total);
+    expect((await printed.last().innerText()).replace(/\s+/g, ' '), '미실장은 표 끝').toContain('R9, R10, R11, R12');
     expect(await paper.getByTestId('smt-work-sheet-parts').innerText()).not.toContain('☐');
     expect(await paper.getByTestId('smt-work-sheet-notes').innerText()).toContain('보유 재고 사용 — 2번 선반');
     await snap(page, 'smt-lifecycle-work-order-print');

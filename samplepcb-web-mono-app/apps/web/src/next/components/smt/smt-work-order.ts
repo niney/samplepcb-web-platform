@@ -5,9 +5,9 @@ import { smtCount } from './smt-format';
 // SMT 작업지시서(docs/SMARTSMT_INTEGRATION.md §23.6) — 화면(SmtWorkOrderCard)과 인쇄(print/SmtWorkOrderDoc)가 함께 쓰는 글과 거르기.
 // 줄과 수는 서버가 만든다(lib/smartsmt-work-order.ts). 여기는 그 값을 양식의 글로 바꾸기만 한다.
 
-export type SmtWorkFilter = 'left' | 'problem' | 'checked' | 'all';
+export type SmtWorkFilter = 'left' | 'problem' | 'checked' | 'nc' | 'all';
 
-/** 그 칸에 드는 줄인가 — left 남은 것 · problem 모자라거나 발주하지 않은 것(확인했어도 남는다) · checked 확인한 것. */
+/** 확인할 줄이 그 칸에 드는가 — left 남은 것 · problem 모자라거나 발주하지 않은 것(확인했어도 남는다) · checked 확인한 것. 미실장(nc)은 확인할 줄이 아니다. */
 export const smtWorkMatches = (line: AdminSmtWorkLineType, filter: SmtWorkFilter): boolean => {
   switch (filter) {
     case 'left':
@@ -16,6 +16,8 @@ export const smtWorkMatches = (line: AdminSmtWorkLineType, filter: SmtWorkFilter
       return smtWorkNeedsNote(line.state);
     case 'checked':
       return line.check !== null;
+    case 'nc':
+      return false;
     case 'all':
       return true;
   }

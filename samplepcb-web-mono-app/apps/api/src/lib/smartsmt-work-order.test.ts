@@ -96,8 +96,8 @@ describe('견적서의 부품 줄 ↔ 부품 Case 의 행', () => {
 
 describe('작업지시서의 줄', () => {
   it('PCB · 메탈마스크 다음에 부품 — 소요는 세트수량 × 작업수량, 구매 · 구매처 · 단가는 발주에서', () => {
-    const { lines, ncKinds } = build({ items: [item(1, ['C1', 'C2'])], poItems: [bought(1, 20)] }, [part(['C1', 'C2'])]);
-    expect(ncKinds).toBe(0);
+    const { lines, ncLines } = build({ items: [item(1, ['C1', 'C2'])], poItems: [bought(1, 20)] }, [part(['C1', 'C2'])]);
+    expect(ncLines).toEqual([]);
     expect(lines.map((line) => line.key)).toEqual(['pcb', 'stencil', 'l0']);
     expect(lines[0]).toMatchObject({ kind: 'pcb', partNo: 'PCB', needQty: 6, boughtQty: 6, leftQty: 0, vendor: '갑PCB', state: 'ok', no: null });
     expect(lines[1]).toMatchObject({ kind: 'stencil', partNo: '메탈마스크', needQty: 1, vendor: '을스텐실', state: 'ok' });
@@ -108,10 +108,13 @@ describe('작업지시서의 줄', () => {
     });
   });
 
-  it('미실장(NC)과 빈 줄은 뺀다 — 줄의 이름은 견적서의 자리 그대로다', () => {
-    const { lines, ncKinds } = build({}, [part(['R9'], { mount: 'NC' }), part([], { name: '', mpn: '' }), part(['J1'], { mount: 'THT' })]);
-    expect(ncKinds).toBe(1);
+  it('미실장(NC)은 따로 싣는다 — 확인할 줄이 아니고, 번호는 부품 다음으로 잇는다. 빈 줄은 뺀다', () => {
+    const parts = [part(['R9', 'R10'], { mount: 'NC', name: '0R_NI', package: '' }), part([], { name: '', mpn: '' }), part(['J1'], { mount: 'THT' }), part([], { mount: 'NC', name: '', mpn: '' })];
+    const { lines, ncLines } = build({ items: [item(1, ['R9', 'R10']), item(2, []), item(3, ['J1']), item(4, [])] }, parts);
+    // 줄의 이름은 견적서의 자리 그대로다.
     expect(lines.filter((line) => line.kind === 'part')).toEqual([expect.objectContaining({ key: 'l2', no: 1, mount: 'THT' })]);
+    expect(ncLines).toEqual([{ key: 'l0', no: 2, partNo: '0R_NI', refs: ['R9', 'R10'], package: '0402' }]);
+    expect(smtWorkProgressOf(lines).total, 'PCB · 메탈마스크 · J1').toBe(3);
   });
 
   it('산 것이 모자라다 · 발주가 없다 — 협력사가 신고한 부족분은 빼고 대체 발주는 더한다', () => {

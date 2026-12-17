@@ -690,6 +690,8 @@ export interface SmtJourneyWorkLine {
 }
 export interface SmtJourneyWorkOrder {
   lines: SmtJourneyWorkLine[];
+  /** 미실장(NC) — 확인할 줄이 아니다. */
+  ncLines: { key: string; partNo: string; refs: string[] }[];
   progress: { done: number; total: number; unordered: number; short: number };
   plannedOn: string | null;
   editable: boolean;

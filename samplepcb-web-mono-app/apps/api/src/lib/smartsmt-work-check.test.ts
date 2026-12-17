@@ -41,7 +41,7 @@ const core = (over: Partial<SmtWorkOrder.SmtWorkOrderCore> = {}): SmtWorkOrder.S
   partsRequested: true,
   plannedOn: null,
   lines: [line('pcb', { kind: 'pcb', no: null, mount: null, setQty: null }), line('l0', { setQty: 3 }), line('l1', { mount: 'THT', setQty: 2 }), line('l2', { state: 'unordered' })],
-  ncKinds: 2,
+  ncLines: [{ key: 'l3', no: 4, partNo: 'R-NC', refs: ['R9', 'R10'], package: null }],
   progress: { done: 0, total: 4, unordered: 1, short: 0 },
   ...over,
 });
@@ -89,7 +89,7 @@ describe('머리 값', () => {
       points: 4,
       thtKinds: 1,
       pins: 67,
-      ncKinds: 2,
+      ncLines: [{ partNo: 'R-NC', refs: ['R9', 'R10'] }],
       editable: true,
     });
     prices.mockResolvedValue([]);

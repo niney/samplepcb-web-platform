@@ -6,6 +6,7 @@ import { smtStamp } from '../smt-production';
 import { smtWorkPinsText, smtWorkSidesText } from '../smt-work-order';
 
 // 작업지시서(A4 가로) 인쇄 문서 — SmartSMT 의 「작업지시서 양식 0.1」(2026-12-16)의 칸과 차례 그대로다(docs/SMARTSMT_INTEGRATION.md §23.6).
+// 미실장(NC) 부품은 부품 표 끝에 회색 줄로 잇는다 — 비워 둘 자리(REF)를 알리는 줄이라 수량과 확인이 없고, 머리의 종수 · 점수에도 들지 않는다.
 // 양식에 없는 것 — PCB · 메탈마스크의 확인, 모자란 줄에 적은 사유 — 은 부품 표 아래에 적는다.
 // 종이 서류라 디자인 시스템 밖이다(흰 종이 · mm · pt · 인라인 스타일 — "인쇄 문서" 예외, print/ 폴더).
 const props = defineProps<{ sheet: AdminSmtWorkOrderType }>();
@@ -157,6 +158,15 @@ const leftStyle = (line: AdminSmtWorkLineType): string => (line.leftQty !== null
           <td :style="R">{{ price(line.unitPrice) }}</td>
           <td :style="MARK">{{ mark(line) }}</td>
         </tr>
+        <tr v-for="line in sheet.ncLines" :key="line.key" :style="`${AVOID}; background: #ececec; color: #555`" data-nc>
+          <td :style="C">{{ line.no }}</td>
+          <td :style="TD">{{ line.partNo }}</td>
+          <td :style="TD">{{ line.refs.join(', ') }}</td>
+          <td :style="TD">{{ line.package ?? '' }}</td>
+          <td :style="C">{{ qty(line.refs.length) }}</td>
+          <td colspan="7" :style="`${C}; font-weight: 700`">미실장 (NC)</td>
+          <td :style="C">—</td>
+        </tr>
       </tbody>
     </table>
 
@@ -174,11 +184,10 @@ const leftStyle = (line: AdminSmtWorkLineType): string => (line.leftQty !== null
           <td :style="C">{{ board.by }}</td>
           <td :style="MARK">{{ mark(board.line) }}</td>
         </tr>
-        <tr v-if="notes.length > 0 || sheet.ncKinds > 0">
+        <tr v-if="notes.length > 0">
           <th :style="HEAD">비고</th>
           <td colspan="3" :style="TD">
             <div v-for="note in notes" :key="note.key">{{ note.text }}</div>
-            <div v-if="sheet.ncKinds > 0">실장하지 않는 부품 {{ sheet.ncKinds }}종은 적지 않았습니다.</div>
           </td>
         </tr>
       </tbody>

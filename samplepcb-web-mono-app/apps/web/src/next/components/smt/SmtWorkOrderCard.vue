@@ -35,6 +35,7 @@ import { useAdminSmtWorkOrder, useCheckSmtWork, usePlanSmtWork } from './useAdmi
 // 모두 확인해야 위의 [검수 완료]가 열린다. 누가 언제 확인했는지는 저절로 적힌다.
 //   · 모자라거나 발주하지 않은 줄은 사유를 적어야 확인된다 — 보유 재고를 쓴다 · 실장하지 않기로 했다. 같은 사유면 한 번에 적는다.
 //   · 확인한 뒤 품번이나 소요수량이 바뀌면 그 확인은 풀려 있다(서버가 그렇게 읽는다).
+//   · 미실장(NC) 부품은 표 끝에 흐리게 적는다 — 어느 자리를 비우는지 알리는 줄이라 확인하지 않고, 확인 수에도 들지 않는다.
 //   · 「남은 것」처럼 걸러 보는 동안 확인한 줄은 자리에 남는다 — 눌렀더니 사라지면 잘못 눌렀을 때 찾을 수 없다.
 // 자재가 오기 전에도 보고 인쇄하고 확인할 수 있다. 검수를 마치면 접혀 있다.
 const props = defineProps<{
@@ -50,6 +51,7 @@ const check = useCheckSmtWork(orderRowId);
 const plan = usePlanSmtWork(orderRowId);
 const sheet = computed(() => query.data.value ?? null);
 const lines = computed(() => sheet.value?.lines ?? []);
+const ncLines = computed(() => sheet.value?.ncLines ?? []);
 const editable = computed(() => sheet.value?.editable === true);
 
 const open = ref(props.stage === 'none');
@@ -72,10 +74,11 @@ watch(filter, (key) => {
 });
 const countOf = (key: SmtWorkFilter): number => lines.value.filter((line) => smtWorkMatches(line, key)).length;
 const tabs = computed<QueueTab<SmtWorkFilter>[]>(() => [
-  { key: 'all', label: '전체', count: lines.value.length },
+  { key: 'all', label: '전체', count: lines.value.length + ncLines.value.length },
   { key: 'left', label: '남은 것', count: countOf('left') },
   { key: 'problem', label: '부족 · 발주 없음', count: countOf('problem') },
   { key: 'checked', label: '확인함', count: countOf('checked') },
+  ...(ncLines.value.length === 0 ? [] : [{ key: 'nc' as const, label: '미실장', count: ncLines.value.length }]),
 ]);
 
 /** 보내는 중인 줄 — 답이 오기 전에도 누른 대로 보인다. */
@@ -93,6 +96,7 @@ const rows = computed(() =>
       stamp: line.check === null ? '' : [smtStamp(line.check.at), line.check.by].join(' · '),
     })),
 );
+const ncRows = computed(() => (filter.value === 'all' || filter.value === 'nc' ? ncLines.value : []));
 const emptyText = computed(() =>
   filter.value === 'left' ? '모두 확인했습니다.' : filter.value === 'problem' ? '모자라거나 발주하지 않은 자재가 없습니다.' : '확인한 줄이 없습니다.',
 );
@@ -322,12 +326,20 @@ const facts = computed(() => {
               </span>
             </TableCell>
           </TableRow>
-          <TableRow v-if="rows.length === 0">
+          <!-- 미실장(NC) — 비워 둘 자리가 보여야 하므로 REF 를 줄이지 않는다. -->
+          <TableRow v-for="line in ncRows" :key="line.key" data-sub="" :data-testid="`smt-work-nc-${line.key}`">
+            <TableCell><span class="text-muted-foreground tabular-nums">{{ line.no }}</span></TableCell>
+            <TableCell><span class="text-muted-foreground block truncate" :title="line.partNo">{{ line.partNo }}</span></TableCell>
+            <TableCell><span class="text-muted-foreground block text-xs break-words whitespace-normal">{{ line.refs.length === 0 ? '—' : line.refs.join(', ') }}</span></TableCell>
+            <TableCell><span class="text-muted-foreground block truncate text-xs" :title="line.package ?? ''">{{ line.package ?? '—' }}</span></TableCell>
+            <TableCell :colspan="4" />
+            <TableCell><Badge variant="outline">미실장 (NC)</Badge></TableCell>
+          </TableRow>
+          <TableRow v-if="rows.length === 0 && ncRows.length === 0">
             <TableCell :colspan="9"><span class="text-muted-foreground block py-4 text-center" data-testid="smt-work-empty">{{ emptyText }}</span></TableCell>
           </TableRow>
         </TableBody>
       </Table>
-      <p v-if="sheet.ncKinds > 0" class="text-muted-foreground border-t px-4 py-2 text-xs" data-testid="smt-work-nc">실장하지 않는 부품 {{ sheet.ncKinds }}종은 뺐습니다.</p>
     </template>
   </SectionCard>
 

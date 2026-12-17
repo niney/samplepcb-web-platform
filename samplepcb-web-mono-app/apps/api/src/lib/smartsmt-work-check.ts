@@ -68,8 +68,8 @@ async function viewOf(core: SmtWorkOrderCore, assembly: AdminSmtAssemblyType): P
     points: smt.reduce((sum, line) => sum + (line.setQty ?? 0), 0),
     thtKinds: tht.length,
     pins: tht.length === 0 ? 0 : smtWorkPins(core.envelope),
-    ncKinds: core.ncKinds,
     lines: core.lines,
+    ncLines: core.ncLines,
     progress: core.progress,
     editable: assembly.blockReason === null,
   };
