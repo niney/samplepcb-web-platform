@@ -110,6 +110,10 @@ samplepcb-web-platform/          ← 단일 git repo  (origin: niney/samplepcb-w
 - tsconfig strict + noUncheckedIndexedAccess + exactOptionalPropertyTypes + verbatimModuleSyntax. ESLint strictTypeChecked + `no-explicit-any` error. scope `@sp`.
 - 검증: `pnpm -r typecheck` / `pnpm -r lint` (turbo가 Windows에서 깨져 pnpm -r 우회 — `ops/README.md` 참고).
 
+## 운영 서버 조회 (Claude 읽기 계정)
+
+- 운영 서버를 직접 확인할 때는 `ssh sp-prod '<명령>'`(전용 읽기 계정 `claude` — 쓰기 권한 없음, 명령 전부 기록). 접속하면 먼저 `claude-selfcheck`. 쓰기·재시작·배포는 명령을 제시하고 사용자가 실행. 정본 **`docs/SERVER_ACCESS.md`**.
+
 ## 배포 (Docker, 예정)
 
 - `ops/docker-compose.yml`: web(php)·api(node)·db(mariadb)·edge(nginx) → 운영 host nginx 뒤 단일 포트. 영속 볼륨: 그누보드 `data/`, mariadb.

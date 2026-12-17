@@ -1,0 +1,85 @@
+# 운영 서버 Claude 읽기 접속 (claude 계정)
+
+> 2026-12-17 신설. Claude Code 가 운영 서버(new.samplepcb.co.kr, 175.126.38.180)에 **직접 붙어 조회**하기 위한 상시 환경.
+> 원칙: **안전은 서버 권한이 지킨다**(계정에 쓰기 권한이 아예 없다). Claude 의 운영 규칙은 그다음 겹이다.
+> 설치·해지 = `ops/server/claude-access-setup.sh` · `ops/server/claude-access-revoke.sh`.
+
+## 1. 구조
+
+| 겹 | 내용 |
+|---|---|
+| SSH | 전용 키 1개(`~/.ssh/claude_samplepcb_ed25519`)만. `authorized_keys` 에 `command="/usr/local/sbin/claude-ssh-exec",restrict` — 셸·pty·포트 포워딩·에이전트 없음, 명령은 한 줄씩, **모든 명령이 journal(`claude-ssh`)에 기록**되고 `nice`·`ionice` 로 낮게 돈다. 비밀번호 로그인 불가(`*`). `authorized_keys`·`.ssh`·홈은 root 소유라 Claude 가 못 바꾼다. |
+| 파일 | 리포는 원래 권한대로 **읽기만**. 앱 홈에 claude 의 '지나가기(x)'만 ACL 로 준다. 다음은 claude 에게 `---` ACL: `.env*`(예시 제외)·`secret.php`·`samplepcb-web/data`(업로드·세션·`dbconfig.php`)·덤프/키 파일·`.tmp`·아무나 쓰기 가능한 곳·앱 홈의 리포 밖 항목(점파일 등). 앱 파일 내용·권한 비트는 안 바뀐다. |
+| DB | `claude@localhost` — **소켓 인증**(비밀번호 없음, 서버 안의 OS 계정 claude 만), **SELECT 만**, 문장 30초·연결 3개. 열 이름 규칙으로 **비밀번호·비밀·토큰·API/PG 키·연락처(휴대폰·전화·이메일·주소·생년월일·계좌)** 열은 빼고 열 단위로 허용, key/value 표(`sp_config`)는 가린 보기 `claude_ro.sp_config` 로. 뺀 목록 = 서버 `/etc/claude-access/db-excluded.txt`. |
+| 로그 | 로그 그룹(adm·systemd-journal)에 넣지 않는다 — 로그엔 매직 링크 토큰·쿠키가 섞인다. 대신 `sudo -n sp-logs` 가 **가린 채** 보여 준다. |
+| 비밀값 | 값은 못 본다. `sudo -n sp-secret-fingerprint` 가 키 이름·있음·길이·지문(sha256 앞 8자리)만, 공개 설정(URL·HOST·PORT 등)만 값. JWT 비밀 Node↔PHP·DB 비밀번호 Node↔그누보드 **짝 대조**. |
+| sudo | 위 도구 셋만(`sp-secret-fingerprint`·`claude-access-refresh` 인자 없음, `sp-logs` 인자는 도구가 검사). 그 밖의 sudo 없음. cron·at 금지. |
+
+### 서버에 생기는 것
+
+`/etc/claude-access/`(config·deny.list·db-excluded.txt·state) · `/usr/local/sbin/{claude-ssh-exec,claude-access-refresh,sp-secret-fingerprint,sp-logs}` · `/usr/local/bin/claude-selfcheck` · `/etc/sudoers.d/claude-access` · 계정 `claude`(홈 `/home/claude`, 쓰기는 `~/work` 뿐) · DB 계정 `claude@localhost` · DB `claude_ro`(보기 1개). **sshd 설정·서비스·앱 DB 스키마는 건드리지 않는다.**
+
+## 2. OS 가 못 막는 틈 — 규칙으로 지킨다
+
+1. **로컬 HTTP 호출** — claude 도 서버 안에서 `curl 127.0.0.1:3333` 을 할 수 있다(무인증 `/api/svc` 포함). → **GET 만, 그것도 health·조회용만**. POST/PUT/DELETE 금지.
+2. **이름 규칙에 안 걸리는 비밀** — JSON 열 안의 값, 이름이 평범한 열. → 고객 데이터는 필요한 열만 고르고, 출력에 개인정보·토큰이 보이면 그 줄을 옮겨 적지 않는다.
+3. **비밀 파일을 새로 만들거나 덮어쓰면(rename) ACL 이 사라진다** — `claude-selfcheck` 가 "읽히는 비밀 파일"로 잡는다 → `sudo -n /usr/local/sbin/claude-access-refresh`.
+4. **새 마이그레이션 뒤 새 표·열은 권한이 없다** — selfcheck 가 잡는다 → 같은 refresh.
+5. nginx 접근 로그의 IP 는 가리지 않는다 → 목록째 옮기지 않는다.
+
+## 3. Claude 운영 규칙
+
+- 접속하면 **먼저 `ssh sp-prod claude-selfcheck`**. ✗ 가 있으면 조회 전에 사용자에게 알린다.
+- 조회는 바로 한다. **쓰기(재시작·`migrate deploy`·`git pull`·`.env` 수정·파일 변경)는 명령을 제시하고 사용자가 `samplepcb` 계정으로 실행**한다(계정에 권한 자체가 없다).
+- ⚠ 운영 리포는 그대로 서비스 중이다 — `git pull` 은 PHP 를 **즉시 배포**한다. 서버에 파일을 옮길 땐 pull 대신 SFTP·붙여넣기, 또는 `git fetch` 뒤 `git show origin/main:<경로> > /tmp/…`(작업 트리를 안 바꿈).
+- 부분 허용 표에는 `SELECT *` 가 안 된다(권한 오류) — 열을 고른다. 뺀 열 목록: `ssh sp-prod cat /etc/claude-access/db-excluded.txt`.
+- Claude Code 의 Bash 샌드박스는 바깥 22번을 막는다 → ssh 는 샌드박스 밖에서 실행.
+
+## 4. 자주 쓰는 명령
+
+```bash
+ssh sp-prod claude-selfcheck                                    # 자기 점검(배포 커밋·서비스 상태 포함)
+ssh sp-prod 'sudo -n /usr/local/sbin/sp-logs api 300 2h'        # sp-api 로그(가림) — api|engine|php|nginx-error|nginx-access|audit
+ssh sp-prod 'sudo -n /usr/local/sbin/sp-secret-fingerprint'     # .env·secret.php·dbconfig.php 지문·짝 대조
+ssh sp-prod "mysql samplepcb -e \"SELECT migration_name, finished_at FROM _prisma_migrations ORDER BY finished_at DESC LIMIT 5\""
+ssh sp-prod "mysql -e 'SELECT * FROM claude_ro.sp_config'"      # sp_config(가린 보기)
+ssh sp-prod 'git -C /home/samplepcb/samplepcb-web-platform --no-optional-locks log -5 --oneline'
+ssh sp-prod 'sudo -n /usr/local/sbin/claude-access-refresh'     # 새 마이그레이션·새 .env 뒤 권한 다시 계산
+ssh sp-prod 'sudo -n /usr/local/sbin/sp-logs audit 50'          # Claude 가 실행한 명령 기록
+```
+
+## 5. 설치 (사용자, 한 번)
+
+1. 서버로 `ops/server/claude-access-setup.sh` 를 옮긴다(SFTP 등 — `git pull` 금지, §3).
+2. 서버에서: `command -v setfacl || sudo NEEDRESTART_MODE=l apt install -y acl` → `sudo bash claude-access-setup.sh '<공개키 한 줄>'`
+   - ⚠ `NEEDRESTART_MODE=l` 없이 apt 를 돌리면 needrestart 가 **운영 서비스를 자동 재시작**한다(2026-12-17 실제: mariadb·nginx·php-fpm·sp-engine·elasticsearch·ollama·xpse 재시작 — 안내 누락).
+   - 공개키 = 이 PC `~/.ssh/claude_samplepcb_ed25519.pub`.
+3. 출력 끝의 **서버 지문**(`ssh-keygen -lf …`)을 Claude 에게 준다 → Claude 가 받은 호스트 키와 대조해 `~/.ssh/known_hosts_sp_prod` 에 고정한다(그 전엔 `StrictHostKeyChecking yes` 라 접속하지 않는다).
+4. Claude 가 `claude-selfcheck` 와 쓰기·비밀 읽기 실패를 확인하고 결과를 이 문서 §8 에 적는다.
+- 다시 돌려도 된다(키 교체·도구 갱신). 출력의 ⚠ 는 바꾸지 않고 알리기만 한 것이다.
+
+## 6. 해지
+
+서버에서 `sudo bash claude-access-revoke.sh` — 접속 끊기 → claude ACL 걷기 → DB 계정·`claude_ro` 삭제 → sudoers·도구 삭제 → 계정·홈 삭제.
+이 PC: `~/.ssh/config` 의 `Host sp-prod` 블록과 `~/.ssh/claude_samplepcb_ed25519*`·`known_hosts_sp_prod` 삭제.
+
+## 7. 서버 SSH 키 교환 (2026-12-17 발견 → 같은 날 사용자 조치, 지금은 최신 방식으로 협상된다)
+
+서버 sshd(OpenSSH 8.9p1 Ubuntu)가 키 교환으로 **`diffie-hellman-group1-sha1` 하나만** 내놓는다(1024비트 DH + SHA-1 — OpenSSH 가 기본으로 끈 약한 방식).
+최신 클라이언트는 기본으로 접속을 거절한다(`no matching key exchange method found`). Claude 도 마찬가지.
+
+- 권장: `/etc/ssh/sshd_config`(또는 `sshd_config.d/*.conf`)의 `KexAlgorithms diffie-hellman-group1-sha1` 줄을 지운다(기본값 = curve25519·sntrup761 등).
+  예전 클라이언트가 이 방식을 꼭 써야 하면 지우는 대신 `KexAlgorithms +diffie-hellman-group1-sha1` 로 바꾼다(기본값에 덧붙임 — 새 클라이언트도 붙는다).
+- 반영: `sudo sshd -t && sudo systemctl reload ssh` — **지금 열린 SSH 창은 닫지 말고** 새 창으로 로그인을 먼저 확인한다.
+- 대안(비권장): Claude 쪽 설정에 `KexAlgorithms +diffie-hellman-group1-sha1` — 약한 키 교환을 그대로 쓰게 된다.
+
+## 8. 검증 기록
+
+- 2026-12-17 로컬(MariaDB 10.4, 같은 스키마 174표): 권한 SQL → GRANT 173문(전체 125·열 단위 48), 뺀 표 `sp_config` 1개(가린 보기로 대체).
+  임시 계정으로 14항목 확인 — 쓰기·`mb_password`·`od_hp`·`de_kcp_site_key`·`sp_mail_log.body`·원본 `sp_config`·`magicToken`·부분 허용 표 `SELECT *` **거부**,
+  `mb_id`·`answerKey`·`sp_ai_job`·`sp_mail_log` 머리·`_prisma_migrations` **허용**, `SHOW GRANTS` 는 SELECT 만. 임시 계정·DB 는 지웠다.
+- 같은 날 도구 검증: `sp-secret-fingerprint` 가짜 리포에서 비밀 7종이 출력에 안 나옴·URL 비밀번호 가림·짝 대조 일치, `sp-logs` 가림(쿼리 토큰·Bearer·JWT·쿠키·JSON 비밀·긴 토큰) 확인.
+- 2026-12-17 서버 설치(MariaDB 10.6.23): 파일 막은 곳 51개 · DB 표 전체 120 · 열 단위 45 · 뺀 표 1(`sp_config`). 자기 점검 전 항목 ✓.
+  호스트 키 ED25519 `SHA256:OgKWEch3uCX7KTIQfcCY+XIP/7nyvlvbeWZPeOLjmOY` 를 설치 출력과 대조해 `~/.ssh/known_hosts_sp_prod` 에 고정.
+  바깥에서 확인: 대화형 셸 거부 · `.env`·`dbconfig.php`·`secret.php`·`~samplepcb/.bash_history`·앱 홈 목록 **Permission denied** · `sudo -n cat /etc/shadow` 거부 ·
+  DB `DELETE` 1142 · `od_hp` 1143 · 원본 `sp_config` 1142 · 포트 포워딩 `administratively prohibited` · 실행 명령이 `sp-logs audit` 에 남음.

@@ -1,0 +1,2 @@
+# 서버에서 bash 로 도는 스크립트 — Windows 체크아웃(autocrlf)에서도 LF 로 둔다(CRLF 면 서버에서 깨진다)
+*.sh text eol=lf

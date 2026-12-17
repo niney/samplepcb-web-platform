@@ -23,6 +23,7 @@
 - `nginx-live/` — **운영 서버 nginx 실설정 스냅샷**(서버에서 복사해온 참고용). gitignore 대상 — 커밋 금지. 정본은 서버 `/etc/nginx/`.
 - `systemd/sp-engine.service` — sp-engine(Python, 127.0.0.1:8400) 유닛 초안. 최초 설치 절차는 파일 머리말 주석 참고. 이후 갱신은 `./deploy.sh 10`.
 - sp-engine 은 nginx 노출 없음(sp-node 가 내부 프록시) — centrafab nginx 설정 변경 불필요.
+- `server/claude-access-setup.sh`·`claude-access-revoke.sh` — Claude 전용 **읽기 계정** 설치·해지(root, 멱등). 정본 `../docs/SERVER_ACCESS.md`.
 
 ## 참고
 
