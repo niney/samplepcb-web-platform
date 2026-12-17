@@ -747,7 +747,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
           const names = waiting.map((price) => SMT_PART_KIND_LABELS[price.kind]).join(' · ');
           return reply.status(409).send({
             error: 'TRACK_PRICE_PENDING',
-            message: `${names}의 확정가가 아직 없습니다 — 그 Case 에서 가격을 확정한 뒤 견적을 보내 주세요`,
+            message: `${names}의 확정가가 아직 없습니다 — 그 진행 건에서 가격을 확정한 뒤 견적을 보내 주세요`,
           });
         }
         const empty = [...totals.unknownLines, ...totals.unknownBlocks].join(', ');

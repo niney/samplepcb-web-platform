@@ -22,7 +22,7 @@ const money = (value: number): string => smtAmount(value, props.currency);
 // SmartSMT 금액으로 보낼 수 있다(막지 않는다). 확정 전이면 그 Case 로 가서 정한다 —
 // 가는 길([Case 열기])은 「주요 내용」의 진행 줄에 하나만 둔다(§18).
 const maskText = (track: AdminSmtTrackPriceType): string => {
-  if (track.state === 'unlinked') return '이어진 Case 없음 — 견적서 표의 금액을 씁니다';
+  if (track.state === 'unlinked') return '이어진 진행 건 없음 — 견적서 표의 금액을 씁니다';
   if (track.state === 'pending') return '공급가 등록 전 — SmartSMT 금액으로 계산합니다(이대로 보낼 수 있습니다)';
   const amount = money(track.amount ?? 0);
   if (track.line !== null && props.draft.isTrackedLine(track.line)) return `${amount} (공급가, 간접비 · 이윤 별도)`;
@@ -40,8 +40,8 @@ const trackRows = computed(() =>
           ? `${money(track.amount ?? 0)} (확정가 ${money(track.trackPrice ?? 0)}, 부가세 포함)`
           : money(track.amount ?? 0)
         : track.state === 'pending'
-          ? `확정 전 — ${track.kind === 'pcb' ? 'PCB Case' : '스마트 BOM Case'} 에서 가격을 확정해 주세요`
-          : '이어진 Case 없음 — 견적서 표에서 직접 넣습니다',
+          ? `확정 전 — ${track.kind === 'pcb' ? 'PCB 진행 건' : '스마트 BOM 진행 건'}에서 가격을 확정해 주세요`
+          : '이어진 진행 건 없음 — 견적서 표에서 직접 넣습니다',
   })),
 );
 const rows = computed(() => {

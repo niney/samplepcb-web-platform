@@ -296,7 +296,7 @@ const STATUS_CLS: Record<PcbClaimStatusType, string> = {
     <h1 class="text-xl font-bold">PCB A/S·클레임</h1>
     <p class="text-sm text-gray-500">
       배송 후 고객 접수를 검토하고 <b>귀책·처리 방식을 판정</b>합니다 — 재생산은 A/S 케이스로,
-      환불은 주문 환불 기록으로 이어지며 주문 상태를 자동으로 바꾸지 않습니다. 대리 접수는 Case 상세에서.
+      환불은 주문 환불 기록으로 이어지며 주문 상태를 자동으로 바꾸지 않습니다. 대리 접수는 진행 건 상세에서.
     </p>
 
     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200">
@@ -411,7 +411,7 @@ const STATUS_CLS: Record<PcbClaimStatusType, string> = {
                 class="rounded-md border border-blue-200 px-2.5 py-[3px] text-xs font-semibold text-blue-700 hover:bg-blue-50"
                 @click.stop="openCase(claim.specId)"
               >
-                Case 열기 →
+                진행 건 열기 →
               </button>
             </td>
           </tr>
@@ -479,7 +479,7 @@ const STATUS_CLS: Record<PcbClaimStatusType, string> = {
                 class="rounded-md border border-blue-200 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-50"
                 @click="openCase(selectedClaim.specId)"
               >
-                Case 열기 →
+                진행 건 열기 →
               </button>
               <button type="button" class="text-gray-400 hover:text-gray-700" aria-label="닫기" @click="closeDetail">✕</button>
             </div>
@@ -590,7 +590,7 @@ const STATUS_CLS: Record<PcbClaimStatusType, string> = {
                     </option>
                   </select>
                   <span class="mt-1 block text-[11px] font-normal text-gray-400">
-                    확정 시 A/S 케이스 초안이 만들어져 연결됩니다 — 접수 전송·회신·재발주는 Case 상세 A/S 패널에서.
+                    확정 시 A/S 케이스 초안이 만들어져 연결됩니다 — 접수 전송·회신·재발주는 진행 건 상세 A/S 패널에서.
                   </span>
                 </label>
                 <p v-else class="mt-2 rounded-md bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">

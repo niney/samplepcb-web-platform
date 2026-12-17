@@ -143,7 +143,7 @@ function openMail(q: AdminBomQuoteSummaryType): void {
     <PageHeader
       title="진행현황"
       inline
-      description="요청 이후 전 Case 를 조감합니다. 행을 열면 Case 상세 — 견적요청 건은 목록에서 바로 검토를 시작할 수 있습니다."
+      description="요청 이후 전 진행 건을 조감합니다. 행을 열면 진행 건 상세 — 견적요청 건은 목록에서 바로 검토를 시작할 수 있습니다."
     />
 
     <QueueTabs v-model="tab" :tabs="tabs" variant="pill" class="mt-[22px]" />
@@ -176,12 +176,12 @@ function openMail(q: AdminBomQuoteSummaryType): void {
               <span class="flex items-center gap-5">
                 <RowCheckbox
                   :checked="bulk.headerChecked.value"
-                  label="현재 페이지 Case 전체 선택"
+                  label="현재 페이지 진행 건 전체 선택"
                   :disabled="rows.length === 0"
                   variant="adm"
                   @change="bulk.toggleAll"
                 />
-                Case
+                진행 건
               </span>
             </TableHead>
             <TableHead>프로젝트</TableHead>
@@ -265,7 +265,7 @@ function openMail(q: AdminBomQuoteSummaryType): void {
                     <StatusChip variant="warning">선적 처리 필요</StatusChip>
                   </TooltipTrigger>
                   <TooltipContent>
-                    협력사가 선적 단계를 진행했습니다 — Case 상세 [선적 관리]에서 다음 단계를 처리해 주세요
+                    협력사가 선적 단계를 진행했습니다 — 진행 건 상세 [선적 관리]에서 다음 단계를 처리해 주세요
                   </TooltipContent>
                 </Tooltip>
                 <!-- 회신은 됐지만 확정가가 없어 고객 주문이 잠긴 건 -->
@@ -286,7 +286,7 @@ function openMail(q: AdminBomQuoteSummaryType): void {
                   <TooltipTrigger as-child>
                     <StatusChip variant="info">발주 전</StatusChip>
                   </TooltipTrigger>
-                  <TooltipContent>결제 확인 후 Case 에서 발주서를 발행하세요</TooltipContent>
+                  <TooltipContent>결제 확인 후 진행 건에서 발주서를 발행하세요</TooltipContent>
                 </Tooltip>
               </span>
             </TableCell>
@@ -327,7 +327,7 @@ function openMail(q: AdminBomQuoteSummaryType): void {
             v-if="rows.length === 0"
             :colspan="9"
             :loading="list.isFetching.value"
-            text="해당 상태의 Case 가 없습니다."
+            text="해당 상태의 진행 건이 없습니다."
           />
         </TableBody>
       </Table>

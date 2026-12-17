@@ -180,7 +180,7 @@ function openCancelCase(): void {
     <PageHeader title="PCB 주문·결제" inline>
       <template #description>
         주문 축 조감(레거시 이관 주문 포함) — 무통장 <span class="text-adm-ink font-medium">입금확인</span>은 여기서,
-        그 밖의 상태 변경은 통합 관리 주문내역에서, 협력사 발주 시작은 Case 상세에서 합니다.
+        그 밖의 상태 변경은 통합 관리 주문내역에서, 협력사 발주 시작은 진행 건 상세에서 합니다.
       </template>
     </PageHeader>
 

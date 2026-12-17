@@ -329,7 +329,7 @@ const shipStateBadge = (item: AdminBomOrderListItemType) =>
           <TableHeader>
             <TableRow>
               <TableHead class="whitespace-nowrap">구매처</TableHead>
-              <TableHead>Case</TableHead>
+              <TableHead>진행 건</TableHead>
               <TableHead>구분</TableHead>
               <TableHead><span class="block text-center">상태</span></TableHead>
               <TableHead>출고예정</TableHead>
@@ -481,7 +481,7 @@ const shipStateBadge = (item: AdminBomOrderListItemType) =>
               <TableHead>주문번호</TableHead>
               <TableHead>고객명</TableHead>
               <TableHead>받는 분 · 배송지</TableHead>
-              <TableHead>연결 Case · 입고</TableHead>
+              <TableHead>연결 진행 건 · 입고</TableHead>
               <TableHead>주문 금액</TableHead>
               <TableHead>상태</TableHead>
               <TableHead><span class="sr-only">작업</span></TableHead>

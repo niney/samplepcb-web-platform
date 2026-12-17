@@ -395,7 +395,7 @@ export type SmtPartCreateError = SmtPartBlockReason | 'NOT_FOUND' | 'FILE_COPY_F
 export type SmtPartCreateResult = { ok: true; part: AdminSmtPartType } | { ok: false; error: SmtPartCreateError };
 
 const provenance = (order: PartsOrder, kind: SmtPartKind): string =>
-  `SMT 의뢰 ${order.orderId} 의 ${SMT_PART_KIND_LABELS[kind]} 파트입니다. 고객 판매가는 SMT 확정 견적서에 있습니다 — 이 Case 에서는 협력사 원가(견적 · 발주)만 다룹니다. 결제 · 취소는 SMT 주문을 따릅니다.`;
+  `SMT 의뢰 ${order.orderId} 의 ${SMT_PART_KIND_LABELS[kind]} 파트입니다. 고객 판매가는 SMT 확정 견적서에 있습니다 — 이 진행 건에서는 협력사 원가(견적 · 발주)만 다룹니다. 결제 · 취소는 SMT 주문을 따릅니다.`;
 /**
  * 메탈마스크 Case 의 요청사항 — 협력사 화면에도 보이는 글이라 작업에 필요한 말만 적는다(어느 SMT 의뢰의 것인지는 관리자 Case 의 안내가 말한다).
  */

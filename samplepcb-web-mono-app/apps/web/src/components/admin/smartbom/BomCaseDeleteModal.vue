@@ -56,7 +56,7 @@ const mutationError = computed(() => {
   const error = deleteCase.error.value;
   if (error === null) return '';
   if (error instanceof ApiRequestError) return error.payload?.message ?? error.message;
-  return 'Case 삭제에 실패했습니다.';
+  return '진행 건 삭제에 실패했습니다.';
 });
 
 const combinedError = computed(() => localError.value || mutationError.value);
@@ -230,7 +230,7 @@ onBeforeUnmount(() => {
         <header class="border-b border-red-100 bg-red-50 px-6 py-4">
           <p class="text-[11px] font-bold uppercase tracking-wider text-red-500">1차 경고 · 삭제 영향 확인</p>
           <h2 id="bom-case-delete-impact-title" class="mt-1 text-lg font-extrabold text-red-800">
-            SmartBOM Case를 영구 삭제합니다
+            SmartBOM 진행 건을 영구 삭제합니다
           </h2>
         </header>
 
@@ -262,7 +262,7 @@ onBeforeUnmount(() => {
 
             <div v-if="preview.blockers.length > 0" class="mt-4 rounded-xl border border-red-300 bg-red-50 p-4">
               <p class="text-sm font-extrabold text-red-800">
-                {{ paidOrderForceAvailable ? '결제 주문 강제 삭제 확인이 필요합니다' : '이 Case는 영구 삭제할 수 없습니다' }}
+                {{ paidOrderForceAvailable ? '결제 주문 강제 삭제 확인이 필요합니다' : '이 진행 건은 영구 삭제할 수 없습니다' }}
               </p>
               <ul class="mt-2 space-y-1 text-xs leading-5 text-red-700">
                 <li v-for="item in preview.blockers" :key="item">• {{ SMARTBOM_DELETE_BLOCKER_TEXT[item] }}</li>
@@ -322,7 +322,7 @@ onBeforeUnmount(() => {
                 <p class="font-bold text-gray-800">선적 연결</p>
                 <p class="mt-2 text-gray-600">전체 {{ preview.shipment.total }} · 공유 {{ preview.shipment.shared }} · 함께 삭제 {{ preview.shipment.willDelete }}</p>
                 <p v-if="preview.shipment.inProgress > 0" class="mt-1 font-semibold text-red-700">진행·완료 선적 {{ preview.shipment.inProgress }}건도 강제 정리합니다.</p>
-                <p v-if="preview.shipment.shared > 0" class="mt-1 font-semibold text-blue-700">공유 선적은 보존하고 이 Case 소속만 분리합니다.</p>
+                <p v-if="preview.shipment.shared > 0" class="mt-1 font-semibold text-blue-700">공유 선적은 보존하고 이 진행 건 소속만 분리합니다.</p>
                 <p v-else-if="preview.shipment.total === 0" class="mt-1 text-gray-400">연결된 선적이 없습니다.</p>
               </div>
             </div>
@@ -412,7 +412,7 @@ onBeforeUnmount(() => {
               rows="3"
               maxlength="1000"
               class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-normal outline-none focus:border-red-400 focus:ring-2 focus:ring-red-100"
-              placeholder="중복 등록, 잘못 생성된 Case 등"
+              placeholder="중복 등록, 잘못 생성된 진행 건 등"
             />
           </label>
 
@@ -432,7 +432,7 @@ onBeforeUnmount(() => {
             :disabled="!canSubmit"
             @click="submitDelete"
           >
-            {{ deleteCase.isPending.value ? '관련 데이터 삭제 중…' : resetMode ? '기록 없이 관련 데이터 영구 삭제' : 'Case 영구 삭제' }}
+            {{ deleteCase.isPending.value ? '관련 데이터 삭제 중…' : resetMode ? '기록 없이 관련 데이터 영구 삭제' : '진행 건 영구 삭제' }}
           </button>
         </footer>
       </section>
@@ -448,7 +448,7 @@ onBeforeUnmount(() => {
         tabindex="-1"
       >
         <p class="text-xs font-bold uppercase tracking-wider text-emerald-600">삭제 완료</p>
-        <h2 id="bom-case-delete-result-title" class="mt-1 text-lg font-extrabold text-gray-900">SmartBOM Case가 영구 삭제되었습니다</h2>
+        <h2 id="bom-case-delete-result-title" class="mt-1 text-lg font-extrabold text-gray-900">SmartBOM 진행 건이 영구 삭제되었습니다</h2>
         <p class="mt-3 text-sm text-gray-600">
           품목 {{ result.deleted.quoteItems }}건 · RFQ {{ result.deleted.rfqs }}건 · 발주 {{ result.deleted.pos }}건 · 엔진 잡 {{ result.engineJobsDeleted }}건 · 파일 {{ result.filesDeleted }}건을 정리했습니다.
         </p>
@@ -459,7 +459,7 @@ onBeforeUnmount(() => {
           로컬 결제 주문 기록을 강제 삭제했습니다. 외부 PG 환불·승인 취소 여부는 결제사에서 별도로 확인해야 합니다.
         </p>
         <div class="mt-5 flex justify-end">
-          <button type="button" class="rounded-lg bg-gray-900 px-4 py-2 text-sm font-bold text-white hover:bg-black" @click="close">Case 목록으로</button>
+          <button type="button" class="rounded-lg bg-gray-900 px-4 py-2 text-sm font-bold text-white hover:bg-black" @click="close">진행현황으로</button>
         </div>
       </section>
     </div>

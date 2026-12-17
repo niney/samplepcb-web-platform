@@ -123,7 +123,7 @@ function openMail(q: AdminBomQuoteSummaryType): void {
     <PageHeader
       title="견적관리"
       inline
-      description="검토 대기 → RFQ 발송·회신 수집 → 고객 회신 순서의 견적 흐름입니다. RFQ 발송·비교·선정은 Case 상세의 RFQ 패널에서 합니다."
+      description="검토 대기 → RFQ 발송·회신 수집 → 고객 회신 순서의 견적 흐름입니다. RFQ 발송·비교·선정은 진행 건 상세의 RFQ 패널에서 합니다."
     />
 
     <QueueTabs v-model="tab" :tabs="tabs" variant="pill" class="mt-[22px]" />
@@ -156,12 +156,12 @@ function openMail(q: AdminBomQuoteSummaryType): void {
               <span class="flex items-center gap-5">
                 <RowCheckbox
                   :checked="bulk.headerChecked.value"
-                  label="현재 페이지 Case 전체 선택"
+                  label="현재 페이지 진행 건 전체 선택"
                   :disabled="rows.length === 0"
                   variant="adm"
                   @change="bulk.toggleAll"
                 />
-                Case
+                진행 건
               </span>
             </TableHead>
             <TableHead>프로젝트</TableHead>

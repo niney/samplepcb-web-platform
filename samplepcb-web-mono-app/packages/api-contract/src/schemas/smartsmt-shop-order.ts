@@ -432,7 +432,7 @@ export const SMT_SUPPLIED_ERROR_LABELS: Readonly<Record<SmtSuppliedError, string
   NOT_EXPECTED: '이 의뢰에서 직접 입고를 적는 자재가 아닙니다',
   INVALID_TRANSITION: '이미 적혀 있거나 되돌릴 것이 없습니다 — 화면을 새로 고쳐 확인해 주세요',
   NOTE_REQUIRED: '받지 않는 사유를 적어 주세요',
-  TRACKED: '메탈마스크 Case 가 있습니다 — 입고는 그 Case 의 선적에서 확인해 주세요',
+  TRACKED: '메탈마스크 진행 건이 있습니다 — 입고는 그 진행 건의 선적에서 확인해 주세요',
   PO_ISSUED: '이미 협력사에 발주한 메탈마스크입니다 — 받지 않음으로 적을 수 없습니다',
 };
 

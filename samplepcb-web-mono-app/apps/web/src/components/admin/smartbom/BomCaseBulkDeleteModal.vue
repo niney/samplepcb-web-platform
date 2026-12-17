@@ -249,7 +249,7 @@ async function submitDelete(): Promise<void> {
 
 function caseLabel(quoteId: string): string {
   const item = previewItems.value.find((entry) => entry.quoteId === quoteId);
-  return item?.preview?.case.caseNo ?? `Case #${quoteId}`;
+  return item?.preview?.case.caseNo ?? `진행 건 #${quoteId}`;
 }
 
 function close(): void {
@@ -325,13 +325,13 @@ onBeforeUnmount(() => {
         <header class="border-b border-red-100 bg-red-50 px-6 py-4">
           <p class="text-[11px] font-bold uppercase tracking-wider text-red-500">1차 경고 · 일괄 삭제 영향 확인</p>
           <h2 id="bom-case-bulk-delete-impact-title" class="mt-1 text-lg font-extrabold text-red-800">
-            선택한 SmartBOM Case {{ quoteIds.length }}건을 확인합니다
+            선택한 SmartBOM 진행 건 {{ quoteIds.length }}건을 확인합니다
           </h2>
         </header>
 
         <div class="max-h-[70vh] overflow-y-auto px-6 py-5">
           <p v-if="previewQuery.isLoading.value" class="py-14 text-center text-sm text-gray-400">
-            주문·발주·선적·파일 관계를 Case별로 확인하는 중…
+            주문·발주·선적·파일 관계를 진행 건별로 확인하는 중…
           </p>
           <div
             v-else-if="previewQuery.isError.value"
@@ -435,7 +435,7 @@ onBeforeUnmount(() => {
                   </ul>
                 </template>
                 <template v-else>
-                  <p class="font-mono text-[11px] font-bold text-red-500">Case #{{ item.quoteId }}</p>
+                  <p class="font-mono text-[11px] font-bold text-red-500">진행 건 #{{ item.quoteId }}</p>
                   <p class="mt-1 text-xs font-semibold text-red-700">{{ item.error ?? '삭제 영향을 조회하지 못했습니다.' }}</p>
                 </template>
               </div>
@@ -492,7 +492,7 @@ onBeforeUnmount(() => {
         <header class="border-b border-red-200 bg-red-700 px-6 py-4 text-white">
           <p class="text-[11px] font-bold uppercase tracking-wider text-red-100">2차 경고 · 최종 확인</p>
           <h2 id="bom-case-bulk-delete-confirm-title" class="mt-1 text-lg font-extrabold">
-            선택한 Case {{ candidateItems.length }}건의 최종 삭제 대상을 확인합니다
+            선택한 진행 건 {{ candidateItems.length }}건의 최종 삭제 대상을 확인합니다
           </h2>
         </header>
 
@@ -500,7 +500,7 @@ onBeforeUnmount(() => {
           <div class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
             <p class="font-extrabold">되돌릴 수 없는 일괄 삭제입니다.</p>
             <p class="mt-2 text-xs leading-5">
-              원본 BOM, 분석·후보, RFQ·회신, 발주 데이터와 소유 파일을 복원할 수 없습니다. 각 Case는 실행 직전에 다시 검증하며, 상태가 바뀐 Case는 건너뛰고 결과에 표시합니다.
+              원본 BOM, 분석·후보, RFQ·회신, 발주 데이터와 소유 파일을 복원할 수 없습니다. 각 진행 건은 실행 직전에 다시 검증하며, 상태가 바뀐 진행 건은 건너뛰고 결과에 표시합니다.
             </p>
           </div>
 
@@ -532,7 +532,7 @@ onBeforeUnmount(() => {
             <span>
               <b class="text-sm text-red-900">결제 이력·주문 {{ paidOrderForceItems.length }}건도 강제 삭제</b>
               <span class="mt-1 block text-xs font-semibold leading-5 text-red-700">
-                해당 Case의 영카트 주문, 장바구니 행, 쿠폰·포인트·PG 로컬 로그를 삭제하고 차감 재고를 복원합니다. 외부 결제사 승인 취소·환불은 별도로 처리해야 합니다.
+                해당 진행 건의 영카트 주문, 장바구니 행, 쿠폰·포인트·PG 로컬 로그를 삭제하고 차감 재고를 복원합니다. 외부 결제사 승인 취소·환불은 별도로 처리해야 합니다.
               </span>
             </span>
           </label>
@@ -544,7 +544,7 @@ onBeforeUnmount(() => {
               rows="3"
               maxlength="1000"
               class="mt-1.5 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-normal outline-none focus:border-red-400 focus:ring-2 focus:ring-red-100"
-              placeholder="중복 등록된 Case 일괄 정리 등"
+              placeholder="중복 등록된 진행 건 일괄 정리 등"
             />
           </label>
 
@@ -564,7 +564,7 @@ onBeforeUnmount(() => {
             :disabled="!canSubmit"
             @click="submitDelete"
           >
-            {{ deleteCases.isPending.value ? 'Case별 관련 데이터 삭제 중…' : executionItems.length === 0 ? '결제 주문 강제 삭제 체크 필요' : resetMode ? `${executionItems.length}건 기록 없이 영구 삭제` : `${executionItems.length}건 영구 삭제` }}
+            {{ deleteCases.isPending.value ? '진행 건별 관련 데이터 삭제 중…' : executionItems.length === 0 ? '결제 주문 강제 삭제 체크 필요' : resetMode ? `${executionItems.length}건 기록 없이 영구 삭제` : `${executionItems.length}건 영구 삭제` }}
           </button>
         </footer>
       </section>
@@ -586,7 +586,7 @@ onBeforeUnmount(() => {
           </h2>
 
           <div v-if="result.deleted.length > 0" class="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
-            <p class="font-extrabold">SmartBOM Case {{ result.deleted.length }}건을 영구 삭제했습니다.</p>
+            <p class="font-extrabold">SmartBOM 진행 건 {{ result.deleted.length }}건을 영구 삭제했습니다.</p>
             <p class="mt-2 text-xs leading-5">
               품목 {{ resultImpact.quoteItems }}건 · RFQ {{ resultImpact.rfqs }}건 · 발주 {{ resultImpact.pos }}건 · QR 포장 {{ resultImpact.shipmentPackages }}건 · 추적 이력 {{ resultImpact.shipmentPackageEvents }}건 · 엔진 잡 {{ resultImpact.engineJobs }}건 · 파일 {{ resultImpact.quoteFiles + resultImpact.shipmentFiles }}건을 정리했습니다.
             </p>
@@ -610,7 +610,7 @@ onBeforeUnmount(() => {
           </div>
 
           <p v-if="result.deleted.length > 0" class="mt-3 text-xs text-gray-500">
-            {{ resetMode ? '요청대로 삭제된 Case의 SmartBOM 감사기록을 남기지 않았습니다.' : '삭제된 각 Case에 관리자·공통 사유·삭제 영향의 최소 감사기록을 보존했습니다.' }}
+            {{ resetMode ? '요청대로 삭제된 진행 건의 SmartBOM 감사기록을 남기지 않았습니다.' : '삭제된 각 진행 건에 관리자·공통 사유·삭제 영향의 최소 감사기록을 보존했습니다.' }}
           </p>
         </div>
         <footer class="flex justify-end border-t border-gray-200 px-6 py-4">

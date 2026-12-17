@@ -663,7 +663,7 @@ describe.skipIf(!RUN)('SMT 메뉴 배지 = 탭 숫자', () => {
     for (const kind of ['pcb', 'parts', 'stencil']) {
       expect(await poLine(kind).getByTestId('smt-po-line-state').innerText(), kind).toBe('입고 완료');
       expect(await poLine(kind).getByTestId('smt-po-line-received').innerText(), kind).toMatch(/^\d{2}-\d{2}$/);
-      expect((await poLine(kind).getByTestId('smt-po-line-open').innerText()).trim(), kind).toBe('Case 열기');
+      expect((await poLine(kind).getByTestId('smt-po-line-open').innerText()).trim(), kind).toBe('진행 건 열기');
     }
     expect(await admin.page.getByTestId('smt-po-line-receive').count(), '입고는 선적·입고 탭에서').toBe(0);
     // 「선적·입고」 탭 — 자재가 다 모였다고 알리고 「생산·납품」 탭으로 보낸다(§23).

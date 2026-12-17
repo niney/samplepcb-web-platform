@@ -106,7 +106,7 @@ describe('buildPcbEqRequestedEmail — 선택 첨부 안내', () => {
       projectName: 'arduino-uno.zip',
       statusLabel: 'EQ 승인요청',
       targetUrl: 'https://example.com/app/admin/pcb/cases/1',
-      targetLabel: 'Case 상세 열기',
+      targetLabel: '진행 건 상세 열기',
     });
 
     expect(mail.html).toContain('EQ 승인을 요청했습니다');
@@ -123,7 +123,7 @@ describe('스텐실 트랙 메일 어휘 — EQ 라는 말이 안 나온다', ()
       projectName: 'stencil.zip',
       statusLabel: '확인 요청',
       targetUrl: 'https://example.com/app/admin/pcb/cases/1',
-      targetLabel: 'Case 상세 열기',
+      targetLabel: '진행 건 상세 열기',
       track: 'stencil',
       note: '앞면만 도포합니다 — 스텐실 면 확인 부탁드립니다.',
     });
@@ -141,7 +141,7 @@ describe('스텐실 트랙 메일 어휘 — EQ 라는 말이 안 나온다', ()
       projectName: 'stencil.zip',
       statusLabel: '확인 요청',
       targetUrl: 'https://example.com/x',
-      targetLabel: 'Case 상세 열기',
+      targetLabel: '진행 건 상세 열기',
       track: 'stencil',
       note: null,
     });

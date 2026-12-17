@@ -319,7 +319,7 @@ export function buildShipmentTurnAdminEmail(p: ShipmentTurnAdminEmailParams): {
   const caseUrl = `${WEB_BASE_URL}/app/admin/smartbom/cases/${p.quoteId}`;
   const lines = [
     `${esc(p.partnerName)} 협력사가 <b>${esc(p.quoteTitle)}</b> 발주 건의 선적을 '${esc(p.statusLabel)}' 단계로 진행했습니다.`,
-    `다음 단계 처리는 샘플피씨비 차례입니다 — Case 상세의 [선적 관리]에서 진행해 주세요.`,
+    `다음 단계 처리는 샘플피씨비 차례입니다 — 진행 건 상세의 [선적 관리]에서 진행해 주세요.`,
   ];
   if (p.caseRefRequested === true) {
     lines.push(
@@ -335,7 +335,7 @@ export function buildShipmentTurnAdminEmail(p: ShipmentTurnAdminEmailParams): {
     html: shipmentShell(
       `선적이 '${esc(p.statusLabel)}' 단계로 진행되었습니다`,
       lines,
-      'Case 상세 열기',
+      '진행 건 상세 열기',
       caseUrl,
     ),
   };
@@ -401,7 +401,7 @@ export function buildShipmentCaseRefRequestedEmail(p: ShipmentCaseRefRequestedEm
         `<b>${esc(p.partnerName)}</b> 협력사가 <b>${esc(p.quoteTitle)}</b> 발송의 샘플피씨비 운송을 요청했습니다.`,
         p.note === null || p.note === '' ? '요청 메모는 없습니다.' : `요청 메모: ${esc(p.note)}`,
       ],
-      'Case 상세에서 처리',
+      '진행 건 상세에서 처리',
       caseUrl,
     ),
   };

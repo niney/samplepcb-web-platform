@@ -67,14 +67,14 @@ async function main(): Promise<void> {
 
   if (bomOption !== undefined) {
     const made = await createSmtPart(order.id, 'parts', ACTOR, log, { bomQuoteId: BigInt(bomOption) });
-    if (made.ok) console.log(`부품 Case 를 BOM 견적 #${bomOption} 의 복제본으로 만들었습니다 → BOM 견적 #${String(made.part.refId)}`);
-    else console.log(`부품 Case 를 만들지 않았습니다: ${made.error}`);
+    if (made.ok) console.log(`부품 진행 건을 BOM 견적 #${bomOption} 의 복제본으로 만들었습니다 → BOM 견적 #${String(made.part.refId)}`);
+    else console.log(`부품 진행 건을 만들지 않았습니다: ${made.error}`);
   }
 
   // 나머지 파트(PCB · 메탈마스크)는 견적서를 받을 때와 같은 길로 맞춘다.
   await syncSmtParts(order.id, log);
   for (const part of await loadSmtParts(order.id)) {
-    const state = part.refId !== null ? `Case #${String(part.refId)} — ${part.summary ?? ''}` : part.requested ? `없음(${part.blockReason ?? '?'})` : '시키지 않음';
+    const state = part.refId !== null ? `진행 건 #${String(part.refId)} — ${part.summary ?? ''}` : part.requested ? `없음(${part.blockReason ?? '?'})` : '시키지 않음';
     console.log(`  ${part.kind}: ${state}`);
   }
 }

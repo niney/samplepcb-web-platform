@@ -75,7 +75,7 @@ const mutationError = computed(() => {
   const error = deleteCase.error.value;
   if (error === null) return '';
   if (error instanceof ApiRequestError) return error.payload?.message ?? error.message;
-  return 'Case 삭제에 실패했습니다.';
+  return '진행 건 삭제에 실패했습니다.';
 });
 const combinedError = computed(() => (localError.value !== '' ? localError.value : mutationError.value));
 
@@ -175,7 +175,7 @@ const onOpenChange = (open: boolean): void => {
         <DialogTitle>
           <span class="flex items-center gap-2">
             <TriangleAlertIcon class="text-destructive size-5" />
-            SmartBOM Case를 영구 삭제합니다
+            SmartBOM 진행 건을 영구 삭제합니다
           </span>
         </DialogTitle>
       </DialogHeader>
@@ -205,7 +205,7 @@ const onOpenChange = (open: boolean): void => {
 
           <Alert v-if="preview.blockers.length > 0" variant="destructive">
             <AlertTitle>
-              {{ paidOrderForceAvailable ? '결제 주문 강제 삭제 확인이 필요합니다' : '이 Case는 영구 삭제할 수 없습니다' }}
+              {{ paidOrderForceAvailable ? '결제 주문 강제 삭제 확인이 필요합니다' : '이 진행 건은 영구 삭제할 수 없습니다' }}
             </AlertTitle>
             <AlertDescription>
               <ul class="space-y-1 text-xs">
@@ -281,7 +281,7 @@ const onOpenChange = (open: boolean): void => {
                 진행·완료 선적 {{ preview.shipment.inProgress }}건도 강제 정리합니다.
               </p>
               <p v-if="preview.shipment.shared > 0" class="text-info mt-1 font-medium">
-                공유 선적은 보존하고 이 Case 소속만 분리합니다.
+                공유 선적은 보존하고 이 진행 건 소속만 분리합니다.
               </p>
               <p v-else-if="preview.shipment.total === 0" class="text-muted-foreground mt-1">연결된 선적이 없습니다.</p>
             </Panel>
@@ -368,7 +368,7 @@ const onOpenChange = (open: boolean): void => {
             v-model="reason"
             rows="3"
             maxlength="1000"
-            placeholder="중복 등록, 잘못 생성된 Case 등"
+            placeholder="중복 등록, 잘못 생성된 진행 건 등"
           />
         </div>
 
@@ -395,7 +395,7 @@ const onOpenChange = (open: boolean): void => {
               ? '관련 데이터 삭제 중…'
               : resetMode
                 ? '기록 없이 관련 데이터 영구 삭제'
-                : 'Case 영구 삭제'
+                : '진행 건 영구 삭제'
           }}
         </Button>
       </DialogFooter>
@@ -405,7 +405,7 @@ const onOpenChange = (open: boolean): void => {
     <DialogContent v-else-if="step === 'result' && result !== null" class="sm:max-w-md">
       <DialogHeader>
         <DialogDescription>삭제 완료</DialogDescription>
-        <DialogTitle>SmartBOM Case가 영구 삭제되었습니다</DialogTitle>
+        <DialogTitle>SmartBOM 진행 건이 영구 삭제되었습니다</DialogTitle>
       </DialogHeader>
       <div class="space-y-2 text-sm">
         <p class="text-muted-foreground">
@@ -426,7 +426,7 @@ const onOpenChange = (open: boolean): void => {
         </Alert>
       </div>
       <DialogFooter>
-        <Button @click="close">Case 목록으로</Button>
+        <Button @click="close">진행현황으로</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>

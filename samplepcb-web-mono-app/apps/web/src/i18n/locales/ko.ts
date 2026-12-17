@@ -216,7 +216,7 @@ export const ko = {
     deleteAudits: {
       title: '삭제 기록',
       subtitle:
-        '관리자 강제 삭제와 취소 견적 자동 정리가 지운 Case 의 기록입니다. 지워진 내용 자체는 남지 않고, 무엇을 누가 왜 지웠는지만 남습니다.',
+        '관리자 강제 삭제와 취소 견적 자동 정리가 지운 진행 건의 기록입니다. 지워진 내용 자체는 남지 않고, 무엇을 누가 왜 지웠는지만 남습니다.',
       total: '총 {n}건',
       loading: '불러오는 중…',
       empty: '삭제 기록이 없습니다.',
@@ -243,8 +243,8 @@ export const ko = {
         reason: '사유',
       },
       subjectType: {
-        bom_case: 'BOM Case',
-        pcb_case: 'PCB Case',
+        bom_case: 'BOM 진행 건',
+        pcb_case: 'PCB 진행 건',
       },
       impact: {
         quoteItems: '품목 {n}',
@@ -364,8 +364,8 @@ export const ko = {
         noAttachments: '첨부 파일은 보관하지 않아 재발송에 실리지 않습니다.',
       },
       refType: {
-        bom_quote: 'BOM Case',
-        pcb_spec: 'PCB Case',
+        bom_quote: 'BOM 진행 건',
+        pcb_spec: 'PCB 진행 건',
         order: '주문',
         market_project: '마켓 프로젝트',
         market_contract: '마켓 계약',

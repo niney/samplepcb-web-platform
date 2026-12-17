@@ -115,7 +115,7 @@ const shipmentBadge = (item: AdminBomPoCrossItemType): string | null => {
             <tr>
               <th class="whitespace-nowrap px-4 py-2.5">주문번호</th>
               <th class="px-4 py-2.5">고객</th>
-              <th class="px-4 py-2.5">Case</th>
+              <th class="px-4 py-2.5">진행 건</th>
               <th class="whitespace-nowrap px-4 py-2.5 text-right">주문 금액</th>
               <th class="px-4 py-2.5" />
             </tr>
@@ -176,7 +176,7 @@ const shipmentBadge = (item: AdminBomPoCrossItemType): string | null => {
           <thead class="bg-gray-50 text-left text-xs uppercase text-gray-500">
             <tr>
               <th class="whitespace-nowrap px-4 py-2.5">발주번호</th>
-              <th class="px-4 py-2.5">Case</th>
+              <th class="px-4 py-2.5">진행 건</th>
               <th class="px-4 py-2.5">구매처</th>
               <th class="whitespace-nowrap px-4 py-2.5 text-right">품목</th>
               <th class="whitespace-nowrap px-4 py-2.5 text-right">발주 금액</th>

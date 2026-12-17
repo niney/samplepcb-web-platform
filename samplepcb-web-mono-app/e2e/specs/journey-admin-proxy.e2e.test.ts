@@ -491,7 +491,7 @@ describe.skipIf(!RUN || !JOURNEY)('여정 12호 — 관리자 대행 완주(포�
     //    라고 안내한다. 그 안내가 가리키는 화면에 실제로 동선이 있는지 먼저 본다.
     await rp.view(adminView, '/app/admin/pcb/shipments', 'P05-ship-queue-to-ship');
     const shipQueueBody = await bodyTextOf(adminView);
-    expect(shipQueueBody, '선적 큐 — 발송 대기 안내문').toContain('Case 상세에서 대행할 수 있습니다');
+    expect(shipQueueBody, '선적 큐 — 발송 대기 안내문').toContain('진행 건 상세에서 대행할 수 있습니다');
     // 모수는 API 로 확인한다 — 화면은 페이지네이션(20)이라 지난 주행 잔재가 많으면 밀린다.
     const toShip = await api(A, 'GET', '/api/admin/pcb-pos?tab=to_ship&page=1&pageSize=100');
     expect(

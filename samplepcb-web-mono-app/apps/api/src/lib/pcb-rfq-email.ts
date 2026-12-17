@@ -439,7 +439,7 @@ export function buildPcbEqReopenedEmail(p: PcbEqReopenedEmailParams): {
       <div style="padding-top:16px;">
         <a href="${esc(p.targetUrl)}"
            style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;padding:10px 18px;border-radius:8px;">
-          Case 상세 열기</a>
+          진행 건 상세 열기</a>
       </div>`,
       '본 메일은 샘플피씨비 PCB EQ 알림입니다.',
     ),
@@ -734,7 +734,7 @@ export function buildPcbCaseRefRequestedEmail(p: PcbCaseRefRequestedEmailParams)
       <div style="padding-top:16px;">
         <a href="${esc(p.targetUrl)}"
            style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;padding:10px 18px;border-radius:8px;">
-          Case 상세에서 입력</a>
+          진행 건 상세에서 입력</a>
       </div>`,
       '본 메일은 샘플피씨비 PCB 물류 알림입니다.',
     ),
@@ -977,7 +977,7 @@ export function buildPcbAsCaseRepliedEmail(p: PcbAsCaseRepliedEmailParams): {
       <div style="padding-top:16px;">
         <a href="${esc(p.targetUrl)}"
            style="display:inline-block;background:${p.accepted ? '#059669' : '#b91c1c'};color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;padding:10px 18px;border-radius:8px;">
-          Case 상세 열기</a>
+          진행 건 상세 열기</a>
       </div>`,
       '본 메일은 샘플피씨비 PCB A/S 알림입니다.',
     ),
@@ -1068,7 +1068,7 @@ export function buildPcbEqCustomerAnswerEmail(p: PcbEqCustomerAnswerEmailParams)
       <div style="padding-top:20px;">
         <a href="${esc(p.caseUrl)}"
            style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;padding:10px 18px;border-radius:8px;">
-          Case 상세 열기</a>
+          진행 건 상세 열기</a>
       </div>`,
       '본 메일은 샘플피씨비 PCB EQ 알림입니다.',
     ),

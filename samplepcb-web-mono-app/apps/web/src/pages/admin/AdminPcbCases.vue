@@ -252,7 +252,7 @@ function openCase(specId: number): void {
                 class="rounded-md border border-blue-200 px-2.5 py-[3px] text-xs font-semibold text-blue-700 hover:bg-blue-50"
                 @click.stop="openCase(row.specId)"
               >
-                Case 열기 →
+                진행 건 열기 →
               </button>
             </td>
           </tr>

@@ -493,7 +493,7 @@ describe.skipIf(!RUN)('SMT 의뢰 주문 · 결제 — 확정 → 주문 → 잠
     // 그 전에는 조립 대기 목록에 든다. 입고 확인은 여기 없다(그 Case 의 선적에서 한다).
     const stencilRow = page.getByTestId('smt-part-stencil');
     await stencilRow.getByTestId('smt-part-open').waitFor();
-    expect(await stencilRow.innerText()).toContain('메탈마스크 Case #');
+    expect(await stencilRow.innerText()).toContain('메탈마스크 진행 건 #');
     expect(await stencilRow.getByTestId('smt-supplied-receive').count()).toBe(0);
     expect(await page.getByTestId('smt-assembly-note').innerText()).toContain('메탈마스크');
     await stencilRow.getByTestId('smt-supplied-waive').click();

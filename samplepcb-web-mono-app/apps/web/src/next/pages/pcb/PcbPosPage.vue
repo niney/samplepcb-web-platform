@@ -131,10 +131,10 @@ const description = computed(() =>
   track.mask
     ? tab.value === 'awaiting'
       ? 'SMT 주문의 결제가 끝났는데 발주서가 없는 메탈마스크입니다 — 행을 열어 발주 패널에서 발행하세요.'
-      : '발주 대기부터 확인 승인·생산완료까지 — 발주서 발행·확인 승인은 Case 상세의 발주 패널에서 합니다.'
+      : '발주 대기부터 확인 승인·생산완료까지 — 발주서 발행·확인 승인은 진행 건 상세의 발주 패널에서 합니다.'
     : tab.value === 'awaiting'
     ? '결제가 끝났는데 발주서가 없는 건입니다 — 행을 열어 발주 패널에서 발행하세요. 레거시 이관 건은 이 큐에서 제외됩니다.'
-    : '발주 대기부터 EQ 승인·생산완료까지 — 발주서 발행·EQ 승인은 Case 상세의 발주 패널에서 합니다.',
+    : '발주 대기부터 EQ 승인·생산완료까지 — 발주서 발행·EQ 승인은 진행 건 상세의 발주 패널에서 합니다.',
 );
 
 function openCase(specId: number): void {
@@ -263,7 +263,7 @@ function openCase(specId: number): void {
                       </StatusChip>
                     </TooltipTrigger>
                     <TooltipContent>
-                      {{ fmtDate(row.reopenedAt) }} 추가 EQ 요청 — 승인 뒤 다시 열렸습니다. 협력사가 EQ 를 다시 올릴 차례(사유는 Case 상세).
+                      {{ fmtDate(row.reopenedAt) }} 추가 EQ 요청 — 승인 뒤 다시 열렸습니다. 협력사가 EQ 를 다시 올릴 차례(사유는 진행 건 상세).
                     </TooltipContent>
                   </Tooltip>
                   <!-- 반려 뒤 보완 대기 — 같은 '발주접수'라도 "아직 안 온 건"과 "돌려보낸 건"은 할 말이 다르다. -->
@@ -272,7 +272,7 @@ function openCase(specId: number): void {
                       <StatusChip variant="danger">반려됨 {{ fmtDate(row.rejectedAt) }}</StatusChip>
                     </TooltipTrigger>
                     <TooltipContent>
-                      {{ fmtDate(row.rejectedAt) }} 반려 — 협력사가 보완 중입니다. 사유·회신 첨부는 Case 상세에서 볼 수 있습니다.
+                      {{ fmtDate(row.rejectedAt) }} 반려 — 협력사가 보완 중입니다. 사유·회신 첨부는 진행 건 상세에서 볼 수 있습니다.
                     </TooltipContent>
                   </Tooltip>
                   <Tooltip v-if="showEqReview(row)">

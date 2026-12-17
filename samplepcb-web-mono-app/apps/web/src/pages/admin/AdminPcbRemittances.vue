@@ -565,7 +565,7 @@ const openCase = (specId: number): void => {
                   class="rounded-md border border-gray-200 px-2 py-1 font-semibold text-gray-500 hover:bg-gray-50"
                   @click.stop="openCase(row.specId)"
                 >
-                  Case
+                  진행 건
                 </button>
               </td>
             </tr>

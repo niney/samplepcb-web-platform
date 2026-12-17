@@ -125,12 +125,12 @@ const packingApi = computed(() => adminPackingApi(props.shipment.shipmentId));
               <span v-if="mates.length > 0" class="flex min-w-0 flex-wrap items-center gap-x-2">
                 <b class="text-adm-primary text-adm-sm font-sans font-bold">묶음 {{ mates.length }}건</b>
                 <template v-for="m in mates" :key="`mate-${String(m.poId)}`">
-                  <span v-if="isMine(m.quoteId)" class="text-adm-ink-3 font-sans text-xs" title="이 Case 의 발주서">PO-{{ m.poId }} {{ m.quoteTitle }} · 이 Case</span>
+                  <span v-if="isMine(m.quoteId)" class="text-adm-ink-3 font-sans text-xs" title="이 진행 건의 발주서">PO-{{ m.poId }} {{ m.quoteTitle }} · 이 진행 건</span>
                   <Button
                     v-else
                     variant="adm-text"
                     size="adm-inline"
-                    :title="`다른 Case(고객 ${m.mbId ?? ''})의 발주서 — 함께 움직입니다. 눌러서 그 Case 를 엽니다.`"
+                    :title="`다른 진행 건(고객 ${m.mbId ?? ''})의 발주서 — 함께 움직입니다. 눌러서 그 진행 건을 엽니다.`"
                     @click="openMate(m.quoteId)"
                   >
                     PO-{{ m.poId }} {{ m.quoteTitle }} · {{ m.mbId ?? '' }}

@@ -159,12 +159,12 @@ const events = computed(() => [...(detail.value?.events ?? [])].reverse());
             </dd>
           </div>
           <div class="bg-card p-4 sm:col-span-2">
-            <dt class="text-muted-foreground text-xs font-medium">발주·Case</dt>
+            <dt class="text-muted-foreground text-xs font-medium">발주·진행 건</dt>
             <dd class="mt-1 text-sm font-bold">PO #{{ detail.po.poId }} · {{ detail.po.quoteTitle }}</dd>
             <dd class="mt-1">
               <Button variant="link" size="xs" as-child>
                 <RouterLink :to="smartbomCaseTo(detail.po.quoteId, 'logistics')">
-                  Case 열기
+                  진행 건 열기
                   <ArrowRightIcon />
                 </RouterLink>
               </Button>

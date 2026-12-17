@@ -43,7 +43,7 @@ const noteOf = (kind: SmtPoMaterialKind): string => {
   if (kind === 'stencil' && props.stencilNote !== '') return props.stencilNote;
   if (part === null) return '';
   if (part.to !== null) return '';
-  return part.part.creatable ? '아직 Case 가 없습니다' : part.reason;
+  return part.part.creatable ? '아직 진행 건이 없습니다' : part.reason;
 };
 const suppliedOf = (kind: SmtPoMaterialKind): AdminSmtSuppliedType | null => fulfillment.partOf(kind)?.supplied ?? null;
 
@@ -170,12 +170,12 @@ const won = (value: number | null): string => (value === null ? '—' : smtAmoun
                 <Button v-if="entry.controls.toReceive" variant="ghost" size="xs" title="직접 산 메탈마스크의 입고는 「선적·입고」 탭에서 적습니다" data-testid="smt-po-line-to-receive" @click="emit('logistics')">입고 적기</Button>
                 <Button v-if="entry.controls.create" size="xs" :variant="entry.row.state === 'no_case' ? 'default' : 'outline'" :disabled="fulfillment.creating" data-testid="smt-po-line-create" @click="void fulfillment.make(entry.kind)">
                   <Spinner v-if="fulfillment.pendingKind === entry.kind" />
-                  Case 만들기
+                  진행 건 만들기
                 </Button>
                 <Button v-if="entry.action.confirmOnly" size="xs" data-testid="smt-po-line-answer" @click="emit('eq')">회신 확인</Button>
                 <Button v-if="entry.controls.caseTo !== null" size="xs" :variant="entry.action.primary && !entry.action.confirmOnly && !closed ? 'default' : 'outline'" as-child>
                   <RouterLink :to="entry.controls.caseTo" data-testid="smt-po-line-open">
-                    {{ entry.action.primary && !entry.action.confirmOnly && !closed ? entry.action.label : 'Case 열기' }}
+                    {{ entry.action.primary && !entry.action.confirmOnly && !closed ? entry.action.label : '진행 건 열기' }}
                     <ArrowRightIcon />
                   </RouterLink>
                 </Button>

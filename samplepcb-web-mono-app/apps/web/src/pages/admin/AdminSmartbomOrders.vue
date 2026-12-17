@@ -201,7 +201,7 @@ async function confirmReceipt(item: AdminBomOrderListItemType): Promise<void> {
             <th class="whitespace-nowrap px-4 py-2.5">주문번호</th>
             <th class="whitespace-nowrap px-4 py-2.5">주문일시</th>
             <th class="px-4 py-2.5">고객</th>
-            <th class="px-4 py-2.5">연결 Case</th>
+            <th class="px-4 py-2.5">연결 진행 건</th>
             <th class="whitespace-nowrap px-4 py-2.5">결제수단</th>
             <th class="whitespace-nowrap px-4 py-2.5 text-right">주문 합계</th>
             <th class="whitespace-nowrap px-4 py-2.5 text-right">수납 / 미수</th>

@@ -151,13 +151,13 @@ watch(tab, (key) => {
 
 // 섹션 제목 옆 설명 — 탭마다 그 줄이 무엇인지, 조작은 어디서 하는지.
 const SHIP_TAB_DESCRIPTION: Readonly<Record<ShipTabKey, string>> = {
-  to_ship: '생산이 끝났는데 아직 발송이 시작되지 않은 발주서입니다 — 발송 생성은 협력사 포털이 원칙이고, 관리자는 Case 상세에서 대행할 수 있습니다.',
-  pending: '자사 차례(입고 확인 · 수취 처리 · Case ID 입력)인 발송입니다 — 조작은 Case 상세의 선적 줄에서 합니다.',
+  to_ship: '생산이 끝났는데 아직 발송이 시작되지 않은 발주서입니다 — 발송 생성은 협력사 포털이 원칙이고, 관리자는 진행 건 상세에서 대행할 수 있습니다.',
+  pending: '자사 차례(입고 확인 · 수취 처리 · Case ID 입력)인 발송입니다 — 조작은 진행 건 상세의 선적 줄에서 합니다.',
   active: '협력사가 보낸 뒤 이동 중인 발송입니다 — 운송장으로 위치를 확인하세요.',
   received: embedded
     ? '입고 확인이 끝난 발송입니다 — 자재가 모두 모이면 SMT 「생산·납품」에서 생산을 시작합니다.'
     : '입고 확인이 끝난 발송입니다 — 그 주문은 아래 고객 배송으로 넘어갑니다.',
-  all: '협력사 발송부터 자사 입고까지 모든 발송입니다 — 조작은 Case 상세의 선적 줄에서 합니다.',
+  all: '협력사 발송부터 자사 입고까지 모든 발송입니다 — 조작은 진행 건 상세의 선적 줄에서 합니다.',
 };
 
 // ── ② 고객 배송 — 주문 축(P4.6): 입고확인이 끝났는데 od 가 배송 전(to_ship)·배송 중.
@@ -278,8 +278,8 @@ function openCase(specId: number): void {
       inline
       :description="
         embedded
-          ? '협력사 → 자사 입고를 봅니다 — 협력사 선적 조작은 Case 상세에서 합니다. SMT 의뢰의 고객 배송은 「생산·납품」에서 합니다.'
-          : '들어오는 것(협력사 → 자사 입고)과 나갈 것(자사 → 고객)을 위아래로 봅니다 — 협력사 선적 조작은 Case 상세, 고객 발송·구매확정은 여기서 합니다.'
+          ? '협력사 → 자사 입고를 봅니다 — 협력사 선적 조작은 진행 건 상세에서 합니다. SMT 의뢰의 고객 배송은 「생산·납품」에서 합니다.'
+          : '들어오는 것(협력사 → 자사 입고)과 나갈 것(자사 → 고객)을 위아래로 봅니다 — 협력사 선적 조작은 진행 건 상세, 고객 발송·구매확정은 여기서 합니다.'
       "
     />
 
@@ -553,7 +553,7 @@ function openCase(specId: number): void {
                           <StatusChip variant="warning">Case ID 요청</StatusChip>
                         </TooltipTrigger>
                         <TooltipContent>
-                          협력사가 발송 참조번호(Case ID)를 기다리고 있습니다 — Case 선적 줄에서 입력하세요.
+                          협력사가 발송 참조번호(Case ID)를 기다리고 있습니다 — 진행 건의 선적 줄에서 입력하세요.
                         </TooltipContent>
                       </Tooltip>
                     </span>
@@ -588,7 +588,7 @@ function openCase(specId: number): void {
                 <template v-if="filters.q !== ''">검색과 일치하는 발송이 없습니다.</template>
                 <template v-else>
                   해당 상태의 발송이 없습니다.<br>
-                  발송은 협력사 포털(또는 Case 상세 대행)에서 시작합니다.
+                  발송은 협력사 포털(또는 진행 건 상세 대행)에서 시작합니다.
                 </template>
               </TableEmptyRow>
             </TableBody>

@@ -151,7 +151,7 @@ onBeforeUnmount(() => {
             Smart BOM 주문 취소
           </h2>
           <p class="mt-0.5 text-xs text-gray-400">
-            묶음 주문에서는 선택한 BOM Case의 주문행만 취소할 수 있습니다.
+            묶음 주문에서는 선택한 BOM 진행 건의 주문행만 취소할 수 있습니다.
           </p>
         </header>
 
@@ -196,7 +196,7 @@ onBeforeUnmount(() => {
                   : 'border-amber-200 bg-amber-50 text-amber-800'"
               >
                 <p v-if="preview.cancelsWholeOrder" class="font-semibold">
-                  이 Case가 마지막 활성 항목이어서 주문 전체가 취소됩니다.
+                  이 진행 건이 마지막 활성 항목이어서 주문 전체가 취소됩니다.
                 </p>
                 <p v-else class="font-semibold">
                   이 BOM 항목만 취소되며 다른 활성 항목 {{ preview.activeSiblingCount }}개는 유지됩니다.
@@ -256,7 +256,7 @@ onBeforeUnmount(() => {
             class="rounded-lg border border-blue-200 px-3 py-1.5 text-sm font-semibold text-blue-700 hover:bg-blue-50"
             @click="emit('openCase')"
           >
-            BOM Case 확인
+            BOM 진행 건 확인
           </button>
           <a
             v-if="preview !== null && !preview.cancelable && (preview.blockReason === 'PAYMENT_RECEIVED' || preview.blockReason === 'YOUNGCART_REQUIRED')"

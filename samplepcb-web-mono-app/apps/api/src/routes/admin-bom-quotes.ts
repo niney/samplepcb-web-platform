@@ -330,7 +330,7 @@ export const adminBomQuoteRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
     async (request, reply) => {
       reply.header('cache-control', 'no-store');
       const plan = await loadBomCaseDeletePlan(request.params.id);
-      if (plan === null) return reply.notFound('Case를 찾을 수 없습니다');
+      if (plan === null) return reply.notFound('진행 건을 찾을 수 없습니다');
       return { result: true as const, data: plan.preview };
     },
   );
@@ -354,13 +354,13 @@ export const adminBomQuoteRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
     async (request, reply) => {
       reply.header('cache-control', 'no-store');
       const plan = await loadBomCaseDeletePlan(request.params.id);
-      if (plan === null) return reply.notFound('Case를 찾을 수 없습니다');
+      if (plan === null) return reply.notFound('진행 건을 찾을 수 없습니다');
 
       const validationError = validateBomCaseDeleteRequest(plan.preview, request.body);
       if (validationError !== null) {
         const messages = {
           STALE_PREVIEW: '삭제 영향이 변경되었습니다. 최신 내용을 다시 확인해 주세요.',
-          DELETE_BLOCKED: '강제 결제 삭제로도 우회할 수 없는 공유 주문·실행 중 작업 또는 물류 연결 때문에 이 Case를 영구 삭제할 수 없습니다.',
+          DELETE_BLOCKED: '강제 결제 삭제로도 우회할 수 없는 공유 주문·실행 중 작업 또는 물류 연결 때문에 이 진행 건을 영구 삭제할 수 없습니다.',
         } as const;
         return reply.status(409).send({ error: validationError, message: messages[validationError] });
       }

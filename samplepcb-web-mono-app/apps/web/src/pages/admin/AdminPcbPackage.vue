@@ -128,7 +128,7 @@ const fmtDateTime = (iso: string): string =>
             :to="{ name: 'admin-legacy-pcb-case', params: { id: detail.specId }, query: { from: 'qr' } }"
             class="rounded-lg bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"
           >
-            Case 상세 열기 →
+            진행 건 상세 열기 →
           </RouterLink>
           <RouterLink
             :to="{ name: 'admin-legacy-pcb-shipments' }"

@@ -77,7 +77,7 @@ const endChip = computed(() => {
              바로 이 화면이라 정리하고 곧장 지울 수 있게 머리에 둔다. 차단·경고 판정은 대화상자(서버 정본). -->
         <Button variant="adm-danger" size="adm-xs" @click="caseDeleteOpen = true">
           <img :src="icTrash" alt="">
-          Case 삭제
+          진행 건 삭제
         </Button>
       </div>
     </template>

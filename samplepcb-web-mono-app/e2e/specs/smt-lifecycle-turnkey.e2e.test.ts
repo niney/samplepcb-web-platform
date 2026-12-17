@@ -357,7 +357,7 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     expect(await page.getByTestId('smt-part-parts').getByTestId('smt-part-received').count()).toBe(1);
     expect(await page.getByTestId('smt-assembly-note').innerText()).toContain('메탈마스크');
     const stencil = page.getByTestId('smt-part-stencil');
-    expect((await stencil.innerText()).replace(/\s+/g, ' ')).toContain(`메탈마스크 Case #${String(j.maskSpecId)}`);
+    expect((await stencil.innerText()).replace(/\s+/g, ' ')).toContain(`메탈마스크 진행 건 #${String(j.maskSpecId)}`);
     // 발주한 뒤라 받지 않음으로 돌릴 수 없고, 입고는 그 Case 에서 확인한다.
     expect(await stencil.getByTestId('smt-supplied-waive').count()).toBe(0);
     expect(await stencil.getByTestId('smt-supplied-receive').count()).toBe(0);

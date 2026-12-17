@@ -399,7 +399,7 @@ export type AdminDeleteBlockReasonType = z.infer<typeof AdminDeleteBlockReason>;
 
 export const ADMIN_DELETE_BLOCK_TEXT: Record<AdminDeleteBlockReasonType, string> = {
   PAID_ORDER:
-    '결제(입금)가 확인된 주문입니다. 강제 삭제하면 주문·결제 기록까지 함께 지웁니다 — 외부 PG 승인취소·환불은 따로 처리해야 합니다. 결제된 SMT 의뢰의 파트(PCB · 메탈마스크)면 SMT 주문은 남고 이 Case 만 지워집니다 — SMT 의뢰의 그 파트 진행이 끊깁니다.',
+    '결제(입금)가 확인된 주문입니다. 강제 삭제하면 주문·결제 기록까지 함께 지웁니다 — 외부 PG 승인취소·환불은 따로 처리해야 합니다. 결제된 SMT 의뢰의 파트(PCB · 메탈마스크)면 SMT 주문은 남고 이 진행 건만 지워집니다 — SMT 의뢰의 그 파트 진행이 끊깁니다.',
   PO_ISSUED:
     '협력사 발주서가 있습니다. 강제 삭제하면 금액·납기가 합의된 발주서와 EQ 이력이 함께 사라집니다 — 협력사에 보낸 메일은 회수되지 않습니다.',
   SHIPMENT_EXISTS:

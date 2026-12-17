@@ -112,9 +112,9 @@ const detailErrorMessage = computed(() => {
     return '상세 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.';
   }
   if (reason.status === 401) return '로그인 정보가 만료되었습니다. 다시 로그인해 주세요.';
-  if (reason.status === 403) return '이 Case를 조회할 권한이 없습니다.';
+  if (reason.status === 403) return '이 진행 건을 조회할 권한이 없습니다.';
   if (reason.status >= 500) {
-    return 'Case 상세 조회 중 서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.';
+    return '진행 건 상세 조회 중 서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.';
   }
   return reason.payload?.message ?? reason.message;
 });
@@ -2020,7 +2020,7 @@ async function downloadOriginal(): Promise<void> {
 
     <p v-if="detailQuery.isLoading.value" class="text-sm text-gray-400">불러오는 중…</p>
     <p v-else-if="detailQuery.isError.value && detailNotFound" class="text-sm text-gray-400">
-      Case를 찾을 수 없습니다.
+      진행 건을 찾을 수 없습니다.
     </p>
     <div
       v-else-if="detailQuery.isError.value"
@@ -2036,7 +2036,7 @@ async function downloadOriginal(): Promise<void> {
         {{ detailQuery.isFetching.value ? '다시 불러오는 중…' : '다시 시도' }}
       </button>
     </div>
-    <p v-else-if="detail === null" class="text-sm text-gray-400">Case를 찾을 수 없습니다.</p>
+    <p v-else-if="detail === null" class="text-sm text-gray-400">진행 건을 찾을 수 없습니다.</p>
 
     <template v-else>
       <!-- 12단계 파생 타임라인 -->
@@ -2752,14 +2752,14 @@ async function downloadOriginal(): Promise<void> {
       <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3">
         <div>
           <p class="text-xs font-extrabold text-red-800">위험 구역</p>
-          <p class="mt-0.5 text-[11px] text-red-600">주문·선적 관계를 다시 검사한 뒤 Case와 관련 업무 데이터를 영구 삭제합니다.</p>
+          <p class="mt-0.5 text-[11px] text-red-600">주문·선적 관계를 다시 검사한 뒤 진행 건과 관련 업무 데이터를 영구 삭제합니다.</p>
         </div>
         <button
           type="button"
           class="rounded-lg border border-red-300 bg-surface px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"
           @click="caseDeleteOpen = true"
         >
-          Case 강제 영구 삭제
+          진행 건 강제 영구 삭제
         </button>
       </div>
     </template>

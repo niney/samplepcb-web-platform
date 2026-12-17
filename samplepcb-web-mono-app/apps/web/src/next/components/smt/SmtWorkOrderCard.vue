@@ -225,7 +225,7 @@ const facts = computed(() => {
       <NoticeBand v-if="missing !== ''" tone="warning" data-testid="smt-work-missing">
         {{ missing }}이 있습니다 — 더 발주하거나, 보유 재고를 쓰거나 실장하지 않기로 했으면 사유를 적고 확인해 주세요
         <Button v-if="partsCaseTo !== null" variant="link" size="xs" as-child>
-          <RouterLink :to="partsCaseTo" data-testid="smt-work-parts-case">부품 Case 열기</RouterLink>
+          <RouterLink :to="partsCaseTo" data-testid="smt-work-parts-case">부품 진행 건 열기</RouterLink>
         </Button>
       </NoticeBand>
     </template>

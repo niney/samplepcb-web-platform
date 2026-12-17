@@ -154,7 +154,7 @@ function openCancelCase(): void {
     <h1 class="text-xl font-bold">PCB 주문·결제</h1>
     <p class="text-sm text-gray-500">
       주문 축 조감(레거시 이관 주문 포함) — 무통장 <b>입금확인</b>은 여기서, 그 밖의 상태 변경은
-      통합 관리 주문내역에서, 협력사 발주 시작은 Case 상세에서 합니다.
+      통합 관리 주문내역에서, 협력사 발주 시작은 진행 건 상세에서 합니다.
     </p>
     <p v-if="actionError !== ''" class="rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">
       {{ actionError }}
@@ -343,7 +343,7 @@ function openCancelCase(): void {
                   class="rounded-md border border-blue-200 px-2.5 py-[3px] text-xs font-semibold text-blue-700 hover:bg-blue-50"
                   @click.stop="openCase(row.specId)"
                 >
-                  Case 열기 →
+                  진행 건 열기 →
                 </button>
               </td>
             </tr>

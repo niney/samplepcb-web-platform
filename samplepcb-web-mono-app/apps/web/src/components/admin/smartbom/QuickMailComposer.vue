@@ -21,7 +21,7 @@ import {
 
 const props = defineProps<{
   quoteId: string;
-  /** 변수 치환 소스 — 목록 행이 이미 아는 값(§6.15: {Case번호}{Case제목}{확정금액}). */
+  /** 변수 치환 소스 — 목록 행이 이미 아는 값(§6.15: {건번호}{건명}{확정금액} — 옛 {Case번호}{Case제목}도 받는다). */
   caseNo: string;
   caseTitle: string;
   confirmedTotal: number | null;
@@ -194,7 +194,9 @@ const deleteTemplate = useDeleteMailTemplate();
 const fillVars = (text: string): string =>
   text
     .replaceAll('{고객명}', customerName.value)
+    .replaceAll('{건번호}', props.caseNo)
     .replaceAll('{Case번호}', props.caseNo)
+    .replaceAll('{건명}', props.caseTitle)
     .replaceAll('{Case제목}', props.caseTitle)
     .replaceAll(
       '{확정금액}',
@@ -506,7 +508,7 @@ async function submit(): Promise<void> {
           </button>
         </div>
         <p class="text-[11px] text-gray-400">
-          변수: {고객명} {Case번호} {Case제목} {확정금액} — 템플릿 적용 시 이 Case 값으로 채워집니다.
+          변수: {고객명} {건번호} {건명} {확정금액} — 템플릿 적용 시 이 진행 건의 값으로 채워집니다.
         </p>
 
         <!-- 수동 리사이즈 시(창 높이 고정) 본문이 남는 공간을 채운다(flex-1) -->

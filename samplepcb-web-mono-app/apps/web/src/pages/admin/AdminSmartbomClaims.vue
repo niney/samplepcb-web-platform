@@ -250,7 +250,7 @@ const statusClass = (claimStatus: BomClaimStatusType): string =>
 
     <form class="mt-4 flex gap-2" role="search" @submit.prevent="applySearch">
       <label class="sr-only" for="bom-claim-search">클레임 검색</label>
-      <input id="bom-claim-search" v-model="searchDraft" class="min-w-0 flex-1 rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-sm" placeholder="Case명·고객 ID·주문번호·제목 검색">
+      <input id="bom-claim-search" v-model="searchDraft" class="min-w-0 flex-1 rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-sm" placeholder="건명·고객 ID·주문번호·제목 검색">
       <button type="submit" class="shrink-0 rounded-xl bg-gray-900 px-4 py-2.5 text-sm font-bold text-white">검색</button>
     </form>
 
@@ -272,7 +272,7 @@ const statusClass = (claimStatus: BomClaimStatusType): string =>
         <h2 class="mt-3 truncate text-base font-bold text-gray-950">{{ claim.subject }}</h2>
         <p class="mt-1 line-clamp-2 min-h-10 text-sm leading-5 text-gray-600">{{ claim.description }}</p>
         <dl class="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-xl bg-gray-50 p-3 text-xs">
-          <dt class="text-gray-400">Case</dt><dd class="truncate font-semibold text-gray-700">{{ claim.quoteTitle }}</dd>
+          <dt class="text-gray-400">진행 건</dt><dd class="truncate font-semibold text-gray-700">{{ claim.quoteTitle }}</dd>
           <dt class="text-gray-400">고객</dt><dd class="truncate font-semibold text-gray-700">{{ claim.mbId }}</dd>
           <dt class="text-gray-400">주문</dt><dd class="truncate font-semibold text-gray-700">{{ claim.odId }} · {{ claim.orderSnapshot.odStatus }}</dd>
           <dt class="text-gray-400">품목</dt><dd class="font-semibold text-gray-700">{{ claim.items.length }}종 · 문제 {{ claim.items.reduce((sum, item) => sum + item.affectedQty, 0) }}개</dd>
@@ -322,7 +322,7 @@ const statusClass = (claimStatus: BomClaimStatusType): string =>
             :to="{ name: 'admin-legacy-smartbom-case', params: { id: selectedClaim.quoteId }, query: { from: 'claims' } }"
             class="ml-auto rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700"
           >
-            Case 열기
+            진행 건 열기
           </RouterLink>
         </div>
 

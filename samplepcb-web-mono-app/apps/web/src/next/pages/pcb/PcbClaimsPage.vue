@@ -312,7 +312,7 @@ const claimOpen = (status: PcbClaimStatusType): boolean =>
     <PageHeader title="A/S·클레임" inline>
       <template #description>
         배송 후 고객 접수를 검토하고 귀책·처리 방식을 판정합니다 — 재생산은 A/S 케이스로, 환불은 주문 환불 기록으로
-        이어지며 주문 상태를 자동으로 바꾸지 않습니다. 대리 접수는 Case 상세에서.
+        이어지며 주문 상태를 자동으로 바꾸지 않습니다. 대리 접수는 진행 건 상세에서.
       </template>
     </PageHeader>
 
@@ -447,7 +447,7 @@ const claimOpen = (status: PcbClaimStatusType): boolean =>
             text="해당 상태의 접수가 없습니다."
           >
             해당 상태의 A/S·클레임 접수가 없습니다.<br>
-            고객이 배송 후 접수하거나 Case 상세에서 대리 접수하면 여기로 들어옵니다.
+            고객이 배송 후 접수하거나 진행 건 상세에서 대리 접수하면 여기로 들어옵니다.
           </TableEmptyRow>
         </TableBody>
       </Table>
@@ -482,7 +482,7 @@ const claimOpen = (status: PcbClaimStatusType): boolean =>
               </DialogDescription>
             </div>
             <Button variant="outline" size="sm" @click="openCase(selectedClaim.specId)">
-              Case 열기
+              진행 건 열기
               <ArrowRightIcon />
             </Button>
           </div>
@@ -606,7 +606,7 @@ const claimOpen = (status: PcbClaimStatusType): boolean =>
                     </NativeSelectOption>
                   </NativeSelect>
                   <FieldDescription>
-                    확정 시 A/S 케이스 초안이 만들어져 연결됩니다 — 접수 전송·회신·재발주는 Case 상세 A/S 패널에서.
+                    확정 시 A/S 케이스 초안이 만들어져 연결됩니다 — 접수 전송·회신·재발주는 진행 건 상세 A/S 패널에서.
                   </FieldDescription>
                 </Field>
                 <Alert v-else variant="warning" size="sm">

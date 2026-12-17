@@ -60,7 +60,7 @@ const historyOpen = ref(false);
         </Button>
         <Button variant="outline" size="xs" as-child>
           <RouterLink :to="row.to" data-testid="smt-part-open">
-            Case 열기
+            진행 건 열기
             <ArrowRightIcon />
           </RouterLink>
         </Button>
@@ -82,18 +82,18 @@ const historyOpen = ref(false);
           @click="void progress.make(row.part.kind)"
         >
           <Spinner v-if="progress.pendingKind === row.part.kind" />
-          Case 만들기
+          진행 건 만들기
         </Button>
         <Button v-if="row.to !== null" variant="outline" size="xs" as-child>
           <RouterLink :to="row.to" data-testid="smt-part-open">
-            Case 열기
+            진행 건 열기
             <ArrowRightIcon />
           </RouterLink>
         </Button>
       </template>
       <template v-else>
         <span class="text-muted-foreground min-w-40 flex-1" data-testid="smt-part-reason">
-          {{ row.part.creatable ? '아직 Case 가 없습니다' : row.reason }}
+          {{ row.part.creatable ? '아직 진행 건이 없습니다' : row.reason }}
         </span>
         <!-- 다른 환경의 SmartSMT 에서 받은 견적 — 붙어 있는 BOM 파일로 이 환경의 견적을 만든다(로컬 개발 전용, §13.18). -->
         <SmtBomBuild
@@ -107,7 +107,7 @@ const historyOpen = ref(false);
           @click="void progress.make(row.part.kind)"
         >
           <Spinner v-if="progress.pendingKind === row.part.kind" />
-          Case 만들기
+          진행 건 만들기
         </Button>
       </template>
     </li>

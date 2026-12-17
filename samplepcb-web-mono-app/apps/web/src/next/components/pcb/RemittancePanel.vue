@@ -424,7 +424,7 @@ const balanceTone = computed<keyof typeof BALANCE_TONE>(() => {
     <template v-if="props.caseLink === true && data !== null" #actions>
       <Button variant="adm-soft" size="adm-xs" data-remit-open-case @click="emit('openCase', data.specId)">
         <img :src="icOpenlink" alt="">
-        Case 열기
+        진행 건 열기
       </Button>
     </template>
 

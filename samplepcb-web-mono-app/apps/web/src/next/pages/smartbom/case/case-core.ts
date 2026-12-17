@@ -79,9 +79,9 @@ export function useCaseCore(options: CaseCoreOptions = {}) {
       return '상세 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.';
     }
     if (reason.status === 401) return '로그인 정보가 만료되었습니다. 다시 로그인해 주세요.';
-    if (reason.status === 403) return '이 Case를 조회할 권한이 없습니다.';
+    if (reason.status === 403) return '이 진행 건을 조회할 권한이 없습니다.';
     if (reason.status >= 500) {
-      return 'Case 상세 조회 중 서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.';
+      return '진행 건 상세 조회 중 서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.';
     }
     return reason.payload?.message ?? reason.message;
   });

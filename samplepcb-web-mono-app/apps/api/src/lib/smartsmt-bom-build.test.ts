@@ -279,6 +279,6 @@ describe('만들기', () => {
     createPart.mockResolvedValue({ ok: false, error: 'NO_BOM_QUOTE' });
     const api = selfApi({ 'GET /bom/quotes/2276': [ok(detail({ id: '2276', setQty: 6 }))] });
     await (await startSmtBomBuild(7n, 'admin', log, options(api.fetchImpl)))?.done;
-    expect(await getSmtBomBuild(7n)).toMatchObject({ state: 'failed', message: has('부품 Case 를 만들지 못했습니다') });
+    expect(await getSmtBomBuild(7n)).toMatchObject({ state: 'failed', message: has('부품 진행 건을 만들지 못했습니다') });
   });
 });

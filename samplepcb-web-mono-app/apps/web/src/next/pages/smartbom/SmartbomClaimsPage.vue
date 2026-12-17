@@ -359,7 +359,7 @@ const fmtDate = (value: string): string =>
             </div>
             <Button v-if="shownClaim !== null" variant="outline" size="sm" as-child>
               <RouterLink :to="smartbomCaseTo(shownClaim.quoteId, 'claims')">
-                Case 열기
+                진행 건 열기
                 <ArrowRightIcon />
               </RouterLink>
             </Button>

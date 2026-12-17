@@ -114,7 +114,7 @@ export type BomOrderCancelBlockReasonType = z.infer<typeof BomOrderCancelBlockRe
 export const BOM_ORDER_CANCEL_BLOCK_LABELS: Record<BomOrderCancelBlockReasonType, string> = {
   ALREADY_CANCELED: '이미 취소된 BOM 주문입니다.',
   ORDER_CLOSED: '완료된 주문은 취소 대신 반품 또는 별도 고객 대응으로 처리해야 합니다.',
-  PARTNER_PROCESS_EXISTS: '협력사·공급사 발주가 있어 Case에서 발주·선적을 먼저 확인해야 합니다.',
+  PARTNER_PROCESS_EXISTS: '협력사·공급사 발주가 있어 진행 건에서 발주·선적을 먼저 확인해야 합니다.',
   PAYMENT_RECEIVED: '입금 또는 수납 내역이 있어 환불 확인과 함께 취소해야 합니다.',
   YOUNGCART_REQUIRED:
     '무통장 외 결제는 결제사 승인 취소가 필요해 영카트 주문관리에서 처리해야 합니다.',

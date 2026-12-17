@@ -161,7 +161,7 @@ const fmtDateTime = (iso: string): string =>
             </p>
           </div>
           <div class="bg-white p-4 sm:col-span-2">
-            <p class="text-[10px] font-bold uppercase text-gray-400">발주·Case</p>
+            <p class="text-[10px] font-bold uppercase text-gray-400">발주·진행 건</p>
             <p class="mt-1 text-sm font-bold">
               PO #{{ detail.po.poId }} · {{ detail.po.quoteTitle }}
             </p>
@@ -173,7 +173,7 @@ const fmtDateTime = (iso: string): string =>
               }"
               class="mt-1 inline-block text-xs font-semibold text-blue-700 hover:underline"
             >
-              Case 열기 →
+              진행 건 열기 →
             </RouterLink>
           </div>
         </div>

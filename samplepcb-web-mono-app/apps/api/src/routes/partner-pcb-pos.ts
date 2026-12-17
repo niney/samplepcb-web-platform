@@ -431,7 +431,7 @@ export const partnerPcbPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, don
           projectName: spec?.projectName ?? `Q${po.specId.toString()}`,
           statusLabel: PCB_PO_STATUS_LABELS[track].eq_requested,
           targetUrl: pcbAdminCaseUrl(po.specId.toString()),
-          targetLabel: 'Case 상세 열기',
+          targetLabel: '진행 건 상세 열기',
           track,
           // 스텐실의 고객문의사항 — 관리자가 열어 보기 전에 무엇을 봐 달라는 건지 메일에서
           // 읽힌다. EQ 트랙은 싣지 않는다('고객문의사항' 블록은 스텐실 어휘다 — 직접 API
@@ -499,7 +499,7 @@ export const partnerPcbPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, don
             projectName,
             statusLabel: '생산완료',
             targetUrl: pcbAdminCaseUrl(po.specId.toString()),
-            targetLabel: 'Case 상세 열기',
+            targetLabel: '진행 건 상세 열기',
           }),
           producedMeta,
         );
@@ -793,7 +793,7 @@ export const partnerPcbPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, don
             statusLabel,
             nextLabel: null,
             targetUrl: pcbAdminCaseUrl(po.specId.toString()),
-            targetLabel: 'Case 상세 열기',
+            targetLabel: '진행 건 상세 열기',
             poCount: shipPoCount,
             // Case ID 갈래 — 체크가 실려 온 선적 요청은 운영자 통지에 그 사실을 싣는다
             // (별도 요청 메일 대신 한 통 — 입력 전까지 협력사 발송이 잠긴다는 신호).
@@ -878,7 +878,7 @@ export const partnerPcbPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, don
               statusLabel: PCB_SHIP_CONFIRM_LABEL,
               nextLabel: null,
               targetUrl: pcbAdminCaseUrl(po.specId.toString()),
-              targetLabel: 'Case 상세 열기',
+              targetLabel: '진행 건 상세 열기',
               poCount: shipPoCount,
             }),
             meta,

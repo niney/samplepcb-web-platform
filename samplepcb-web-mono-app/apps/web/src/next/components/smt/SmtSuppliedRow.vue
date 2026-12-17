@@ -20,12 +20,12 @@ const emit = defineEmits<{ record: [action: SmtSuppliedAction] }>();
 
 const variant = computed(() => (props.item.status === 'received' ? 'success' : props.item.status === 'waived' ? 'secondary' : 'warning'));
 /** 누가 보내는 자재인가 — 메탈마스크는 Case 가 있으면 여기서 적은 까닭(받지 않음)이 곧 설명이라 표지를 달지 않는다. */
-const sourceLabel = computed(() => (props.item.reason !== 'in_house' ? '사급' : props.item.tracked ? '' : 'Case 없음'));
+const sourceLabel = computed(() => (props.item.reason !== 'in_house' ? '사급' : props.item.tracked ? '' : '진행 건 없음'));
 const text = computed(() => {
   const who = props.item.at === null ? '' : `${smtDateTime(props.item.at)} · ${props.item.by ?? ''}`;
   const note = props.item.note === null ? '' : ` — ${props.item.note}`;
   if (props.item.status !== 'waiting') return `${who}${note}`;
-  if (props.item.reason === 'in_house') return '협력 Case 가 없습니다 — Case 를 만들어 맡기거나, 따로 구했으면 들어올 때 입고 확인을 적어 주세요';
+  if (props.item.reason === 'in_house') return '진행 건이 없습니다 — 진행 건을 만들어 맡기거나, 따로 구했으면 들어올 때 입고 확인을 적어 주세요';
   return props.item.reason === 'customer_lines'
     ? `사급으로 표시된 부품 ${String(props.item.lines ?? 0)}종 — 고객이 보냅니다`
     : '이 의뢰에서 시키지 않음 — 고객이 보냅니다';

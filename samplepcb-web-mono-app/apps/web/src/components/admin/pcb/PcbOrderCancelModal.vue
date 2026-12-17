@@ -208,7 +208,7 @@ onBeforeUnmount(() => {
             class="rounded-lg border border-blue-200 px-3 py-1.5 text-sm font-semibold text-blue-700 hover:bg-blue-50"
             @click="emit('openCase')"
           >
-            PCB Case 확인
+            PCB 진행 건 확인
           </button>
           <a
             v-if="

@@ -63,13 +63,13 @@ const REPLACEMENT_REASON_LABELS: Record<string, string> = {
 function createErrorReply(reply: FastifyReply, error: ConfirmCreateError) {
   switch (error.code) {
     case 'QUOTE_NOT_FOUND':
-      return reply.status(404).send({ error: error.code, message: 'Case 를 찾을 수 없습니다.' });
+      return reply.status(404).send({ error: error.code, message: '진행 건을 찾을 수 없습니다.' });
     case 'NOT_ORDERED':
     case 'NOT_PAID':
     case 'ORDER_CLOSED':
       return reply.status(409).send({ error: error.code, message: ADMIN_BOM_CONFIRM_ELIGIBILITY_LABELS[error.code] });
     case 'ITEM_NOT_FOUND':
-      return reply.status(400).send({ error: error.code, message: `품목 #${error.quoteItemId} 은(는) 이 Case 의 주문 대상이 아닙니다.` });
+      return reply.status(400).send({ error: error.code, message: `품목 #${error.quoteItemId} 은(는) 이 진행 건의 주문 대상이 아닙니다.` });
     case 'ITEM_NOT_ELIGIBLE':
       return reply.status(409).send({ error: error.code, message: `품목 #${error.quoteItemId} 은(는) 이미 사급·입고 대기로 처리된 품목입니다.` });
     case 'ITEM_HAS_OPEN_ISSUE':
@@ -91,7 +91,7 @@ export const adminBomConfirmRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
 
   const caseView = async (reply: FastifyReply, quoteId: bigint) => {
     const data = await loadAdminConfirmCase(quoteId);
-    if (data === null) return reply.notFound('Case 를 찾을 수 없습니다');
+    if (data === null) return reply.notFound('진행 건을 찾을 수 없습니다');
     return { result: true as const, data };
   };
 

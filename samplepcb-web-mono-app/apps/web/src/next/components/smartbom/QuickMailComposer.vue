@@ -36,7 +36,7 @@ import { Textarea } from '@/next/components/ui/textarea';
 // 않는다는 옛 결정 그대로이고, 창은 대화상자 아래 층(z-40)에 둬 대화상자가 그 위에 뜬다.
 const props = defineProps<{
   quoteId: string;
-  /** 변수 치환 소스 — 목록 행이 이미 아는 값(§6.15: {Case번호}{Case제목}{확정금액}). */
+  /** 변수 치환 소스 — 목록 행이 이미 아는 값(§6.15: {건번호}{건명}{확정금액} — 옛 {Case번호}{Case제목}도 받는다). */
   caseNo: string;
   caseTitle: string;
   confirmedTotal: number | null;
@@ -191,7 +191,9 @@ const onTemplatePick = (event: Event): void => {
 const fillVars = (text: string): string =>
   text
     .replaceAll('{고객명}', customerName.value)
+    .replaceAll('{건번호}', props.caseNo)
     .replaceAll('{Case번호}', props.caseNo)
+    .replaceAll('{건명}', props.caseTitle)
     .replaceAll('{Case제목}', props.caseTitle)
     .replaceAll('{확정금액}', props.confirmedTotal === null ? '' : `${props.confirmedTotal.toLocaleString('ko-KR')}원`);
 
@@ -440,7 +442,7 @@ async function submit(): Promise<void> {
           </Button>
         </div>
         <p class="text-muted-foreground text-xs">
-          변수: {고객명} {Case번호} {Case제목} {확정금액} — 템플릿 적용 시 이 Case 값으로 채워집니다.
+          변수: {고객명} {건번호} {건명} {확정금액} — 템플릿 적용 시 이 진행 건의 값으로 채워집니다.
         </p>
 
         <!-- 크기를 직접 조절하면(창 높이 고정) 본문이 남는 공간을 채운다(flex-1) -->

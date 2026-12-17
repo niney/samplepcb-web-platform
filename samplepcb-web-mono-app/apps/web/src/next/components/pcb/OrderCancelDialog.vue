@@ -206,7 +206,7 @@ const onOpenChange = (open: boolean): void => {
       </div>
 
       <DialogFooter>
-        <Button v-if="showOpenCase" variant="outline" @click="emit('openCase')">PCB Case 확인</Button>
+        <Button v-if="showOpenCase" variant="outline" @click="emit('openCase')">PCB 진행 건 확인</Button>
         <Button v-if="showYoungcart && preview !== null" variant="outline" as-child>
           <a :href="preview.youngcartOrderUrl" target="_blank" rel="noopener noreferrer">
             영카트 주문관리에서 처리

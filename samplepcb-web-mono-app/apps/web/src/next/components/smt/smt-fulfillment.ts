@@ -164,7 +164,7 @@ export function useSmtFulfillment(source: () => SmtFulfillmentSource | null) {
           supplied: item,
           bySupplied: item !== null && (part.refId === null || isSettled(item)),
           to: caseTo(part),
-          caseName: `${CASE_NAMES[part.kind]} Case #${String(part.refId)}`,
+          caseName: `${CASE_NAMES[part.kind]} 진행 건 #${String(part.refId)}`,
           reason: part.blockReason === null ? '' : smartsmtLabel(SMT_PART_BLOCK_LABELS, part.blockReason, ''),
         };
       })
@@ -201,7 +201,7 @@ export function useSmtFulfillment(source: () => SmtFulfillmentSource | null) {
       recreate &&
       !(await confirmDialog({
         title: '새 견적으로 다시 만들기',
-        message: `${SMT_PART_KIND_LABELS[kind]} Case 를 지우고 지금 견적으로 새로 만듭니다. 그 Case 에서 받은 협력사 견적과 확정가도 함께 지워집니다.`,
+        message: `${SMT_PART_KIND_LABELS[kind]} 진행 건을 지우고 지금 견적으로 새로 만듭니다. 그 진행 건에서 받은 협력사 견적과 확정가도 함께 지워집니다.`,
         confirmLabel: '다시 만들기',
         tone: 'danger',
       }))
@@ -213,7 +213,7 @@ export function useSmtFulfillment(source: () => SmtFulfillmentSource | null) {
     try {
       await create.mutateAsync({ orderRowId, kind, recreate });
     } catch (e) {
-      fail(kind, failText(e, 'Case 를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.'));
+      fail(kind, failText(e, '진행 건을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.'));
     } finally {
       pendingKind.value = null;
     }
@@ -249,7 +249,7 @@ export function useSmtFulfillment(source: () => SmtFulfillmentSource | null) {
       title: waive ? `${name} — 받지 않음` : `${name} — 입고 확인`,
       description: waive
         ? inHouse
-          ? `새로 만들지 않을 때만 적어 주세요(예: 지난 주문의 메탈마스크 재사용). 생산 시작을 막지 않게 됩니다.${item.tracked ? ' 메탈마스크 Case 는 남지만 할 일 목록에서 빠집니다.' : ''}`
+          ? `새로 만들지 않을 때만 적어 주세요(예: 지난 주문의 메탈마스크 재사용). 생산 시작을 막지 않게 됩니다.${item.tracked ? ' 메탈마스크 진행 건은 남지만 할 일 목록에서 빠집니다.' : ''}`
           : '고객에게서 받을 자재가 없을 때만 적어 주세요(예: 보유 메탈마스크 재사용). 생산 시작을 막지 않게 됩니다.'
         : inHouse
           ? '주문한 메탈마스크가 들어왔을 때 적어 주세요. 업체 · 원가를 메모로 남겨 두면 나중에 찾기 쉽습니다. 고객 주문내역의 진행 표시도 함께 바뀝니다.'

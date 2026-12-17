@@ -356,7 +356,7 @@ function openCase(specId: number): void {
                 <span
                   v-if="row.status === 'issued' && row.rejectedAt !== null"
                   class="ml-1 rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-semibold text-red-700"
-                  :title="`${fmtDate(row.rejectedAt)} 반려 — 협력사가 보완 중입니다. 사유·회신 첨부는 Case 상세에서 볼 수 있습니다.`"
+                  :title="`${fmtDate(row.rejectedAt)} 반려 — 협력사가 보완 중입니다. 사유·회신 첨부는 진행 건 상세에서 볼 수 있습니다.`"
                 >
                   반려됨 {{ fmtDate(row.rejectedAt) }}
                 </span>
@@ -391,7 +391,7 @@ function openCase(specId: number): void {
                   class="rounded-md border border-blue-200 px-2.5 py-[3px] text-xs font-semibold text-blue-700 hover:bg-blue-50"
                   @click.stop="openCase(row.specId)"
                 >
-                  Case 열기 →
+                  진행 건 열기 →
                 </button>
               </td>
             </tr>

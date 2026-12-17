@@ -2603,15 +2603,15 @@ const editableRow = (row: AdminPcbRfqViewType): boolean =>
                       <span
                         v-if="m.mine"
                         class="rounded bg-teal-100 px-1.5 py-0.5 font-semibold text-teal-800"
-                        title="이 Case 의 발주서"
+                        title="이 진행 건의 발주서"
                       >
-                        PO-{{ m.poId }} {{ m.projectName }} · 이 Case
+                        PO-{{ m.poId }} {{ m.projectName }} · 이 진행 건
                       </span>
                       <button
                         v-else
                         type="button"
                         class="rounded bg-gray-100 px-1.5 py-0.5 text-gray-500 hover:bg-indigo-50 hover:text-indigo-700"
-                        :title="`다른 Case(고객 ${m.customerLabel})의 발주서 — 함께 움직입니다. 눌러서 그 Case 를 엽니다.`"
+                        :title="`다른 진행 건(고객 ${m.customerLabel})의 발주서 — 함께 움직입니다. 눌러서 그 진행 건을 엽니다.`"
                         @click="openMateCase(m.specId)"
                       >
                         PO-{{ m.poId }} {{ m.projectName }} · {{ m.customerLabel }} ↗

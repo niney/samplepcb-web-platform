@@ -1155,7 +1155,7 @@ const recoveryCandidateBlockReason = (input: {
   if (input.replyQty !== null && input.replyQty < input.shortageQty) {
     return '회신 가능 수량이 부족 수량보다 적습니다.';
   }
-  if (input.alreadyIssued) return '이 Case에 이미 발주된 협력사입니다.';
+  if (input.alreadyIssued) return '이 진행 건에 이미 발주된 협력사입니다.';
   return null;
 };
 

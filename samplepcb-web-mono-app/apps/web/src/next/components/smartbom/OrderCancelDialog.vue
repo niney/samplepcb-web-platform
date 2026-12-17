@@ -120,7 +120,7 @@ const onOpenChange = (open: boolean): void => {
         <DialogTitle>
           <span class="text-destructive">Smart BOM 주문 취소</span>
         </DialogTitle>
-        <DialogDescription>묶음 주문에서는 선택한 BOM Case의 주문행만 취소할 수 있습니다.</DialogDescription>
+        <DialogDescription>묶음 주문에서는 선택한 BOM 진행 건의 주문행만 취소할 수 있습니다.</DialogDescription>
       </DialogHeader>
 
       <div class="grid gap-3">
@@ -170,7 +170,7 @@ const onOpenChange = (open: boolean): void => {
             <Alert :variant="preview.cancelsWholeOrder ? 'destructive' : 'warning'" size="sm">
               <AlertDescription>
                 <p v-if="preview.cancelsWholeOrder" class="text-destructive font-semibold">
-                  이 Case가 마지막 활성 항목이어서 주문 전체가 취소됩니다.
+                  이 진행 건이 마지막 활성 항목이어서 주문 전체가 취소됩니다.
                 </p>
                 <p v-else class="text-warning font-semibold">
                   이 BOM 항목만 취소되며 다른 활성 항목 {{ preview.activeSiblingCount }}개는 유지됩니다.
@@ -221,7 +221,7 @@ const onOpenChange = (open: boolean): void => {
       </div>
 
       <DialogFooter>
-        <Button v-if="showOpenCase" variant="outline" @click="emit('openCase')">BOM Case 확인</Button>
+        <Button v-if="showOpenCase" variant="outline" @click="emit('openCase')">BOM 진행 건 확인</Button>
         <Button v-if="showYoungcart && preview !== null" variant="outline" as-child>
           <a :href="preview.youngcartOrderUrl" target="_blank" rel="noopener noreferrer">
             영카트 주문관리에서 처리

@@ -245,7 +245,7 @@ async function submitDelete(): Promise<void> {
 
 function caseLabel(quoteId: string): string {
   const item = previewItems.value.find((entry) => entry.quoteId === quoteId);
-  return item?.preview?.case.caseNo ?? `Case #${quoteId}`;
+  return item?.preview?.case.caseNo ?? `진행 건 #${quoteId}`;
 }
 
 function close(): void {
@@ -273,7 +273,7 @@ const onOpenChange = (open: boolean): void => {
         <DialogTitle>
           <span class="flex items-center gap-2">
             <TriangleAlertIcon class="text-destructive size-5" />
-            선택한 SmartBOM Case {{ quoteIds.length }}건을 확인합니다
+            선택한 SmartBOM 진행 건 {{ quoteIds.length }}건을 확인합니다
           </span>
         </DialogTitle>
       </DialogHeader>
@@ -284,7 +284,7 @@ const onOpenChange = (open: boolean): void => {
           class="text-muted-foreground flex items-center justify-center gap-2 py-14 text-sm"
         >
           <Spinner />
-          주문·발주·선적·파일 관계를 Case별로 확인하는 중…
+          주문·발주·선적·파일 관계를 진행 건별로 확인하는 중…
         </p>
         <Alert v-else-if="previewQuery.isError.value" variant="destructive">
           <AlertTitle>삭제 영향을 불러오지 못했습니다. 잠시 후 다시 확인해 주세요.</AlertTitle>
@@ -377,7 +377,7 @@ const onOpenChange = (open: boolean): void => {
                   </ul>
                 </template>
                 <template v-else>
-                  <p class="text-destructive font-mono text-xs">Case #{{ item.quoteId }}</p>
+                  <p class="text-destructive font-mono text-xs">진행 건 #{{ item.quoteId }}</p>
                   <p class="text-destructive mt-1 text-xs font-medium">
                     {{ item.error ?? '삭제 영향을 조회하지 못했습니다.' }}
                   </p>
@@ -431,7 +431,7 @@ const onOpenChange = (open: boolean): void => {
         <DialogTitle>
           <span class="flex items-center gap-2">
             <TriangleAlertIcon class="text-destructive size-5" />
-            선택한 Case {{ candidateItems.length }}건의 최종 삭제 대상을 확인합니다
+            선택한 진행 건 {{ candidateItems.length }}건의 최종 삭제 대상을 확인합니다
           </span>
         </DialogTitle>
       </DialogHeader>
@@ -440,8 +440,8 @@ const onOpenChange = (open: boolean): void => {
         <Alert variant="destructive">
           <AlertTitle>되돌릴 수 없는 일괄 삭제입니다.</AlertTitle>
           <AlertDescription>
-            원본 BOM, 분석·후보, RFQ·회신, 발주 데이터와 소유 파일을 복원할 수 없습니다. 각 Case는 실행 직전에 다시
-            검증하며, 상태가 바뀐 Case는 건너뛰고 결과에 표시합니다.
+            원본 BOM, 분석·후보, RFQ·회신, 발주 데이터와 소유 파일을 복원할 수 없습니다. 각 진행 건은 실행 직전에 다시
+            검증하며, 상태가 바뀐 진행 건은 건너뛰고 결과에 표시합니다.
           </AlertDescription>
         </Alert>
 
@@ -471,7 +471,7 @@ const onOpenChange = (open: boolean): void => {
                 <span class="text-destructive">결제 이력·주문 {{ paidOrderForceItems.length }}건도 강제 삭제</span>
               </FieldTitle>
               <FieldDescription>
-                해당 Case의 영카트 주문, 장바구니 행, 쿠폰·포인트·PG 로컬 로그를 삭제하고 차감 재고를 복원합니다. 외부
+                해당 진행 건의 영카트 주문, 장바구니 행, 쿠폰·포인트·PG 로컬 로그를 삭제하고 차감 재고를 복원합니다. 외부
                 결제사 승인 취소·환불은 별도로 처리해야 합니다.
               </FieldDescription>
             </FieldContent>
@@ -487,7 +487,7 @@ const onOpenChange = (open: boolean): void => {
             v-model="reason"
             rows="3"
             maxlength="1000"
-            placeholder="중복 등록된 Case 일괄 정리 등"
+            placeholder="중복 등록된 진행 건 일괄 정리 등"
           />
         </div>
 
@@ -517,7 +517,7 @@ const onOpenChange = (open: boolean): void => {
           <Spinner v-if="deleteCases.isPending.value" />
           {{
             deleteCases.isPending.value
-              ? 'Case별 관련 데이터 삭제 중…'
+              ? '진행 건별 관련 데이터 삭제 중…'
               : executionItems.length === 0
                 ? '결제 주문 강제 삭제 체크 필요'
                 : resetMode
@@ -539,7 +539,7 @@ const onOpenChange = (open: boolean): void => {
 
       <DialogScrollBody class="space-y-3">
         <Alert v-if="result.deleted.length > 0" variant="success">
-          <AlertTitle>SmartBOM Case {{ result.deleted.length }}건을 영구 삭제했습니다.</AlertTitle>
+          <AlertTitle>SmartBOM 진행 건 {{ result.deleted.length }}건을 영구 삭제했습니다.</AlertTitle>
           <AlertDescription>
             품목 {{ resultImpact.quoteItems }}건 · RFQ {{ resultImpact.rfqs }}건 · 발주 {{ resultImpact.pos }}건 · QR 포장
             {{ resultImpact.shipmentPackages }}건 · 추적 이력 {{ resultImpact.shipmentPackageEvents }}건 · 엔진 잡
@@ -576,8 +576,8 @@ const onOpenChange = (open: boolean): void => {
         <p v-if="result.deleted.length > 0" class="text-muted-foreground text-xs">
           {{
             resetMode
-              ? '요청대로 삭제된 Case의 SmartBOM 감사기록을 남기지 않았습니다.'
-              : '삭제된 각 Case에 관리자·공통 사유·삭제 영향의 최소 감사기록을 보존했습니다.'
+              ? '요청대로 삭제된 진행 건의 SmartBOM 감사기록을 남기지 않았습니다.'
+              : '삭제된 각 진행 건에 관리자·공통 사유·삭제 영향의 최소 감사기록을 보존했습니다.'
           }}
         </p>
       </DialogScrollBody>

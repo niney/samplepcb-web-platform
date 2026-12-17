@@ -189,7 +189,7 @@ describe.skipIf(!OPTED_IN)('SMT 부품 견적(BOM) 만들기 — 로컬 개발 �
     await row.getByText('만드는 중').first().waitFor({ timeout: 15_000 });
     await snap(page, 'smt-bom-build-running');
     // 분석 → 시트 계산 → 공급사 확인 → 수량 → 부품 Case. 공급사 조회가 나가므로 넉넉히 기다린다.
-    await row.getByText(/BOM Case #\d+/).waitFor({ timeout: 600_000 });
+    await row.getByText(/BOM 진행 건 #\d+/).waitFor({ timeout: 600_000 });
     expect(await row.getByTestId('smt-bom-build').count()).toBe(0);
     await snap(page, 'smt-bom-build-linked');
   }, 660_000);

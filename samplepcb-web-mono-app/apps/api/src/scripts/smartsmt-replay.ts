@@ -53,7 +53,7 @@ async function printParts(orderId: string): Promise<void> {
   const order = await prisma.spSmtOrder.findUnique({ where: { orderId }, select: { id: true } });
   if (order === null) return;
   for (const part of await loadSmtParts(order.id)) {
-    const state = part.refId !== null ? `Case #${String(part.refId)} — ${part.summary ?? ''}` : part.requested ? `없음(${part.blockReason ?? '?'})` : '시키지 않음';
+    const state = part.refId !== null ? `진행 건 #${String(part.refId)} — ${part.summary ?? ''}` : part.requested ? `없음(${part.blockReason ?? '?'})` : '시키지 않음';
     console.log(`  ${part.kind}: ${state}`);
   }
 }

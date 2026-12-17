@@ -201,7 +201,7 @@ onBeforeUnmount(() => {
               :to="{ name: 'admin-pcb-case', params: { id: String(props.projectId) } }"
               class="rounded-md border border-blue-200 px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-50"
             >
-              PCB Case 열기 →
+              PCB 진행 건 열기 →
             </RouterLink>
             <button
               type="button"

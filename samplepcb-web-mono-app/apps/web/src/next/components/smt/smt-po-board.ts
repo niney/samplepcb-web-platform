@@ -20,7 +20,7 @@ interface StateView {
   action?: string;
 }
 const STATES: Readonly<Record<SmtPoRowState, StateView>> = {
-  no_case: { label: 'Case 없음', variant: 'danger', action: '처리하기' },
+  no_case: { label: '진행 건 없음', variant: 'danger', action: '처리하기' },
   rfq_none: { label: '견적요청 전', variant: 'warning', action: '견적요청' },
   rfq_waiting: { label: '협력사 회신 대기', variant: 'info' },
   rfq_select: { label: '협력사 선정 필요', variant: 'warning', action: '발주하기' },

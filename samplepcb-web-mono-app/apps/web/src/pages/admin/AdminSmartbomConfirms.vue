@@ -62,7 +62,7 @@ const deltaText = (value: number | null): string => {
       <div>
         <p class="text-xs font-bold uppercase tracking-wider text-sky-600">After payment · D43</p>
         <h1 class="mt-1 text-2xl font-bold text-gray-950">부품 확인</h1>
-        <p class="mt-1 text-sm text-gray-500">결제 뒤 재고 소진·MOQ 증가로 고객에게 물은 요청입니다. 적용·정산은 Case 상세의 부품 확인 패널에서 합니다.</p>
+        <p class="mt-1 text-sm text-gray-500">결제 뒤 재고 소진·MOQ 증가로 고객에게 물은 요청입니다. 적용·정산은 진행 건 상세의 부품 확인 패널에서 합니다.</p>
       </div>
       <div v-if="counts !== null" class="rounded-xl border border-sky-200 bg-sky-50 px-4 py-2 text-sm text-sky-900">
         처리 필요 <b class="ml-1 text-lg tabular-nums">{{ counts.needs_action }}</b>건
@@ -86,7 +86,7 @@ const deltaText = (value: number | null): string => {
 
     <form class="mt-4 flex gap-2" role="search" @submit.prevent="applySearch">
       <label class="sr-only" for="bom-confirm-search">부품 확인 요청 검색</label>
-      <input id="bom-confirm-search" v-model="searchDraft" class="min-w-0 flex-1 rounded-xl border border-gray-300 bg-surface px-4 py-2.5 text-sm" placeholder="Case명·고객 ID·고객명·주문번호·Case 번호 검색">
+      <input id="bom-confirm-search" v-model="searchDraft" class="min-w-0 flex-1 rounded-xl border border-gray-300 bg-surface px-4 py-2.5 text-sm" placeholder="건명·고객 ID·고객명·주문번호·진행 건 번호 검색">
       <button type="submit" class="shrink-0 rounded-xl bg-gray-900 px-4 py-2.5 text-sm font-bold text-white">검색</button>
     </form>
 
@@ -102,7 +102,7 @@ const deltaText = (value: number | null): string => {
         <thead class="bg-gray-50 text-left text-gray-500">
           <tr>
             <th class="px-3 py-2">상태</th>
-            <th class="px-3 py-2">Case</th>
+            <th class="px-3 py-2">진행 건</th>
             <th class="px-3 py-2">고객</th>
             <th class="px-3 py-2">문제</th>
             <th class="px-3 py-2">요청·기한</th>
@@ -146,7 +146,7 @@ const deltaText = (value: number | null): string => {
                 :to="{ name: 'admin-legacy-smartbom-case', params: { id: row.quoteId }, query: { from: 'confirms' }, hash: `#bomc-admin-${row.id}` }"
                 class="rounded-lg border border-sky-300 px-3 py-1.5 font-bold text-sky-700 hover:bg-sky-50"
               >
-                Case 열기
+                진행 건 열기
               </RouterLink>
             </td>
           </tr>

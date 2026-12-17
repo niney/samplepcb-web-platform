@@ -69,7 +69,7 @@ const sendReplied = async (
       buildPcbRfqRepliedEmail({
         ...mail,
         targetUrl: pcbAdminCaseUrl(rfq.specId.toString()),
-        targetLabel: 'Case 상세 열기',
+        targetLabel: '진행 건 상세 열기',
       }),
       meta,
     );

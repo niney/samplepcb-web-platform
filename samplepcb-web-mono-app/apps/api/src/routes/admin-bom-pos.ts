@@ -116,7 +116,7 @@ const RECOVERY_ERROR_MESSAGE: Record<string, string> = {
   NOT_PAID: '결제 확인된 주문만 대체발주할 수 있습니다.',
   RFQ_ITEM_NOT_FOUND: '선택한 협력사 회신을 찾을 수 없습니다.',
   INVALID_CANDIDATE: '재고와 회신 수량이 확인된 다른 협력사를 선택해 주세요.',
-  TARGET_ALREADY_ISSUED: '이 Case에 이미 발주된 협력사에는 별도 대체발주할 수 없습니다.',
+  TARGET_ALREADY_ISSUED: '이 진행 건에 이미 발주된 협력사에는 별도 대체발주할 수 없습니다.',
   PARTNER_COUNTRY_REQUIRED: '대체 협력사의 국가 정보를 먼저 등록해 주세요.',
   FX_RATE_UNAVAILABLE: '외화 발주에 쓸 환율을 가져오지 못했습니다 — 견적요청 비교 화면에서 환율을 입력해 주세요.',
 };

@@ -89,7 +89,7 @@ export const smtLogiSenderText = (row: AdminSmtLogiRowType): string => {
   if (row.supply === 'customer') return '고객';
   const front = smtLogiFrontLeg(row);
   if (front !== null) return row.legs.length > 1 ? `${front.partnerName} 외 ${String(row.legs.length - 1)}곳` : front.partnerName;
-  return row.state === 'received' ? '직접 구매' : row.state === 'direct_waiting' ? 'Case 없음' : '';
+  return row.state === 'received' ? '직접 구매' : row.state === 'direct_waiting' ? '진행 건 없음' : '';
 };
 
 /** 운송 — 운송사와 송장, 아래 줄에 국내 · 국외와 수단. */

@@ -355,7 +355,7 @@ const progressTone = (item: { orderedQty: number; scannedQty: number }): string 
         <span class="rounded px-1.5 py-0.5 text-xs font-bold" :class="lastProgress.complete ? (lastProgress.overReceived ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700') : 'bg-amber-100 text-amber-700'">
           {{ lastProgress.overReceived ? '초과 입고' : lastProgress.complete ? '전량 입고' : `입고 ${lastProgress.scannedTotal}/${lastProgress.orderedTotal}` }}
         </span>
-        <RouterLink :to="{ name: 'admin-legacy-smartbom-case', params: { id: lastProgress.quoteId }, query: { from: 'logistics' } }" class="ml-auto text-xs font-semibold text-blue-700 underline">Case 열기</RouterLink>
+        <RouterLink :to="{ name: 'admin-legacy-smartbom-case', params: { id: lastProgress.quoteId }, query: { from: 'logistics' } }" class="ml-auto text-xs font-semibold text-blue-700 underline">진행 건 열기</RouterLink>
         <button
           v-if="canComplete"
           type="button"
@@ -370,7 +370,7 @@ const progressTone = (item: { orderedQty: number; scannedQty: number }): string 
         <span v-else-if="lastProgress.overReceived" class="text-[10px] text-red-700">초과분을 취소하면 입고 완료 처리할 수 있습니다</span>
       </div>
       <p v-if="completedInfo !== null && completedInfo.poId === lastProgress.poId" class="mt-1 rounded bg-emerald-100 px-2 py-1 text-xs font-semibold text-emerald-800" data-testid="receiving-completed">
-        입고 완료 — 선적 #{{ completedInfo.shipmentId }} · QR 포장 {{ completedInfo.packages }}개(스캔 {{ completedInfo.scans }}건){{ completedInfo.poConfirmedNow ? ' · 구매 완료 처리 포함' : '' }}. 선적·배송 "입고 완료" 탭과 Case 에 반영됐습니다.
+        입고 완료 — 선적 #{{ completedInfo.shipmentId }} · QR 포장 {{ completedInfo.packages }}개(스캔 {{ completedInfo.scans }}건){{ completedInfo.poConfirmedNow ? ' · 구매 완료 처리 포함' : '' }}. 선적·배송 "입고 완료" 탭과 진행 건에 반영됐습니다.
       </p>
       <table class="mt-2 w-full text-xs">
         <thead class="text-left text-gray-500"><tr><th class="py-1 pr-3">MPN</th><th class="py-1 pr-3">공급사 품번</th><th class="py-1 pr-3 text-right">발주</th><th class="py-1 pr-3 text-right">입고</th><th class="py-1 text-right">스캔</th></tr></thead>

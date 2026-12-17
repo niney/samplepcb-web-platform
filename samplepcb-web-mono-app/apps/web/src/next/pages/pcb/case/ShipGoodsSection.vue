@@ -116,7 +116,7 @@ const statusLabel = (s: AdminPcbShipmentViewType): string =>
               v-if="!r.mine"
               variant="adm-outline"
               size="adm-xs"
-              :title="`다른 Case(고객 ${customerLabel(r.item)})의 발주 — 같은 선적으로 나갑니다. 그 Case 를 선적·배송 상세로 엽니다.`"
+              :title="`다른 진행 건(고객 ${customerLabel(r.item)})의 발주 — 같은 선적으로 나갑니다. 그 진행 건을 선적·배송 상세로 엽니다.`"
               data-ship-goods-open
               @click="openMateCase(r.item.specId)"
             >

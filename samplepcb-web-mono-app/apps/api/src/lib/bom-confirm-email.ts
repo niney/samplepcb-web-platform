@@ -165,7 +165,7 @@ export function buildBomConfirmAnsweredEmail(p: BomConfirmAnsweredEmailParams): 
         ${esc(p.customerName === '' ? '고객' : p.customerName)}님의 부품 확인 요청 회신이 ${p.byAdmin ? '대리 기록되었습니다' : '도착했습니다'}.
       </p>
       <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;">
-        ${cell('Case', `${esc(p.quoteTitle)} <span style="color:#8593ab;">(${esc(p.caseNo)})</span>`)}
+        ${cell('진행 건', `${esc(p.quoteTitle)} <span style="color:#8593ab;">(${esc(p.caseNo)})</span>`)}
         ${rows}
         ${cell('정산', money)}
         ${p.note === null || p.note.trim() === '' ? '' : cell('고객 의견', esc(p.note))}
@@ -175,7 +175,7 @@ export function buildBomConfirmAnsweredEmail(p: BomConfirmAnsweredEmailParams): 
     html: shell(
       '부품 확인 회신 — 적용·정산이 필요합니다',
       body,
-      'Case 열기',
+      '진행 건 열기',
       bomConfirmAdminCaseUrl(p.quoteId),
       '관리자 알림 — 고객 선택을 적용하고 정산을 마쳐 주세요.',
     ),

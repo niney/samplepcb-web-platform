@@ -172,7 +172,7 @@ function openMail(q: AdminBomQuoteSummaryType): void {
 
     <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2">
       <p class="text-xs text-gray-500">
-        현재 페이지에서 Case를 체크해 함께 삭제할 수 있습니다.
+        현재 페이지에서 진행 건을 체크해 함께 삭제할 수 있습니다.
         <b v-if="selectedCount > 0" class="ml-1 text-gray-800">{{ selectedCount }}건 선택</b>
       </p>
       <button
@@ -196,14 +196,14 @@ function openMail(q: AdminBomQuoteSummaryType): void {
               <input
                 type="checkbox"
                 class="size-4 accent-red-600"
-                aria-label="현재 페이지 Case 전체 선택"
+                aria-label="현재 페이지 진행 건 전체 선택"
                 :checked="allRowsSelected"
                 :indeterminate="someRowsSelected"
                 :disabled="rows.length === 0"
                 @change="toggleAllRows"
               >
             </th>
-            <th class="whitespace-nowrap px-4 py-2.5">Case</th>
+            <th class="whitespace-nowrap px-4 py-2.5">진행 건</th>
             <th class="px-4 py-2.5">견적명</th>
             <th class="px-4 py-2.5">고객</th>
             <th class="whitespace-nowrap px-4 py-2.5">품목(선정)</th>
@@ -293,7 +293,7 @@ function openMail(q: AdminBomQuoteSummaryType): void {
                 class="rounded-md border border-blue-200 px-2.5 py-[3px] text-xs font-semibold text-blue-700 hover:bg-blue-50"
                 @click.stop="openCase(q.id)"
               >
-                Case 열기
+                진행 건 열기
               </button>
             </td>
           </tr>

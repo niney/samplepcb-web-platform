@@ -312,11 +312,11 @@ async function run(target: Target, job: Job, actor: string, log: FastifyBaseLogg
     detailOf(await api.send('PATCH', path(quoteId), { setQty: want.setQty, spareQty: want.spareQty, procurementMode: want.procurementMode }));
   }
 
-  job.step = '부품 Case 를 만드는 중';
+  job.step = '부품 진행 건을 만드는 중';
   const made = await createSmtPart(target.orderRowId, 'parts', actor, log, { bomQuoteId: BigInt(quoteId) });
   if (!made.ok && made.error !== 'ALREADY_EXISTS') {
     const labels: Readonly<Record<string, string | undefined>> = SMT_PART_BLOCK_LABELS;
-    throw new BuildError(`부품 Case 를 만들지 못했습니다 — ${labels[made.error] ?? made.error}`);
+    throw new BuildError(`부품 진행 건을 만들지 못했습니다 — ${labels[made.error] ?? made.error}`);
   }
   log.info({ orderId: target.orderId, bomQuoteId: quoteId, by: actor }, 'smartsmt: 부품 견적 만들기 — 부품 파트를 이었다');
 }

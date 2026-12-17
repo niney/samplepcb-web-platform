@@ -126,7 +126,7 @@ const bareTitle = (title: string): string => title.replace(/^\[SMT\]\s*/, '');
 
 <template>
   <div class="flex flex-col">
-    <PageHeader title="발주" inline description="구매 담당의 큐 — 발주서 발행·상세 조작은 Case 상세의 발주 패널에서 합니다." />
+    <PageHeader title="발주" inline description="구매 담당의 큐 — 발주서 발행·상세 조작은 진행 건 상세의 발주 패널에서 합니다." />
 
     <QueueTabs v-model="tab" :tabs="tabs" variant="pill" class="mt-[22px]" />
 
@@ -148,7 +148,7 @@ const bareTitle = (title: string): string => title.replace(/^\[SMT\]\s*/, '');
           <TableRow>
             <TableHead>주문번호</TableHead>
             <TableHead>고객명</TableHead>
-            <TableHead>Case</TableHead>
+            <TableHead>진행 건</TableHead>
             <TableHead>주문 금액</TableHead>
             <TableHead><span class="sr-only">작업</span></TableHead>
           </TableRow>
@@ -239,7 +239,7 @@ const bareTitle = (title: string): string => title.replace(/^\[SMT\]\s*/, '');
         <TableHeader>
           <TableRow>
             <TableHead>발주번호</TableHead>
-            <TableHead>Case</TableHead>
+            <TableHead>진행 건</TableHead>
             <TableHead>구매처</TableHead>
             <TableHead>품목</TableHead>
             <TableHead>발주 금액</TableHead>

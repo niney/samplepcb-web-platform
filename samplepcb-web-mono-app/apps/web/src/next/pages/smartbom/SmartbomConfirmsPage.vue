@@ -100,7 +100,7 @@ const deltaText = (value: number | null): string => {
     <PageHeader
       title="부품 확인"
       inline
-      description="결제 뒤 재고 소진·MOQ 증가로 고객에게 물은 요청입니다. 적용·정산은 Case 상세의 부품 확인 패널에서 합니다."
+      description="결제 뒤 재고 소진·MOQ 증가로 고객에게 물은 요청입니다. 적용·정산은 진행 건 상세의 부품 확인 패널에서 합니다."
     />
 
     <QueueTabs v-model="tab" :tabs="tabs" variant="pill" class="mt-[22px]" />
@@ -109,7 +109,7 @@ const deltaText = (value: number | null): string => {
       v-model="searchDraft"
       variant="boxed"
       class="mt-4"
-      placeholder="Case명·고객 ID·고객명·주문번호"
+      placeholder="건명·고객 ID·고객명·주문번호"
       @search="applySearch"
     />
 
@@ -131,7 +131,7 @@ const deltaText = (value: number | null): string => {
       <TableHeader>
         <TableRow>
           <TableHead>상태</TableHead>
-          <TableHead>Case</TableHead>
+          <TableHead>진행 건</TableHead>
           <TableHead>고객</TableHead>
           <TableHead>문제</TableHead>
           <TableHead>요청기한</TableHead>
@@ -195,7 +195,7 @@ const deltaText = (value: number | null): string => {
           </TableCell>
           <TableCell class="text-right">
             <Button variant="adm-outline" size="adm-xs" as-child>
-              <RouterLink :to="smartbomCaseTo(row.quoteId, 'confirms', `#bomc-admin-${String(row.id)}`)" title="Case 상세의 이 요청으로 엽니다">
+              <RouterLink :to="smartbomCaseTo(row.quoteId, 'confirms', `#bomc-admin-${String(row.id)}`)" title="진행 건 상세의 이 요청으로 엽니다">
                 주문 상세
                 <span class="relative ml-0.5 h-1.5 w-[3px] shrink-0">
                   <img :src="rowChevron" alt="" class="absolute inset-[-8.33%_-23.57%_-8.33%_-16.67%] block max-w-none">

@@ -88,7 +88,7 @@ const rows = computed(() =>
       dueAt: smtLogiDay(smtLogiDueAt(row)),
       receivedAt: smtLogiDay(smtLogiReceivedAt(row)),
       primary: action.primary && !closed.value,
-      actionLabel: action.primary && !closed.value ? action.label : 'Case 열기',
+      actionLabel: action.primary && !closed.value ? action.label : '진행 건 열기',
       caseTo: action.caseTo,
       legs:
         row.legs.length < 2
@@ -120,7 +120,7 @@ const legsOpen = ref(true);
 <template>
   <SectionCard title="입고 현황" flush data-testid="smt-logi-table">
     <template #meta>
-      <span class="text-foreground" data-testid="smt-logi-count">{{ countText }}</span> — 선적 처리와 입고 확인은 각 Case 에서 합니다
+      <span class="text-foreground" data-testid="smt-logi-count">{{ countText }}</span> — 선적 처리와 입고 확인은 각 진행 건에서 합니다
     </template>
     <template #notice>
       <NoticeBand v-if="fulfillment.error !== null" tone="destructive" role="alert" data-testid="smt-logi-error">{{ fulfillment.error.text }}</NoticeBand>

@@ -300,14 +300,14 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 10호 — 일괄 삭제 혼합 성
     const trigger = page.getByRole('button', { name: '선택 5건 영구 삭제', exact: true });
     await trigger.click();
     const impact = page.getByRole('dialog', {
-      name: '선택한 SmartBOM Case 5건을 확인합니다',
+      name: '선택한 SmartBOM 진행 건 5건을 확인합니다',
       exact: true,
     });
     await impact.waitFor({ state: 'visible', timeout: 30_000 });
     await expectFocusInside(impact, '일괄 1차 영향 확인');
     expect(await page.evaluate(() => document.body.style.overflow)).toBe('hidden');
     await impact.getByText('보호되거나 조회하지 못한 2건은 삭제하지 않고 목록에 남깁니다.', { exact: true }).waitFor();
-    await impact.getByText(`Case #${retry.quoteId}`, { exact: true }).waitFor();
+    await impact.getByText(`진행 건 #${retry.quoteId}`, { exact: true }).waitFor();
 
     const retryButton = impact.getByRole('button', { name: '삭제 영향 다시 확인', exact: true });
     await retryButton.waitFor({ state: 'visible' });
@@ -329,10 +329,10 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 10호 — 일괄 삭제 혼합 성
   test('J03. 결제 강제 선택·재확인 → 한 Case를 stale로 만든 뒤 일괄 실행', async (ctx) => {
     if (stale === null) return ctx.skip();
     const page = adminView.page;
-    const impact = page.getByRole('dialog', { name: '선택한 SmartBOM Case 5건을 확인합니다' });
+    const impact = page.getByRole('dialog', { name: '선택한 SmartBOM 진행 건 5건을 확인합니다' });
     await impact.getByRole('button', { name: '삭제·강제 가능 4건 계속', exact: true }).click();
     const confirm = page.getByRole('dialog', {
-      name: '선택한 Case 4건의 최종 삭제 대상을 확인합니다',
+      name: '선택한 진행 건 4건의 최종 삭제 대상을 확인합니다',
       exact: true,
     });
     await confirm.waitFor({ state: 'visible' });
@@ -435,7 +435,7 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 10호 — 일괄 삭제 혼합 성
     const trigger = page.getByRole('button', { name: '선택 1건 영구 삭제', exact: true });
     await trigger.click();
     const impact = page.getByRole('dialog', {
-      name: '선택한 SmartBOM Case 1건을 확인합니다',
+      name: '선택한 SmartBOM 진행 건 1건을 확인합니다',
       exact: true,
     });
     await impact.waitFor({ state: 'visible' });

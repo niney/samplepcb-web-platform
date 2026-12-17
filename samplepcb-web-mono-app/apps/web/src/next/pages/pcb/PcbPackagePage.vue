@@ -119,7 +119,7 @@ const fmtDateTime = (iso: string): string => new Date(iso).toLocaleString('ko-KR
         <div class="flex flex-wrap gap-2 border-t px-4 py-3">
           <Button as-child>
             <RouterLink :to="{ name: NEXT_PCB_ROUTES.case, params: { id: detail.specId }, query: { from: 'qr' } }">
-              Case 상세 열기
+              진행 건 상세 열기
               <ArrowRightIcon />
             </RouterLink>
           </Button>

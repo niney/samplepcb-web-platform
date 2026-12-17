@@ -501,7 +501,7 @@ const rawPreview = computed(() =>
       </template>
       <template #actions>
         <Button variant="link" size="sm" as-child>
-          <RouterLink :to="smartbomCaseTo(lastProgress.quoteId, 'logistics')">Case 열기</RouterLink>
+          <RouterLink :to="smartbomCaseTo(lastProgress.quoteId, 'logistics')">진행 건 열기</RouterLink>
         </Button>
         <Button
           v-if="canComplete"
@@ -521,7 +521,7 @@ const rawPreview = computed(() =>
         <NoticeBand tone="success" class="font-medium" data-testid="receiving-completed">
           입고 완료 — 선적 #{{ completedInfo.shipmentId }} · QR 포장 {{ completedInfo.packages }}개(스캔 {{ completedInfo.scans }}건){{
             completedInfo.poConfirmedNow ? ' · 구매 완료 처리 포함' : ''
-          }}. 선적·배송 "입고 완료" 탭과 Case 에 반영됐습니다.
+          }}. 선적·배송 "입고 완료" 탭과 진행 건에 반영됐습니다.
         </NoticeBand>
       </template>
       <Table>

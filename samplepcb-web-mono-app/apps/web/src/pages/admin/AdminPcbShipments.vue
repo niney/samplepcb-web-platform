@@ -302,7 +302,7 @@ function openCase(specId: number): void {
       <template v-if="tab === 'to_ship'">
         <p class="text-sm text-gray-500">
           생산이 끝났는데 아직 발송이 시작되지 않은 발주서입니다 — 발송 생성은 협력사 포털이
-          원칙이고, 관리자는 Case 상세에서 대행할 수 있습니다.
+          원칙이고, 관리자는 진행 건 상세에서 대행할 수 있습니다.
         </p>
         <div class="overflow-x-auto rounded-xl border border-gray-200 bg-surface shadow-sm">
           <table class="min-w-full divide-y divide-gray-200 text-sm">
@@ -500,7 +500,7 @@ function openCase(specId: number): void {
                     <span
                       v-if="row.caseRefPending"
                       class="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700"
-                      title="협력사가 발송 참조번호(Case ID)를 기다리고 있습니다 — Case 선적 줄에서 입력하세요."
+                      title="협력사가 발송 참조번호(Case ID)를 기다리고 있습니다 — 진행 건의 선적 줄에서 입력하세요."
                     >Case ID 요청</span>
                   </td>
                   <td v-if="mi === 0" :rowspan="row.members.length" class="whitespace-nowrap px-4 py-2.5 align-top">
@@ -521,7 +521,7 @@ function openCase(specId: number): void {
                       class="rounded-md border border-blue-200 px-2.5 py-[3px] text-xs font-semibold text-blue-700 hover:bg-blue-50"
                       @click.stop="openCase(m.specId)"
                     >
-                      Case 열기 →
+                      진행 건 열기 →
                     </button>
                   </td>
                 </tr>
@@ -531,7 +531,7 @@ function openCase(specId: number): void {
                   {{
                     filters.q !== ''
                       ? '검색과 일치하는 발송이 없습니다.'
-                      : '해당 상태의 발송이 없습니다 — 발송은 협력사 포털(또는 Case 상세 대행)에서 시작합니다.'
+                      : '해당 상태의 발송이 없습니다 — 발송은 협력사 포털(또는 진행 건 상세 대행)에서 시작합니다.'
                   }}
                 </td>
               </tr>
@@ -680,7 +680,7 @@ function openCase(specId: number): void {
                   class="ml-1 rounded-md border border-blue-200 px-2.5 py-[3px] text-xs font-semibold text-blue-700 hover:bg-blue-50"
                   @click.stop="openCase(item.specId)"
                 >
-                  Case →
+                  진행 건 →
                 </button>
               </td>
             </tr>

@@ -35,7 +35,7 @@ const shop = computed(() => smtShopOrderBadge(props.item.shopOrder));
         <RouterLink
           v-if="track.to !== null"
           :to="track.to"
-          :title="`${track.badge.hint} — 눌러서 Case 열기`"
+          :title="`${track.badge.hint} — 눌러서 진행 건 열기`"
           :data-testid="`smt-row-track-${track.kind}`"
           @click.stop
         >

@@ -84,7 +84,7 @@ const openMate = (quoteId: number | undefined): void => {
               <p class="text-adm-ink-4 flex items-center gap-1.5 text-xs leading-4 whitespace-nowrap tabular-nums">
                 <span>PO-{{ r.item.poId }}</span>
                 <span v-if="r.item.quoteId !== undefined">(Q{{ r.item.quoteId }})</span>
-                <span v-if="r.mine">· 이 Case</span>
+                <span v-if="r.mine">· 이 진행 건</span>
               </p>
             </div>
           </TableCell>
@@ -105,7 +105,7 @@ const openMate = (quoteId: number | undefined): void => {
               v-if="!r.mine"
               variant="adm-outline"
               size="adm-xs"
-              :title="`다른 Case(고객 ${r.item.mbId ?? ''})의 발주서 — 같은 선적으로 나갑니다. 그 Case 를 선적·배송 상세로 엽니다.`"
+              :title="`다른 진행 건(고객 ${r.item.mbId ?? ''})의 발주서 — 같은 선적으로 나갑니다. 그 진행 건을 선적·배송 상세로 엽니다.`"
               data-ship-goods-open
               @click="openMate(r.item.quoteId)"
             >

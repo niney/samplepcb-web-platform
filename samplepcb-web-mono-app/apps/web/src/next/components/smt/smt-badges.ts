@@ -49,20 +49,20 @@ const TRACK_HINT: Readonly<Record<SmtPartKind, Readonly<Record<SmtTrackStep, str
     waiting: '협력사 견적요청 전',
     working: '협력사 견적 진행 중 — 확정가 등록 전',
     confirmed: '확정가 등록됨',
-    unlinked: '이어진 PCB Case 없음 — 금액은 견적 상세에서 직접 넣습니다',
+    unlinked: '이어진 PCB 진행 건 없음 — 금액은 견적 상세에서 직접 넣습니다',
   },
   // 메탈마스크는 SMT 견적을 막지 않는다(§19) — 확정 전이면 SmartSMT 금액으로 보낸다.
   stencil: {
     waiting: '협력사 견적요청 전 — SMT 견적은 SmartSMT 금액으로 보낼 수 있습니다',
     working: '협력사 견적 진행 중 — 공급가 등록 전(SMT 견적은 SmartSMT 금액으로 보낼 수 있습니다)',
     confirmed: '공급가 등록됨',
-    unlinked: '이어진 메탈마스크 Case 없음 — 금액은 견적서의 값을 씁니다',
+    unlinked: '이어진 메탈마스크 진행 건 없음 — 금액은 견적서의 값을 씁니다',
   },
   parts: {
     waiting: '부품 검토 시작 전',
     working: '부품 검토 중 — 고객 회신 확정 전',
     confirmed: '고객 회신 확정됨',
-    unlinked: '이어진 BOM Case 없음 — 금액은 견적 상세에서 직접 넣습니다',
+    unlinked: '이어진 BOM 진행 건 없음 — 금액은 견적 상세에서 직접 넣습니다',
   },
 };
 
