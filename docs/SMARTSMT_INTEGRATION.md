@@ -2098,9 +2098,28 @@ SmartSMT 가 "담당자가 재전달하는 견적서 부분을 수정했다"며 
 | 1절 `confirmed_envelope` 의 `quote_id` | 받은 견적서의 번호 그대로(= 한 건 조회의 `quote_id`) |
 | 5절 `quote_id` 31자 | 100자까지 그대로 보관. 실물로 확인(14.0) |
 
-**시험** — 단위: `lib/smartsmt-review.test.ts`(staff_edits · 바꾼 부품 8건) · `lib/smartsmt-part-selections.test.ts`(8건) · `lib/smartsmt-orders.test.ts`(주문 요청 판정 · 기록 · 부품 싣기) · `routes/smartsmt-orders.test.ts`(새 칸 · 주문 요청 주소). API 단위 전체 2,031건 통과. 실견적 141줄 — `.tmp/smteyes/try-v15-selections.ts`. e2e 는 아직 안 돌렸다(로컬 DB · API 꺼짐).
+**시험** — 단위: `lib/smartsmt-review.test.ts`(staff_edits · 바꾼 부품 8건) · `lib/smartsmt-part-selections.test.ts`(8건) · `lib/smartsmt-orders.test.ts`(주문 요청 판정 · 기록 · 부품 싣기) · `routes/smartsmt-orders.test.ts`(새 칸 · 주문 요청 주소). API 단위 전체 2,031건 통과. 실견적 141줄 — `.tmp/smteyes/try-v15-selections.ts`. e2e 는 아직 안 돌렸다(로컬 DB · API 꺼짐) — 대신 아래 실측.
 
 **운영** — `prisma migrate deploy` 1본(`20261212230000_smartsmt_order_request` — `sp_smt_order` 에 열 4개, 모두 NULL 허용) + API · 웹 재배포. 배포 뒤 SmartSMT 에 회신 문서 `docs/SMARTSMT_CONFIRM_REPLY.html`(판 0.1 — 본문 `.tmp/smt-tools/confirm-reply-body.html`, 빌드 `build-confirm-reply.cjs`)을 전달한다.
+
+**배포 뒤 실측(2026-12-12 밤, new — 시험 의뢰 `85ad48652b3e`, 사용자 "배포했으니 실측")**
+
+관리자 화면은 Aside 로 눌렀고(스크립트 `.tmp/smteyes/d-*.js`), 읽기 주소 · 주문 요청은 SmartSMT 서버처럼 불렀다(`.tmp/smteyes/check-v15-order.ts`).
+
+| 본 것 | 결과 |
+|---|---|
+| 읽기 주소의 새 칸(확정 전) | 목록 · 한 건에 `order_requested_at: null` · `order_state: "NONE"` |
+| 주문 요청 — 확정 전 | 409 `NOT_CONFIRMED` |
+| 주문 요청 — 잘못된 요청 | `send_stage` 틀림 400 · 주소 ≠ 본문 `order_id` 400 · 남의 회원 404 |
+| 확정까지 — 화면에서 | PCB Case #21415 [확정가 등록] 330,000원 → 부품 Case #1846 [검토 시작] · BOM 10행을 Walsin `0402X104K500CT` → Murata `GRM155R61H104KE14D` 로 변경 · 품목 확인 49건 · [고객 회신 확정](이메일 끔) 932,465원 → SMT 견적의 「견적 확정」에 PCB 300,000원 · 부품 932,465원이 트랙 확정가로 들어옴 → 빈 줄 SMT-P03 30,000 · SMT-P04 0, SMT-P01 40,000→45,000 넣고 [확정] = 3,302,463원 |
+| `staff_edits`(한 건 조회) | **8건** — `quote.lines[code=SMT-P01|SMT-P03|SMT-P04].amount` · `blocks[block=PCB].amount` · `blocks[block=PARTS].amount` · `…lines[row_idx=1].mpn` · `.manufacturer` · `.supplier_sku`(판매처는 같은 digikey 라 안 실림). 확정 합계 = 관리자 화면의 합계 |
+| 주문 요청 — 확정 뒤 | 확정 시각 1초 앞 · 다른 견적번호 → 409 `CONFIRM_CHANGED` / 그대로 → 200 `duplicate: false` / 한 번 더 → 200 `duplicate: true`(처음 받은 시각) |
+| 읽기 주소 · 관리자 화면 | `order_requested_at` 에 받은 시각. 목록 「주문 요청」 · 상세 머리 「고객 주문 요청」 배지(툴팁에 시각) |
+| 다시 확정(SMT-P01 46,000 → 3,303,770원) | `order_requested_at` 이 null 로 돌아가고 배지가 사라짐. 예전 확정 시각으로 보낸 요청 → 409 `CONFIRM_CHANGED` |
+| SmartSMT 쪽(`smteyes /api/orders/{id}`, GET 만) | `CONFIRMED` · 확정 합계 3,303,770 · 바꾼 부품(Murata)이 이미 전달된다. 다만 확정 견적서에서 `quote` 만 꺼내 `confirmed_quote` 로 넘기고 있어 **맨 위 `staff_edits` 는 아직 넘어가지 않는다** — 회신 문서 4장에 적었다 |
+
+- 못 본 것: `ORDER_LOCKED`(시험 의뢰를 주문하지 않았다) · `order_state` 의 CART · ORDERED · CANCELED.
+- **new 에 남긴 시험 상태** — 의뢰 `85ad48652b3e`: PCB Case 확정가 330,000원(시험 값) · 부품 Case 회신 완료(메일 미발송, 미매칭 8건 예외 수용) · SMT 견적 확정 3,303,770원 · 주문 요청은 지난 요청(지금 null). 그 회원(관리자 계정)의 견적관리에 주문 가능으로 보인다. SmartSMT 가 붙여 볼 견본으로 남겨 둔다 — 지우려면 관리자 SMT 주문 삭제.
 
 **남은 것** — ① SmartSMT 가 주문 요청 · `staff_edits` 를 붙인 뒤 왕복 확인 ② 가져오기 409 `ORDER_CHANGING` 의 안내 문구("잠시 뒤 다시") ③ `header.selected`(rate_key)를 관리자 화면에서 쓸지.
 
@@ -2538,3 +2557,25 @@ SmartSMT 가 "담당자가 재전달하는 견적서 부분을 수정했다"며 
 **시험** — 단위: `smartsmt-assembly`(키팅 · 조립 안 시킨 의뢰 · 다른 의뢰 기다림) · `smartsmt-queue` · `smartsmt-delivery` · `smartsmt-badges` · `admin-smt`. e2e: `smt-production`(새로 — 한 주문에 의뢰 둘을 담아 먼저 시작 · 되돌리기 · 기다림 · 배송 · 송장 찾기까지 화면으로) · `smt-assembly` · `smt-eq` · `smt-badges` · `smt-lifecycle-combos`(조립을 시키지 않은 조합은 단계 없이 배송) · `smt-lifecycle-turnkey`. 작업지시서(12-17): 단위 `smartsmt-work-order` · `smartsmt-work-check`, e2e 는 `smt-lifecycle-turnkey` T08-2 가 화면으로(한 줄 확인 · 풀기 · 사유 · 모두 확인 · 작업예정일 · 인쇄), 나머지 여정은 `confirmSmtWorkOrder` 로 지나간다.
 
 **운영** — 12-16 분은 DB 변경 없음. **12-17 분은 `prisma migrate deploy` 1본**(`20261217120000_smartsmt_work_check` — 표 하나 · NULL 허용 열 하나). API · 웹을 함께 재배포한다(목록 · 배지의 칸 이름이 바뀌었다). 배포 때 이미 자재가 다 들어와 있던 의뢰는 자재 검수에서 시작한다.
+
+## 24. PCB 사양이 오지 않는 견적 — SmartSMT 요청 (2026-12-16)
+
+**실측** — 같은 계정(admin)으로 smteyes 에서 두 주문을 견적 요청해 개발 서버가 받은 견적서(버전 "15")와 읽기 주소의 `state` 를 견줬다(요청사항 "[연동 시험] …").
+
+| | `e4266a928ff2` (Advance, 「PCB Spec」을 고쳐 저장) | `16707cdbf1b2` (Standard, 고치지 않음 · 143,000원) |
+|---|---|---|
+| `header.user_edits.pcb_spec_inputs` | 26칸 | **키가 없다** |
+| PCB 블록 `detail.price_inputs` | 24칸 | `currentOrderType` · `layers` · `qty` 3칸 |
+| `state.user_edits.pcb_spec_inputs` | 있음 | 없음 |
+| 관리자 SMT 상세 「PCB 제작」 | 사양 21칸 | 층수 · 수량 · 거버에서 잰 크기만, 출처 "고객 입력이 오지 않음" |
+| 자동으로 만든 PCB Case | #21419 사양 전부 | #21421 층수 · 크기만 — 협력사에 견적을 물을 수 없다 |
+
+- smteyes 「PCB Spec」 창은 값을 바꾸기 전에는 **Save 가 꺼져 있다** — 기본값을 그대로 쓰면 사양이 `user_edits` 에 남지 않고 견적서 · `state` 어디에도 실리지 않는다. 화면에는 20칸이 다 보인다.
+- 고치지 않았는데 `price_basis` 는 `USER_SPEC` 이다 — 143,000원이 어떤 사양으로 나온 값인지 우리 쪽에서 확인할 수 없다.
+- **우리 쪽 처리는 맞다** — `readSmtPcb` · `smtPcbSpecOf` 는 `pcb_spec_inputs` → `price_inputs` 순으로 읽고, 받은 것은 빠짐없이 보인다(§12.3 의 "사양 없는 견적도 있다"가 이 경우).
+- 관리자 상세의 PCB 금액 「미정」은 별개 — PCB 금액은 PCB Case 확정가에서 온다(§13.8). SmartSMT 금액은 「SmartSMT 원본」 보기에 있다.
+
+**요청서** — `docs/SMARTSMT_PCB_SPEC_REQUEST.html`(판 0.1, 전달 전). 요청 1: PCB 를 시킨 견적서에는 `pcb_spec_inputs` 를 항상(기본값 포함 · `currentKind` 포함, 칸 모양은 지금과 같게 — 받는 쪽 변경 없음). 요청 2: `detail.price_inputs` 에 가격을 물은 값 전부. 물음 2: 기본값 = GerberEye 가 값을 낸 사양인가 · `price_basis` 기준.
+만드는 법: `.tmp/smt-tools/pcb-spec-request-body.html` → `node .tmp/smt-tools/build-pcb-spec-request.cjs <리포 루트>`(인증 요청서의 style).
+
+**시험 흔적(개발 서버)** — 위 두 의뢰와 함께 생긴 PCB Case #21419 · #21421, BOM Case #1874 · #1876, 메탈마스크 Case #21420 · #21422. SmartSMT 가 재현해 볼 수 있게 회신 전까지 두는 것이 낫다.
