@@ -147,6 +147,7 @@ export async function analyzeEqFile(
   const warnings: string[] = [...extract.warnings];
 
   let draft: PcbEqDraftType | null = null;
+  let defaultedOptions: number[] = [];
   let lastProblem = '';
   for (let attempt = 1; attempt <= 2 && draft === null; attempt += 1) {
     let text: string;
@@ -159,12 +160,15 @@ export async function analyzeEqFile(
       const { value } = parseEqJson(text, extractJsonObject);
       // items 배열이 아예 없으면 "문항 0개"가 아니라 잘못된 출력이다(coerce 는 너그러워 빈 초안을 만든다).
       const shaped = typeof value === 'object' && value !== null && Array.isArray((value as { items?: unknown }).items);
-      const coerced = shaped ? coerceEqDraft(value, imageIds) : { draft: null, report: { rawValid: false, fixes: [] } };
+      const coerced = shaped
+        ? coerceEqDraft(value, imageIds)
+        : { draft: null, report: { rawValid: false, fixes: [], defaultedOptions: [] } };
       if (coerced.draft === null) {
         lastProblem = 'AI 출력이 문항 초안 모양(계약)이 아닙니다';
         continue;
       }
       draft = coerced.draft;
+      defaultedOptions = coerced.report.defaultedOptions;
       const fixes = [...new Set(coerced.report.fixes)];
       if (fixes.length > 0) warnings.push(`AI 출력 정리: ${fixes.join(', ')}`);
     } catch (err) {
@@ -179,12 +183,20 @@ export async function analyzeEqFile(
   const push = (idx: number, code: PcbEqAiFlagType['code'], detail: string): void => {
     flags[idx]?.push({ code, detail: clip(detail) });
   };
+  // 원문에 선택지가 없던 확인형 문항 — 기본 선택지를 넣었으니 관리자가 공장 질문에 맞는지 본다.
+  for (const idx of defaultedOptions) {
+    push(idx, 'structure', '원문에 선택지가 없어 기본 선택지(A 수용합니다 · B 직접 지시하겠습니다)를 넣었습니다 — 질문에 맞는지 확인해 주세요');
+  }
 
   const tpl = parseEqTemplate(extract);
   let header = draft.header;
   if (tpl.draft !== null) {
-    const uncertain = new Set(tpl.uncertain.map(normNo));
-    for (const [idx, diffs] of structureFlags(draft, tpl.draft, uncertain, warnings)) push(idx, 'structure', diffs.join(' / '));
+    // 표 규칙이 머리글은 찾았지만 문항을 하나도 못 읽었으면(질문 머리글 칸과 실제 질문 칸이 어긋난 양식 —
+    // 2026-12 운영 资料问题点确认书) 견줄 대상이 없다 — 견주면 모든 문항에 '이 번호 없음' 헛경보가 붙는다.
+    if (tpl.draft.items.length > 0) {
+      const uncertain = new Set(tpl.uncertain.map(normNo));
+      for (const [idx, diffs] of structureFlags(draft, tpl.draft, uncertain, warnings)) push(idx, 'structure', diffs.join(' / '));
+    }
     // 머리 보충 — LLM 이 비운 칸만(문항 줄에만 날짜가 있는 양식에서 작성일을 null 로 두는 실측).
     header = {
       customerPartNo: header.customerPartNo ?? tpl.draft.header.customerPartNo,

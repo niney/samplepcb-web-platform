@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { PCB_EQ_ITEM_CATEGORIES, PcbEqDraft } from '@sp/api-contract';
 import { categoryFromText, glossaryHonored, glossaryMatches } from './glossary';
 import {
+  EQ_CONFIRM_DEFAULT_OPTIONS,
   EQ_PARSE_PROMPT_VERSION,
   buildEqParsePrompt,
   buildEqTranslatePrompt,
@@ -106,10 +107,25 @@ describe('coerceEqDraft — 지어내지 않는 가벼운 정리', () => {
     expect(draft).not.toBeNull();
     expect(PcbEqDraft.safeParse(draft).success).toBe(true);
     expect(draft?.header.customerPartNo).toBeNull();
-    expect(draft?.items).toHaveLength(1);
+    expect(draft?.items).toHaveLength(2);
     expect(draft?.items[0]).toMatchObject({ factoryNo: '1', category: 'other', figureRefs: ['img-1'] });
     expect(draft?.items[0]?.options.map((o) => o.key)).toEqual(['A']);
-    expect(report.fixes).toEqual(expect.arrayContaining(['번호 숫자→문자', '모르는 유형 hole→other', '빈 선택지 제거', '선택지 없는 문항 제거', '모르는 그림 id 제거']));
+    // 선택지가 없던 확인형 문항은 버리지 않고 기본 선택지(수용 / 직접 지시)를 넣어 알린다(2026-12 운영 no_items 2건).
+    expect(draft?.items[1]?.options).toEqual([
+      { key: 'A', label: '수용합니다', labelOrig: null, recommended: false, requiresComment: false },
+      { key: 'B', label: '직접 지시하겠습니다(의견 작성)', labelOrig: null, recommended: false, requiresComment: true },
+    ]);
+    expect(report.defaultedOptions).toEqual([1]);
+    expect(report.fixes).toEqual(
+      expect.arrayContaining(['번호 숫자→문자', '모르는 유형 hole→other', '빈 선택지 제거', '선택지 없는 문항 — 기본 선택지(수용/직접 지시)', '모르는 그림 id 제거']),
+    );
+  });
+  it('기본 선택지는 복사본이다 — 한 문항을 고쳐도 다른 문항·상수가 바뀌지 않는다', () => {
+    const q = (n: string) => ({ factoryNo: n, category: 'other', question: `질문 ${n}`, questionOrig: `Q${n}, please confirm if OK`, options: [], figureRefs: [] });
+    const { draft, report } = coerceEqDraft({ header: {}, items: [q('1'), q('2')] }, []);
+    expect(report.defaultedOptions).toEqual([0, 1]);
+    expect(draft?.items[0]?.options).not.toBe(draft?.items[1]?.options);
+    expect(draft?.items[0]?.options[0]).not.toBe(EQ_CONFIRM_DEFAULT_OPTIONS[0]);
   });
   it('계약을 지킨 출력은 그대로 통과', () => {
     const { draft, report } = coerceEqDraft(gold.draft, ['img-1', 'img-2', 'img-3', 'img-4', 'img-5']);

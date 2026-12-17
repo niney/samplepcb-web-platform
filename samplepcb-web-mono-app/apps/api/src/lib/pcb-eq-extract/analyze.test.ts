@@ -2,12 +2,14 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import CFB from 'cfb';
+import ExcelJS from 'exceljs';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { PcbEqDraft, type PcbEqDraftType } from '@sp/api-contract';
 import { EQ_PARSE_PROMPT_VERSION, analyzeEqFile, type EqChat } from './analyze';
 import { extractEqWorkbook } from './extract';
 import type { EqGold } from './probe-score';
+import { parseEqTemplate } from './template';
 
 // analyzeEqFile(D20 P2) — 러너가 부르는 진입점. LLM 은 가짜 chat 으로 갈음한다(정답 초안을 그대로, 또는 비틀어 돌려준다).
 
@@ -90,6 +92,55 @@ describe('analyzeEqFile — 성공', () => {
     expect(res.warnings.join(' ')).toContain('빈 선택지 제거');
     expect(res.warnings.join(' ')).toContain('모르는 그림 id 제거');
     expect(res.itemFlags.flat()).toEqual([]);
+  });
+  it('선택지 없는 확인형 문항만 있어도 no_items 가 아니다 — 기본 선택지를 넣고 그 문항에 structure 표시', async () => {
+    // 资料问题点确认书 양식(2026-12 운영 실측): 「Please confirm if it is OK」 만 있고 A/B 선택지가 없다.
+    const d = clone(a.gold.draft);
+    for (const it of d.items) it.options = [];
+    const res = await analyzeEqFile({ buf: a.buf, fileName: a.gold.file }, fakeChat(JSON.stringify(d)));
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.draft.items).toHaveLength(a.gold.draft.items.length);
+    for (const [idx, it] of res.draft.items.entries()) {
+      expect(it.options.map((o) => [o.key, o.requiresComment])).toEqual([['A', false], ['B', true]]);
+      expect(res.itemFlags[idx]?.some((f) => f.code === 'structure' && f.detail.includes('기본 선택지'))).toBe(true);
+    }
+    expect(res.warnings.join(' ')).toContain('선택지 없는 문항 — 기본 선택지');
+  });
+  it('표 규칙이 머리글만 찾고 문항을 못 읽은 양식은 견주지 않는다 — 「이 번호 없음」 헛경보 없음', async () => {
+    // 资料问题点确认书 모양(2026-12 운영 실측을 본뜬 합성): 머리글 '问题描述'는 C열, 실제 질문은 D열, 선택지 없음.
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('问题点');
+    ws.getCell('A1').value = '资料问题点确认书';
+    ws.getCell('A4').value = 'NO.';
+    ws.getCell('B4').value = '项目';
+    ws.getCell('C4').value = '问题描述';
+    ws.getCell('G4').value = '附件';
+    ws.getCell('I4').value = '客户回复结果';
+    ws.getCell('A5').value = 1;
+    ws.getCell('D5').value = 'The window size for the finger opening, please confirm if it is OK.';
+    ws.getCell('A6').value = 2;
+    ws.getCell('D6').value = 'PI dimensions, please confirm if they are OK.';
+    const buf = Buffer.from(await wb.xlsx.writeBuffer());
+    const tpl = parseEqTemplate(extractEqWorkbook(buf, 'confirm.xlsx'));
+    expect(tpl.draft).not.toBeNull(); // 전제: 표 규칙은 머리글은 찾고
+    expect(tpl.draft?.items).toHaveLength(0); //       문항은 못 읽는다
+
+    const llm = {
+      header: { customerPartNo: null, factoryPartNo: null, issuedOn: null },
+      items: [
+        { factoryNo: '1', category: 'soldermask', questionOrig: 'The window size for the finger opening, please confirm if it is OK.', question: '핑거 오픈 크기가 괜찮은지 확인해 주십시오.', options: [], figureRefs: [] },
+        { factoryNo: '2', category: 'other', questionOrig: 'PI dimensions, please confirm if they are OK.', question: 'PI 치수가 괜찮은지 확인해 주십시오.', options: [], figureRefs: [] },
+      ],
+    };
+    const res = await analyzeEqFile({ buf, fileName: 'confirm.xlsx' }, fakeChat(JSON.stringify(llm)));
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.draft.items.map((i) => i.factoryNo)).toEqual(['1', '2']);
+    for (const f of res.itemFlags) {
+      expect(f.map((x) => x.detail).join(' ')).not.toContain('이 번호의 문항이 없습니다');
+      expect(f.some((x) => x.detail.includes('기본 선택지'))).toBe(true);
+    }
   });
 });
 

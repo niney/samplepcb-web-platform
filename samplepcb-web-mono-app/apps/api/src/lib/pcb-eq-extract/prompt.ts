@@ -282,16 +282,30 @@ export interface EqCoerceReport {
   rawValid: boolean;
   /** 고친 것들(숫자 번호→문자, 빈 선택지 제거, 모르는 그림 id 제거 …). */
   fixes: string[];
+  /** 원문에 선택지가 없어 기본 선택지(EQ_CONFIRM_DEFAULT_OPTIONS)를 넣은 문항 — 결과 items 의 순번(0 기준). */
+  defaultedOptions: number[];
 }
 
 /**
+ * 원문에 선택지가 없는 **확인형 문항**(「OK 인지 확인해 주세요」·「동의하십니까」 — 资料问题点确认书 양식 등)의 기본 선택지.
+ * 문구는 고객 입장(D20 P2 결정과 같은 말), 원문 문구는 없다(labelOrig null). 템플릿 파서가 선택지를 못 찾을 때
+ * '확인'을 넣는 것과 같은 자리다 — 문항을 버리면 이런 양식은 문항 0개(no_items)로 끝난다(2026-12 운영 실측 2건).
+ */
+export const EQ_CONFIRM_DEFAULT_OPTIONS: readonly PcbEqItemOptionType[] = [
+  { key: 'A', label: '수용합니다', labelOrig: null, recommended: false, requiresComment: false },
+  { key: 'B', label: '직접 지시하겠습니다(의견 작성)', labelOrig: null, recommended: false, requiresComment: true },
+];
+
+/**
  * LLM 출력(이미 JSON 으로 파싱된 값)을 계약 모양으로 다듬는다 — 가벼운 형 변환·빈 값 제거·모르는 그림 id 제거만.
- * 내용을 지어내지 않는다: 질문이 비면 문항을 버리고, 선택지가 하나도 안 남으면 문항을 버린다.
+ * 내용을 지어내지 않는다: 질문이 비면 문항을 버린다. 선택지가 하나도 없으면 문항은 남기고 기본 선택지
+ * (수용 / 직접 지시)를 넣은 뒤 `defaultedOptions` 로 알린다 — 분석기가 그 문항에 검토 표시를 붙인다.
  */
 export function coerceEqDraft(raw: unknown, knownImageIds: readonly string[]): { draft: PcbEqDraftType | null; report: EqCoerceReport } {
   const rawValid = PcbEqDraft.safeParse(raw).success;
   const fixes: string[] = [];
-  if (!isRecord(raw)) return { draft: null, report: { rawValid, fixes: ['최상위가 객체가 아님'] } };
+  const defaultedOptions: number[] = [];
+  if (!isRecord(raw)) return { draft: null, report: { rawValid, fixes: ['최상위가 객체가 아님'], defaultedOptions } };
   const known = new Set(knownImageIds);
   const h = isRecord(raw.header) ? raw.header : {};
   const nonEmpty = (v: unknown): string | null => {
@@ -337,9 +351,10 @@ export function coerceEqDraft(raw: unknown, knownImageIds: readonly string[]): {
         requiresComment: o.requiresComment === true,
       });
     }
-    if (options.length === 0) {
-      fixes.push('선택지 없는 문항 제거');
-      continue;
+    const defaulted = options.length === 0;
+    if (defaulted) {
+      fixes.push('선택지 없는 문항 — 기본 선택지(수용/직접 지시)');
+      options.push(...EQ_CONFIRM_DEFAULT_OPTIONS.map((o) => ({ ...o })));
     }
     if (!Array.isArray(it.figureRefs)) fixes.push('figureRefs 누락');
     const refs = (Array.isArray(it.figureRefs) ? (it.figureRefs as unknown[]) : []).map(str).filter((s): s is string => s !== null);
@@ -353,9 +368,14 @@ export function coerceEqDraft(raw: unknown, knownImageIds: readonly string[]): {
       options: options.slice(0, 8),
       figureRefs: [...new Set(goodRefs)].slice(0, 10),
     });
+    if (defaulted) defaultedOptions.push(items.length - 1);
   }
-  const parsed = PcbEqDraft.safeParse({ header, items: items.slice(0, 60) });
-  return { draft: parsed.success ? parsed.data : null, report: { rawValid, fixes } };
+  const kept = items.slice(0, 60);
+  const parsed = PcbEqDraft.safeParse({ header, items: kept });
+  return {
+    draft: parsed.success ? parsed.data : null,
+    report: { rawValid, fixes, defaultedOptions: defaultedOptions.filter((i) => i < kept.length) },
+  };
 }
 
 const squash = (s: string): string => s.replace(/\s+/g, '').toLowerCase();
