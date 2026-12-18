@@ -1,13 +1,16 @@
 import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import {
-  ADMIN_BOM_LIVE_SUPPLIERS,
+  ADMIN_BOM_RFQ_SELECTIONS_REJECTED,
   AdminBomPartnerFxBody,
   AdminBomRfqListResponse,
   AdminBomQuotePartnerStockResponse,
   AdminBomRfqReplyResponse,
   AdminBomRfqSelectionBody,
   AdminBomRfqSelectionResponse,
+  AdminBomRfqSelectionsBody,
+  AdminBomRfqSelectionsRejected,
+  AdminBomRfqSelectionsResponse,
   AdminBomRfqSendBody,
   AdminBomRfqSendResponse,
   AdminBomSupplierRefreshResponse,
@@ -19,7 +22,7 @@ import {
 import { loadQuoteItemPartnerHolders } from '../lib/partner-parts';
 import { prisma } from '../lib/prisma';
 import {
-  applyPartnerRfqSelection,
+  applyAdminRfqSelections,
   applyQuotePartnerFx,
   diffSendRfqs,
   loadAdminRfqs,
@@ -30,6 +33,7 @@ import {
   saveRfqReply,
   toAdminRfqView,
   validateRfqPartners,
+  type AdminRfqSelectionsResult,
 } from '../lib/bom-rfq';
 import {
   buildBomRfqRequestEmail,
@@ -39,7 +43,6 @@ import {
 } from '../lib/rfq-email';
 import { engineFetch } from '../lib/engine-client';
 import {
-  applyQuoteCandidateSelection,
   getAdminBomSupplierAttemptSummaries,
   getAdminBomSupplierComparisonRows,
   getAdminBomSupplierRefreshTargets,
@@ -531,7 +534,56 @@ export const adminBomRfqRoutes: FastifyPluginCallbackZod = (fastify, _opts, done
     },
   );
 
-  // ── POST — 행별 협력사 회신 선정/해제(스냅샷 박제 + 서버 재계산) ────────────
+  // ── POST — 공급사 비교의 선정/해제(스냅샷 박제 + 서버 재계산) ────────────────
+  // 일괄(rfq-selections)이 본 경로다 — 비교 화면의 「선정 적용」이 바뀐 행을 한 번에 보낸다.
+  // 단건(rfq-selection)은 같은 코어를 한 건짜리로 부른다(판정·저장 경로 단일).
+  const selectionGuardReply = (
+    outcome: Exclude<AdminRfqSelectionsResult, { result: 'ok' | 'rejected' | 'quote-not-found' }>,
+  ) =>
+    outcome.result === 'invalid-status'
+      ? {
+          error: 'INVALID_QUOTE_STATUS',
+          message: statusGuardMessage(
+            outcome.status,
+            '회신 확정 전(검토 중)에만 선정을 변경할 수 있습니다.',
+          ),
+        }
+      : {
+          error: 'SUPPLIER_REFRESH_RUNNING',
+          message: '공급사 최신 시세 확인이 완료된 뒤 선정해 주세요.',
+        };
+
+  fastify.post(
+    '/bom-quotes/:id/rfq-selections',
+    {
+      schema: {
+        params: IdParams,
+        body: AdminBomRfqSelectionsBody,
+        response: {
+          200: AdminBomRfqSelectionsResponse,
+          409: z.union([AdminBomRfqSelectionsRejected, ApiError]),
+        },
+      },
+    },
+    async (request, reply) => {
+      const outcome = await applyAdminRfqSelections(
+        request.params.id,
+        request.body.changes,
+        request.user.mbId,
+      );
+      if (outcome.result === 'quote-not-found') return reply.notFound('견적을 찾을 수 없습니다');
+      if (outcome.result === 'rejected') {
+        return reply.status(409).send({
+          error: ADMIN_BOM_RFQ_SELECTIONS_REJECTED,
+          message: `선정할 수 없는 행이 ${String(outcome.failures.length)}개 있어 아무것도 적용하지 않았습니다 — 회신과 공급사 시세를 새로고침해 주세요.`,
+          failures: outcome.failures,
+        });
+      }
+      if (outcome.result !== 'ok') return reply.status(409).send(selectionGuardReply(outcome));
+      return { result: true as const, data: { applied: outcome.applied } };
+    },
+  );
+
   fastify.post(
     '/bom-quotes/:id/rfq-selection',
     {
@@ -542,70 +594,23 @@ export const adminBomRfqRoutes: FastifyPluginCallbackZod = (fastify, _opts, done
       },
     },
     async (request, reply) => {
-      const quote = await prisma.spBomQuote.findUnique({ where: { id: request.params.id } });
-      if (quote === null) return reply.notFound('견적을 찾을 수 없습니다');
-      if (quote.status !== 'requested' && quote.status !== 'reviewing') {
+      const outcome = await applyAdminRfqSelections(
+        request.params.id,
+        [request.body],
+        request.user.mbId,
+      );
+      if (outcome.result === 'quote-not-found') return reply.notFound('견적을 찾을 수 없습니다');
+      if (outcome.result === 'rejected') {
+        const reason = outcome.failures[0]?.reason ?? 'item-not-found';
         return reply.status(409).send({
-          error: 'INVALID_QUOTE_STATUS',
-          message: statusGuardMessage(
-            quote.status,
-            '회신 확정 전(검토 중)에만 선정을 변경할 수 있습니다.',
-          ),
+          error: reason.toUpperCase().replaceAll('-', '_'),
+          message:
+            reason === 'fx-unavailable'
+              ? '외화 회신에 쓸 환율을 가져오지 못했습니다 — 비교 화면에서 환율을 입력한 뒤 선정해 주세요.'
+              : '선정에 실패했습니다 — 회신과 공급사 시세를 새로고침해 주세요.',
         });
       }
-      if (request.body.kind === 'supplier' && quote.enrichStatus === 'searching') {
-        return reply.status(409).send({
-          error: 'SUPPLIER_REFRESH_RUNNING',
-          message: '공급사 최신 시세 확인이 완료된 뒤 선정해 주세요.',
-        });
-      }
-      if (request.body.kind === 'partner') {
-        const partnerResult = await applyPartnerRfqSelection(
-          quote.id,
-          BigInt(request.body.itemId),
-          request.body.rfqItemId === null ? null : BigInt(request.body.rfqItemId),
-          request.user.mbId,
-        );
-        if (partnerResult !== 'ok') {
-          return reply.status(409).send({
-            error: partnerResult.toUpperCase().replaceAll('-', '_'),
-            message:
-              partnerResult === 'fx-unavailable'
-                ? '외화 회신에 쓸 환율을 가져오지 못했습니다 — 비교 화면에서 환율을 입력한 뒤 선정해 주세요.'
-                : '선정에 실패했습니다 — 회신과 공급사 시세를 새로고침해 주세요.',
-          });
-        }
-        return { result: true as const };
-      }
-      const supplierBody = request.body;
-      const supplierResult = await prisma.$transaction(async (tx) => {
-        const selectionResult = await applyQuoteCandidateSelection(
-          quote.id,
-          BigInt(supplierBody.itemId),
-          supplierBody.candidateKey,
-          supplierBody.offerKey,
-          request.user.mbId,
-          {
-            source: 'admin',
-            requireCurrentSelection: true,
-            allowedSuppliers: ADMIN_BOM_LIVE_SUPPLIERS,
-            transaction: tx,
-          },
-        );
-        if (selectionResult === 'ok') {
-          await tx.spBomQuoteItem.updateMany({
-            where: { id: BigInt(supplierBody.itemId), quoteId: quote.id },
-            data: { selectedRfqItemId: null },
-          });
-        }
-        return selectionResult;
-      }, { maxWait: 10_000, timeout: 60_000 });
-      if (supplierResult !== 'ok') {
-        return reply.status(409).send({
-          error: supplierResult.toUpperCase().replaceAll('-', '_'),
-          message: '선정에 실패했습니다 — 회신과 공급사 시세를 새로고침해 주세요.',
-        });
-      }
+      if (outcome.result !== 'ok') return reply.status(409).send(selectionGuardReply(outcome));
       return { result: true as const };
     },
   );

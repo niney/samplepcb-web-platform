@@ -19,6 +19,8 @@ export class ApiRequestError extends Error {
   constructor(
     readonly status: number,
     readonly payload: ApiErrorType | null,
+    /** 서버가 보낸 오류 본문 원문 — 코드·메시지 말고 더 실린 것(예: 선정할 수 없는 행 목록)을 읽을 때 쓴다. */
+    readonly body: unknown = null,
   ) {
     super(payload?.message ?? `API 요청 실패 (HTTP ${String(status)})`);
     this.name = 'ApiRequestError';
@@ -71,7 +73,7 @@ function toApiErrorPayload(body: unknown): ApiErrorType | null {
 async function parseJson<T>(res: Response, schema: Schema<T>): Promise<T> {
   if (!res.ok) {
     const body: unknown = await res.json().catch(() => null);
-    throw new ApiRequestError(res.status, toApiErrorPayload(body));
+    throw new ApiRequestError(res.status, toApiErrorPayload(body), body);
   }
   const json: unknown = await res.json();
   return schema.parse(json);

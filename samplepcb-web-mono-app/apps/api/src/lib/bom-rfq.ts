@@ -1,11 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import type { SpBomQuoteItem, SpBomRfq, SpBomRfqItem, SpPartner } from '@prisma/client';
+import { ADMIN_BOM_LIVE_SUPPLIERS } from '@sp/api-contract';
 import type {
   AdminBomRfqItemViewType,
+  AdminBomRfqSelectionBodyType,
   AdminBomRfqViewType,
   BomPartnerFxCurrencyType,
   BomPartnerFxRatesType,
+  BomQuoteItemType,
   BomQuoteSelectedOfferType,
   BomRfqChildSelectionType,
   BomRfqChildViewType,
@@ -29,8 +32,17 @@ import {
   roundBomAmount,
   roundBomUnitPrice,
 } from './bom-fx';
-import { getPcbExchangeRate } from './exchange-rate';
-import { computeQuote, filterActiveQuoteItems, persistQuoteComputed, toItemDto } from './bom-quote';
+import { getBomQuoteRuntimeConfig, getPcbExchangeRate } from './exchange-rate';
+import {
+  changedQuoteItemIds,
+  computeQuote,
+  filterActiveQuoteItems,
+  persistQuoteComputed,
+  stageQuoteCandidateSelection,
+  toItemDto,
+  type QuoteCandidateSelectionStageFailure,
+  type QuoteSelectionEventDraft,
+} from './bom-quote';
 import { toCapabilities } from './partner';
 
 // ── 협력사 RFQ 코어 — 설계 docs/SMARTBOM_PARTNER_RFQ.md §2 ──────────────────
@@ -849,36 +861,37 @@ export const applyQuotePartnerFx = async (
   return 'ok';
 };
 
-// ── 행별 협력사 회신 선정(§2.2) — 스냅샷 박제 + 서버 재계산 + 감사 이벤트 ────
+// ── 공급사 비교·선정(§2.2·§6.46) — 스냅샷 박제 + 서버 재계산 + 감사 이벤트 ──────
 // 회신은 원장(sp_bom_rfq_item)에 살아 있고, 선정 시에만 selectedOffer 로 박제한다
 // (snapshot-freeze). 회신 단가는 수량 구간이 없으므로 전 수량 단일가 사다리로 박제해
 // 수량 변경 재계산에서도 단가가 유지된다.
-export type PartnerSelectionResult =
-  | 'ok'
-  | 'quote-not-found'
-  | 'item-not-found'
+//
+// 비교 화면의 「선정 적용」은 바뀐 행을 한 번에 보낸다. 행마다 요청을 따로 받아 그때마다 견적의
+// 모든 행을 다시 쓰던 때는 걸리는 시간이 (바꾼 행 수 × 견적 행 수)로 늘었다(운영 141행 견적에서
+// 한 행에 0.45초, 137행에 62초). 여기서는 견적을 한 번 읽어 메모리에서 모두 적용하고, 합계를 한 번
+// 내고, 값이 달라진 행만 쓴다. 한 행이라도 안 되면 아무것도 적용하지 않는다.
+export type PartnerSelectionFailure =
   | 'rfq-item-not-found'
   | 'not-priced'
   // 외화 회신인데 이 견적에 그 통화의 환율이 없다 — 관리자가 환율을 입력해야 한다.
   | 'fx-unavailable';
 
-export const applyPartnerRfqSelection = async (
-  quoteId: bigint,
-  itemId: bigint,
-  rfqItemId: bigint | null,
-  actorId: string,
-): Promise<PartnerSelectionResult> => {
-  const quote = await prisma.spBomQuote.findUnique({
-    where: { id: quoteId },
-    include: { items: { orderBy: { rowIdx: 'asc' } }, sheets: true },
-  });
-  if (quote === null) return 'quote-not-found';
-  const targetRow = quote.items.find((row) => row.id === itemId);
-  if (targetRow === undefined) return 'item-not-found';
-
+/**
+ * 협력사 회신 선정(rfqItemId=null 이면 해제)의 메모리 적용 — `item`(DTO)을 고치고 감사 이벤트
+ * 초안을 돌려준다. 실패하면 `item` 은 그대로다.
+ */
+const stagePartnerRfqSelection = async (input: {
+  db: Pick<Prisma.TransactionClient, 'spBomRfqItem' | 'spBomQuote'>;
+  quoteId: bigint;
+  itemRow: SpBomQuoteItem;
+  item: BomQuoteItemType;
+  rfqItemId: bigint | null;
+  actorId: string;
+}): Promise<PartnerSelectionFailure | QuoteSelectionEventDraft> => {
+  const { db, quoteId, itemRow, item, rfqItemId, actorId } = input;
   let offer: BomQuoteSelectedOfferType | null = null;
   if (rfqItemId !== null) {
-    const rfqItem = await prisma.spBomRfqItem.findUnique({
+    const rfqItem = await db.spBomRfqItem.findUnique({
       where: { id: rfqItemId },
       include: { rfq: { include: { partner: true } } },
     });
@@ -887,7 +900,7 @@ export const applyPartnerRfqSelection = async (
     // 마스터딜러가 골라 자기 회신으로 올린 뒤에야 후보가 된다.
     if (
       rfqItem.rfq.quoteId !== quoteId ||
-      rfqItem.quoteItemId !== itemId ||
+      rfqItem.quoteItemId !== itemRow.id ||
       rfqItem.rfq.parentPartnerId !== 0n
     ) {
       return 'rfq-item-not-found';
@@ -896,7 +909,7 @@ export const applyPartnerRfqSelection = async (
     // 외화 회신은 견적 고정 환율로 원화 환산해 박제한다(원본은 sourcePrice). 굳힌 환율이 없으면
     // 지금 굳히고, 환율원도 없으면 선정을 막는다 — 환율 없이 박제하면 고객가가 비어 버린다.
     const currency = asBomPartnerCurrency(rfqItem.currency);
-    const fx = currency === 'KRW' ? null : await ensureQuotePartnerFx(quoteId, currency);
+    const fx = currency === 'KRW' ? null : await ensureQuotePartnerFx(quoteId, currency, db);
     offer = buildPartnerRfqOffer(
       {
         rfqItemId: rfqItem.id,
@@ -908,45 +921,229 @@ export const applyPartnerRfqSelection = async (
         stock: rfqItem.stock,
         respondedAt: rfqItem.rfq.respondedAt,
       },
-      targetRow.orderQty,
+      itemRow.orderQty,
       fx,
     );
     if (offer === null) return 'fx-unavailable';
   }
 
-  const itemsDto = quote.items.map((row) => toItemDto(row));
-  const target = itemsDto.find((item) => item.id === String(itemId));
-  if (target === undefined) return 'item-not-found';
-  const previousOffer = target.selectedOffer;
-  const previousLineTotal = target.lineTotalKrw;
+  const draft: QuoteSelectionEventDraft = {
+    itemId: item.id,
+    source: 'admin',
+    actorId,
+    previousCandidateKey: itemRow.selectedCandidateKey,
+    selectedCandidateKey: null,
+    previousMpn: itemRow.mpn,
+    selectedMpn: itemRow.mpn,
+    previousOfferKey: item.selectedOffer?.offerKey ?? null,
+    selectedOfferKey: offer?.offerKey ?? null,
+    previousLineTotalKrw: item.lineTotalKrw,
+    reasonCodes: [],
+  };
+  item.selectionSource = offer === null ? 'none' : 'partner';
+  item.selectedCandidateKey = null;
+  item.selectedOffer = offer;
+  return draft;
+};
 
-  target.selectionSource = offer === null ? 'none' : 'partner';
-  target.selectedCandidateKey = null;
-  target.selectedOffer = offer;
+export type AdminRfqSelectionFailureReason =
+  // 한 번에 같은 행을 두 번 고칠 수 없다.
+  | 'duplicate-item'
+  | 'item-not-found'
+  | PartnerSelectionFailure
+  | QuoteCandidateSelectionStageFailure;
 
-  const usdKrwRate = quote.usdKrwRateUsed === null ? null : Number(quote.usdKrwRateUsed);
-  const computed = computeQuote(itemsDto, usdKrwRate, quote.shippingFee, quote.managementFee);
-  const computedTarget = computed.items.find((item) => item.id === String(itemId));
-  await persistQuoteComputed(quoteId, computed, usdKrwRate, {
-    selectionEvent: {
-      itemId: String(itemId),
-      source: 'admin',
-      actorId,
-      previousCandidateKey: targetRow.selectedCandidateKey,
-      selectedCandidateKey: null,
-      previousMpn: targetRow.mpn,
-      selectedMpn: targetRow.mpn,
-      previousOfferKey: previousOffer?.offerKey ?? null,
-      selectedOfferKey: offer?.offerKey ?? null,
-      previousLineTotalKrw: previousLineTotal,
-      selectedLineTotalKrw: computedTarget?.lineTotalKrw ?? null,
-      reasonCodes: [],
-    },
-  });
-  // 선정 포인터는 persist 경로(dataFor) 밖 컬럼이라 별도 갱신(표시·감사 보조 포인터).
-  await prisma.spBomQuoteItem.update({
-    where: { id: itemId },
-    data: { selectedRfqItemId: rfqItemId },
-  });
-  return 'ok';
+export interface AdminRfqSelectionFailure {
+  itemId: string;
+  reason: AdminRfqSelectionFailureReason;
+}
+
+export type AdminRfqSelectionsResult =
+  | { result: 'ok'; applied: number }
+  | { result: 'quote-not-found' }
+  | { result: 'invalid-status'; status: string }
+  // 공급사 최신 시세 확인이 도는 중에는 공급사 구매 조건을 고를 수 없다.
+  | { result: 'supplier-refresh-running' }
+  | { result: 'rejected'; failures: AdminRfqSelectionFailure[] };
+
+// 한 행이라도 안 되면 트랜잭션을 되돌린다 — 그사이 굳힌 환율도 함께 되돌아간다.
+class RfqSelectionsRejected extends Error {
+  constructor(readonly failures: AdminRfqSelectionFailure[]) {
+    super('BOM RFQ selections rejected');
+  }
+}
+
+/**
+ * 공급사 비교의 선정을 한 번에 적용한다 — 협력사 회신(partner)과 공급사 구매 조건(supplier)이 섞여도 된다.
+ *
+ * 견적 행을 잠근 한 트랜잭션에서 읽기·판정·합계·저장을 끝낸다. 전부 되거나 전부 안 된다: 실패한 행이
+ * 있으면 모두 모아 돌려주고 아무것도 쓰지 않는다.
+ *
+ * 환율은 행을 하나씩 고르던 때의 결과와 같다 — 공급사 구매 조건이 하나라도 있으면 지금 환율로 모든
+ * 행을 다시 환산하고, 협력사 회신뿐이면 견적에 굳어 있는 환율을 그대로 쓴다.
+ */
+export const applyAdminRfqSelections = async (
+  quoteId: bigint,
+  changes: readonly AdminBomRfqSelectionBodyType[],
+  actorId: string,
+): Promise<AdminRfqSelectionsResult> => {
+  const hasSupplier = changes.some((change) => change.kind === 'supplier');
+  const hasPartnerReply = changes.some(
+    (change) => change.kind === 'partner' && change.rfqItemId !== null,
+  );
+  const runtimeConfig = hasSupplier ? await getBomQuoteRuntimeConfig() : null;
+  try {
+    return await prisma.$transaction(
+      async (tx): Promise<AdminRfqSelectionsResult> => {
+        // 회신 저장·견적요청 발송·관리자 부품 교체와 같은 잠금(견적 행)으로 줄을 세운다.
+        const quoteLock = await tx.$queryRaw<{ id: bigint }[]>(Prisma.sql`
+          SELECT id FROM sp_bom_quote WHERE id = ${quoteId} FOR UPDATE
+        `);
+        if (quoteLock.length === 0) return { result: 'quote-not-found' };
+        const quote = await tx.spBomQuote.findUnique({
+          where: { id: quoteId },
+          include: { items: { orderBy: { rowIdx: 'asc' } }, sheets: true },
+        });
+        if (quote === null) return { result: 'quote-not-found' };
+        if (quote.status !== 'requested' && quote.status !== 'reviewing') {
+          return { result: 'invalid-status', status: quote.status };
+        }
+        if (hasSupplier && quote.enrichStatus === 'searching') {
+          return { result: 'supplier-refresh-running' };
+        }
+
+        const activeRows = filterActiveQuoteItems(quote.items, quote.sheets);
+        const rowById = new Map(activeRows.map((row) => [String(row.id), row] as const));
+        // 저장본(비교 기준)과 고칠 사본을 따로 둔다.
+        const baseline = activeRows.map((row) => toItemDto(row));
+        const items = activeRows.map((row) => toItemDto(row));
+        const itemById = new Map(items.map((item) => [item.id, item] as const));
+        const usdKrwRate =
+          runtimeConfig !== null
+            ? runtimeConfig.usdKrwRate
+            : quote.usdKrwRateUsed === null
+              ? null
+              : Number(quote.usdKrwRateUsed);
+
+        // 공급사 구매 조건을 고르면 견적의 달러 환율이 지금 값으로 바뀐다(아래 저장). 같은 묶음에서
+        // 협력사 달러 회신의 환율을 처음 굳힌다면 그 값을 따라야 하므로(한 견적 안에서 달러는 한 값),
+        // 굳히기 전에 견적에 먼저 적는다.
+        if (runtimeConfig !== null && hasPartnerReply) {
+          await tx.spBomQuote.update({
+            where: { id: quoteId },
+            data: {
+              usdKrwRateUsed: runtimeConfig.usdKrwRate,
+              exchangeRateSnapshot:
+                runtimeConfig.exchangeRateSnapshot === null
+                  ? Prisma.DbNull
+                  : (runtimeConfig.exchangeRateSnapshot as Prisma.InputJsonValue),
+            },
+          });
+        }
+
+        const drafts: QuoteSelectionEventDraft[] = [];
+        const failures: AdminRfqSelectionFailure[] = [];
+        const seen = new Set<string>();
+        // 선정 포인터(selectedRfqItemId) — 저장 경로(dataFor) 밖 열이라 따로 갱신한다(표시·감사 보조).
+        const pointerByItemId = new Map<string, bigint | null>();
+        for (const change of changes) {
+          if (seen.has(change.itemId)) {
+            failures.push({ itemId: change.itemId, reason: 'duplicate-item' });
+            continue;
+          }
+          seen.add(change.itemId);
+          const itemRow = rowById.get(change.itemId);
+          const item = itemById.get(change.itemId);
+          if (itemRow === undefined || item === undefined) {
+            failures.push({ itemId: change.itemId, reason: 'item-not-found' });
+            continue;
+          }
+          const staged =
+            change.kind === 'partner'
+              ? await stagePartnerRfqSelection({
+                  db: tx,
+                  quoteId,
+                  itemRow,
+                  item,
+                  rfqItemId: change.rfqItemId === null ? null : BigInt(change.rfqItemId),
+                  actorId,
+                })
+              : await stageQuoteCandidateSelection({
+                  db: tx,
+                  quote,
+                  itemRow,
+                  item,
+                  candidateKey: change.candidateKey,
+                  requestedOfferKey: change.offerKey,
+                  actorId,
+                  usdKrwRate,
+                  options: {
+                    source: 'admin',
+                    requireCurrentSelection: true,
+                    allowedSuppliers: ADMIN_BOM_LIVE_SUPPLIERS,
+                  },
+                });
+          if (typeof staged === 'string') {
+            failures.push({ itemId: change.itemId, reason: staged });
+            continue;
+          }
+          drafts.push(staged);
+          pointerByItemId.set(
+            change.itemId,
+            change.kind === 'partner' && change.rfqItemId !== null ? BigInt(change.rfqItemId) : null,
+          );
+        }
+        if (failures.length > 0) throw new RfqSelectionsRejected(failures);
+        if (drafts.length === 0) return { result: 'ok', applied: 0 };
+
+        const computed = computeQuote(items, usdKrwRate, quote.shippingFee, quote.managementFee);
+        const lineTotalById = new Map(
+          computed.items.map((item) => [item.id, item.lineTotalKrw] as const),
+        );
+        await persistQuoteComputed(
+          quoteId,
+          computed,
+          usdKrwRate,
+          {
+            ...(runtimeConfig === null
+              ? {}
+              : { exchangeRateSnapshot: runtimeConfig.exchangeRateSnapshot }),
+            selectionEvents: drafts.map((draft) => ({
+              ...draft,
+              selectedLineTotalKrw: lineTotalById.get(draft.itemId) ?? null,
+            })),
+            changedItemIds: changedQuoteItemIds(baseline, computed.items),
+          },
+          tx,
+        );
+
+        const clearedItemIds: bigint[] = [];
+        for (const [itemId, rfqItemId] of pointerByItemId) {
+          const row = rowById.get(itemId);
+          if (row === undefined || row.selectedRfqItemId === rfqItemId) continue;
+          if (rfqItemId === null) {
+            clearedItemIds.push(row.id);
+            continue;
+          }
+          await tx.spBomQuoteItem.update({
+            where: { id: row.id },
+            data: { selectedRfqItemId: rfqItemId },
+          });
+        }
+        if (clearedItemIds.length > 0) {
+          await tx.spBomQuoteItem.updateMany({
+            where: { quoteId, id: { in: clearedItemIds } },
+            data: { selectedRfqItemId: null },
+          });
+        }
+        return { result: 'ok', applied: drafts.length };
+      },
+      { maxWait: 10_000, timeout: 60_000 },
+    );
+  } catch (error) {
+    if (error instanceof RfqSelectionsRejected) {
+      return { result: 'rejected', failures: error.failures };
+    }
+    throw error;
+  }
 };

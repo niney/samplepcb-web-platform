@@ -1,16 +1,19 @@
 import { computed, type Ref } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { apiGet, apiSend } from '@sp/shared';
+import { ApiRequestError, apiGet, apiSend } from '@sp/shared';
 import {
   AdminBomQuotePartnerStockResponse,
   AdminBomRfqListResponse,
   AdminBomRfqReplyResponse,
-  AdminBomRfqSelectionResponse,
+  AdminBomRfqSelectionsRejected,
+  AdminBomRfqSelectionsResponse,
   AdminBomRfqSendResponse,
   AdminBomSupplierRefreshResponse,
   apiRoutes,
   type AdminBomPartnerFxBodyType,
   type AdminBomRfqSelectionBodyType,
+  type AdminBomRfqSelectionFailureReasonType,
+  type AdminBomRfqSelectionsRejectedType,
   type AdminBomRfqSendBodyType,
   type BomRfqReplyBodyType,
 } from '@sp/api-contract';
@@ -92,17 +95,43 @@ export function useSendBomRfqs() {
 }
 
 // 행별 협력사 회신/선정 부품 공급사 통합 선정 — 서버가 스냅샷 박제+재계산.
-export function useSelectRfqReply() {
+// 비교 화면의 「선정 적용」 — 바뀐 행을 한 번에 보낸다(전부 되거나 전부 안 된다, §6.46).
+// 한 행씩 보내면 건마다 서버가 견적 전체를 다시 쓰고 화면도 건마다 다시 불러온다.
+export function useApplyRfqSelections() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ quoteId, body }: { quoteId: string; body: AdminBomRfqSelectionBodyType }) =>
-      apiSend('POST', `${base}/${quoteId}/rfq-selection`, body, AdminBomRfqSelectionResponse),
+    mutationFn: ({ quoteId, changes }: { quoteId: string; changes: AdminBomRfqSelectionBodyType[] }) =>
+      apiSend('POST', `${base}/${quoteId}/rfq-selections`, { changes }, AdminBomRfqSelectionsResponse),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['admin', 'bom-rfqs'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'bom-quotes'] });
     },
   });
 }
+
+/** 선정할 수 없는 행이 있어 묶음이 통째로 거절됐을 때의 행 목록 — 그 밖의 오류면 null. */
+export function rfqSelectionFailuresOf(
+  error: unknown,
+): AdminBomRfqSelectionsRejectedType['failures'] | null {
+  if (!(error instanceof ApiRequestError)) return null;
+  const parsed = AdminBomRfqSelectionsRejected.safeParse(error.body);
+  return parsed.success ? parsed.data.failures : null;
+}
+
+export const RFQ_SELECTION_FAILURE_LABELS: Record<AdminBomRfqSelectionFailureReasonType, string> = {
+  'duplicate-item': '같은 행이 두 번 들어 있습니다',
+  'item-not-found': '견적에서 이 행을 찾지 못했습니다',
+  'rfq-item-not-found': '협력사 회신을 찾지 못했습니다',
+  'not-priced': '회신에 단가가 없습니다',
+  'fx-unavailable': '외화 환율이 없습니다 — 환율을 입력한 뒤 선정해 주세요',
+  'candidate-not-found': '부품 후보를 찾지 못했습니다',
+  'candidate-blocked': '선정할 수 없는 후보입니다',
+  'candidate-not-exact': '품번이 정확히 일치하지 않는 후보입니다',
+  'candidate-not-current': '그사이 선정 부품이 바뀌었습니다',
+  'offer-not-found': '최신 시세에서 이 구매 조건이 사라졌습니다',
+  'supplier-not-allowed': '선정할 수 없는 공급사입니다',
+  'offer-not-priced': '이 구매 조건으로는 가격을 낼 수 없습니다',
+};
 
 // 협력사 외화 환율을 직접 굳힌다(견적 단위·통화별) — 이미 그 통화로 선정한 품목은 서버가 다시 환산한다.
 export function useSetBomPartnerFx() {

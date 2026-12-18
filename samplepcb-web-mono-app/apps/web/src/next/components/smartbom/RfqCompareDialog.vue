@@ -25,8 +25,10 @@ import {
 } from '@/admin/bom-partner-money';
 import { useBomPartnerFxEditor } from '@/admin/useBomPartnerFxEditor';
 import {
+  RFQ_SELECTION_FAILURE_LABELS,
+  rfqSelectionFailuresOf,
   useAdminSupplierOfferRefresh,
-  useSelectRfqReply,
+  useApplyRfqSelections,
   useStartAdminSupplierOfferRefresh,
 } from '@/admin/useAdminBomRfqs';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
@@ -48,7 +50,8 @@ import RfqChoiceCheckbox from './RfqChoiceCheckbox.vue';
 
 // 공급사 비교·선정 — 옛 components/admin/smartbom/BomRfqCompareModal.vue 의 짝(같은 props·emits).
 // 품목 × 공급처 매트릭스. 행=부품행, 열=[현재 선정]+[선정 부품 MPN 의 DigiKey·Mouser·UniKeyIC 강제 최신조회]
-// +[사람 협력사 회신]. 적용은 행별 선정 API 순차 호출 — 서버가 스냅샷 박제+재계산(감사 이벤트 포함)한다.
+// +[사람 협력사 회신]. 적용은 바뀐 행을 한 번에 보낸다 — 서버가 한 트랜잭션에서 스냅샷 박제+재계산(감사 이벤트 포함)하고,
+// 한 행이라도 선정할 수 없으면 아무것도 적용하지 않고 그 행들을 돌려준다(§6.46).
 // 행 합계는 단가가 아니라 MOQ·주문배수·회신수량을 반영한 실효 금액으로 비교한다(§6.38).
 
 const props = defineProps<{
@@ -364,7 +367,7 @@ watch(
     manuallyChangedItemIds.value = new Set();
     restorePersistedChoices();
     error.value = '';
-    progress.value = '';
+    failedRows.value = [];
     refreshError.value = '';
     refreshSnapshot.value = null;
     refreshPolling.value = false;
@@ -471,12 +474,16 @@ const currentTotal = computed(() =>
   ),
 );
 
-const select = useSelectRfqReply();
+const select = useApplyRfqSelections();
 const error = ref('');
-const progress = ref('');
+// 선정할 수 없어 적용이 통째로 거절된 행 — 무엇을 고쳐야 하는지 품번과 사유로 보여 준다.
+const failedRows = ref<{ itemId: string; label: string; reason: string }[]>([]);
+const failedItemIds = computed(() => new Set(failedRows.value.map((row) => row.itemId)));
+const FAILED_ROWS_SHOWN = 8;
 
 async function apply(): Promise<void> {
   error.value = '';
+  failedRows.value = [];
   const changes: AdminBomRfqSelectionBodyType[] = [];
   for (const item of props.scopeItems) {
     const choice = choices.value.get(item.id) ?? 'keep';
@@ -502,18 +509,19 @@ async function apply(): Promise<void> {
     return;
   }
   try {
-    for (const [idx, change] of changes.entries()) {
-      progress.value = `적용 중 ${String(idx + 1)}/${String(changes.length)}…`;
-      await select.mutateAsync({
-        quoteId: props.quoteId,
-        body: change,
-      });
-    }
-    progress.value = '';
+    await select.mutateAsync({ quoteId: props.quoteId, changes });
     emit('close');
   } catch (e) {
-    progress.value = '';
     error.value = e instanceof ApiRequestError ? e.message : '선정 적용에 실패했습니다.';
+    const itemById = new Map(props.scopeItems.map((item) => [item.id, item] as const));
+    failedRows.value = (rfqSelectionFailuresOf(e) ?? []).map((failure) => {
+      const item = itemById.get(failure.itemId);
+      return {
+        itemId: failure.itemId,
+        label: item === undefined ? `행 ${failure.itemId}` : mpnLabel(item),
+        reason: RFQ_SELECTION_FAILURE_LABELS[failure.reason],
+      };
+    });
   }
 }
 
@@ -660,6 +668,7 @@ const onOpenChange = (open: boolean): void => {
               <TableRow v-for="item in props.scopeItems" :key="item.id">
                 <TableCell>
                   <span class="block max-w-52 truncate font-medium">{{ mpnLabel(item) }}</span>
+                  <Badge v-if="failedItemIds.has(item.id)" variant="destructive">선정 불가</Badge>
                   <span class="text-muted-foreground block max-w-52 truncate text-xs">{{ item.manufacturerName ?? '' }}</span>
                 </TableCell>
                 <TableCell class="text-right tabular-nums">{{ fmt(item.orderQty) }}</TableCell>
@@ -793,13 +802,23 @@ const onOpenChange = (open: boolean): void => {
           → 적용 시 <b class="text-primary tabular-nums">{{ fmt(previewTotal) }}원</b>
         </span>
         <span class="text-xs">(합계 정본은 적용 후 서버 재계산)</span>
-        <span v-if="progress !== ''" class="inline-flex items-center gap-1.5 text-xs">
+        <span v-if="select.isPending.value" class="inline-flex items-center gap-1.5 text-xs">
           <Spinner />
-          {{ progress }}
+          적용 중…
         </span>
       </p>
       <Alert v-if="error !== ''" variant="destructive" size="sm">
-        <AlertDescription>{{ error }}</AlertDescription>
+        <AlertDescription>
+          {{ error }}
+          <ul v-if="failedRows.length > 0" class="mt-1 list-disc pl-4">
+            <li v-for="row in failedRows.slice(0, FAILED_ROWS_SHOWN)" :key="row.itemId">
+              <b>{{ row.label }}</b> — {{ row.reason }}
+            </li>
+            <li v-if="failedRows.length > FAILED_ROWS_SHOWN">
+              외 {{ failedRows.length - FAILED_ROWS_SHOWN }}개 — 표에서 「선정 불가」로 표시한 행입니다
+            </li>
+          </ul>
+        </AlertDescription>
       </Alert>
 
       <DialogFooter>

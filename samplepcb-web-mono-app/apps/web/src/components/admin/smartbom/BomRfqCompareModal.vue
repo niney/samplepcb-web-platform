@@ -25,14 +25,17 @@ import {
 import { useBomPartnerFxEditor } from '../../../admin/useBomPartnerFxEditor';
 import {
   useAdminSupplierOfferRefresh,
-  useSelectRfqReply,
+  RFQ_SELECTION_FAILURE_LABELS,
+  rfqSelectionFailuresOf,
+  useApplyRfqSelections,
   useStartAdminSupplierOfferRefresh,
 } from '../../../admin/useAdminBomRfqs';
 import BomRfqChoiceCheckbox from './BomRfqChoiceCheckbox.vue';
 
 // 품목 × 공급사 매트릭스 비교·선정. 행=부품행, 열=[현재 선정]+
 // [선정 부품 MPN의 DigiKey·Mouser·UniKeyIC 강제 최신조회]+[사람 협력사 회신].
-// 적용은 행별 선정 API 순차 호출 — 서버가 스냅샷 박제+재계산(감사 이벤트 포함)한다.
+// 적용은 바뀐 행을 한 번에 보낸다 — 서버가 한 트랜잭션에서 스냅샷 박제+재계산(감사 이벤트 포함)하고,
+// 한 행이라도 선정할 수 없으면 아무것도 적용하지 않는다(§6.46).
 
 const props = defineProps<{
   open: boolean;
@@ -343,7 +346,6 @@ watch(
     manuallyChangedItemIds.value = new Set();
     restorePersistedChoices();
     error.value = '';
-    progress.value = '';
     refreshError.value = '';
     refreshSnapshot.value = null;
     refreshPolling.value = false;
@@ -450,9 +452,9 @@ const currentTotal = computed(() =>
   ),
 );
 
-const select = useSelectRfqReply();
+const select = useApplyRfqSelections();
 const error = ref('');
-const progress = ref('');
+const FAILED_ROWS_SHOWN = 5;
 
 async function apply(): Promise<void> {
   error.value = '';
@@ -481,18 +483,23 @@ async function apply(): Promise<void> {
     return;
   }
   try {
-    for (const [idx, change] of changes.entries()) {
-      progress.value = `적용 중 ${String(idx + 1)}/${String(changes.length)}…`;
-      await select.mutateAsync({
-        quoteId: props.quoteId,
-        body: change,
-      });
-    }
-    progress.value = '';
+    await select.mutateAsync({ quoteId: props.quoteId, changes });
     emit('close');
   } catch (e) {
-    progress.value = '';
-    error.value = e instanceof ApiRequestError ? e.message : '선정 적용에 실패했습니다.';
+    const message = e instanceof ApiRequestError ? e.message : '선정 적용에 실패했습니다.';
+    // 선정할 수 없어 통째로 거절된 행 — 무엇을 고쳐야 하는지 품번과 사유를 덧붙인다.
+    const failures = rfqSelectionFailuresOf(e) ?? [];
+    const mpnById = new Map(props.scopeItems.map((item) => [item.id, item.mpn] as const));
+    const rows = failures
+      .slice(0, FAILED_ROWS_SHOWN)
+      .map((failure) => {
+        const mpn = mpnById.get(failure.itemId);
+        const label = mpn === undefined || mpn === '' ? `행 ${failure.itemId}` : mpn;
+        return `${label}(${RFQ_SELECTION_FAILURE_LABELS[failure.reason]})`;
+      })
+      .join(', ');
+    const more = failures.length > FAILED_ROWS_SHOWN ? ` 외 ${String(failures.length - FAILED_ROWS_SHOWN)}개` : '';
+    error.value = rows === '' ? message : `${message} — ${rows}${more}`;
   }
 }
 
@@ -754,7 +761,7 @@ const fmtFetchedAt = (value: string): string => new Date(value).toLocaleString('
           → 적용 시 <b class="tabular-nums text-blue-700">{{ fmt(previewTotal) }}원</b>
           <span class="text-xs text-gray-400">(합계 정본은 적용 후 서버 재계산)</span>
         </span>
-        <span v-if="progress !== ''" class="text-xs text-gray-500">{{ progress }}</span>
+        <span v-if="select.isPending.value" class="text-xs text-gray-500">적용 중…</span>
         <p v-if="error !== ''" class="text-xs font-semibold text-red-600">{{ error }}</p>
         <div class="ml-auto flex gap-2">
           <button type="button" class="rounded-lg border border-gray-300 px-4 py-2 text-xs font-bold hover:bg-gray-50" @click="emit('close')">

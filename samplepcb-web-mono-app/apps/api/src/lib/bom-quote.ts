@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import type { FastifyBaseLogger } from 'fastify';
@@ -4663,23 +4664,44 @@ interface QuoteCandidateSelectionOptions {
   runtimeConfig?: Awaited<ReturnType<typeof getBomQuoteRuntimeConfig>>;
 }
 
-/** 명시 선택 — 후보/구매 조건 키만 신뢰하고 가격·합계는 서버 스냅샷에서 재계산한다. */
-export async function applyQuoteCandidateSelection(
-  quoteId: bigint,
-  itemId: bigint,
-  candidateKeyValue: string,
-  requestedOfferKey: string | null,
-  actorId: string,
-  options?: QuoteCandidateSelectionOptions,
-): Promise<QuoteCandidateSelectionResult> {
-  const db: Pick<Prisma.TransactionClient, 'spBomQuote' | 'spBomQuoteCandidate' | 'spPart'> =
-    options?.transaction ?? prisma;
+/** 선정 감사 이벤트 초안 — 합계를 다시 낸 뒤 selectedLineTotalKrw 를 채워 완성한다. */
+export type QuoteSelectionEventDraft = Omit<QuoteSelectionEventInput, 'selectedLineTotalKrw'>;
+
+export type QuoteCandidateSelectionStageFailure = Exclude<
+  QuoteCandidateSelectionResult,
+  'ok' | 'quote-not-found' | 'item-not-found'
+>;
+
+export type QuoteCandidateSelectionStageResult =
+  | QuoteCandidateSelectionStageFailure
+  | QuoteSelectionEventDraft;
+
+/**
+ * 명시 선택의 메모리 적용 — 후보·구매 조건을 검증해 `item`(DTO)을 고치고 감사 이벤트 초안을 돌려준다.
+ * 실패하면 `item` 은 그대로다. 합계 재계산·저장은 호출부 몫이라, 한 건(applyQuoteCandidateSelection)과
+ * 여러 건(관리자 공급사 비교의 일괄 선정)이 같은 판정을 쓴다.
+ */
+export async function stageQuoteCandidateSelection(input: {
+  db: Pick<Prisma.TransactionClient, 'spBomQuoteCandidate' | 'spPart'>;
+  quote: { id: bigint; setQty: number; spareQty: number };
+  /** 저장본 행 — "지금 선정된 기술 후보인가"는 고치기 전 값으로 본다. */
+  itemRow: QuoteItemRow;
+  /** 고칠 DTO(itemRow 의 toItemDto). */
+  item: BomQuoteItemType;
+  candidateKey: string;
+  requestedOfferKey: string | null;
+  actorId: string;
+  usdKrwRate: number | null;
+  options?: Pick<
+    QuoteCandidateSelectionOptions,
+    'source' | 'force' | 'requireExactMatch' | 'requireCurrentSelection' | 'allowedSuppliers'
+  >;
+}): Promise<QuoteCandidateSelectionStageResult> {
+  const { db, quote, itemRow, item, requestedOfferKey, actorId, options } = input;
+  const candidateKeyValue = input.candidateKey;
+  const itemId = itemRow.id;
+  const quoteId = quote.id;
   const source = options?.source ?? 'customer';
-  const quote = await db.spBomQuote.findUnique({ where: { id: quoteId }, include: { items: true, sheets: true } });
-  if (quote === null) return 'quote-not-found';
-  const activeRows = filterActiveQuoteItems(quote.items, quote.sheets);
-  const itemRow = activeRows.find((row) => row.id === itemId);
-  if (itemRow === undefined) return 'item-not-found';
   if (
     options?.requireCurrentSelection === true
     && selectedTechnicalCandidateKey(itemRow) !== candidateKeyValue
@@ -4709,12 +4731,8 @@ export async function applyQuoteCandidateSelection(
       (supplier) => supplier.toLocaleLowerCase() === requestedOffer.supplier.toLocaleLowerCase(),
     )
   ) return 'supplier-not-allowed';
-  const config = options?.runtimeConfig ?? await getBomQuoteRuntimeConfig();
-  const items = activeRows.map((row) => toItemDto(row));
-  const item = items.find((entry) => entry.id === String(itemId));
-  if (item === undefined) return 'item-not-found';
   const needed = neededQty(item.bomQty, quote.setQty, quote.spareQty);
-  const selected = storedCandidatePick(candidate, needed, config.usdKrwRate, requestedOfferKey);
+  const selected = storedCandidatePick(candidate, needed, input.usdKrwRate, requestedOfferKey);
   if (requestedOfferKey !== null && selected.pick === null) return 'offer-not-priced';
   const technicalTop = await db.spBomQuoteCandidate.findFirst({
     where: { quoteId, quoteItemId: itemId, autoEligible: true },
@@ -4722,7 +4740,7 @@ export async function applyQuoteCandidateSelection(
   });
   const technicalParsed = technicalTop === null ? null : StoredCandidate.safeParse(technicalTop.payload);
   const technicalPick = technicalParsed?.success === true
-    ? storedCandidatePick(technicalParsed.data, needed, config.usdKrwRate).pick
+    ? storedCandidatePick(technicalParsed.data, needed, input.usdKrwRate).pick
     : null;
   const previous = {
     candidateKey: item.selectedCandidateKey,
@@ -4755,26 +4773,110 @@ export async function applyQuoteCandidateSelection(
     pickLineTotal(technicalPick),
     reasonCodes,
   );
+  return {
+    itemId: String(itemId),
+    source,
+    actorId,
+    previousCandidateKey: previous.candidateKey,
+    selectedCandidateKey: candidate.candidateKey,
+    previousMpn: previous.mpn,
+    selectedMpn: candidate.mpn,
+    previousOfferKey: previous.offerKey,
+    selectedOfferKey: selected.offerKey,
+    previousLineTotalKrw: previous.lineTotalKrw,
+    reasonCodes,
+  };
+}
+
+/** 명시 선택 — 후보/구매 조건 키만 신뢰하고 가격·합계는 서버 스냅샷에서 재계산한다. */
+export async function applyQuoteCandidateSelection(
+  quoteId: bigint,
+  itemId: bigint,
+  candidateKeyValue: string,
+  requestedOfferKey: string | null,
+  actorId: string,
+  options?: QuoteCandidateSelectionOptions,
+): Promise<QuoteCandidateSelectionResult> {
+  const db: Pick<Prisma.TransactionClient, 'spBomQuote' | 'spBomQuoteCandidate' | 'spPart'> =
+    options?.transaction ?? prisma;
+  const quote = await db.spBomQuote.findUnique({ where: { id: quoteId }, include: { items: true, sheets: true } });
+  if (quote === null) return 'quote-not-found';
+  const activeRows = filterActiveQuoteItems(quote.items, quote.sheets);
+  const itemRow = activeRows.find((row) => row.id === itemId);
+  if (itemRow === undefined) return 'item-not-found';
+  const config = options?.runtimeConfig ?? await getBomQuoteRuntimeConfig();
+  const items = activeRows.map((row) => toItemDto(row));
+  const item = items.find((entry) => entry.id === String(itemId));
+  if (item === undefined) return 'item-not-found';
+  const staged = await stageQuoteCandidateSelection({
+    db,
+    quote,
+    itemRow,
+    item,
+    candidateKey: candidateKeyValue,
+    requestedOfferKey,
+    actorId,
+    usdKrwRate: config.usdKrwRate,
+    ...(options === undefined ? {} : { options }),
+  });
+  if (typeof staged === 'string') return staged;
   const computed = computeQuote(items, config.usdKrwRate, quote.shippingFee, quote.managementFee);
   const selectedComputed = computed.items.find((entry) => entry.id === String(itemId));
   await persistQuoteComputed(quoteId, computed, config.usdKrwRate, {
     exchangeRateSnapshot: config.exchangeRateSnapshot,
-    selectionEvent: {
-      itemId: String(itemId),
-      source,
-      actorId,
-      previousCandidateKey: previous.candidateKey,
-      selectedCandidateKey: candidate.candidateKey,
-      previousMpn: previous.mpn,
-      selectedMpn: candidate.mpn,
-      previousOfferKey: previous.offerKey,
-      selectedOfferKey: selected.offerKey,
-      previousLineTotalKrw: previous.lineTotalKrw,
-      selectedLineTotalKrw: selectedComputed?.lineTotalKrw ?? null,
-      reasonCodes,
-    },
+    selectionEvent: { ...staged, selectedLineTotalKrw: selectedComputed?.lineTotalKrw ?? null },
   }, options?.transaction);
   return 'ok';
+}
+
+// 저장되는 견적 행 열(persistQuoteItemsInTransaction 의 dataFor 와 같은 집합).
+const PERSISTED_QUOTE_ITEM_FIELDS = [
+  'rowIdx',
+  'included',
+  'mpn',
+  'manufacturerName',
+  'description',
+  'bomQty',
+  'orderQty',
+  'matchStatus',
+  'matchEvidence',
+  'recommendedCandidateKey',
+  'selectedCandidateKey',
+  'selectionSource',
+  'partId',
+  'selectedOffer',
+  'lineTotalKrw',
+  'sourceRow',
+  'sourceSheetIndex',
+  'sourceSheetName',
+] as const satisfies readonly (keyof BomQuoteItemInputType | 'lineTotalKrw')[];
+
+// DB 에 적히는 모양으로 본다 — undefined 키는 JSON 에 없고 키 순서는 뜻이 없다.
+const asStoredJson = (value: unknown): unknown =>
+  value === undefined ? null : (JSON.parse(JSON.stringify(value)) as unknown);
+
+/**
+ * 계산 결과가 저장본과 달라진 행의 id — persistQuoteComputed 의 `changedItemIds` 로 넘긴다.
+ * `baseline` 은 같은 트랜잭션에서 읽은 저장본 행의 `toItemDto` 다(고치지 않은 사본). 저장되는 열만
+ * 비교하므로, 환율이 바뀌어 다른 행의 원화 환산이 달라진 경우도 그 행들이 그대로 잡힌다.
+ * 저장본에 짝이 없는 행은 달라진 것으로 본다.
+ */
+export function changedQuoteItemIds(
+  baseline: readonly BomQuoteItemType[],
+  computed: readonly QuoteComputedItem<BomQuoteItemType>[],
+): Set<string> {
+  const baselineById = new Map(baseline.map((item) => [item.id, item] as const));
+  const changed = new Set<string>();
+  for (const item of computed) {
+    const before = baselineById.get(item.id);
+    if (
+      before === undefined
+      || PERSISTED_QUOTE_ITEM_FIELDS.some(
+        (field) => !isDeepStrictEqual(asStoredJson(before[field]), asStoredJson(item[field])),
+      )
+    ) changed.add(item.id);
+  }
+  return changed;
 }
 
 export type AdminQuoteItemSelectionResult =
@@ -6585,6 +6687,7 @@ async function persistQuoteItemsInTransaction<T extends BomQuoteItemInputType>(
   tx: Prisma.TransactionClient,
   quoteId: bigint,
   items: QuoteComputedItem<T>[],
+  changedItemIds?: ReadonlySet<string>,
 ): Promise<void> {
   if (items.length === 0) return;
 
@@ -6665,6 +6768,8 @@ async function persistQuoteItemsInTransaction<T extends BomQuoteItemInputType>(
       creates.push(data);
       continue;
     }
+    // 호출부가 "이 행들만 값이 달라졌다"고 보증한 경우 나머지는 건드리지 않는다(QuotePersistenceExtra.changedItemIds).
+    if (changedItemIds !== undefined && !changedItemIds.has(id)) continue;
     const { quoteId: _quoteId, ...updateData } = data;
     void _quoteId;
     const updated = await tx.spBomQuoteItem.updateMany({
@@ -6706,20 +6811,32 @@ export interface QuotePersistenceExtra {
   supplierSearchRunId?: bigint;
   searchTraceSnapshots?: QuoteSearchTraceSnapshotInput[];
   exchangeRateSnapshot?: BomQuoteExchangeRateSnapshotType | null;
-  selectionEvent?: {
-    itemId: string;
-    source: 'customer' | 'catalog' | 'admin';
-    actorId: string | null;
-    previousCandidateKey: string | null;
-    selectedCandidateKey: string | null;
-    previousMpn: string | null;
-    selectedMpn: string | null;
-    previousOfferKey: string | null;
-    selectedOfferKey: string | null;
-    previousLineTotalKrw: number | null;
-    selectedLineTotalKrw: number | null;
-    reasonCodes: BomQuoteDecisionReasonType[];
-  };
+  selectionEvent?: QuoteSelectionEventInput;
+  /** 여러 행을 한 번에 선정할 때의 감사 이벤트 — 행마다 한 건(관리자 일괄 선정). */
+  selectionEvents?: QuoteSelectionEventInput[];
+  /**
+   * 값이 실제로 달라진 행의 id. 주면 그 행들만 UPDATE 한다 — 행 하나를 고칠 때마다 견적의 모든
+   * 행(JSON 열 포함)을 다시 쓰던 비용을 없앤다. 나머지 행이 저장본과 같다는 것은 호출부가 보증해야
+   * 하므로, 견적 행을 잠그고 같은 트랜잭션에서 읽은 값과 비교한 경우에만 쓴다(changedQuoteItemIds).
+   * 안 주면 지금까지처럼 모든 행을 쓴다.
+   */
+  changedItemIds?: ReadonlySet<string>;
+}
+
+/** 선정 한 건의 감사 이벤트(sp_bom_quote_selection_event). */
+export interface QuoteSelectionEventInput {
+  itemId: string;
+  source: 'customer' | 'catalog' | 'admin';
+  actorId: string | null;
+  previousCandidateKey: string | null;
+  selectedCandidateKey: string | null;
+  previousMpn: string | null;
+  selectedMpn: string | null;
+  previousOfferKey: string | null;
+  selectedOfferKey: string | null;
+  previousLineTotalKrw: number | null;
+  selectedLineTotalKrw: number | null;
+  reasonCodes: BomQuoteDecisionReasonType[];
 }
 
 // 후보 payload에는 정규화 스펙·비교 근거·가격구간이 포함된다. 대형 BOM을 한 INSERT로
@@ -6735,7 +6852,7 @@ export async function persistQuoteComputed<T extends BomQuoteItemInputType>(
   transaction?: Prisma.TransactionClient,
 ): Promise<void> {
   const persist = async (tx: Prisma.TransactionClient): Promise<void> => {
-    await persistQuoteItemsInTransaction(tx, quoteId, computed.items);
+    await persistQuoteItemsInTransaction(tx, quoteId, computed.items, extra?.changedItemIds);
     if (extra?.candidateSnapshots !== undefined) {
       const scope = extra.candidateSnapshotScope ?? 'full';
       const snapshotRowIndexes = [...new Set(
@@ -6850,24 +6967,27 @@ export async function persistQuoteComputed<T extends BomQuoteItemInputType>(
         ...(extra?.buildStatus !== undefined ? { buildStatus: extra.buildStatus } : {}),
       },
     });
+    const selectionEventData = (event: QuoteSelectionEventInput) => ({
+      quoteId,
+      quoteItemId: BigInt(event.itemId),
+      source: event.source,
+      actorId: event.actorId,
+      previousCandidateKey: event.previousCandidateKey,
+      selectedCandidateKey: event.selectedCandidateKey,
+      previousMpn: event.previousMpn,
+      selectedMpn: event.selectedMpn,
+      previousOfferKey: event.previousOfferKey,
+      selectedOfferKey: event.selectedOfferKey,
+      previousLineTotalKrw: event.previousLineTotalKrw,
+      selectedLineTotalKrw: event.selectedLineTotalKrw,
+      reasonCodes: event.reasonCodes,
+    });
     if (extra?.selectionEvent !== undefined) {
-      const event = extra.selectionEvent;
-      await tx.spBomQuoteSelectionEvent.create({
-        data: {
-          quoteId,
-          quoteItemId: BigInt(event.itemId),
-          source: event.source,
-          actorId: event.actorId,
-          previousCandidateKey: event.previousCandidateKey,
-          selectedCandidateKey: event.selectedCandidateKey,
-          previousMpn: event.previousMpn,
-          selectedMpn: event.selectedMpn,
-          previousOfferKey: event.previousOfferKey,
-          selectedOfferKey: event.selectedOfferKey,
-          previousLineTotalKrw: event.previousLineTotalKrw,
-          selectedLineTotalKrw: event.selectedLineTotalKrw,
-          reasonCodes: event.reasonCodes,
-        },
+      await tx.spBomQuoteSelectionEvent.create({ data: selectionEventData(extra.selectionEvent) });
+    }
+    if (extra?.selectionEvents !== undefined && extra.selectionEvents.length > 0) {
+      await tx.spBomQuoteSelectionEvent.createMany({
+        data: extra.selectionEvents.map(selectionEventData),
       });
     }
   };

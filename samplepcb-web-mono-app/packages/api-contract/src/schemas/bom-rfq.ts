@@ -276,6 +276,49 @@ export type AdminBomRfqSelectionBodyType = z.infer<typeof AdminBomRfqSelectionBo
 export const AdminBomRfqSelectionResponse = z.object({ result: z.literal(true) });
 export type AdminBomRfqSelectionResponseType = z.infer<typeof AdminBomRfqSelectionResponse>;
 
+// 비교 화면의 「선정 적용」 — 바뀐 행을 한 번에 보낸다(행마다 따로 보내면 건마다 견적 전체를 다시
+// 쓴다). 전부 되거나 전부 안 된다: 한 행이라도 선정할 수 없으면 409 로 그 행들을 모두 돌려주고
+// 아무것도 적용하지 않는다. 한 번에 같은 행을 두 번 보낼 수 없다.
+export const AdminBomRfqSelectionsBody = z.object({
+  changes: z.array(AdminBomRfqSelectionBody).min(1).max(2000),
+});
+export type AdminBomRfqSelectionsBodyType = z.infer<typeof AdminBomRfqSelectionsBody>;
+
+export const AdminBomRfqSelectionsResponse = z.object({
+  result: z.literal(true),
+  data: z.object({ applied: z.number().int().nonnegative() }),
+});
+export type AdminBomRfqSelectionsResponseType = z.infer<typeof AdminBomRfqSelectionsResponse>;
+
+export const AdminBomRfqSelectionFailureReason = z.enum([
+  'duplicate-item',
+  'item-not-found',
+  // 협력사 회신
+  'rfq-item-not-found',
+  'not-priced',
+  'fx-unavailable',
+  // 공급사 구매 조건
+  'candidate-not-found',
+  'candidate-blocked',
+  'candidate-not-exact',
+  'candidate-not-current',
+  'offer-not-found',
+  'supplier-not-allowed',
+  'offer-not-priced',
+]);
+export type AdminBomRfqSelectionFailureReasonType = z.infer<typeof AdminBomRfqSelectionFailureReason>;
+
+export const ADMIN_BOM_RFQ_SELECTIONS_REJECTED = 'SELECTIONS_REJECTED';
+
+export const AdminBomRfqSelectionsRejected = z.object({
+  error: z.literal(ADMIN_BOM_RFQ_SELECTIONS_REJECTED),
+  message: z.string(),
+  failures: z.array(
+    z.object({ itemId: z.string(), reason: AdminBomRfqSelectionFailureReason }),
+  ),
+});
+export type AdminBomRfqSelectionsRejectedType = z.infer<typeof AdminBomRfqSelectionsRejected>;
+
 // ── 관리자 회신 비교용 선정 부품 MPN 공급사 강제 최신조회 ──────────
 
 export const ADMIN_BOM_LIVE_SUPPLIERS = ['digikey', 'mouser', 'unikeyic'] as const;
