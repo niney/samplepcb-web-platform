@@ -9,7 +9,7 @@ import { deleteFromFileServer, uploadToFileServer } from './file-server';
 import type { UploadedFileType } from './file-server';
 import { prisma } from './prisma';
 import { releaseSmtCart, smtReceiveLock } from './smartsmt-shop-order';
-import { suppliedPartLinesOfText } from './smartsmt-supplied';
+import { smtSupplyFactsOfText, suppliedPartLinesOfText } from './smartsmt-supplied';
 
 // SmartSMT 견적서 수신 — 읽기·대조·저장 (docs/SMARTSMT_INTEGRATION.md §4).
 //
@@ -425,6 +425,7 @@ export async function saveSmartsmtQuote(
           processes: summary.processes ?? Prisma.DbNull,
           dueOn: summary.dueOn,
           suppliedPartLines: suppliedPartLinesOfText(input.envelopeText),
+          ...smtSupplyFactsOfText(input.envelopeText),
           state: input.stateText ?? null,
           files: input.fileChecks.map((check) => ({ ...check })),
           envelope: input.envelopeText,

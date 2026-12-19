@@ -11,6 +11,7 @@ import type {
 import { splitVatIncluded } from '@sp/utils';
 import { prisma } from './prisma';
 import { requestedSmtKinds } from './smartsmt-materials';
+import { SMT_SUPPLY_SELECT, orderedSmtProcesses } from './smartsmt-supplied';
 import type { SmtPartTrack } from './smartsmt-part-gate';
 import { releaseSmtCart, smtShopLinkOf } from './smartsmt-shop-order';
 
@@ -61,9 +62,9 @@ export async function loadSmtTrackPrices(orderRowId: bigint): Promise<AdminSmtTr
   });
   if (order === null) return [];
   const quoteRowId = order.orderedQuoteId ?? order.latestQuoteId;
-  const quote = quoteRowId === null ? null : await prisma.spSmtQuote.findUnique({ where: { id: quoteRowId }, select: { processes: true } });
+  const quote = quoteRowId === null ? null : await prisma.spSmtQuote.findUnique({ where: { id: quoteRowId }, select: SMT_SUPPLY_SELECT });
   const out: AdminSmtTrackPriceType[] = [];
-  for (const kind of requestedSmtKinds(quote?.processes)) {
+  for (const kind of requestedSmtKinds(orderedSmtProcesses(quote))) {
     const part = order.parts.find((row) => row.kind === kind);
     const value =
       part === undefined

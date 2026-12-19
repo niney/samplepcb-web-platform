@@ -3,7 +3,7 @@ import type { AdminSmtSuppliedType, AdminSmtWorkLineType, AdminSmtWorkNcLineType
 import { filterActiveQuoteItems } from './bom-quote';
 import { prisma } from './prisma';
 import { requestedSmtKinds } from './smartsmt-materials';
-import { isSmtAssembled, loadSmtSupplied } from './smartsmt-supplied';
+import { SMT_SUPPLY_SELECT, isSmtAssembled, loadSmtSupplied, orderedSmtProcesses } from './smartsmt-supplied';
 
 // ── SMT 작업지시서 — 줄 만들기와 확인 세기 (docs/SMARTSMT_INTEGRATION.md §23.6) ──────────────────────────
 // 무엇을 몇 개 실장하는가는 주문한 견적서의 부품 줄(PARTS 블록 detail.lines)이 정한다. 그 줄을 부품 Case(BOM 견적의 복제본)의 행에 잇고,
@@ -335,11 +335,11 @@ export async function loadSmtWorkLines(orderRowId: bigint): Promise<SmtWorkOrder
   if (order === null || quoteRowId === null) return null;
   const quote = await prisma.spSmtQuote.findUnique({
     where: { id: quoteRowId },
-    select: { id: true, quantity: true, processes: true, suppliedPartLines: true, envelope: true },
+    select: { id: true, quantity: true, ...SMT_SUPPLY_SELECT, suppliedPartLines: true, envelope: true },
   });
   if (quote === null || !isSmtAssembled(quote.processes)) return null;
 
-  const requested = requestedSmtKinds(quote.processes);
+  const requested = requestedSmtKinds(orderedSmtProcesses(quote));
   const refOf = (kind: string): bigint | undefined => order.parts.find((part) => part.kind === kind)?.refId;
   const [supplied, pcbPo, stencilPo, bom, checks] = await Promise.all([
     loadSmtSupplied(order.id, quote),

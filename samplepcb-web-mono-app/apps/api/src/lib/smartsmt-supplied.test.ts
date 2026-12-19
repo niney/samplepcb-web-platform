@@ -11,8 +11,12 @@ const { db } = vi.hoisted(() => ({
 vi.mock('./prisma', () => ({ prisma: db }));
 
 const {
+  customerSuppliedKinds,
   expectedSmtSupplied,
   loadSmtSupplied,
+  orderedSmtProcesses,
+  smtSupplyFactsOf,
+  smtSupplyFactsOfText,
   needsSuppliedPartLines,
   resolveSmtSupplied,
   smtSupplyModes,
@@ -20,6 +24,9 @@ const {
   suppliedPartLinesOf,
   suppliedPartLinesOfText,
 } = await import('./smartsmt-supplied');
+
+/** 고객이 통째로 보내는 자재가 없는 견적(§25). */
+const noSupply = { metalMaskSupply: null, partsCustomerAll: false };
 
 const event = (kind: string, action: string, minute: number, note: string | null = null) => ({
   kind,
@@ -160,13 +167,13 @@ describe('협력 Case 가 있는 메탈마스크(§19)', () => {
 describe('의뢰의 사급 자재 읽기', () => {
   it('견적이 없거나 받을 자재가 없으면 기록을 읽지 않는다', async () => {
     expect(await loadSmtSupplied(7n, null)).toEqual([]);
-    expect(await loadSmtSupplied(7n, { id: 70n, processes: ['pcb', 'parts'], suppliedPartLines: 0 })).toEqual([]);
+    expect(await loadSmtSupplied(7n, { id: 70n, ...noSupply, processes: ['pcb', 'parts'], suppliedPartLines: 0 })).toEqual([]);
     expect(db.spSmtSupplied.findMany).not.toHaveBeenCalled();
   });
 
   it('기록을 오래된 것부터 읽어 지금 상태를 준다', async () => {
     db.spSmtSupplied.findMany.mockResolvedValue([event('pcb', 'received', 1)]);
-    const rows = await loadSmtSupplied(7n, { id: 70n, processes: ['parts', 'stencil', 'smt'], suppliedPartLines: 2 });
+    const rows = await loadSmtSupplied(7n, { id: 70n, ...noSupply, processes: ['parts', 'stencil', 'smt'], suppliedPartLines: 2 });
     expect(rows).toEqual([
       { kind: 'pcb', reason: 'not_ordered', lines: null, status: 'received', at: '2026-12-05T01:01:00.000Z', by: 'admin', note: null, tracked: false, waivable: false },
       // 시킨 메탈마스크 — 협력 Case 가 없으면 여기서 적는다(§19).
@@ -180,7 +187,7 @@ describe('의뢰의 사급 자재 읽기', () => {
 
   it('사급 줄 수 칸이 비어 있으면 견적서에서 뽑아 채운다 — 부품을 시킨 견적에서만', async () => {
     db.spSmtQuote.findUnique.mockResolvedValue({ envelope: JSON.stringify(withCustomerLines(5)) });
-    const rows = await loadSmtSupplied(7n, { id: 70n, processes: ['pcb', 'parts', 'smt'], suppliedPartLines: null });
+    const rows = await loadSmtSupplied(7n, { id: 70n, ...noSupply, processes: ['pcb', 'parts', 'smt'], suppliedPartLines: null });
     expect(rows).toEqual([
       { kind: 'stencil', reason: 'not_ordered', lines: null, status: 'waiting', at: null, by: null, note: null, tracked: false, waivable: true },
       { kind: 'parts', reason: 'customer_lines', lines: 5, status: 'waiting', at: null, by: null, note: null, tracked: false, waivable: true },
@@ -188,16 +195,72 @@ describe('의뢰의 사급 자재 읽기', () => {
     expect(db.spSmtQuote.updateMany).toHaveBeenCalledWith({ where: { id: 70n, suppliedPartLines: null }, data: { suppliedPartLines: 5 } });
 
     vi.clearAllMocks();
-    await loadSmtSupplied(7n, { id: 70n, processes: ['pcb', 'stencil', 'smt'], suppliedPartLines: null });
+    await loadSmtSupplied(7n, { id: 70n, ...noSupply, processes: ['pcb', 'stencil', 'smt'], suppliedPartLines: null });
     expect(db.spSmtQuote.findUnique).not.toHaveBeenCalled();
   });
 
   it('채우지 못해도 값은 준다 — 지워진 견적은 0', async () => {
     db.spSmtQuote.findUnique.mockResolvedValue({ envelope: JSON.stringify(withCustomerLines(1)) });
     db.spSmtQuote.updateMany.mockRejectedValue(new Error('db'));
-    expect(await suppliedPartLinesFor({ id: 70n, processes: null, suppliedPartLines: null })).toBe(1);
+    expect(await suppliedPartLinesFor({ id: 70n, ...noSupply, processes: null, suppliedPartLines: null })).toBe(1);
     db.spSmtQuote.findUnique.mockResolvedValue(null);
-    expect(await suppliedPartLinesFor({ id: 70n, processes: null, suppliedPartLines: null })).toBe(0);
-    expect(await suppliedPartLinesFor({ id: 70n, processes: null, suppliedPartLines: 9 })).toBe(9);
+    expect(await suppliedPartLinesFor({ id: 70n, ...noSupply, processes: null, suppliedPartLines: null })).toBe(0);
+    expect(await suppliedPartLinesFor({ id: 70n, ...noSupply, processes: null, suppliedPartLines: 9 })).toBe(9);
+  });
+});
+
+describe('고객이 통째로 보내는 자재(§25)', () => {
+  const envelopeWith = (metalMaskSupply: unknown, partsReason: string | null) => ({
+    header: { metal_mask_supply: metalMaskSupply },
+    quote: {
+      integrated: {
+        blocks: [
+          { block: 'PCB', included: true, reason: 'KIND_NOT_PRICED' },
+          ...(partsReason === null ? [] : [{ block: 'PARTS', included: partsReason !== 'CUSTOMER_SUPPLIED', reason: partsReason }]),
+          { block: 'SHIPPING', included: true, reason: null },
+        ],
+      },
+    },
+  });
+
+  it('견적서에서 메탈마스크 조달 · 부품 전부 고객 제공을 뽑는다', () => {
+    expect(smtSupplyFactsOf(envelopeWith('CUSTOMER', 'QTY_UNVERIFIED'))).toEqual({ metalMaskSupply: 'CUSTOMER', partsCustomerAll: false });
+    expect(smtSupplyFactsOf(envelopeWith('TURNKEY', 'CUSTOMER_SUPPLIED'))).toEqual({ metalMaskSupply: 'TURNKEY', partsCustomerAll: true });
+    // 부품을 안 시킨 견적(NOT_ORDERED)은 고객 제공 블록이 아니다 — 공정 목록이 이미 말한다.
+    expect(smtSupplyFactsOf(envelopeWith('REUSE', 'NOT_ORDERED'))).toEqual({ metalMaskSupply: 'REUSE', partsCustomerAll: false });
+    expect(smtSupplyFactsOf(envelopeWith(null, null))).toEqual({ metalMaskSupply: null, partsCustomerAll: false });
+    expect(smtSupplyFactsOfText('not json')).toEqual({ metalMaskSupply: null, partsCustomerAll: false });
+  });
+
+  it('우리가 맡을 공정 — 고객 제공 메탈마스크 · 부품을 뺀다. 재사용은 빼지 않는다', () => {
+    const all = ['pcb', 'parts', 'stencil', 'smt'];
+    expect(orderedSmtProcesses({ processes: all, ...noSupply })).toBe(all);
+    expect(orderedSmtProcesses({ processes: all, metalMaskSupply: 'CUSTOMER', partsCustomerAll: false })).toEqual(['pcb', 'parts', 'smt']);
+    expect(orderedSmtProcesses({ processes: all, metalMaskSupply: 'TURNKEY', partsCustomerAll: true })).toEqual(['pcb', 'stencil', 'smt']);
+    expect(orderedSmtProcesses({ processes: all, metalMaskSupply: 'REUSE', partsCustomerAll: false })).toBe(all);
+    // 공정 목록이 없는 견적서는 전부 시킨 것 — 뺄 것이 있으면 목록을 만들어 뺀다.
+    expect(orderedSmtProcesses({ processes: null, metalMaskSupply: 'CUSTOMER', partsCustomerAll: true })).toEqual(['pcb', 'smt']);
+    expect(orderedSmtProcesses({ processes: null, ...noSupply })).toBeNull();
+    expect(orderedSmtProcesses(null)).toBeNull();
+    expect(customerSuppliedKinds({ metalMaskSupply: 'CUSTOMER', partsCustomerAll: true })).toEqual(['stencil', 'parts']);
+  });
+
+  it('고객 제공은 사급으로 받는다 — 조달 방식 · 받을 자재가 같은 말을 한다', () => {
+    const processes = orderedSmtProcesses({ processes: ['pcb', 'parts', 'stencil', 'smt'], metalMaskSupply: 'CUSTOMER', partsCustomerAll: true });
+    expect(smtSupplyModes(processes, 141).map((item) => `${item.kind}:${item.mode}`)).toEqual(['pcb:turnkey', 'parts:customer', 'stencil:customer']);
+    expect(expectedSmtSupplied(processes, 141)).toEqual([
+      { kind: 'stencil', reason: 'not_ordered', lines: null },
+      { kind: 'parts', reason: 'not_ordered', lines: null },
+    ]);
+    // 기존 것 재사용 — 만들지 않지만 시킨 메탈마스크(받지 않음으로 닫는다)로 둔다.
+    expect(smtSupplyModes(['pcb', 'parts', 'stencil', 'smt'], 0, 'REUSE')[2]).toEqual({ kind: 'stencil', mode: 'reuse', customerLines: null });
+  });
+
+  it('고객 제공 메탈마스크는 사급 입고로 기다린다', async () => {
+    db.spSmtSupplied.findMany.mockResolvedValue([]);
+    const rows = await loadSmtSupplied(7n, { id: 70n, processes: ['pcb', 'parts', 'stencil', 'smt'], metalMaskSupply: 'CUSTOMER', partsCustomerAll: false, suppliedPartLines: 0 });
+    expect(rows).toEqual([
+      { kind: 'stencil', reason: 'not_ordered', lines: null, status: 'waiting', at: null, by: null, note: null, tracked: false, waivable: true },
+    ]);
   });
 });

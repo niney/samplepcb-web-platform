@@ -4,6 +4,7 @@ import {
   SMARTSMT_PACKING_MODE_LABELS,
   SMARTSMT_PARTS_FORM_LABELS,
   SMARTSMT_QUANTITY_LABELS,
+  SMARTSMT_REGION_LABELS,
   SMARTSMT_STRATEGY_LABELS,
   smartsmtLabel,
 } from '@sp/api-contract';
@@ -66,6 +67,23 @@ const reflowText = (value: unknown): string | null => {
 const noteText = (value: unknown): string | null => {
   const text = isRecord(value) ? asText(value.text) : asText(value);
   return text === null || text.trim() === '' ? null : text.trim();
+};
+
+/** 메탈마스크 조달 — 고객이 보내거나 예전 것을 쓰는 것만 띄운다(도급은 조달 방식 칸이 말한다, §25). */
+const METAL_MASK_SUPPLY_TEXT: Readonly<Record<string, string>> = { CUSTOMER: '고객 제공(사급)', REUSE: '기존 것 재사용' };
+
+/**
+ * 부품 메모(user_edits.memos) — 고객이 smteyes 의 부품 자리(REF)마다 남긴 글. { T32: { designator, text, … } } 모양이고
+ * 글만 온 옛 모양({ T32: '…' })도 읽는다. 쓴 사람 정보는 보이지 않는다. 자리 순서대로 한 줄씩.
+ */
+const memosText = (value: unknown): string | null => {
+  if (!isRecord(value)) return null;
+  const lines = Object.entries(value).flatMap(([ref, memo]) => {
+    const text = noteText(memo);
+    const where = (isRecord(memo) ? asText(memo.designator) : null) ?? ref;
+    return text === null ? [] : [`${where}: ${text}`];
+  });
+  return lines.length === 0 ? null : lines.sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).join('\n');
 };
 
 /** 추가 작업(preorder.extras) — 글자 목록. 객체로 오면 이름을 찾고, 없으면 값 그대로. */
@@ -146,18 +164,19 @@ export function readSmtRequest(envelope: Readonly<Record<string, unknown>>, quan
       ...(scenario === null || scenario === '' || scenario === 'NEW_OR_CHANGED'
         ? []
         : [fact('order_scenario', '주문 유형', smartsmtLabel(SMARTSMT_ORDER_SCENARIO_LABELS, scenario))]),
-      // 조달 방식은 시킨 공정으로 가른다 — 예전 메탈마스크를 다시 쓰겠다는 것은 거기 나오지 않는다.
-      ...(header.metal_mask_supply === 'REUSE' ? [fact('metal_mask_supply', '메탈마스크', '기존 것 재사용')] : []),
+      // 메탈마스크를 고객이 보내거나 예전 것을 쓴다 — 조달 방식 칸과 같은 말을 이름으로 한 번 더 적는다.
+      ...written('metal_mask_supply', '메탈마스크', METAL_MASK_SUPPLY_TEXT[asText(header.metal_mask_supply) ?? ''] ?? null),
       ...counted('hand_solder_pins', '수삽 핀 수', '핀 (보드 1장)'),
       ...counted('feeder_slots', '피더 칸 수', '칸'),
       ...counted('fixture_quantity', '고정지그', '개'),
       ...counted('inspection_qty', '검사 수량', '개'),
-      ...written('preorder.region', '지역', noteText(preorder.region)),
+      ...written('preorder.region', '지역', codeText(SMARTSMT_REGION_LABELS, preorder.region)),
     ],
     notes: [
       ...written('quote_request', '고객 요청사항', noteText(header.quote_request)),
       ...written('preorder.extra_note', '추가 요청', noteText(preorder.extra_note)),
       ...written('preorder.extras', '추가 작업', extrasText(preorder.extras)),
+      ...written('user_edits.memos', '부품 메모', memosText(asRecord(header.user_edits).memos)),
     ],
   };
 }

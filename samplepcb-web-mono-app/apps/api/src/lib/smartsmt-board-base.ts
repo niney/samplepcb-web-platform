@@ -4,7 +4,14 @@ import { prisma } from './prisma';
 import { requestedSmtKinds } from './smartsmt-materials';
 import { loadSmtPaymentItems } from './smartsmt-payments';
 import { paidSmtLines } from './smartsmt-paid-lines';
-import { expectedSmtSupplied, needsSuppliedPartLines, resolveSmtSupplied, suppliedPartLinesFor } from './smartsmt-supplied';
+import {
+  SMT_SUPPLY_SELECT,
+  expectedSmtSupplied,
+  needsSuppliedPartLines,
+  orderedSmtProcesses,
+  resolveSmtSupplied,
+  suppliedPartLinesFor,
+} from './smartsmt-supplied';
 
 // ── SMT 단계 화면 「전체」의 바탕 — 결제된 의뢰 하나를 한 묶음으로 (docs/SMARTSMT_INTEGRATION.md §20 · §22) ─────────────
 // 「발주·EQ」(lib/smartsmt-po-board.ts)와 「선적·입고」(lib/smartsmt-logistics-board.ts)가 같은 의뢰를 다른 눈으로 본다.
@@ -72,7 +79,7 @@ export async function loadSmtBoardOrders(
   const quoteIdOf = (order: (typeof orders)[number]): bigint | null => order.orderedQuoteId ?? order.latestQuoteId;
   const quotes = await prisma.spSmtQuote.findMany({
     where: { id: { in: orders.flatMap((order) => quoteIdOf(order) ?? []) } },
-    select: { id: true, processes: true, suppliedPartLines: true, dueOn: true },
+    select: { id: true, ...SMT_SUPPLY_SELECT, suppliedPartLines: true, dueOn: true },
   });
   const orderOf = new Map(orders.map((order) => [boardKey(order.id), order]));
   const quoteOf = new Map(quotes.map((quote) => [boardKey(quote.id), quote]));
@@ -85,13 +92,14 @@ export async function loadSmtBoardOrders(
       if (order === undefined) return null;
       const quoteId = quoteIdOf(order);
       const quote = quoteId === null ? undefined : quoteOf.get(boardKey(quoteId));
-      const customerLines = quote !== undefined && needsSuppliedPartLines(quote.processes) ? await suppliedPartLinesFor(quote) : 0;
+      const processes = orderedSmtProcesses(quote);
+      const customerLines = quote !== undefined && needsSuppliedPartLines(processes) ? await suppliedPartLinesFor(quote) : 0;
       return {
         item,
         line,
         quote,
-        requested: requestedSmtKinds(quote?.processes),
-        supplied: quote === undefined ? [] : resolveSmtSupplied(expectedSmtSupplied(quote.processes, customerLines), eventsOf.get(id) ?? []),
+        requested: requestedSmtKinds(processes),
+        supplied: quote === undefined ? [] : resolveSmtSupplied(expectedSmtSupplied(processes, customerLines), eventsOf.get(id) ?? []),
         customerLines,
         refIdOf: (kind) => order.parts.find((part) => part.kind === kind)?.refId,
       };

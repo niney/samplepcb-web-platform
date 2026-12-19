@@ -2781,6 +2781,11 @@ model SpSmtQuote {
   dueOn            String?     @db.VarChar(10) // header.due_date — 고객 희망 납기 YYYY-MM-DD. 지정하지 않았으면 null
   // PARTS 블록의 사급 줄 수(detail.customer_line_count) — 부품을 시켰는데 일부 줄은 고객이 보내는 견적(§13.13). null = 아직 뽑지 않음(옛 견적 — 읽을 때 채운다)
   suppliedPartLines Int?
+  // 고객이 통째로 보내는 자재(2026-12-18, §25) — 공정 목록(processes)에 있어도 협력사에 시키지 않는다(사급).
+  //   metalMaskSupply  header.metal_mask_supply 그대로(TURNKEY · CUSTOMER 고객 제공 · REUSE 기존 것 재사용). 칸이 없으면 null
+  //   partsCustomerAll 부품 줄이 모두 고객 제공(PARTS 블록 reason CUSTOMER_SUPPLIED). 부품 줄이 없으면 false
+  metalMaskSupply  String?     @db.VarChar(16)
+  partsCustomerAll Boolean     @default(false)
   state            String?     @db.MediumText // SmartSMT 의 작업 상태(state 파트) — 뜻을 보지 않고 받은 그대로 보관했다가 돌려준다
   files            Json? // 동봉 파일 대조 결과 [{part,name,bytes,sha256,check}]
   envelope         String      @db.MediumText

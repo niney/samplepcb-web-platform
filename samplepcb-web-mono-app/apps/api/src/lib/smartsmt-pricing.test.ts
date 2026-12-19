@@ -66,7 +66,12 @@ describe('트랙의 금액', () => {
       { kind: 'parts', block: 'PARTS', line: null, refId: 88, state: 'pending', amount: null, trackPrice: null },
     ]);
     // 시킨 파트는 지금 견적(주문한 견적, 없으면 마지막 견적)의 공정으로 본다.
-    expect(db.spSmtQuote.findUnique).toHaveBeenCalledWith({ where: { id: 71n }, select: { processes: true } });
+    expect(db.spSmtQuote.findUnique).toHaveBeenCalledWith({ where: { id: 71n }, select: { processes: true, metalMaskSupply: true, partsCustomerAll: true } });
+  });
+
+  it('고객이 보내는 메탈마스크 · 부품은 트랙 금액이 없다 — 견적서 금액 그대로(§25)', async () => {
+    db.spSmtQuote.findUnique.mockResolvedValue({ processes: ['pcb', 'stencil', 'parts', 'smt'], metalMaskSupply: 'CUSTOMER', partsCustomerAll: true });
+    expect((await loadSmtTrackPrices(7n)).map((price) => price.kind)).toEqual(['pcb']);
   });
 
   it('PCB 확정가는 부가세 포함이다 — 블록에는 공급가가 들어간다. 부품은 회신을 확정한 뒤의 확정 합계', async () => {

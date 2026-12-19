@@ -206,15 +206,17 @@ export type AdminSmtOrderType = z.infer<typeof AdminSmtOrder>;
  * 요청 조달 방식(§15) — 견적서가 시킨 공정과 사급 부품 줄 수로 가른다. 견적서의 parts_supply · metal_mask_supply 는
  * 시키지 않은 품목도 '도급'으로 와서 쓰지 않는다.
  *   turnkey 도급 · partial 일부 사급(부품을 시켰는데 고객이 보내는 줄이 있다) · customer 사급(조립은 시켰는데 이 품목은 안 시켰다)
- *   · none 해당 없음(조립도 이 품목도 시키지 않았다)
+ *   · none 해당 없음(조립도 이 품목도 시키지 않았다) · reuse 재사용(메탈마스크를 기존 것으로 — 만들지 않는다)
+ * 고객이 통째로 보내는 품목(메탈마스크 고객 제공 · 부품 줄 전부 고객 제공)은 공정 목록에 있어도 사급이다(§25).
  */
-export const SMT_SUPPLY_MODES = ['turnkey', 'partial', 'customer', 'none'] as const;
+export const SMT_SUPPLY_MODES = ['turnkey', 'partial', 'customer', 'none', 'reuse'] as const;
 export type SmtSupplyMode = (typeof SMT_SUPPLY_MODES)[number];
 export const SMT_SUPPLY_MODE_LABELS: Readonly<Record<SmtSupplyMode, string>> = {
   turnkey: '도급',
   partial: '일부 사급',
   customer: '사급',
   none: '해당 없음',
+  reuse: '기존 것 재사용',
 };
 export const AdminSmtSupplyMode = z.object({
   kind: z.enum(SMT_PART_KINDS),
@@ -703,9 +705,16 @@ export const SMARTSMT_PART_MATCH_LABELS: Readonly<Record<string, string>> = {
   NOSTOCK: '재고 없음',
   EXCLUDED: '제외',
 };
-export const SMARTSMT_PACKING_MODE_LABELS: Readonly<Record<string, string>> = { STANDARD: '기본 포장' };
-/** user_edits.preorder.parts_form — 부품을 어떤 모양으로 공급하나. 실제 견적서에서 본 값은 reel 뿐이다. */
-export const SMARTSMT_PARTS_FORM_LABELS: Readonly<Record<string, string>> = { reel: '릴', cut: '컷테이프', cut_tape: '컷테이프' };
+export const SMARTSMT_PACKING_MODE_LABELS: Readonly<Record<string, string>> = { STANDARD: '기본 포장', CUSTOM: '개별 맞춤 포장' };
+/** user_edits.preorder.parts_form — 부품을 어떤 모양으로 공급하나. smteyes 의 「릴/트레이」= reel, 「컷 테이프」= tape(12-18 실측). */
+export const SMARTSMT_PARTS_FORM_LABELS: Readonly<Record<string, string>> = {
+  reel: '릴 · 트레이',
+  tape: '컷테이프',
+  cut: '컷테이프',
+  cut_tape: '컷테이프',
+};
+/** user_edits.preorder.region — smteyes 첫 화면의 지역(한국 · 중국). 12-18 실측 값은 kr · cn. */
+export const SMARTSMT_REGION_LABELS: Readonly<Record<string, string>> = { kr: '한국', cn: '중국' };
 /** header.quantities 의 칸 이름 — 판 9 의 이름(…_set_qty)과 양식 0.3 의 이름을 함께 둔다. */
 export const SMARTSMT_QUANTITY_LABELS: Readonly<Record<string, string>> = {
   make_set_qty: '제작 수량 (SET)',

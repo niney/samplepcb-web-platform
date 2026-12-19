@@ -226,7 +226,7 @@ describe('고객에게 보이는 진행', () => {
       },
     ]);
     // 시킨 파트는 주문한 견적의 공정으로 본다.
-    expect(db.spSmtQuote.findUnique).toHaveBeenCalledWith({ where: { id: 70n }, select: { id: true, processes: true, suppliedPartLines: true, quantity: true, dueOn: true } });
+    expect(db.spSmtQuote.findUnique).toHaveBeenCalledWith({ where: { id: 70n }, select: { id: true, processes: true, metalMaskSupply: true, partsCustomerAll: true, suppliedPartLines: true, quantity: true, dueOn: true } });
     expect(materialsOf).toHaveBeenCalledWith(['pcb', 'parts'], order().parts);
     // 사급 자재도 같은 견적으로 본다.
     expect(suppliedOf).toHaveBeenCalledWith(7n, QUOTE, null);

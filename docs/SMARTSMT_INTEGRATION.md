@@ -2579,3 +2579,25 @@ SmartSMT 가 "담당자가 재전달하는 견적서 부분을 수정했다"며 
 만드는 법: `.tmp/smt-tools/pcb-spec-request-body.html` → `node .tmp/smt-tools/build-pcb-spec-request.cjs <리포 루트>`(인증 요청서의 style).
 
 **시험 흔적(개발 서버)** — 위 두 의뢰와 함께 생긴 PCB Case #21419 · #21421, BOM Case #1874 · #1876, 메탈마스크 Case #21420 · #21422. SmartSMT 가 재현해 볼 수 있게 회신 전까지 두는 것이 낫다.
+
+## 25. 고객이 보내는 자재 · 부품 줄 맞추기 — 옵션 시험의 받는 쪽 결함 (2026-12-18 구현)
+
+**계기** — 12-18 smteyes 옵션 전수 시험(T01~T10 · P01~P10, 보고서 `docs/SAMPLEPCB_SMT_OPTION_TEST_REPORT.html`)에서 받는 쪽 결함 ①②③⑤를 고쳤다. ④(후보 없는 BOM 줄의 세트 수량)와 ⑥(사소한 화면)은 이번에 하지 않았다(사용자 결정).
+
+**① ② 고객이 통째로 보내는 품목은 시킨 것이 아니다**
+- smteyes 는 메탈마스크 「고객 제공」(`metal_mask_supply: CUSTOMER`)이나 부품 줄 전부 고객 제공(PARTS 블록 `reason: CUSTOMER_SUPPLIED`)이어도 `processes` 에서 그 품목을 빼지 않는다. 받는 쪽은 `processes` 만 보고 메탈마스크 Case · 부품 BOM Case(141줄 전부 일반 구매, 1,471만 원)를 만들었다.
+- `sp_smt_quote` 에 두 칸을 더했다(마이그레이션 `20261218120000_smartsmt_customer_supply`, 받은 견적은 견적서에서 채움): `metalMaskSupply`(헤더 값 그대로) · `partsCustomerAll`.
+- 공정 목록을 읽는 곳은 모두 `orderedSmtProcesses(quote)`(lib/smartsmt-supplied.ts)를 거친다 — 고객 제공 메탈마스크 · 부품을 뺀 "우리가 맡을 공정". 파트 만들기 · 자재 · 사급 입고 · 트랙 금액 · 조달 방식 · 작업지시서 · 생산 보드가 같은 판정을 쓴다. 결과: Case 를 만들지 않고, 그 품목은 사급(`not_ordered`)으로 입고를 기다리며, 조달 방식은 「사급」.
+- SmartSMT 에 돌려주는 `processes`(읽기 주소 · 고객 목록)는 받은 그대로 둔다.
+- 기존 것 재사용(REUSE)은 빼지 않는다 — 시킨 메탈마스크로 두고 「받지 않음」으로 닫는다(§19). 조달 방식에는 새 값 `reuse`(「기존 것 재사용」)로 보인다(전에는 「도급」).
+- 새 견적에서 그 품목을 더는 시키지 않으면(고객 제공으로 바꿈 · 공정을 뺌) **손대지 않은 Case**(협력사 견적 · 확정가 · 발주 없음, 주문 전)는 `syncSmtParts` 가 치운다. 손댄 Case 는 그대로 둔다.
+
+**③ 부품 Case 의 줄을 견적서의 부품 줄에 맞춘다** (lib/smartsmt-parts-lines.ts)
+- smteyes 의 줄 단위 고침(고객 제공 · 수량 · NC)은 견적서 `detail.lines` 에는 들어오지만 SmartSMT 가 만든 BOM 견적(서비스 계정 초안)에는 들어가지 않는다(`user_edits` 에만). 게다가 그 초안은 세트 수가 바뀌어도 고객이 고른 줄의 `orderQty` 가 옛 세트 수 그대로다(실측: 101세트 의뢰인데 6세트 수량).
+- 복제할 때 `row_idx` = 원본 `rowIdx` 로 줄을 맞춘다: 고객 제공 → `included false` + `fulfillment customer_supply` · NC/수량 0 → `included false` · 그 밖에는 주문 수량 = 견적서 줄 수량(MOQ · 배수로 올림, 가격 구간 다시 찍음) · 한 세트 수량은 `parts_qty_overrides`(원본 행 번호 키), 없으면 NC 로 뺀 자리만큼 줄임. 합계(itemsTotal · finalTotal · 미산정 수)를 다시 센다. 견적서에 없는 행 · 원래 뺀 행은 그대로.
+- 관리자 메모에 "견적서의 부품 줄에 맞춰 N행을 고쳤습니다"를 남긴다.
+- 이미 만든 Case 는 바꾸지 않는다 — 새 견적이 오거나(손대지 않은 Case 는 다시 만든다, §13.8) 담당자가 다시 만들 때 적용된다.
+
+**⑤ 관리자 「고객 요청」** — 부품 공급 형태 `tape` → 「컷테이프」 · `reel` → 「릴 · 트레이」, 지역 `kr`/`cn` → 「한국」/「중국」, 포장 `CUSTOM` → 「개별 맞춤 포장」, 메탈마스크 고객 제공 → 「고객 제공(사급)」, 부품 메모(`user_edits.memos`, 자리마다 한 줄)를 「부품 메모」로 보인다.
+
+**운영** — `migrate deploy` 1본(칸 둘 + 받은 견적 채우기). 서버의 시험 의뢰에 이미 생긴 Case(메탈마스크 #21450 · #21454 · #21459, BOM #1935 · #1939 · #1946 · #1954 등)는 다음 견적이 오거나 담당자가 지울 때 정리된다 — 자동으로 지우지 않는다.

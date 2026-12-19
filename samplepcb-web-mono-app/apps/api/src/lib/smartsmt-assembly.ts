@@ -24,7 +24,7 @@ import type { SmtMaterialRow } from './smartsmt-materials';
 import { smtOrderTitle } from './smartsmt-orders';
 import { SHIPPED_OD } from './smartsmt-paid-lines';
 import { loadSmtShopOrders } from './smartsmt-shop-order';
-import { isSmtAssembled, loadSmtSupplied } from './smartsmt-supplied';
+import { SMT_SUPPLY_SELECT, isSmtAssembled, loadSmtSupplied, orderedSmtProcesses } from './smartsmt-supplied';
 import { loadSmtWorkLines } from './smartsmt-work-order';
 
 // ── SMT 생산 — samplepcb 가 직접 하는 단계 (docs/SMARTSMT_INTEGRATION.md §13.7 · §23) ───────────────────
@@ -178,8 +178,8 @@ async function loadState(order: StateOrder): Promise<SmtAssemblyState> {
   const quote =
     quoteRowId === null
       ? null
-      : await prisma.spSmtQuote.findUnique({ where: { id: quoteRowId }, select: { id: true, processes: true, suppliedPartLines: true, quantity: true, dueOn: true } });
-  const tracked = await loadSmtMaterials(requestedSmtKinds(quote?.processes), order.parts);
+      : await prisma.spSmtQuote.findUnique({ where: { id: quoteRowId }, select: { id: true, ...SMT_SUPPLY_SELECT, suppliedPartLines: true, quantity: true, dueOn: true } });
+  const tracked = await loadSmtMaterials(requestedSmtKinds(orderedSmtProcesses(quote)), order.parts);
   const stencilRefId = tracked.find((row) => row.kind === 'stencil')?.refId ?? null;
   const supplied = await loadSmtSupplied(
     order.id,

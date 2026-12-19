@@ -460,6 +460,76 @@ describe('이행 파트 만들기', () => {
     expect(tx.spBomQuoteCandidate.createMany).not.toHaveBeenCalled();
   });
 
+  it('부품 — 견적서의 부품 줄(고객 제공 · NC · 고친 수량)에 맞춰 복제하고 합계를 다시 센다(§25)', async () => {
+    const krwOffer = {
+      supplier: 'digikey', supplierSku: 'S', packaging: null, breakQty: 1, unitPrice: 100, currency: 'KRW', unitPriceKrw: 100, moq: 1,
+      orderMultiple: null, stock: 1000, priceBreaks: [{ qty: 1, price: 100 }], fetchedAt: '2026-12-18T00:00:00Z', pinned: false,
+    };
+    const item = (rowIdx: number, refs: string[]) => ({
+      id: BigInt(rowIdx), quoteId: 1747n, analysisComponentId: null, rowIdx, included: true, mpn: `MPN-${String(rowIdx)}`, sourceSheetIndex: null,
+      bomQty: refs.length, orderQty: refs.length * 6, matchStatus: 'auto', matchEvidence: null, searchRequirements: null, selectedOffer: krwOffer,
+      lineTotalKrw: new Prisma.Decimal(refs.length * 600), fulfillment: 'normal', fulfillmentOn: null, sourceRow: { referenceDesignators: refs },
+    });
+    db.spSmtQuote.findUnique.mockResolvedValue({
+      processes: ['pcb', 'parts', 'stencil', 'smt'], metalMaskSupply: 'TURNKEY', partsCustomerAll: false, quantity: 6, files: null,
+      envelope: JSON.stringify({
+        ...envelope(),
+        header: { ...envelope().header, user_edits: { parts_qty_overrides: { '2': 3 }, nc_overrides: { U20: true } } },
+        quote: {
+          integrated: {
+            blocks: [{
+              block: 'PARTS', quote_ref: '1747', detail: {
+                lines: [
+                  { row_idx: 0, refs: ['C1'], qty: 6, supply: 'TURNKEY', mount: 'SMT' },
+                  { row_idx: 1, refs: ['C4'], qty: 6, supply: 'CUSTOMER', mount: 'SMT' },
+                  { row_idx: 2, refs: ['C7'], qty: 18, supply: 'TURNKEY', mount: 'SMT' },
+                  { row_idx: 3, refs: ['U16', 'U20'], qty: 6, supply: 'TURNKEY', mount: 'SMT' },
+                  { row_idx: 4, refs: ['C12'], qty: 0, supply: 'TURNKEY', mount: 'NC' },
+                ],
+              },
+            }],
+          },
+        },
+      }),
+    });
+    db.spBomQuote.findUnique.mockImplementation(({ include }: { include?: unknown }) =>
+      Promise.resolve(
+        include === undefined
+          ? { id: 1747n, mbId: 'apibot' }
+          : {
+              id: 1747n, mbId: 'apibot', sourceKind: 'upload', fileName: 'bom.xlsx', procurementMode: 'sample', setQty: 6, spareQty: 0, itemsTotal: 3600,
+              shippingFee: 3000, managementFee: 0, finalTotal: 6600, usdKrwRateUsed: null, exchangeRateSnapshot: null, partnerFxRates: null, uncostedCount: 0,
+              items: [item(0, ['C1']), item(1, ['C4']), item(2, ['C7']), item(3, ['U16', 'U20']), item(4, ['C12'])],
+              sheets: [],
+            },
+      ),
+    );
+    expect(await createSmtPart(7n, 'parts', 'admin', log)).toMatchObject({ ok: true });
+    const rows = (tx.spBomQuoteItem.createMany.mock.calls[0]?.[0] as { data: Record<string, unknown>[] }).data;
+    expect(rows.map((row) => [row.rowIdx, row.included, row.fulfillment, row.bomQty, row.orderQty])).toEqual([
+      [0, true, 'normal', 1, 6], // 그대로
+      [1, false, 'customer_supply', 1, 6], // 고객 제공 — 사지 않는다
+      [2, true, 'normal', 3, 18], // 고친 수량
+      [3, true, 'normal', 1, 6], // U20 을 NC 로
+      [4, false, 'normal', 1, 6], // NC 줄
+    ]);
+    expect(rows[2]).toMatchObject({ lineTotalKrw: 1800 });
+    const quote = (tx.spBomQuote.create.mock.calls[0]?.[0] as { data: Record<string, unknown> }).data;
+    // 산 줄만 센다 — 600 + 1800 + 600. 운송료는 원본 그대로.
+    expect(quote).toMatchObject({ itemsTotal: 3000, finalTotal: 6000, shippingFee: 3000, uncostedCount: 0 });
+    expect(quote.adminMemo).toContain('4행을 고쳤습니다');
+  });
+
+  it('고객이 보내는 메탈마스크 · 줄이 모두 고객 제공인 부품은 시킨 것이 아니다 — 만들지 않는다(§25)', async () => {
+    db.spSmtQuote.findUnique.mockResolvedValue({
+      processes: ['pcb', 'parts', 'stencil', 'smt'], metalMaskSupply: 'CUSTOMER', partsCustomerAll: true, quantity: 6, files: null, envelope: JSON.stringify(envelope()),
+    });
+    expect(await createSmtPart(7n, 'stencil', 'admin', log)).toEqual({ ok: false, error: 'NOT_REQUESTED' });
+    expect(await createSmtPart(7n, 'parts', 'admin', log)).toEqual({ ok: false, error: 'NOT_REQUESTED' });
+    const views = await loadSmtParts(7n);
+    expect(views.map((view) => [view.kind, view.requested])).toEqual([['pcb', true], ['stencil', false], ['parts', false]]);
+  });
+
   it('만들 수 없는 파트는 이유를 준다 — 아무것도 만들지 않는다', async () => {
     db.spSmtQuote.findUnique.mockResolvedValue({ processes: ['parts', 'smt'], quantity: 6, envelope: JSON.stringify(envelope()), files: null });
     expect(await createSmtPart(7n, 'pcb', 'admin', log)).toEqual({ ok: false, error: 'NOT_REQUESTED' });
@@ -637,6 +707,24 @@ describe('견적서를 받을 때 파트를 맞춘다', () => {
     await syncSmtParts(7n, log);
     expect(db.spOrderSpec.deleteMany).toHaveBeenCalledWith({ where: { id: 21800n, mbId: null } });
     expect((db.spSmtPart.create.mock.calls.at(-1)?.[0] as { data: Record<string, unknown> }).data).toMatchObject({ kind: 'pcb', quoteRefId: 71n, createdBy: 'auto' });
+  });
+
+  it('새 견적에서 고객 제공으로 바뀐 품목 — 손대지 않은 Case 는 치우고, 손댄 Case 는 둔다(§25)', async () => {
+    shopLink.mockResolvedValue(null);
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ parts: [{ id: 3n, kind: 'parts', refId: 1800n, quoteRefId: 69n }] }));
+    db.spSmtQuote.findUnique.mockResolvedValue({
+      processes: ['parts', 'smt'], metalMaskSupply: null, partsCustomerAll: true, quantity: 6, files: null, envelope: JSON.stringify(envelope()),
+    });
+    db.spBomQuote.findUnique.mockResolvedValue({ id: 1800n, mbId: SMT_BOM_OWNER_MB_ID, status: 'requested' });
+    db.spBomQuote.deleteMany.mockResolvedValue({ count: 1 });
+    db.spBomRfq.count.mockResolvedValue(1);
+    await syncSmtParts(7n, log);
+    expect(db.spBomQuote.deleteMany).not.toHaveBeenCalled();
+    db.spBomRfq.count.mockResolvedValue(0);
+    await syncSmtParts(7n, log);
+    expect(db.spSmtPart.deleteMany).toHaveBeenCalledWith({ where: { orderRefId: 7n, kind: 'parts', refId: 1800n } });
+    expect(db.spBomQuote.deleteMany).toHaveBeenCalledWith({ where: { id: 1800n, mbId: SMT_BOM_OWNER_MB_ID } });
+    expect(db.spSmtPart.create).not.toHaveBeenCalled();
   });
 
   it('파트 하나가 실패해도 나머지는 맞춘다 — 없는 의뢰는 아무 일도 없다', async () => {

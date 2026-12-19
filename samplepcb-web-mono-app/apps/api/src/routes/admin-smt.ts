@@ -78,7 +78,14 @@ import { liveSmtOrderRequest, smtOrderTitle } from '../lib/smartsmt-orders';
 import { countSmtLogiBoard, isSmtLogiInTab, loadSmtLogiBoard, matchesSmtLogiSearch } from '../lib/smartsmt-logistics-board';
 import { countSmtPoBoard, isSmtPoInTab, loadSmtPoBoard, matchesSmtPoSearch } from '../lib/smartsmt-po-board';
 import { loadSmtPoDetail } from '../lib/smartsmt-po-detail';
-import { needsSuppliedPartLines, smtSupplyModes, suppliedPartLinesFor, suppliedPartLinesOf } from '../lib/smartsmt-supplied';
+import {
+  SMT_SUPPLY_SELECT,
+  needsSuppliedPartLines,
+  orderedSmtProcesses,
+  smtSupplyModes,
+  suppliedPartLinesFor,
+  suppliedPartLinesOf,
+} from '../lib/smartsmt-supplied';
 import type { SmtOrderRequestRef } from '../lib/smartsmt-orders';
 import { loadSmtBadgeCounts } from '../lib/smartsmt-badges';
 import { isSmtOrderedQuote, loadSmtShopOrders, releaseSmtCart, smtShopLinkOf } from '../lib/smartsmt-shop-order';
@@ -120,7 +127,7 @@ type QuoteSummaryRow = Prisma.SpSmtQuoteGetPayload<{ select: typeof QUOTE_SUMMAR
 const QUOTE_LIST_SELECT = {
   ...QUOTE_SUMMARY_SELECT,
   files: true,
-  processes: true,
+  ...SMT_SUPPLY_SELECT,
   suppliedPartLines: true,
   dueOn: true,
 } satisfies Prisma.SpSmtQuoteSelect;
@@ -303,14 +310,15 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       const [members, shopOrders, tracks, supply] = await Promise.all([
         existingMemberIds(rows.map((row) => row.ownerMbId), request.log),
         shopOrdersOf(rows, request.log),
-        loadSmtOrderTracks(rows.flatMap((row) => (row.latestQuote === null ? [] : [{ id: row.id, processes: row.latestQuote.processes }]))),
+        loadSmtOrderTracks(rows.flatMap((row) => (row.latestQuote === null ? [] : [{ id: row.id, processes: orderedSmtProcesses(row.latestQuote) }]))),
         Promise.all(
           rows.map(async ({ latestQuote }) =>
             latestQuote === null
               ? []
               : smtSupplyModes(
-                  latestQuote.processes,
-                  needsSuppliedPartLines(latestQuote.processes) ? await suppliedPartLinesFor(latestQuote) : 0,
+                  orderedSmtProcesses(latestQuote),
+                  needsSuppliedPartLines(orderedSmtProcesses(latestQuote)) ? await suppliedPartLinesFor(latestQuote) : 0,
+                  latestQuote.metalMaskSupply,
                 ),
           ),
         ),
@@ -676,7 +684,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
             envelopeVersion: row.envelopeVersion,
           })),
           // 조달 방식(§17) — 목록(§15)과 같은 판정. 견적서 본문을 이미 읽었으니 사급 줄 수도 거기서 센다.
-          supply: smtSupplyModes(quote.processes, suppliedPartLinesOf(envelope)),
+          supply: smtSupplyModes(orderedSmtProcesses(quote), suppliedPartLinesOf(envelope), quote.metalMaskSupply),
           recipient,
           supplier,
           partsBom,

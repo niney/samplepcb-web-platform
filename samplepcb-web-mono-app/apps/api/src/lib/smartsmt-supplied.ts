@@ -27,6 +27,66 @@ type JsonRecord = Record<string, unknown>;
 const isRecord = (value: unknown): value is JsonRecord => typeof value === 'object' && value !== null && !Array.isArray(value);
 const asRecord = (value: unknown): JsonRecord => (isRecord(value) ? value : {});
 
+// ── 고객이 통째로 보내는 자재 (§25) ──────────────────────────────────────────────────────────
+// 견적서의 공정 목록(processes)은 고객이 메탈마스크 · 부품을 직접 보내도 그 품목을 그대로 싣는다(그 공정을 "쓰는" 의뢰다).
+// 우리에게는 시킬 일이 없는 품목이다 — 협력사 Case 를 만들지 않고 사급으로 받아야 한다. 그래서 공정 목록을 읽는 곳은 모두
+// orderedSmtProcesses 를 거친다: 고객 제공(metal_mask_supply CUSTOMER) 메탈마스크 · 줄이 모두 고객 제공인 부품을 뺀 공정.
+// 기존 것 재사용(REUSE)은 빼지 않는다 — 시킨 메탈마스크(in_house)로 두고 담당자가 「받지 않음」으로 닫는다(§19).
+
+/** 견적서에서 뽑아 sp_smt_quote 에 둔 조달 칸. */
+export interface SmtSupplyFacts {
+  metalMaskSupply: string | null;
+  partsCustomerAll: boolean;
+}
+/** 공정 목록과 조달 칸 — 견적 행에서 함께 읽는다. */
+export interface SmtSupplySource extends SmtSupplyFacts {
+  processes: Prisma.JsonValue | null;
+}
+/** 견적 행에서 함께 읽을 칸(prisma select). */
+export const SMT_SUPPLY_SELECT = { processes: true, metalMaskSupply: true, partsCustomerAll: true } as const;
+
+/** 순수 — 견적서 → 조달 칸. PARTS 블록이 고객 제공이라 말할 때만 부품 전부 사급이다(마이그레이션의 채우기와 같은 판정). */
+export function smtSupplyFactsOf(envelope: unknown): SmtSupplyFacts {
+  const root = asRecord(envelope);
+  const supply = asRecord(root.header).metal_mask_supply;
+  const blocks: unknown = asRecord(asRecord(root.quote).integrated).blocks;
+  const parts = asRecord((Array.isArray(blocks) ? blocks : []).find((entry) => asRecord(entry).block === 'PARTS'));
+  return {
+    metalMaskSupply: typeof supply === 'string' && supply !== '' ? supply.slice(0, 16) : null,
+    partsCustomerAll: parts.reason === 'CUSTOMER_SUPPLIED',
+  };
+}
+
+/** 견적서 글 → 조달 칸. 읽을 수 없는 글이면 고객 제공이 없는 것으로 본다. */
+export function smtSupplyFactsOfText(text: string): SmtSupplyFacts {
+  try {
+    return smtSupplyFactsOf(JSON.parse(text));
+  } catch {
+    return { metalMaskSupply: null, partsCustomerAll: false };
+  }
+}
+
+/** 순수 — 고객이 통째로 보내는 품목. */
+export const customerSuppliedKinds = (facts: SmtSupplyFacts): SmtPartKind[] => [
+  ...(facts.metalMaskSupply === 'CUSTOMER' ? (['stencil'] as const) : []),
+  ...(facts.partsCustomerAll ? (['parts'] as const) : []),
+];
+
+/** 모든 공정 — 공정 목록이 없는 견적서는 전부 시킨 것이다. */
+const ALL_PROCESSES: readonly string[] = [...SMT_PART_KINDS, 'smt'];
+
+/**
+ * 순수 — 우리가 맡을 공정: 견적서의 공정 목록에서 고객이 통째로 보내는 품목을 뺀다. 뺄 것이 없으면 받은 값 그대로(null = 전부).
+ * 공정 목록을 읽는 함수(requestedSmtKinds · expectedSmtSupplied · smtSupplyModes …)에는 이것을 넘긴다.
+ */
+export function orderedSmtProcesses(source: SmtSupplySource | null | undefined): Prisma.JsonValue | null {
+  if (source === null || source === undefined) return null;
+  const drop: readonly string[] = customerSuppliedKinds(source);
+  if (drop.length === 0) return source.processes;
+  const listed = Array.isArray(source.processes) ? source.processes : ALL_PROCESSES;
+  return listed.filter((item) => !(typeof item === 'string' && drop.includes(item)));
+}
+
 /**
  * 순수 — 견적서의 공정 목록과 사급 부품 줄 수 → 직접 적을 자재.
  * 공정 목록이 없는 견적서는 전부 시킨 것으로 본다(견적서의 규칙). 조립을 시키지 않은 의뢰에는 사급이 없다 —
@@ -55,10 +115,12 @@ const SUPPLY_ORDER: readonly SmtPartKind[] = ['pcb', 'parts', 'stencil'];
 /**
  * 순수 — 견적서의 공정 목록과 사급 부품 줄 수 → 품목별 조달 방식(견적관리 목록, §15).
  * 무엇이 사급인가는 입고를 적는 규칙(expectedSmtSupplied)과 같은 판정을 쓴다 — 목록의 "사급"이 SMT 상세의 입고 대기와 어긋나지 않게.
+ * processes 는 우리가 맡을 공정(orderedSmtProcesses)이다. 시킨 메탈마스크가 기존 것 재사용(REUSE)이면 '재사용'이라 말한다(§25).
  */
 export function smtSupplyModes(
   processes: Prisma.JsonValue | null | undefined,
   suppliedPartLines: number | null | undefined,
+  metalMaskSupply: string | null = null,
 ): AdminSmtSupplyModeType[] {
   const listed = Array.isArray(processes) ? processes : null;
   const supplied = expectedSmtSupplied(processes, suppliedPartLines);
@@ -66,7 +128,8 @@ export function smtSupplyModes(
     const entry = supplied.find((expect) => expect.kind === kind);
     if (entry?.reason === 'customer_lines') return { kind, mode: 'partial', customerLines: entry.lines };
     if (entry?.reason === 'not_ordered') return { kind, mode: 'customer', customerLines: null };
-    return { kind, mode: listed === null || listed.includes(kind) ? 'turnkey' : 'none', customerLines: null };
+    if (!(listed === null || listed.includes(kind))) return { kind, mode: 'none', customerLines: null };
+    return { kind, mode: kind === 'stencil' && metalMaskSupply === 'REUSE' ? 'reuse' : 'turnkey', customerLines: null };
   });
 }
 
@@ -128,9 +191,8 @@ export function resolveSmtSupplied(
   });
 }
 
-export interface SmtSuppliedQuote {
+export interface SmtSuppliedQuote extends SmtSupplySource {
   id: bigint;
-  processes: Prisma.JsonValue | null;
   suppliedPartLines: number | null;
 }
 
@@ -163,7 +225,8 @@ export async function loadSmtSupplied(
   stencilCase: SmtStencilCase | null = null,
 ): Promise<AdminSmtSuppliedType[]> {
   if (quote === null) return [];
-  const expects = expectedSmtSupplied(quote.processes, needsSuppliedPartLines(quote.processes) ? await suppliedPartLinesFor(quote) : 0);
+  const processes = orderedSmtProcesses(quote);
+  const expects = expectedSmtSupplied(processes, needsSuppliedPartLines(processes) ? await suppliedPartLinesFor(quote) : 0);
   if (expects.length === 0) return [];
   const events = await prisma.spSmtSupplied.findMany({
     where: { orderRefId: orderRowId },
