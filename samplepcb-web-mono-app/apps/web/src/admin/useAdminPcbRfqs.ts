@@ -76,6 +76,16 @@ const invalidate = (qc: ReturnType<typeof useQueryClient>): void => {
   void qc.invalidateQueries({ queryKey: ['admin', 'pcbRfq'] });
 };
 
+/**
+ * 선정 · 선정 해제 — 회신 표만이 아니라 진행 건 상세(확정가 · 선정 원가 · 견적 상태)와 진행현황 목록도 바뀐다.
+ * [선정 + 확정가 등록] 뒤 주문현황 카드가 새로고침 전까지 「—」이던 것 — 상세 캐시 ['admin','quotes'] 를 비우지 않았다(12-19 실측).
+ */
+const invalidateSelection = (qc: ReturnType<typeof useQueryClient>): void => {
+  invalidate(qc);
+  void qc.invalidateQueries({ queryKey: ['admin', 'quotes'] });
+  void qc.invalidateQueries({ queryKey: ['admin', 'pcbCase'] });
+};
+
 export function useSendPcbRfqs() {
   const qc = useQueryClient();
   return useMutation({
@@ -140,7 +150,7 @@ export function useSelectPcbRfq() {
         AdminPcbRfqActionResponse,
       ),
     onSuccess: () => {
-      invalidate(qc);
+      invalidateSelection(qc);
     },
   });
 }
@@ -156,7 +166,7 @@ export function useUnselectPcbRfq() {
         AdminPcbRfqActionResponse,
       ),
     onSuccess: () => {
-      invalidate(qc);
+      invalidateSelection(qc);
     },
   });
 }

@@ -8,6 +8,7 @@ import type {
 } from '@prisma/client';
 import { Prisma } from '@prisma/client';
 import {
+  BOM_PO_GAP_REASONS,
   BOM_SHIPMENT_DOMESTIC_STATUSES,
   BOM_SHIPMENT_INTL_STATUSES,
   BomPoExternalRef,
@@ -20,12 +21,15 @@ import {
   shipmentTransportOf,
 } from '@sp/api-contract';
 import type {
+  AdminBomPoCoverageType,
+  AdminBomPoGapType,
   AdminBomPoCrossItemType,
   AdminBomPoViewType,
   AdminBomShortageCandidateType,
   AdminBomShortageRecoverBodyType,
   AdminBomShipmentCrossItemType,
   AdminBomShipmentUpsertBodyType,
+  BomPoGapReason,
   BomPoItemViewType,
   BomPoStatusType,
   BomShipmentFileMetaType,
@@ -600,21 +604,38 @@ export interface PoDraftLine {
   quotationHeaderMemo: string | null;
 }
 
-export const collectPoDraftGroups = async (
-  quoteId: bigint,
-): Promise<Map<bigint, PoDraftLine[]>> => {
+/** 발주 초안에 못 들어간 줄의 사유 — 발주서를 낸 뒤의 사유(added_after_issue)는 loadBomPoCoverage 가 붙인다. */
+interface PoRowMiss {
+  reason: Exclude<BomPoGapReason, 'added_after_issue'>;
+  supplier: string | null;
+}
+interface PoRowPlan {
+  groups: Map<bigint, PoDraftLine[]>;
+  /** 당사가 사야 할 줄(포함 · 고객 사급 아님 · 고른 시트). */
+  rows: { id: bigint; rowIdx: number; mpn: string }[];
+  /** 그룹에 들지 못한 줄 → 사유. */
+  misses: Map<bigint, PoRowMiss>;
+}
+
+export const collectPoDraftGroups = async (quoteId: bigint): Promise<Map<bigint, PoDraftLine[]>> =>
+  (await planPoRows(quoteId)).groups;
+
+/** 발주 대상 분류 — 발주서 생성(collectPoDraftGroups)과 발주 누락 안내(loadBomPoCoverage)가 같은 판정을 쓴다. */
+async function planPoRows(quoteId: bigint): Promise<PoRowPlan> {
   const quote = await prisma.spBomQuote.findUnique({
     where: { id: quoteId },
     include: { items: { orderBy: { rowIdx: 'asc' } }, sheets: true },
   });
   const groups = new Map<bigint, PoDraftLine[]>();
-  if (quote === null) return groups;
+  const misses = new Map<bigint, PoRowMiss>();
+  if (quote === null) return { groups, rows: [], misses };
 
   // 고객 사급으로 바뀐 행(D43 customer_supply)은 당사가 사지 않는다 — 발주 초안에서 뺀다.
   const activeRows = filterActiveQuoteItems(quote.items, quote.sheets).filter(
     (row) => row.included && row.fulfillment !== 'customer_supply',
   );
-  if (activeRows.length === 0) return groups;
+  const rows = activeRows.map((row) => ({ id: row.id, rowIdx: row.rowIdx, mpn: row.mpn }));
+  if (activeRows.length === 0) return { groups, rows, misses };
 
   const rfqRows = activeRows.flatMap((row) =>
     row.selectedRfqItemId !== null ? [{ row, selectedRfqItemId: row.selectedRfqItemId }] : [],
@@ -654,7 +675,10 @@ export const collectPoDraftGroups = async (
     //    원장(rfqItem)은 재회신으로 바뀔 수 있어 근거 참조로만 쓴다(D18-6).
     if (row.selectedRfqItemId !== null) {
       const rfqItem = rfqItemById.get(row.selectedRfqItemId);
-      if (rfqItem === undefined) continue; // 회신 원장이 지워진 잔재 — 발주 대상에서 제외
+      if (rfqItem === undefined) {
+        misses.set(row.id, { reason: 'rfq_missing', supplier: null }); // 회신 원장이 지워진 잔재 — 발주 대상에서 제외
+        continue;
+      }
       // 외화 회신은 선정 때 원화로 환산해 박제돼 있다 — 발주서의 정본은 그 원본(sourcePrice)이다.
       // 통화는 견적요청에 박제된 링크 통화를 따른다(한 협력사 = 한 통화). 박제 원본의 통화가 그와
       // 다르면 믿지 않고 원장 단가로 물러난다.
@@ -695,9 +719,15 @@ export const collectPoDraftGroups = async (
 
     // ② 공급사 구매 조건 선정(D20) — supplierCode 매핑 조직에만. 단가는 KRW 환산 박제
     //    (unitPriceKrw — 발주서 합계는 내부 관리용, 실결제는 공급사 사이트 통화).
-    if (offer === null || (offer.offerKey ?? '').startsWith('rfq:')) continue;
+    if (offer === null || (offer.offerKey ?? '').startsWith('rfq:')) {
+      misses.set(row.id, { reason: 'no_selection', supplier: null });
+      continue;
+    }
     const partnerId = partnerBySupplier.get(offer.supplier);
-    if (partnerId === undefined) continue; // 미매핑 supplier(제조사 카탈로그 등) — 대상 외
+    if (partnerId === undefined) {
+      misses.set(row.id, { reason: 'unmapped_supplier', supplier: offer.supplier }); // 미매핑 supplier(제조사 카탈로그 등) — 대상 외
+      continue;
+    }
     const unitPrice = offer.unitPriceKrw ?? 0;
     push(partnerId, {
       quoteItemId: row.id,
@@ -719,8 +749,58 @@ export const collectPoDraftGroups = async (
       quotationHeaderMemo: null,
     });
   }
-  return groups;
-};
+  return { groups, rows, misses };
+}
+
+/**
+ * 발주 누락 안내(docs/SMARTBOM_PARTNER_RFQ.md §6.47) — 당사가 사야 할 줄이 발주서에 얼마나 들어갔나.
+ * 발주서는 매핑된 구매처의 줄만 담는다(planPoRows). 구매처를 고르지 않았거나 공급사 조직이 없는 줄은 조용히 빠져
+ * 자재 검수에서야 드러났다(SMT #38 — 139줄 가운데 45줄만 발주). 빠지는 줄을 사유마다 미리 보인다.
+ * 이미 발주서에 든 줄(어느 발주서든)은 ordered, 낼 수 있는데 아직 안 낸 줄은 waiting 이다. 그 구매처의 발주서가 이미 있는데
+ * 이 줄이 거기 없으면 다시 낼 수 없다(견적 · 구매처마다 발주서 하나) — added_after_issue.
+ */
+export async function loadBomPoCoverage(quoteId: bigint): Promise<AdminBomPoCoverageType> {
+  const [plan, pos] = await Promise.all([
+    planPoRows(quoteId),
+    prisma.spBomPo.findMany({ where: { quoteId }, select: { partnerId: true, items: { select: { quoteItemId: true } } } }),
+  ]);
+  const ordered = new Set(pos.flatMap((po) => po.items.map((item) => String(item.quoteItemId))));
+  const issuedPartners = new Set(pos.map((po) => String(po.partnerId)));
+  const partnerOf = new Map<string, string>();
+  for (const [partnerId, lines] of plan.groups) for (const line of lines) partnerOf.set(String(line.quoteItemId), String(partnerId));
+
+  let orderedCount = 0;
+  let waiting = 0;
+  const gaps = new Map<string, AdminBomPoGapType>();
+  const addGap = (reason: BomPoGapReason, supplier: string | null, row: PoRowPlan['rows'][number]): void => {
+    const key = `${reason}:${supplier ?? ''}`;
+    const gap = gaps.get(key) ?? { reason, supplier, items: [] };
+    gap.items.push({ quoteItemId: String(row.id), rowIdx: row.rowIdx, mpn: row.mpn });
+    gaps.set(key, gap);
+  };
+  for (const row of plan.rows) {
+    const id = String(row.id);
+    if (ordered.has(id)) {
+      orderedCount += 1;
+      continue;
+    }
+    const partner = partnerOf.get(id);
+    if (partner !== undefined) {
+      if (issuedPartners.has(partner)) addGap('added_after_issue', null, row);
+      else waiting += 1;
+      continue;
+    }
+    const miss = plan.misses.get(row.id) ?? { reason: 'no_selection' as const, supplier: null };
+    addGap(miss.reason, miss.supplier, row);
+  }
+  const order = (gap: AdminBomPoGapType): number => BOM_PO_GAP_REASONS.indexOf(gap.reason);
+  return {
+    total: plan.rows.length,
+    ordered: orderedCount,
+    waiting,
+    gaps: [...gaps.values()].sort((a, b) => order(a) - order(b) || b.items.length - a.items.length),
+  };
+}
 
 // ── 발주서 생성 — 게이트(결제 확인) + all-or-nothing(tx) ─────────────────────
 export type CreatePosResult =

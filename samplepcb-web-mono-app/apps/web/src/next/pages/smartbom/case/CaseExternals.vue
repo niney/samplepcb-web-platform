@@ -25,6 +25,7 @@ const {
   scopeItems,
   rfqs,
   pos,
+  poCoverage,
   sendOpen,
   compareOpen,
   rfqItemSelection,
@@ -117,6 +118,7 @@ function pickRfqRows(): void {
       :scope-items="scopeItems"
       :rfqs="rfqs"
       :existing-pos="pos"
+      :coverage="poCoverage"
       @close="poCreateOpen = false"
     />
   </template>

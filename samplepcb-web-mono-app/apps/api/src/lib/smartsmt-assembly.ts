@@ -359,13 +359,14 @@ async function buildAssembly(order: StateOrder): Promise<AdminSmtAssemblyType | 
   const shipped = shop.odStatus !== null && SHIPPED_OD.has(shop.odStatus);
   const blockReason: SmtAssemblyError | null =
     shop.state === 'canceled' ? 'ORDER_CLOSED' : !shop.isPaid ? 'NOT_PAID' : shipped ? 'ORDER_SHIPPED' : null;
-  // 기다릴 다른 의뢰는 배송을 앞둔 주문에만 뜻이 있다. 작업지시서(§23.6)도 생산을 움직일 수 있는 의뢰에서만 센다.
+  // 기다릴 다른 의뢰는 배송을 앞둔 주문에만 뜻이 있다. 작업지시서(§23.6)는 생산을 움직일 수 있는 의뢰와 보낸 의뢰에서 센다 —
+  // 보낸 뒤에도 자재 검수를 어디까지 했는지(확인 수 · 사유)는 이력으로 보여야 한다(12-19: 배송 뒤 「작업지시서 확인 127/127」이 사라졌다).
   const [state, openEqs, mates, deliveries, work] = await Promise.all([
     loadState(order),
     countOpenSmtEqs(order.id),
     blockReason !== null || shop.odId === null ? null : loadSmtOrderMates(shop.odId),
     shop.odId === null ? null : loadSmtDeliveries([shop.odId]),
-    blockReason !== null ? null : loadSmtWorkLines(order.id),
+    blockReason === null || blockReason === 'ORDER_SHIPPED' ? loadSmtWorkLines(order.id) : null,
   ]);
   const waitingMates = (mates?.unfinished ?? []).filter(({ id }) => id !== order.id).map(({ mate }) => mate);
   const index = SMT_ASSEMBLY_STAGES.indexOf(state.stage);

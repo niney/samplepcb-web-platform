@@ -45,6 +45,7 @@ import {
   isSupplierPurchasePending,
   loadAdminPoCrossList,
   loadAdminPos,
+  loadBomPoCoverage,
   loadAdminShipmentCrossList,
   loadPoImportFile,
   loadShortageRecoveryCandidates,
@@ -166,7 +167,8 @@ export const adminBomPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
     async (request, reply) => {
       const quote = await prisma.spBomQuote.findUnique({ where: { id: request.params.id } });
       if (quote === null) return reply.notFound('견적을 찾을 수 없습니다');
-      return { result: true as const, data: { pos: await loadAdminPos(quote.id) } };
+      const [pos, coverage] = await Promise.all([loadAdminPos(quote.id), loadBomPoCoverage(quote.id)]);
+      return { result: true as const, data: { pos, coverage } };
     },
   );
 

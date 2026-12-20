@@ -42,7 +42,7 @@ const core = (over: Partial<SmtWorkOrder.SmtWorkOrderCore> = {}): SmtWorkOrder.S
   plannedOn: null,
   lines: [line('pcb', { kind: 'pcb', no: null, mount: null, setQty: null }), line('l0', { setQty: 3 }), line('l1', { mount: 'THT', setQty: 2 }), line('l2', { state: 'unordered' })],
   ncLines: [{ key: 'l3', no: 4, partNo: 'R-NC', refs: ['R9', 'R10'], package: null }],
-  progress: { done: 0, total: 4, unordered: 1, short: 0 },
+  progress: { done: 0, total: 4, unordered: 1, short: 0, noted: 0 },
   ...over,
 });
 const assembly = (over: Partial<AdminSmtAssemblyType> = {}): AdminSmtAssemblyType => ({ assembled: true, blockReason: null, odId: 'OD-1', ...over }) as AdminSmtAssemblyType;

@@ -54,6 +54,7 @@ const {
   rfqLinkError,
   reissueMagicLink,
   pos,
+  poCoverage,
   poQuery,
   poError,
   canIssuePo,
@@ -157,6 +158,7 @@ const midSections: MidSection[] = shipEntry ? ['ship', 'po', 'rfq', 'smtEq', 'co
         <div v-else-if="section === 'po'" class="flex flex-col gap-3">
           <PoPanel
             :pos="pos"
+            :coverage="poCoverage"
             :loading="poQuery.isLoading.value"
             :can-issue="canIssuePo"
             :issue-disabled-reason="issueDisabledReason"

@@ -175,9 +175,9 @@ describe('확인', () => {
 
   it('진행 — 남은 줄 가운데 발주 없음 · 모자람을 센다', () => {
     const { lines } = build({ ...source, poItems: [bought(1, 5)], checks: [check('pcb', 'PCB', 6)] }, parts);
-    expect(smtWorkProgressOf(lines)).toEqual({ done: 1, total: 4, unordered: 1, short: 1 });
+    expect(smtWorkProgressOf(lines)).toEqual({ done: 1, total: 4, unordered: 1, short: 1, noted: 0 });
     const { lines: noted } = build({ ...source, poItems: [bought(1, 5)], checks: [check('l1', 'CL05B104KO5NNNC', 6, '보유')] }, parts);
-    expect(smtWorkProgressOf(noted)).toEqual({ done: 1, total: 4, unordered: 0, short: 1 });
+    expect(smtWorkProgressOf(noted)).toEqual({ done: 1, total: 4, unordered: 0, short: 1, noted: 1 });
   });
 
   it('긴 품번은 표의 칸만큼 잘라 견준다', () => {

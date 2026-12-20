@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type { AdminBomPoViewType, AdminBomRfqViewType, BomQuoteItemType } from '@sp/api-contract';
+import type { AdminBomPoCoverageType, AdminBomPoViewType, AdminBomRfqViewType, BomQuoteItemType } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
 import { partnerAmountText } from '@/admin/bom-partner-money';
 import { useCreateBomPos } from '@/admin/useAdminBomPos';
 import { useAdminPartnerList, type AdminPartnerFilters } from '@/admin/useAdminPartners';
-import { Alert, AlertDescription, AlertTitle } from '@/next/components/ui/alert';
+import { Alert, AlertDescription } from '@/next/components/ui/alert';
 import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import { Checkbox } from '@/next/components/ui/checkbox';
@@ -21,17 +21,20 @@ import { Empty, EmptyDescription } from '@/next/components/ui/empty';
 import { Field, FieldContent, FieldLabel, FieldTitle } from '@/next/components/ui/field';
 import { Input } from '@/next/components/ui/input';
 import DialogScrollBody from '@/next/components/common/DialogScrollBody.vue';
+import PoGapList from './po/PoGapList.vue';
 
 // 발주서 생성(D18·D20) — 옛 components/admin/smartbom/BomPoCreateModal.vue 의 짝(같은 props·emits).
 // 협력사 회신 선정 행 + 공급사 구매 조건 선정 행을 조직별로 미리보고 선택 발행한다. 미리보기는 표시용
 // 클라 파생이고 실제 대상·금액은 서버가 재집계·박제한다. mouser·digikey 는 발행 시 자동 실행(카트/리스트),
-// 기타 공급사는 발주서만(수동 진행), 파트너 조직에 매핑 안 되는 supplier 는 대상 외로 안내한다.
+// 기타 공급사는 발주서만(수동 진행), 발주서에 들어가지 않는 줄(공급사 미등록 · 구매처 미정 …)은 사유마다 안내한다(§6.47).
 const props = defineProps<{
   open: boolean;
   quoteId: string;
   scopeItems: BomQuoteItemType[];
   rfqs: AdminBomRfqViewType[];
   existingPos: AdminBomPoViewType[];
+  /** 발주서에 들어가지 않는 구매 줄(§6.47) — 발주서 목록 응답의 것. */
+  coverage?: AdminBomPoCoverageType | null;
 }>();
 const emit = defineEmits<{ close: [] }>();
 
@@ -149,17 +152,9 @@ const groups = computed<DraftGroup[]>(() => {
   return [...byPartner.values()];
 });
 
-// 대상 외 — 파트너 조직에 매핑 안 되는 supplier(제조사 카탈로그 등, 수동 처리 안내)
-const externalSummary = computed(() => {
-  const bySupplier = new Map<string, number>();
-  for (const item of props.scopeItems) {
-    const offer = item.selectedOffer;
-    if (!item.included || offer === null || (offer.offerKey ?? '').startsWith('rfq:')) continue;
-    if (supplierPartners.value.has(offer.supplier)) continue;
-    bySupplier.set(offer.supplier, (bySupplier.get(offer.supplier) ?? 0) + 1);
-  }
-  return [...bySupplier.entries()].map(([supplier, count]) => ({ supplier, count }));
-});
+// 발주서에 들어가지 않는 줄(§6.47) — 공급사 미등록뿐 아니라 구매처 미정 · 회신 삭제 · 발행 뒤 바뀐 줄까지. 서버가 발주서 생성과
+// 같은 분류로 센 값을 그대로 보인다(예전에는 미등록 공급사만 클라이언트에서 세어 구매처 미정 줄이 조용히 빠졌다).
+const gapCount = computed(() => (props.coverage?.gaps ?? []).reduce((sum, gap) => sum + gap.items.length, 0));
 
 const selected = ref<Set<number>>(new Set());
 const memo = ref('');
@@ -276,17 +271,9 @@ const groupId = (partnerId: number): string => `next-po-create-${String(partnerI
             </Field>
           </FieldLabel>
 
-          <Alert v-if="externalSummary.length > 0" variant="warning" size="sm">
-            <AlertTitle>발주 대상 외(파트너 조직 미매핑 — 수동 처리)</AlertTitle>
+          <Alert v-if="coverage && gapCount > 0" variant="warning" size="sm">
             <AlertDescription>
-              <p>
-                <span v-for="entry in externalSummary" :key="entry.supplier" class="mr-2">{{ entry.supplier }} {{ entry.count }}종</span>
-              </p>
-              <p class="text-xs">
-                공급사 조직을
-                <RouterLink :to="{ name: 'admin-partners' }" class="font-medium underline">파트너 관리</RouterLink>에
-                등록(supplierCode)하면 발주 대상이 됩니다.
-              </p>
+              <PoGapList :coverage="coverage" />
             </AlertDescription>
           </Alert>
 

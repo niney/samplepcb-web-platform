@@ -785,9 +785,41 @@ export const AdminBomPoView = z.object({
 });
 export type AdminBomPoViewType = z.infer<typeof AdminBomPoView>;
 
+/**
+ * 발주서에 들어가지 않은 구매 줄의 사유(docs/SMARTBOM_PARTNER_RFQ.md §6.47) — 발주서 생성과 같은 분류(lib/bom-po.ts planPoRows)다.
+ *   no_selection 구매처를 고르지 않았다 · unmapped_supplier 고른 공급사가 공급사 조직으로 등록돼 있지 않다
+ *   · rfq_missing 고른 협력사 회신이 지워졌다 · added_after_issue 그 구매처의 발주서가 이미 나간 뒤 이 줄이 생겼거나 구매처가 바뀌었다
+ */
+export const BOM_PO_GAP_REASONS = ['no_selection', 'unmapped_supplier', 'rfq_missing', 'added_after_issue'] as const;
+export type BomPoGapReason = (typeof BOM_PO_GAP_REASONS)[number];
+export const BOM_PO_GAP_REASON_LABELS: Readonly<Record<BomPoGapReason, string>> = {
+  no_selection: '구매처 미정',
+  unmapped_supplier: '공급사 미등록',
+  rfq_missing: '선정한 회신이 지워짐',
+  added_after_issue: '발주서 발행 뒤 바뀐 줄',
+};
+export const AdminBomPoGap = z.object({
+  reason: z.enum(BOM_PO_GAP_REASONS),
+  /** unmapped_supplier 의 공급사 코드(mouser · unikeyic …). 그 밖에는 null. */
+  supplier: z.string().nullable(),
+  items: z.array(z.object({ quoteItemId: z.string(), rowIdx: z.number().int(), mpn: z.string() })),
+});
+export type AdminBomPoGapType = z.infer<typeof AdminBomPoGap>;
+/** 당사가 사야 할 줄(포함 · 고객 사급 아님)이 발주서에 얼마나 들어갔나. */
+export const AdminBomPoCoverage = z.object({
+  total: z.number().int(),
+  /** 발주서에 들어간 줄. */
+  ordered: z.number().int(),
+  /** 발주서를 낼 수 있지만 아직 내지 않은 줄. */
+  waiting: z.number().int(),
+  /** 이대로는 발주서에 들어가지 않는 줄 — 사유(· 공급사)마다. */
+  gaps: z.array(AdminBomPoGap),
+});
+export type AdminBomPoCoverageType = z.infer<typeof AdminBomPoCoverage>;
+
 export const AdminBomPoListResponse = z.object({
   result: z.literal(true),
-  data: z.object({ pos: z.array(AdminBomPoView) }),
+  data: z.object({ pos: z.array(AdminBomPoView), coverage: AdminBomPoCoverage }),
 });
 export type AdminBomPoListResponseType = z.infer<typeof AdminBomPoListResponse>;
 

@@ -527,7 +527,7 @@ describe('SmartSMT 관리자 API — 생산 · 납품 목록 (docs §13.9 · §2
   });
 
   it('자재 검수 칸의 보이는 줄에만 작업지시서 확인을 붙인다 — 읽지 못해도 목록은 뜬다 (§23.6)', async () => {
-    const progress = { done: 3, total: 47, unordered: 2, short: 1 };
+    const progress = { done: 3, total: 47, unordered: 2, short: 1, noted: 0 };
     workProgress.mockResolvedValue(new Map([[2n, progress]]));
     queueItems.mockResolvedValue([row(1, 'materials'), row(2, 'check'), row(3, 'kitting'), row(4, 'check')]);
     const first = await call('GET', '/smt/assembly-queue?pageSize=3');
@@ -642,7 +642,7 @@ describe('SmartSMT 관리자 API — 작업지시서 (docs §23.6)', () => {
     pins: 0,
     lines: [],
     ncLines: [],
-    progress: { done: 0, total: 3, unordered: 0, short: 0 },
+    progress: { done: 0, total: 3, unordered: 0, short: 0, noted: 0 },
     editable: true,
     ...over,
   });
@@ -661,7 +661,7 @@ describe('SmartSMT 관리자 API — 작업지시서 (docs §23.6)', () => {
   });
 
   it('확인을 적고 새 작업지시서를 돌려준다 — 받을 수 없는 이유는 409, 없는 의뢰는 404', async () => {
-    recordChecks.mockResolvedValue({ ok: true, workOrder: sheet({ progress: { done: 1, total: 3, unordered: 0, short: 0 } }) });
+    recordChecks.mockResolvedValue({ ok: true, workOrder: sheet({ progress: { done: 1, total: 3, unordered: 0, short: 0, noted: 0 } }) });
     const res = await check({ lines: [{ key: 'l0', basis: 'R1|6' }], checked: true, note: ' 보유 재고 ' });
     expect(res.statusCode).toBe(200);
     expect(res.json<Body>().data).toMatchObject({ progress: { done: 1 } });

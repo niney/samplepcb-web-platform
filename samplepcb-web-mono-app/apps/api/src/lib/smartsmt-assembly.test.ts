@@ -98,7 +98,7 @@ const sent = (kind: AdminSmtSuppliedType['kind'], status: AdminSmtSuppliedType['
   ...over,
 });
 /** 작업지시서를 어디까지 확인했나 — 47줄 가운데. */
-const checked = (done: number) => ({ progress: { done, total: 47, unordered: 0, short: 0 } });
+const checked = (done: number) => ({ progress: { done, total: 47, unordered: 0, short: 0, noted: 0 } });
 const QUOTE = { id: 70n, processes: ['pcb', 'parts', 'smt'], suppliedPartLines: 0, quantity: 20, dueOn: '2026-12-20' };
 /** 조립을 시키지 않은 의뢰 — PCB 만. */
 const PCB_ONLY = { ...QUOTE, processes: ['pcb'] };
@@ -276,7 +276,7 @@ describe('생산 카드', () => {
       supplied: [],
       waitingSupplied: [],
       openEqs: 0,
-      workCheck: { done: 47, total: 47, unordered: 0, short: 0 },
+      workCheck: { done: 47, total: 47, unordered: 0, short: 0, noted: 0 },
       next: 'kitting',
       prev: null,
       blockReason: null,
@@ -303,8 +303,13 @@ describe('생산 카드', () => {
     expect(await loadSmtAssembly(7n)).toMatchObject({ stage: 'done', blockReason: 'ORDER_SHIPPED', next: null, prev: null, canShip: false, canComplete: true });
     setShop(shop({ odStatus: '완료' }));
     workLines.mockClear();
-    expect(await loadSmtAssembly(7n)).toMatchObject({ blockReason: 'ORDER_SHIPPED', canShip: false, canComplete: false, workCheck: null });
-    // 움직일 수 없는 의뢰의 작업지시서는 세지 않는다.
+    // 보낸 의뢰도 자재 검수를 어디까지 했는지는 이력으로 보인다(12-19 — 배송 뒤 「작업지시서 확인」이 사라지던 것).
+    expect(await loadSmtAssembly(7n)).toMatchObject({ blockReason: 'ORDER_SHIPPED', canShip: false, canComplete: false, workCheck: { done: 47, total: 47 } });
+    expect(workLines).toHaveBeenCalledTimes(1);
+    // 미입금 · 취소된 의뢰의 작업지시서는 세지 않는다.
+    workLines.mockClear();
+    setShop(shop({ odStatus: '주문', isPaid: false }));
+    expect(await loadSmtAssembly(7n)).toMatchObject({ blockReason: 'NOT_PAID', workCheck: null });
     expect(workLines).not.toHaveBeenCalled();
   });
 

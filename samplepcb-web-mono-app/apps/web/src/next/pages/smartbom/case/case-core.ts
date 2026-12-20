@@ -129,6 +129,8 @@ export function useCaseCore(options: CaseCoreOptions = {}) {
   const supplierComparisonTargetCount = computed(() => rfqQuery.data.value?.data.supplierComparisonTargetCount ?? 0);
   const poQuery = useAdminBomPos(detailId);
   const pos = computed(() => poQuery.data.value?.data.pos ?? []);
+  /** 발주서에 들어가지 않는 구매 줄(§6.47) — 서버가 발주서 생성과 같은 분류로 센다. */
+  const poCoverage = computed(() => poQuery.data.value?.data.coverage ?? null);
 
   // RFQ 반영 파생 단계 — reviewing 에서 RFQ 가 있으면 ③(발송)·④(회신 도착)로 세분화(§3.3).
   const currentStep = computed(() => {
@@ -200,6 +202,7 @@ export function useCaseCore(options: CaseCoreOptions = {}) {
     supplierComparisonTargetCount,
     poQuery,
     pos,
+    poCoverage,
     currentStep,
     orderCanceled,
     scopeItems,

@@ -251,6 +251,7 @@ export function smtWorkProgressOf(lines: readonly AdminSmtWorkLineType[]): Admin
     total: lines.length,
     unordered: parts.filter((line) => line.state === 'unordered').length,
     short: parts.filter((line) => line.state === 'short').length,
+    noted: lines.filter((line) => line.check !== null && line.check.note !== null).length,
   };
 }
 

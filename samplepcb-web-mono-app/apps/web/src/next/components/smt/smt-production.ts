@@ -47,9 +47,11 @@ export const smtStamp = (value: string | null, today = kstToday()): string => {
   return text.startsWith(`${today.slice(0, 4)}-`) ? text.slice(5) : text;
 };
 
-/** 작업지시서를 어디까지 확인했나 — '작업지시서 확인 48 / 127'. 작업지시서가 없으면 빈 글자. */
+/** 작업지시서를 어디까지 확인했나 — '작업지시서 확인 48 / 127', 사유를 적은 줄이 있으면 '· 사유 3건'. 작업지시서가 없으면 빈 글자. */
 export const smtWorkCheckText = (work: AdminSmtWorkProgressType | null): string =>
-  work === null ? '' : `작업지시서 확인 ${String(work.done)} / ${String(work.total)}`;
+  work === null
+    ? ''
+    : `작업지시서 확인 ${String(work.done)} / ${String(work.total)}${work.noted > 0 ? ` · 사유 ${String(work.noted)}건` : ''}`;
 
 /** 송장 한 줄 — 'CJ대한통운 1234'. 택배가 아니면 방법 이름만 있다. 보내기 전이면 빈 글자. */
 export const smtInvoiceText = (delivery: AdminSmtDeliveryType | null): string =>

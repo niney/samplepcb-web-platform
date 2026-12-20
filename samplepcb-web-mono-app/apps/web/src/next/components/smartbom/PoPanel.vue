@@ -10,6 +10,7 @@ import {
   bomShipmentActorOf,
   bomShipmentNextStatus,
   bomShipmentStatusLabel,
+  type AdminBomPoCoverageType,
   type AdminBomPoViewType,
   type BomPoItemViewType,
 } from '@sp/api-contract';
@@ -32,6 +33,7 @@ import AdmSection from '@/next/components/common/AdmSection.vue';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import StatusChip from '@/next/components/common/StatusChip.vue';
 import { mouserCartHealthLabel, mouserCartTone } from './po/mouser-cart';
+import PoGapList from './po/PoGapList.vue';
 import PoExtrasRow from './PoExtrasRow.vue';
 import PoShipmentRow from './PoShipmentRow.vue';
 import { bomPoStatusBadge } from './smartbom-badges';
@@ -53,7 +55,10 @@ const props = defineProps<{
    */
   shipEntry?: boolean;
   quoteId?: string; // 선적 줄의 파일·생성기 API 가 쓴다(shipEntry 일 때)
+  /** 발주서에 들어가지 않는 구매 줄(§6.47) — 있으면 머리 아래 주의 띠로 늘 보인다(발행 뒤에도). */
+  coverage?: AdminBomPoCoverageType | null;
 }>();
+const showGaps = computed(() => !props.shipEntry && (props.coverage?.gaps.length ?? 0) > 0);
 const emit = defineEmits<{
   create: [];
   remove: [po: AdminBomPoViewType];
@@ -221,8 +226,11 @@ function moveTable(direction: -1 | 1): void {
       <b class="text-adm-ink font-semibold">통관</b> → <b class="text-adm-ink font-semibold">완료</b>(입고 확인). 국내 발송은
       <b class="text-adm-ink font-semibold">배송 준비</b> → <b class="text-adm-ink font-semibold">배송 중</b> → <b class="text-adm-ink font-semibold">입고 완료</b>
     </template>
-    <template v-if="pos.length > 0" #notice>
-      <NoticeBand class="flex items-center gap-2 text-xs xl:hidden">
+    <template v-if="pos.length > 0 || showGaps" #notice>
+      <NoticeBand v-if="showGaps && coverage" tone="warning">
+        <PoGapList :coverage="coverage" />
+      </NoticeBand>
+      <NoticeBand v-if="pos.length > 0" class="flex items-center gap-2 text-xs xl:hidden">
         <span class="min-w-0 flex-1">좌우로 이동해 선적·입고 상태와 작업 버튼을 확인할 수 있습니다.</span>
         <Button variant="outline" size="icon-xs" aria-label="발주 표 왼쪽으로 이동" @click="moveTable(-1)">
           <ArrowLeftIcon />

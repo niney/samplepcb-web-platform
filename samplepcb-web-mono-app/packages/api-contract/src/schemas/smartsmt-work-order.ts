@@ -83,6 +83,8 @@ export const AdminSmtWorkProgress = z.object({
   /** 아직 확인하지 않은 줄 가운데 발주하지 않은 부품 · 모자란 부품의 종수. */
   unordered: z.number().int(),
   short: z.number().int(),
+  /** 확인한 줄 가운데 사유를 적은 줄(모자람 · 미발주를 알고 넘긴 줄) — 검수 이력으로 남는다. */
+  noted: z.number().int().default(0),
 });
 export type AdminSmtWorkProgressType = z.infer<typeof AdminSmtWorkProgress>;
 
