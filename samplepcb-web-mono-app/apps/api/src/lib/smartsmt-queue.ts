@@ -100,6 +100,7 @@ export async function loadSmtQueueItems(loaded?: readonly AdminSmtPaymentItemTyp
         openEqs: state.openEqs,
         // 확인 진행은 보이는 쪽의 줄에만 라우트가 붙인다 — 견적서를 통째로 읽는 일이라 배지가 셀 때는 하지 않는다.
         workCheck: null,
+        inspections: null,
         waitingMates,
         delivery: deliveries?.get(item.odId) ?? null,
         bucket: smtQueueBucketOf(item.odStatus, state, waitingMates.length > 0),

@@ -46,6 +46,11 @@ const PRINT_CSS = `
     background: none !important;
     transform: none !important;
     overflow: visible !important;
+    /* 창의 여닫는 효과(duration-200)가 여백 · 폭에도 걸린다 — 끄지 않으면 인쇄가 화면의 값에서 시작한다. */
+    transition: none !important;
+    animation: none !important;
+    /* 창을 가운데 두던 정렬(place-items-center)이 블록에도 걸려 내용 폭으로 줄어든다 — 쪽 폭을 다 쓴다. */
+    justify-self: stretch !important;
   }
   [data-smt-work-host] > button,
   [data-smt-work-host] [data-no-print] { display: none !important; }

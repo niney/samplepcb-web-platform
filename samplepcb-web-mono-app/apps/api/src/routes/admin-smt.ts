@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { FastifyBaseLogger } from 'fastify';
+import type { FastifyBaseLogger, FastifyReply } from 'fastify';
 import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import type { Prisma, SpSmtOrder, SpSmtReview } from '@prisma/client';
 import {
@@ -32,6 +32,9 @@ import {
   AdminSmtReceiveLogResponse,
   AdminSmtReviewBody,
   AdminSmtReviewResponse,
+  AdminSmtBomInspectionBody,
+  AdminSmtInspectionsResponse,
+  AdminSmtPcbaInspectionBody,
   AdminSmtWorkCheckBody,
   AdminSmtWorkOrderResponse,
   AdminSmtWorkPlanBody,
@@ -42,6 +45,8 @@ import {
   SMT_ORDER_LOCKED_MESSAGE,
   SMT_PART_BLOCK_LABELS,
   SMT_PART_KIND_LABELS,
+  SMT_INSPECTION_ERROR_LABELS,
+  SMT_INSPECTION_KINDS,
   SMT_WORK_CHECK_ERROR_LABELS,
   SmartsmtSheetTotals,
   applySmartsmtTrackAmounts,
@@ -91,7 +96,19 @@ import { loadSmtBadgeCounts } from '../lib/smartsmt-badges';
 import { isSmtOrderedQuote, loadSmtShopOrders, releaseSmtCart, smtShopLinkOf } from '../lib/smartsmt-shop-order';
 import type { SmtOrderCartRef } from '../lib/smartsmt-shop-order';
 import { smartsmtSecret } from '../lib/smartsmt-token';
+import {
+  addSmtInspectionPhoto,
+  getSmtInspectionPhoto,
+  issueSmtInspection,
+  loadSmtInspectionStates,
+  loadSmtInspections,
+  removeSmtInspectionPhoto,
+  reopenSmtInspection,
+  saveSmtInspection,
+} from '../lib/smartsmt-inspection';
+import type { SmtInspectionResult } from '../lib/smartsmt-inspection';
 import { loadSmtWorkOrder, recordSmtWorkChecks, setSmtWorkPlan } from '../lib/smartsmt-work-check';
+import { collectMultipart } from '../lib/market';
 import type { SmtWorkCheckResult } from '../lib/smartsmt-work-check';
 import { loadSmtWorkProgress } from '../lib/smartsmt-work-order';
 
@@ -270,6 +287,13 @@ const workCheckError = ({ error }: Extract<SmtWorkCheckResult, { ok: false }>): 
   error,
   message: SMT_WORK_CHECK_ERROR_LABELS[error],
 });
+
+/** 검사성적서의 답 — 없는 의뢰 · 사진은 404, 나머지 거절은 409(발급 점검에 걸리면 까닭을 줄마다 적는다). */
+function sendInspection(reply: FastifyReply, result: SmtInspectionResult) {
+  if (result.ok) return { result: true as const, data: result.inspections };
+  const message = result.message ?? SMT_INSPECTION_ERROR_LABELS[result.error];
+  return result.error === 'NOT_FOUND' ? reply.notFound(message) : reply.status(409).send({ error: result.error, message });
+}
 
 export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) => {
   fastify.addHook('preHandler', fastify.requireAdmin);
@@ -473,6 +497,72 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
     },
   );
 
+  // 검사성적서(§26) — PCBA · BOM 두 장. 채울 수 있는 칸은 채워서 주고, 담당자가 넣은 값을 임시 저장하거나 발급한다.
+  const InspectionParams = IdParams.extend({ kind: z.enum(SMT_INSPECTION_KINDS) });
+  const InspectionPhotoParams = InspectionParams.extend({ fileId: z.coerce.bigint() });
+  const inspectionReplies = { 200: AdminSmtInspectionsResponse, 404: ApiError, 409: ApiError };
+  fastify.get(
+    '/smt/orders/:id/inspections',
+    { schema: { params: IdParams, response: { 200: AdminSmtInspectionsResponse, 404: ApiError } } },
+    async (request, reply) => {
+      reply.header('cache-control', 'no-store');
+      const data = await loadSmtInspections(request.params.id, request.log);
+      if (data === null) return reply.notFound(SMT_INSPECTION_ERROR_LABELS.NOT_AVAILABLE);
+      return { result: true as const, data };
+    },
+  );
+  fastify.put(
+    '/smt/orders/:id/inspections/pcba',
+    { schema: { params: IdParams, body: AdminSmtPcbaInspectionBody, response: inspectionReplies } },
+    async (request, reply) => sendInspection(reply, await saveSmtInspection(request.params.id, { kind: 'pcba', body: request.body }, request.user.mbId, request.log)),
+  );
+  fastify.put(
+    '/smt/orders/:id/inspections/bom',
+    { schema: { params: IdParams, body: AdminSmtBomInspectionBody, response: inspectionReplies } },
+    async (request, reply) => sendInspection(reply, await saveSmtInspection(request.params.id, { kind: 'bom', body: request.body }, request.user.mbId, request.log)),
+  );
+  fastify.post(
+    '/smt/orders/:id/inspections/pcba/issue',
+    { schema: { params: IdParams, body: AdminSmtPcbaInspectionBody, response: inspectionReplies } },
+    async (request, reply) => sendInspection(reply, await issueSmtInspection(request.params.id, { kind: 'pcba', body: request.body }, request.user.mbId, request.log)),
+  );
+  fastify.post(
+    '/smt/orders/:id/inspections/bom/issue',
+    { schema: { params: IdParams, body: AdminSmtBomInspectionBody, response: inspectionReplies } },
+    async (request, reply) => sendInspection(reply, await issueSmtInspection(request.params.id, { kind: 'bom', body: request.body }, request.user.mbId, request.log)),
+  );
+  fastify.post(
+    '/smt/orders/:id/inspections/:kind/reopen',
+    { schema: { params: InspectionParams, response: inspectionReplies } },
+    async (request, reply) => sendInspection(reply, await reopenSmtInspection(request.params.id, request.params.kind, request.user.mbId, request.log)),
+  );
+  // 사진 — multipart(파일 하나). 설명은 성적서를 저장할 때 함께 적는다.
+  fastify.post(
+    '/smt/orders/:id/inspections/:kind/photos',
+    { schema: { params: InspectionParams, response: { ...inspectionReplies, 400: ApiError } } },
+    async (request, reply) => {
+      const { files } = await collectMultipart(request);
+      const [file] = files;
+      if (file === undefined) return reply.status(400).send({ error: 'BAD_FILE', message: SMT_INSPECTION_ERROR_LABELS.BAD_FILE });
+      return sendInspection(reply, await addSmtInspectionPhoto(request.params.id, request.params.kind, file, request.user.mbId, request.log));
+    },
+  );
+  fastify.delete(
+    '/smt/orders/:id/inspections/:kind/photos/:fileId',
+    { schema: { params: InspectionPhotoParams, response: inspectionReplies } },
+    async (request, reply) => sendInspection(reply, await removeSmtInspectionPhoto(request.params.id, request.params.kind, request.params.fileId, request.log)),
+  );
+  fastify.get('/smt/orders/:id/inspections/:kind/photos/:fileId', { schema: { params: InspectionPhotoParams } }, async (request, reply) => {
+    const photo = await getSmtInspectionPhoto(request.params.id, request.params.kind, request.params.fileId);
+    const downloaded = photo === null ? null : await downloadFromFileServer(photo.pathToken);
+    if (photo === null || downloaded === null) return reply.notFound('사진을 찾을 수 없습니다');
+    return reply
+      .header('content-type', downloaded.contentType)
+      .header('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(photo.originFileName)}`)
+      .header('cache-control', 'private, max-age=300')
+      .send(downloaded.buffer);
+  });
+
   // 생산 · 납품 목록(§13.9 · §23) — 결제된 의뢰를 할 차례로 가른다. 규모가 작아 전체를 파생한 뒤 메모리에서 쪽을 나눈다. 건수는 검색어를 건 뒤에 센다.
   fastify.get(
     '/smt/assembly-queue',
@@ -487,11 +577,20 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         request.log.warn({ err }, 'smartsmt: 작업지시서 확인을 읽지 못했습니다');
         return null;
       });
+      const inspected = await loadSmtInspectionStates(shown.filter((item) => item.bucket === 'to_ship' && item.assembled).map((item) => BigInt(item.orderRowId))).catch((err: unknown) => {
+        request.log.warn({ err }, 'smartsmt: 검사성적서 상태를 읽지 못했습니다');
+        return null;
+      });
       reply.header('cache-control', 'no-store');
       return {
         result: true as const,
         data: {
-          items: shown.map((item) => ({ ...item, workCheck: checks?.get(BigInt(item.orderRowId)) ?? null })),
+          items: shown.map((item) => ({
+            ...item,
+            workCheck: checks?.get(BigInt(item.orderRowId)) ?? null,
+            // 보낼 수 있는, 조립을 시킨 줄에는 검사성적서를 냈는지 붙인다(§26) — 적은 것이 없으면 둘 다 「작성 전」이다.
+            inspections: item.bucket === 'to_ship' && item.assembled ? (inspected?.get(BigInt(item.orderRowId)) ?? { pcba: 'none' as const, bom: 'none' as const }) : null,
+          })),
           total: filtered.length,
           page,
           pageSize,

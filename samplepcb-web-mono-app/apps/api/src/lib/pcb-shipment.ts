@@ -53,6 +53,8 @@ import {
 // 전이 주체·순서·필수값 서버 강제로 교정한다. 모드·받는측·목적지는 생성 시 박제.
 
 const SHIPMENT_REF_TYPE = 'sp_pcb_shipment';
+/** 선적 첨부의 sp_file 참조 구분 — SMT 검사성적서(§26)가 협력사의 검사 성적서(test_report)가 있는지 볼 때 쓴다. */
+export const PCB_SHIPMENT_FILE_REF = SHIPMENT_REF_TYPE;
 const SHIPMENT_UPLOAD_SERVICE_TYPE = 'pcb_shipment';
 
 export const asPcbShipmentMode = (v: string): BomShipmentModeType =>

@@ -121,6 +121,12 @@ export type AdminSmtLogiRowType = z.infer<typeof AdminSmtLogiRow>;
 export const smtLogiRowTurn = (row: Pick<AdminSmtLogiRowType, 'state' | 'late'>): SmtLogiTurn =>
   row.late ? 'admin' : SMT_LOGI_STATE_TURNS[row.state];
 
+/** 자재가 모두 들어온 때 — 마지막으로 들어온 것의 시각. 하나라도 덜 왔거나 때를 모르면 null(받지 않기로 한 것은 기다리지 않는다). */
+export function smtLogiArrivedAt(item: { rows: readonly Pick<AdminSmtLogiRowType, 'state' | 'legs' | 'record'>[] }): string | null {
+  const times = item.rows.filter((row) => row.state !== 'waived').flatMap((row) => (row.legs.length > 0 ? row.legs.map((leg) => leg.receivedAt) : [row.record?.at ?? null]));
+  return times.length === 0 || times.includes(null) ? null : times.filter((at) => at !== null).reduce((last, at) => (Date.parse(at) > Date.parse(last) ? at : last));
+}
+
 /**
  * 칸 — todo 할 일(한 줄이라도 관리자 차례) · doing 진행 중(오기를 기다린다) · arrived 입고 끝.
  * 아직 아무것도 발주하지 않은 의뢰(before)와 고객에게 배송한 의뢰(closed)는 전체에만 보인다.

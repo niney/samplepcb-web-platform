@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, toRef } from 'vue';
 import { useRoute } from 'vue-router';
 import { ChevronDownIcon, ChevronUpIcon, Undo2Icon } from '@lucide/vue';
 import { SMT_ASSEMBLY_STAGE_LABELS, type AdminSmtAssemblyType } from '@sp/api-contract';
@@ -12,15 +12,19 @@ import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
 import CustomerShipDialog from '@/next/components/pcb/CustomerShipDialog.vue';
 import { smtDateTime } from './smt-format';
+import SmtInspectionCard from './SmtInspectionCard.vue';
 import SmtWorkOrderCard from './SmtWorkOrderCard.vue';
+import { smtInspectionMissingText } from './smt-inspection';
 import { useSmtFulfillment, type SmtFulfillmentSource } from './smt-fulfillment';
 import { readSmtWork, smtProductionRows, smtStamp, smtWaitingNames, type SmtWorkSource } from './smt-production';
+import { useAdminSmtInspections } from './useAdminSmt';
 
 // 「생산·납품」 탭(docs/SMARTSMT_INTEGRATION.md §23) — 자재 검수 → 키팅 → SMT 작업 → 조립 검사를 한 칸씩 올리고, 끝나면 고객에게 보낸다.
 //   ① 생산 현황  단계마다 언제 누가 시작하고 끝냈는가 + 다음 단계 단추. 누른 사람과 시각은 저절로 적힌다.
 //   ② 작업지시서  자재 검수 — 줄마다 확인하고, 모두 확인해야 [검수 완료]가 열린다(§23.6, SmtWorkOrderCard). 조립을 시킨 의뢰만
-//   ③ 작업 내용  수량 · 조립 조건 · 실장 점수 · 수삽 · 추가 작업 — 받은 견적서의 값(조립을 시킨 의뢰만)
-//   ④ 배송 정보  받는 곳 · 송장
+//   ③ 검사성적서  PCBA · BOM 두 장 — 고객에게 보내기 전에 적고 발급한다(§26, SmtInspectionCard). 조립을 시킨 의뢰만
+//   ④ 작업 내용  수량 · 조립 조건 · 실장 점수 · 수삽 · 추가 작업 — 받은 견적서의 값(조립을 시킨 의뢰만)
+//   ⑤ 배송 정보  받는 곳 · 송장
 // 자재의 입고는 「선적·입고」, 고객 확인 요청은 「발주·EQ」 탭에서 한다 — 여기서는 남아 있다고 알리고 보낸다.
 // 배송은 주문 하나로 나간다: 같은 주문에 다른 의뢰가 있으면 모두 끝나야 [배송 처리]가 열린다.
 const props = defineProps<{
@@ -56,6 +60,13 @@ const note = computed(() => (lacking.value !== '' || mates.value.length > 0 ? ''
 
 /** 작업지시서는 결제된, 조립을 시킨 의뢰에만 있다 — 배송한 뒤에도 본다. */
 const hasWorkOrder = computed(() => props.assembly.assembled && (props.assembly.blockReason === null || props.assembly.blockReason === 'ORDER_SHIPPED'));
+// 보낼 수 있는데 검사성적서를 발급하지 않았으면 알린다(§26) — 막지는 않는다. 카드(SmtInspectionCard)와 같은 조회다.
+const inspections = useAdminSmtInspections(toRef(() => props.progress.orderRowId), hasWorkOrder);
+const inspectionEl = ref<HTMLElement | null>(null);
+const missingInspection = computed(() => {
+  const found = inspections.data.value;
+  return !props.assembly.canShip || found === undefined ? '' : smtInspectionMissingText({ pcba: found.pcba.meta.status, bom: found.bom.meta.status });
+});
 const work = computed(() => (props.work === null || !props.assembly.assembled ? null : readSmtWork(props.work)));
 const delivery = computed(() => {
   const found = props.assembly.delivery;
@@ -101,6 +112,10 @@ const delivery = computed(() => {
       <NoticeBand v-if="open && assembly.openEqs > 0" tone="warning" data-testid="smt-production-eq">
         끝나지 않은 고객 확인 요청이 {{ assembly.openEqs }}건 있습니다
         <Button variant="link" size="xs" data-testid="smt-production-eq-open" @click="emit('eq')">확인 요청 보기</Button>
+      </NoticeBand>
+      <NoticeBand v-if="missingInspection !== ''" tone="warning" data-testid="smt-production-inspection">
+        검사성적서를 발급하지 않았습니다({{ missingInspection }}) — 그대로 배송할 수도 있습니다
+        <Button variant="link" size="xs" data-testid="smt-production-inspection-open" @click="inspectionEl?.scrollIntoView({ behavior: 'smooth', block: 'start' })">검사성적서 보기</Button>
       </NoticeBand>
       <NoticeBand v-if="mates.length > 0" tone="info" data-testid="smt-production-mates">
         같은 주문의 다른 의뢰가 끝나면 함께 배송합니다 —
@@ -169,6 +184,10 @@ const delivery = computed(() => {
     :stage="assembly.stage"
     :parts-case-to="fulfillment.partOf('parts')?.to ?? null"
   />
+
+  <div v-if="hasWorkOrder" ref="inspectionEl" class="scroll-mt-20">
+    <SmtInspectionCard :key="progress.orderRowId" :order-row-id="progress.orderRowId" />
+  </div>
 
   <SectionCard v-if="work !== null" title="작업 내용" data-testid="smt-production-work">
     <template #meta>받은 견적서의 값입니다</template>

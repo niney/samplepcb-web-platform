@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AdminSmtInspectionStates } from './smartsmt-inspection';
 import { AdminSmtWorkProgress } from './smartsmt-work-order';
 
 // SmartSMT 의뢰의 주문 · 결제 전환 (docs/SMARTSMT_INTEGRATION.md §13).
@@ -610,6 +611,8 @@ export const AdminSmtQueueItem = z.object({
   openEqs: z.number(),
   /** 작업지시서 확인(§23.6) — 자재 검수 칸의 줄에만 있다. */
   workCheck: AdminSmtWorkProgress.nullable(),
+  /** 검사성적서 두 장의 상태(§26) — 보낼 수 있는 줄에만 있다. 조립을 시키지 않은 의뢰는 null. */
+  inspections: AdminSmtInspectionStates.nullable().default(null),
   /** 같은 주문의 아직 끝나지 않은 다른 의뢰(§23). */
   waitingMates: z.array(AdminSmtOrderMate),
   /** 배송 처리한 값 — 보내기 전이면 null. */

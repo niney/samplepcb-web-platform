@@ -22,6 +22,7 @@ import {
   AdminSmtQuoteDetailResponse,
   AdminSmtReceiveLogResponse,
   AdminSmtReviewResponse,
+  AdminSmtInspectionsResponse,
   AdminSmtWorkOrderResponse,
   apiRoutes,
   type AdminSmtAssemblyBodyType,
@@ -39,10 +40,15 @@ import {
   type AdminSmtWorkCheckBodyType,
   type AdminSmtWorkOrderResponseType,
   type AdminSmtWorkPlanBodyType,
+  type AdminSmtBomInspectionBodyType,
+  type AdminSmtInspectionsResponseType,
+  type AdminSmtInspectionsType,
+  type AdminSmtPcbaInspectionBodyType,
+  type SmtInspectionKind,
   type SmartsmtReceiveResult,
   type SmtPartKind,
 } from '@sp/api-contract';
-import { apiGet, apiGetBlob, apiSend } from '@sp/shared';
+import { apiGet, apiGetBlob, apiSend, apiSendForm } from '@sp/shared';
 
 // SMT 모듈 서버 상태 훅 — /api/admin/smt/* (docs/SMARTSMT_INTEGRATION.md §4.5). 계약은 @sp/api-contract
 // (smartsmt.ts 의 "관리자 화면" 절), 무효화는 ['admin','smt'] 접두 일괄(관례). 계약 패키지의 apiRoutes 에는 이
@@ -255,6 +261,65 @@ export function usePlanSmtWork(orderRowId: Ref<number>) {
       putWorkOrder(qc, res);
     },
   });
+}
+
+// ── 검사성적서(docs §26) — PCBA · BOM 두 장. 고객에게 보내기 전에 적고 발급한다 ───────────────────────
+
+const inspectionsKey = (orderRowId: number) => [...SMT_KEY, 'inspections', orderRowId] as const;
+const inspectionsPath = (orderRowId: number): string => `${base}/orders/${String(orderRowId)}/inspections`;
+
+/** 의뢰의 검사성적서 두 장 — 결제된, 조립을 시킨 의뢰에만 있다(아니면 404). */
+export function useAdminSmtInspections(orderRowId: Ref<number>, enabled?: Ref<boolean>) {
+  return useQuery({
+    queryKey: computed(() => inspectionsKey(orderRowId.value)),
+    queryFn: () => apiGet(inspectionsPath(orderRowId.value), AdminSmtInspectionsResponse),
+    select: (res) => res.data,
+    ...(enabled === undefined ? {} : { enabled }),
+  });
+}
+
+export type SmtInspectionSend = { kind: 'pcba'; body: AdminSmtPcbaInspectionBodyType } | { kind: 'bom'; body: AdminSmtBomInspectionBodyType };
+
+/**
+ * 검사성적서를 적는 일들 — 임시 저장 · 발급 · 다시 열기 · 사진 붙이기 · 떼기. 모두 두 장을 통째로 돌려받아 그 자리에 놓는다.
+ * 상세의 다른 값은 바뀌지 않으므로 다시 부르지 않고, 목록(보낼 줄의 성적서 표시)만 다음에 열 때 새로 읽게 둔다.
+ */
+export function useSmtInspectionActions(orderRowId: () => number) {
+  const qc = useQueryClient();
+  const put = (res: AdminSmtInspectionsResponseType): AdminSmtInspectionsType => {
+    qc.setQueryData(inspectionsKey(res.data.orderRowId), res);
+    void qc.invalidateQueries({ queryKey: [...SMT_KEY, 'queue'], refetchType: 'none' });
+    return res.data;
+  };
+  const path = (): string => inspectionsPath(orderRowId());
+  const save = useMutation({ mutationFn: (input: SmtInspectionSend) => apiSend('PUT', `${path()}/${input.kind}`, input.body, AdminSmtInspectionsResponse).then(put) });
+  const issue = useMutation({ mutationFn: (input: SmtInspectionSend) => apiSend('POST', `${path()}/${input.kind}/issue`, input.body, AdminSmtInspectionsResponse).then(put) });
+  const reopen = useMutation({ mutationFn: (kind: SmtInspectionKind) => apiSend('POST', `${path()}/${kind}/reopen`, {}, AdminSmtInspectionsResponse).then(put) });
+  const addPhoto = useMutation({
+    mutationFn: ({ kind, file }: { kind: SmtInspectionKind; file: File }) => {
+      const form = new FormData();
+      form.append('file', file, file.name);
+      return apiSendForm('POST', `${path()}/${kind}/photos`, form, AdminSmtInspectionsResponse).then(put);
+    },
+  });
+  const removePhoto = useMutation({
+    mutationFn: ({ kind, fileId }: { kind: SmtInspectionKind; fileId: number }) => apiSend('DELETE', `${path()}/${kind}/photos/${String(fileId)}`, undefined, AdminSmtInspectionsResponse).then(put),
+  });
+  return {
+    save: save.mutateAsync,
+    issue: issue.mutateAsync,
+    reopen: reopen.mutateAsync,
+    addPhoto: addPhoto.mutateAsync,
+    removePhoto: removePhoto.mutateAsync,
+    saving: save.isPending,
+    issuing: issue.isPending,
+    reopening: reopen.isPending,
+  };
+}
+
+/** 성적서의 사진 — <img> 는 인증 헤더를 못 실으므로 받아서 blob 주소로 바꾼다. 다 쓰면 revokeObjectURL. */
+export async function fetchSmtInspectionPhotoUrl(orderRowId: number, kind: SmtInspectionKind, fileId: number): Promise<string> {
+  return URL.createObjectURL(await apiGetBlob(`${inspectionsPath(orderRowId)}/${kind}/photos/${String(fileId)}`));
 }
 
 // ── 「생산·납품」 목록(docs §13.9 · §23) — 결제된 의뢰를 할 차례로 가른다 ────────────────────────

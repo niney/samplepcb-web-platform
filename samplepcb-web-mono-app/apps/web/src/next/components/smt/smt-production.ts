@@ -15,6 +15,7 @@ import {
 import { kstToday } from '@sp/utils';
 import type { StatusBadge } from '@/next/components/common/badge-types';
 import { smtQuoteTo } from '@/next/smt-navigation';
+import { smtInspectionMissingText } from './smt-inspection';
 import type { SmtAddonsView } from './smt-addons';
 import type { SmtAssemblyView } from './smt-assembly';
 import { smtCount, smtDateTime } from './smt-format';
@@ -91,8 +92,12 @@ export const smtQueueNote = (item: AdminSmtQueueItemType): string => {
     case 'assembling':
     case 'inspecting':
       return item.materialsReady ? '' : `덜 들어온 자재: ${smtWaitingNames(item)}`;
-    case 'to_ship':
-      return item.assembled ? '' : '조립을 시키지 않은 의뢰';
+    case 'to_ship': {
+      if (!item.assembled) return '조립을 시키지 않은 의뢰';
+      // 보낼 수 있는데 검사성적서를 내지 않았다(§26) — 막지는 않고 알린다.
+      const missing = item.inspections === null ? '' : smtInspectionMissingText(item.inspections);
+      return missing === '' ? '' : `검사성적서 미발급: ${missing}`;
+    }
     case 'mates':
       return `같은 주문의 「${smtMatesText(item.waitingMates)}」를 기다림`;
     case 'shipping':

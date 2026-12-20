@@ -714,6 +714,19 @@ export async function confirmSmtWorkOrder(token: string, orderRowId: bigint | nu
   if (done.progress.done !== done.progress.total) throw new Error(`작업지시서에 남은 줄이 있습니다: ${JSON.stringify(done.progress)}`);
   return done;
 }
+export interface SmtJourneyInspection {
+  meta: { status: string; docNo: string | null; revision: number; writable: boolean; blockedText: string | null; issuedBy: string | null };
+  sheet: Record<string, unknown> & { photos: { fileId: number }[] };
+  auto: Record<string, unknown>;
+}
+/** 검사성적서 두 장(§26) — 결제된, 조립을 시킨 의뢰에만 있다. */
+export async function smtInspections(token: string, orderRowId: bigint | number): Promise<{ pcba: SmtJourneyInspection; bom: SmtJourneyInspection & { sheet: { rows: { key: string; no: number; needQty: number; received: number | null; status: string | null }[] } } }> {
+  return ok(await api(token, 'GET', `/api/admin/smt/orders/${String(orderRowId)}/inspections`), '검사성적서') as never;
+}
+/** 검사성적서에 사진 한 장을 올린다(PNG) — 결과를 그대로 돌려준다. 적을 수 없는 때의 거절을 볼 때 쓴다. */
+export function tryAddSmtInspectionPhoto(token: string, orderRowId: bigint | number, kind: 'pcba' | 'bom', bytes: Uint8Array<ArrayBuffer>): Promise<ApiResult> {
+  return apiForm(token, `/api/admin/smt/orders/${String(orderRowId)}/inspections/${kind}/photos`, {}, 'photo.png', bytes, 'image/png');
+}
 /** 생산 단계 이동 — 결과를 그대로 돌려준다. 키팅으로 올리려면 먼저 confirmSmtWorkOrder 로 확인한다. */
 export function moveSmtAssembly(j: SmtJourney, to: string, extra: { force?: boolean; note?: string } = {}): Promise<ApiResult> {
   return api(j.A(), 'POST', `/api/admin/smt/orders/${String(j.orderRowId)}/assembly`, { to, ...extra });
@@ -753,7 +766,7 @@ export const smtResidueTotal = (left: SmtJourneyResidue): number => Object.value
 
 /**
  * 이 여정이 만든 것만 지우고 남은 행 수를 센다 — 협력사 조직 · 고객 계정 · 고정 상품은 건드리지 않는다. 다시 불러도 된다.
- * 순서: 발송 원장 → 클레임 사진 → PCB 발주(파일 · 선적) → 부품 발송 파일 → 파트의 Case → BOM 견본 → 영카트 → SMT 의뢰.
+ * 순서: 발송 원장 → 클레임 · 검사성적서 사진 → PCB 발주(파일 · 선적) → 부품 발송 파일 → 파트의 Case → BOM 견본 → 영카트 → SMT 의뢰.
  */
 export async function cleanupSmtJourney(j: SmtJourney): Promise<SmtJourneyResidue> {
   const prisma = getPrisma();
@@ -791,6 +804,9 @@ export async function cleanupSmtJourney(j: SmtJourney): Promise<SmtJourneyResidu
   if (orderRowId !== 0n) {
     const claims = (await prisma.spSmtClaim.findMany({ where: { orderRefId: orderRowId }, select: { id: true } })) as { id: bigint }[];
     await dropFiles('sp_smt_claim', claims.map((claim) => claim.id));
+    // 검사성적서 사진(성적서 행은 의뢰와 함께 사라진다).
+    const sheets = (await prisma.spSmtInspection.findMany({ where: { orderRefId: orderRowId }, select: { id: true } })) as { id: bigint }[];
+    await dropFiles('sp_smt_inspection', sheets.map((sheet) => sheet.id));
   }
   // PCB — EQ · Working 파일, 선적 파일, 발주(선적 · 분석 잡 포함).
   await dropFiles('sp_pcb_po_eq', pcbPos);

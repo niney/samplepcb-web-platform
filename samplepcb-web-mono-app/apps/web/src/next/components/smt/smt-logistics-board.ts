@@ -74,11 +74,8 @@ export const smtLogiDay = (value: string | null, today = kstToday()): string => 
   return day.startsWith(`${today.slice(0, 4)}-`) ? day.slice(5) : day;
 };
 
-/** 자재가 모두 들어온 때 — 마지막으로 들어온 것의 시각. 하나라도 덜 왔거나 때를 모르면 null(받지 않기로 한 것은 기다리지 않는다). */
-export function smtLogiArrivedAt(item: AdminSmtLogiItemType): string | null {
-  const times = item.rows.filter((row) => row.state !== 'waived').flatMap((row) => (row.legs.length > 0 ? row.legs.map((leg) => leg.receivedAt) : [row.record?.at ?? null]));
-  return times.length === 0 || times.includes(null) ? null : times.filter((at) => at !== null).reduce((last, at) => (Date.parse(at) > Date.parse(last) ? at : last));
-}
+// 자재가 모두 들어온 때(smtLogiArrivedAt)는 계약에 있다 — 서버의 검사성적서(§26)도 같은 함수로 입고일을 채운다.
+export { smtLogiArrivedAt } from '@sp/api-contract';
 
 /** 부품처럼 여러 업체에서 올 때 — '3 / 4곳 입고'. 한 곳이면 빈 글. */
 export const smtLogiReceivedCount = (row: AdminSmtLogiRowType): string =>

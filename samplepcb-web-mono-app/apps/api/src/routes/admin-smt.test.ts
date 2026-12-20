@@ -29,6 +29,7 @@ import type * as SmartsmtPoBoard from '../lib/smartsmt-po-board';
 import { loadSmtPoDetail } from '../lib/smartsmt-po-detail';
 import { loadSmtWorkOrder, recordSmtWorkChecks, setSmtWorkPlan } from '../lib/smartsmt-work-check';
 import { loadSmtWorkProgress } from '../lib/smartsmt-work-order';
+import { issueSmtInspection, loadSmtInspectionStates, loadSmtInspections, reopenSmtInspection, saveSmtInspection } from '../lib/smartsmt-inspection';
 import type * as SmartsmtQueue from '../lib/smartsmt-queue';
 import type * as SmartsmtPull from '../lib/smartsmt-pull';
 import { loadSmtShopOrders, releaseSmtCart, smtShopLinkOf } from '../lib/smartsmt-shop-order';
@@ -92,6 +93,18 @@ vi.mock('../lib/smartsmt-po-detail', () => ({ loadSmtPoDetail: vi.fn() }));
 // 작업지시서(§23.6) — 줄과 저장은 lib/smartsmt-work-order · work-check 시험이 본다. 여기서는 라우트의 연결만.
 vi.mock('../lib/smartsmt-work-check', () => ({ loadSmtWorkOrder: vi.fn(), recordSmtWorkChecks: vi.fn(), setSmtWorkPlan: vi.fn() }));
 vi.mock('../lib/smartsmt-work-order', () => ({ loadSmtWorkProgress: vi.fn() }));
+// 검사성적서(§26) — 채우기 · 발급 점검 · 저장은 lib/smartsmt-inspection.test.ts 가 본다. 여기서는 라우트의 연결만.
+vi.mock('../lib/smartsmt-inspection', () => ({
+  loadSmtInspections: vi.fn(),
+  loadSmtInspectionStates: vi.fn(() => Promise.resolve(new Map())),
+  saveSmtInspection: vi.fn(),
+  issueSmtInspection: vi.fn(),
+  reopenSmtInspection: vi.fn(),
+  addSmtInspectionPhoto: vi.fn(),
+  removeSmtInspectionPhoto: vi.fn(),
+  getSmtInspectionPhoto: vi.fn(),
+  deleteSmtInspectionFilesOfOrders: vi.fn(),
+}));
 // 선적·입고 「전체」(§22) — 같은 방식. 묶음은 lib/smartsmt-logistics-board.test.ts 가 본다.
 vi.mock('../lib/smartsmt-logistics-board', async (original) => ({ ...(await original<typeof SmartsmtLogiBoard>()), loadSmtLogiBoard: vi.fn() }));
 // 메뉴 배지(§13.20) — 세는 규칙은 lib/smartsmt-badges.test.ts 가 본다. 여기서는 라우트의 연결만.
@@ -118,6 +131,11 @@ const workOrderOf = vi.mocked(loadSmtWorkOrder);
 const recordChecks = vi.mocked(recordSmtWorkChecks);
 const setPlan = vi.mocked(setSmtWorkPlan);
 const workProgress = vi.mocked(loadSmtWorkProgress);
+const inspectionsOf = vi.mocked(loadSmtInspections);
+const inspectionStates = vi.mocked(loadSmtInspectionStates);
+const saveInspection = vi.mocked(saveSmtInspection);
+const issueInspection = vi.mocked(issueSmtInspection);
+const reopenInspection = vi.mocked(reopenSmtInspection);
 const logiBoard = vi.mocked(loadSmtLogiBoard);
 /** 카트 줄의 상태 흉내 — 줄 번호 501. */
 const cartLink = (state: SmtShopLink['state']): SmtShopLink => ({
@@ -503,6 +521,7 @@ describe('SmartSMT 관리자 API — 생산 · 납품 목록 (docs §13.9 · §2
     waitingSupplied: [],
     openEqs: 0,
     workCheck: null,
+    inspections: null,
     waitingMates: [],
     delivery: null,
     bucket,
@@ -524,6 +543,18 @@ describe('SmartSMT 관리자 API — 생산 · 납품 목록 (docs §13.9 · §2
     expect((await call('GET', '/smt/assembly-queue?tab=materials')).statusCode).toBe(400);
     // 건수는 검색어를 건 뒤에 센다.
     expect((await call('GET', `/smt/assembly-queue?q=${encodeURIComponent('의뢰 4')}`)).json<Body>().data).toMatchObject({ total: 1, counts: { check: 0, delivery: 1, toShip: 0, all: 1 } });
+  });
+
+  it('보낼 수 있는, 조립을 시킨 줄에만 검사성적서 상태를 붙인다 — 적은 것이 없으면 둘 다 작성 전 (§26)', async () => {
+    workProgress.mockResolvedValue(new Map());
+    inspectionStates.mockResolvedValue(new Map([[2n, { pcba: 'issued', bom: 'draft' }]]));
+    queueItems.mockResolvedValue([row(1, 'check'), row(2, 'to_ship'), row(3, 'to_ship'), { ...row(4, 'to_ship'), assembled: false }, row(5, 'mates')]);
+    const res = await call('GET', '/smt/assembly-queue?tab=all');
+    expect(inspectionStates).toHaveBeenLastCalledWith([2n, 3n]);
+    expect(res.json<Body>().data.items.map((item) => item.inspections)).toEqual([null, { pcba: 'issued', bom: 'draft' }, { pcba: 'none', bom: 'none' }, null, null]);
+    inspectionStates.mockRejectedValue(new Error('db down'));
+    expect((await call('GET', '/smt/assembly-queue?tab=delivery')).statusCode).toBe(200);
+    inspectionStates.mockResolvedValue(new Map());
   });
 
   it('자재 검수 칸의 보이는 줄에만 작업지시서 확인을 붙인다 — 읽지 못해도 목록은 뜬다 (§23.6)', async () => {
@@ -687,6 +718,63 @@ describe('SmartSMT 관리자 API — 작업지시서 (docs §23.6)', () => {
     for (const plannedOn of ['2026-02-30', '12/21', '']) expect((await plan({ plannedOn })).statusCode).toBe(400);
     setPlan.mockResolvedValue({ ok: false, error: 'ORDER_SHIPPED' });
     expect((await plan({ plannedOn: '2026-12-21' })).statusCode).toBe(409);
+  });
+});
+
+describe('SmartSMT 관리자 API — 검사성적서 (docs §26)', () => {
+  const meta = { status: 'none' as const, docNo: null, revision: 0, issuedAt: null, issuedBy: null, savedAt: null, savedBy: null, writable: true, blockedText: null };
+  const results = [null, null, null, null, null];
+  const pcbaSheet = { inspectedOn: '2026-12-14', customer: '샘플전자', orderNo: 'OD-1', product: 'MAIN', revLot: '', shipQty: 5, inspectQty: null, side: 'both' as const, pcbReport: null, pcbLot: '', results, notes: '', decision: null, inspector: '', approver: '', photos: [] };
+  const bomSheet = { inspectedOn: '', customer: '샘플전자', orderNo: 'OD-1', product: 'MAIN', bomRev: '', sets: 5, arrivedOn: '', rows: [], results, coc: { requested: false, total: 0, done: 0 }, notes: '', decision: null, inspector: '', approver: '', photos: [] };
+  const inspections = {
+    orderRowId: 7,
+    orderId: 'O-1',
+    pcba: { meta, sheet: pcbaSheet, auto: { inspectedOn: '2026-12-14', customer: '샘플전자', orderNo: 'OD-1', product: 'MAIN', shipQty: 5, side: 'both' as const, pcbReport: null } },
+    bom: { meta, sheet: bomSheet, auto: { inspectedOn: '', customer: '샘플전자', orderNo: 'OD-1', product: 'MAIN', arrivedOn: '', notes: '' } },
+  };
+  const { photos: _pcbaPhotos, ...pcbaFields } = pcbaSheet;
+  const pcbaBody = { ...pcbaFields, photos: [{ fileId: 9, caption: ' 상면 ' }] };
+
+  it('두 장을 준다 — 없는 의뢰면 404', async () => {
+    inspectionsOf.mockResolvedValue(inspections);
+    const res = await call('GET', '/smt/orders/7/inspections');
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.json<Body>().data).toEqual(inspections);
+    expect(inspectionsOf).toHaveBeenCalledWith(7n, expect.anything());
+    inspectionsOf.mockResolvedValue(null);
+    expect((await call('GET', '/smt/orders/7/inspections')).statusCode).toBe(404);
+  });
+
+  it('임시 저장 · 발급 — 종류마다 주소가 따로다. 거절은 409, 발급 점검에 걸리면 까닭을 그대로 준다', async () => {
+    saveInspection.mockResolvedValue({ ok: true, inspections });
+    const saved = await call('PUT', '/smt/orders/7/inspections/pcba', { body: pcbaBody });
+    expect(saved.statusCode).toBe(200);
+    expect(saveInspection).toHaveBeenCalledWith(7n, { kind: 'pcba', body: { ...pcbaBody, photos: [{ fileId: 9, caption: '상면' }] } }, 'admin', expect.anything());
+    // 날짜 모양이 아니거나 판정 칸 수가 다르면 받지 않는다.
+    saveInspection.mockClear();
+    expect((await call('PUT', '/smt/orders/7/inspections/pcba', { body: { ...pcbaBody, inspectedOn: '12/14' } })).statusCode).toBe(400);
+    expect((await call('PUT', '/smt/orders/7/inspections/pcba', { body: { ...pcbaBody, results: [null] } })).statusCode).toBe(400);
+    expect((await call('PUT', '/smt/orders/7/inspections/bom', { body: pcbaBody })).statusCode).toBe(400);
+    expect(saveInspection).not.toHaveBeenCalled();
+
+    issueInspection.mockResolvedValue({ ok: false, error: 'INVALID', message: '비어 있는 칸: Rev. / LOT\n검사 수량이 출고 수량보다 많습니다' });
+    const refused = await call('POST', '/smt/orders/7/inspections/pcba/issue', { body: pcbaBody });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toEqual({ error: 'INVALID', message: '비어 있는 칸: Rev. / LOT\n검사 수량이 출고 수량보다 많습니다' });
+    issueInspection.mockResolvedValue({ ok: false, error: 'ISSUED' });
+    expect((await call('POST', '/smt/orders/7/inspections/pcba/issue', { body: pcbaBody })).json<{ message: string }>().message).toContain('[수정]');
+  });
+
+  it('다시 열기 — 없는 의뢰는 404, 모르는 종류는 400', async () => {
+    reopenInspection.mockResolvedValue({ ok: true, inspections });
+    expect((await call('POST', '/smt/orders/7/inspections/bom/reopen')).statusCode).toBe(200);
+    expect(reopenInspection).toHaveBeenCalledWith(7n, 'bom', 'admin', expect.anything());
+    reopenInspection.mockResolvedValue({ ok: false, error: 'NOT_FOUND' });
+    expect((await call('POST', '/smt/orders/7/inspections/bom/reopen')).statusCode).toBe(404);
+    reopenInspection.mockResolvedValue({ ok: false, error: 'NOT_ISSUED' });
+    expect((await call('POST', '/smt/orders/7/inspections/bom/reopen')).statusCode).toBe(409);
+    expect((await call('POST', '/smt/orders/7/inspections/nope/reopen')).statusCode).toBe(400);
   });
 });
 

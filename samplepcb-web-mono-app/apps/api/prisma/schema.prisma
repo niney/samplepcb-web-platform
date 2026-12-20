@@ -2608,6 +2608,7 @@ model SpSmtOrder {
   supplied        SpSmtSupplied[]
   claims          SpSmtClaim[]
   workChecks      SpSmtWorkCheck[]
+  inspections     SpSmtInspection[]
 
   @@index([lastReceivedAt])
   @@index([ownerMbId])
@@ -2694,6 +2695,29 @@ model SpSmtWorkCheck {
 
   @@unique([orderRefId, lineKey])
   @@map("sp_smt_work_check")
+}
+
+/// SMT 검사성적서(docs/SMARTSMT_INTEGRATION.md §26) — 의뢰마다 PCBA · BOM 한 장씩. 고객에게 보내기 전에 남긴다.
+/// input 은 담당자가 넣은 값(자동으로 채우는 칸은 따로 적었을 때만), snapshot 은 발급한 문서 전체다 — 발급본은 뒤에 주문 · 발주가 바뀌어도 그대로다.
+/// 사진은 sp_file(refType 'sp_smt_inspection', refId = 이 행)에 둔다.
+model SpSmtInspection {
+  id         BigInt     @id @default(autoincrement())
+  orderRefId BigInt // sp_smt_order.id
+  kind       String     @db.VarChar(8) // pcba · bom
+  status     String     @db.VarChar(8) // draft · issued
+  docNo      String?    @db.VarChar(32) // 성적서 번호 — 처음 발급할 때 붙는다
+  revision   Int        @default(0) // 개정 차수 — 고쳐 다시 발급할 때마다 1씩
+  input      Json
+  snapshot   Json?
+  issuedAt   DateTime?
+  issuedBy   String?    @db.VarChar(60)
+  updatedBy  String     @db.VarChar(60)
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+  order      SpSmtOrder @relation(fields: [orderRefId], references: [id], onDelete: Cascade)
+
+  @@unique([orderRefId, kind])
+  @@map("sp_smt_inspection")
 }
 
 // SMT 의뢰의 클레임 · A/S(docs/SMARTSMT_INTEGRATION.md §13.14) — 고객에게 배송한 뒤 조립 불량 · 부품 · PCB 문제를 접수 → 검토 →

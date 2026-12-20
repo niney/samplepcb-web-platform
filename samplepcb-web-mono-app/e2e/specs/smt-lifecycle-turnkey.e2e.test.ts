@@ -472,7 +472,7 @@ describe.skipIf(!RUN)('SMT 의뢰 한 건을 처음부터 끝까지 — 턴키 �
     await gotoApp(page, '/admin/smt/assembly?tab=check');
     const listed = page.getByTestId(`smt-queue-${String(j.orderRowId)}`);
     await listed.waitFor();
-    expect((await listed.getByTestId('smt-queue-note').innerText()).trim()).toBe(`작업지시서 확인 ${String(total)} / ${String(total)}`);
+    expect((await listed.getByTestId('smt-queue-note').innerText()).trim()).toBe(`작업지시서 확인 ${String(total)} / ${String(total)} · 사유 ${String(missing.length)}건`);
     expect((await listed.getByTestId('smt-queue-action').innerText()).trim()).toBe('검수 완료');
     expect(await customerView()).toMatchObject({ track: 'smt', current: '자재 입고' });
   });

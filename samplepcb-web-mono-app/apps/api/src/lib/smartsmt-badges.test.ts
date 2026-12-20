@@ -96,6 +96,7 @@ const queued = (bucket: AdminSmtQueueItemType['bucket']): AdminSmtQueueItemType 
   waitingSupplied: [],
   openEqs: 0,
   workCheck: null,
+  inspections: null,
   bucket,
 });
 

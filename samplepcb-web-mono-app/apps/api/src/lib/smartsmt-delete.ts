@@ -3,6 +3,7 @@ import { isSmartsmtProtectedOrder } from '@sp/api-contract';
 import type { AdminSmtOrderDeleteResponseType } from '@sp/api-contract';
 import { deleteFromFileServer } from './file-server';
 import { deleteSmtClaimFilesOfOrders } from './smartsmt-claim';
+import { deleteSmtInspectionFilesOfOrders } from './smartsmt-inspection';
 import { prisma } from './prisma';
 import { SMARTSMT_FILE_REF_TYPE } from './smartsmt';
 import { discardSmtParts, smtPartsHavePo } from './smartsmt-parts';
@@ -87,6 +88,8 @@ export async function deleteSmartsmtOrders(
 
     // 클레임 사진(sp_file) — 클레임은 의뢰와 함께 지워지지만 파일은 cascade 가 닿지 않는다(§13.14).
     await deleteSmtClaimFilesOfOrders([order.id]);
+    // 검사성적서의 사진도 같다(§26).
+    await deleteSmtInspectionFilesOfOrders([order.id]);
 
     const quoteIds = order.quotes.map((quote) => quote.id);
     const files = await prisma.spFile.findMany({
