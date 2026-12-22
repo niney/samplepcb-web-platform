@@ -8,7 +8,8 @@ import type * as SmtSupplied from './smartsmt-supplied';
 // SMT 생산 단계 · 고객 진행 · 배송 게이트(docs §13.7 · §23). DB · 자재 판정 · 주문 상태는 흉내다.
 const { db, materialsOf, suppliedOf, shopOrders, cartRows, deliveries, workLines } = vi.hoisted(() => ({
   db: {
-    spSmtOrder: { findUnique: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
+    spSmtOrder: { findUnique: vi.fn(), findMany: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
+    spSmtInspection: { findMany: vi.fn() },
     spSmtQuote: { findUnique: vi.fn() },
     spSmtEq: { count: vi.fn(), findMany: vi.fn() },
     spSmtSupplied: { create: vi.fn() },
@@ -40,11 +41,13 @@ vi.mock('./smartsmt-work-order', () => ({ loadSmtWorkLines: workLines }));
 const {
   listSmtProgressForLines,
   loadSmtAssembly,
+  loadSmtOrderShipping,
   loadSmtOrderShippingReadiness,
   loadSmtProgressByOrderIds,
   loadSmtQueueStates,
   moveSmtAssembly,
   readSmtAssemblyHistory,
+  recordSmtShipping,
   recordSmtSupplied,
   resolveSmtProgress,
   smtAssemblyStageOf,
@@ -109,6 +112,8 @@ beforeEach(() => {
   db.spSmtOrder.findMany.mockResolvedValue([]);
   db.spSmtOrder.updateMany.mockResolvedValue({ count: 1 });
   db.spSmtQuote.findUnique.mockResolvedValue(QUOTE);
+  db.spSmtOrder.update.mockResolvedValue({});
+  db.spSmtInspection.findMany.mockResolvedValue([]);
   db.spSmtEq.count.mockResolvedValue(0);
   db.spSmtEq.findMany.mockResolvedValue([]);
   db.spSmtSupplied.create.mockResolvedValue({});
@@ -283,6 +288,7 @@ describe('생산 카드', () => {
       odId: '2026120512345678',
       odStatus: '입금',
       canShip: false,
+      inspectionHolds: [],
       canComplete: false,
       history: [],
     });
@@ -368,8 +374,8 @@ describe('생산 카드', () => {
         null,
       ]),
     ).toEqual([
-      { from: 'none', to: 'assembling', at: '2026-12-05T01:00:00.000Z', by: 'admin', note: '사급 도착', forced: true },
-      { from: 'assembling', to: 'none', at: '2026-12-05T02:00:00.000Z', by: '', note: null, forced: false },
+      { from: 'none', to: 'assembling', at: '2026-12-05T01:00:00.000Z', by: 'admin', note: '사급 도착', forced: true, shipped: false, shippedHeld: null },
+      { from: 'assembling', to: 'none', at: '2026-12-05T02:00:00.000Z', by: '', note: null, forced: false, shipped: false, shippedHeld: null },
     ]);
     expect(readSmtAssemblyHistory(null)).toEqual([]);
     expect(readSmtAssemblyHistory({ a: 1 })).toEqual([]);
@@ -530,7 +536,7 @@ describe('생산 단계 바꾸기', () => {
     db.spSmtOrder.findUnique.mockResolvedValue(order({ assemblyStatus: 'kitting' }));
     expect((await moveSmtAssembly(7n, { to: 'assembling' }, 'kim', log)).ok).toBe(true);
     db.spSmtOrder.updateMany.mockClear();
-    const before = [{ from: 'none', to: 'assembling', at: '2026-12-05T01:00:00.000Z', by: 'admin', note: '사급', forced: true }];
+    const before = [{ from: 'none', to: 'assembling', at: '2026-12-05T01:00:00.000Z', by: 'admin', note: '사급', forced: true, shipped: false, shippedHeld: null }];
     db.spSmtOrder.findUnique.mockResolvedValue(order({ assemblyStatus: 'assembling', assemblyHistory: before }));
     expect((await moveSmtAssembly(7n, { to: 'inspecting', note: '1차 완료' }, 'kim', log)).ok).toBe(true);
     const arg = updateArg();
@@ -599,7 +605,7 @@ describe('생산 단계 바꾸기', () => {
   });
 
   it('기록은 최근 50건만 남긴다', async () => {
-    const old = Array.from({ length: 50 }, (_, i) => ({ from: 'none', to: 'assembling', at: `2026-12-01T00:00:${String(i).padStart(2, '0')}.000Z`, by: 'a', note: null, forced: false }));
+    const old = Array.from({ length: 50 }, (_, i) => ({ from: 'none', to: 'assembling', at: `2026-12-01T00:00:${String(i).padStart(2, '0')}.000Z`, by: 'a', note: null, forced: false, shipped: false, shippedHeld: null }));
     db.spSmtOrder.findUnique.mockResolvedValue(order({ assemblyHistory: old }));
     await moveSmtAssembly(7n, { to: 'kitting' }, 'admin', log);
     const history = updateArg().data.assemblyHistory;
@@ -640,6 +646,81 @@ describe('고객 배송 게이트', () => {
   });
 });
 
+describe('검사 판정이 「적합」이 아닌 주문의 배송 (§26)', () => {
+  const report = (orderRefId: bigint, kind: string, decision: string | null) => ({ orderRefId, kind, snapshot: decision === null ? null : { decision } });
+  beforeEach(() => {
+    cartRows.mockResolvedValue([{ ctId: 501, ctStatus: '입금' }, { ctId: 502, ctStatus: '입금' }]);
+    db.spSmtOrder.findMany.mockResolvedValue([order({ assemblyStatus: 'done' }), order({ id: 8n, title: '의뢰 2', assemblyStatus: 'done' })]);
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ assemblyStatus: 'done' }));
+  });
+
+  it('마지막으로 발급한 판정이 보류 · 부적합인 성적서만 — 같은 주문의 다른 의뢰 것도. 발급한 적이 없으면 묻지 않는다', async () => {
+    db.spSmtInspection.findMany.mockResolvedValue([report(8n, 'pcba', 'fail'), report(7n, 'bom', 'hold'), report(7n, 'pcba', 'pass'), report(8n, 'bom', null)]);
+    const holds = [
+      { orderRowId: 7, title: '의뢰 1', quoteRowId: 70, kind: 'bom', decision: 'hold' },
+      { orderRowId: 8, title: '의뢰 2', quoteRowId: 70, kind: 'pcba', decision: 'fail' },
+    ];
+    expect(await loadSmtOrderShipping('OD-1')).toEqual({ orders: [{ id: 7n, title: '의뢰 1', quoteRowId: 70 }, { id: 8n, title: '의뢰 2', quoteRowId: 70 }], holds });
+    expect(await loadSmtAssembly(7n)).toMatchObject({ canShip: true, inspectionHolds: holds });
+    cartRows.mockResolvedValue([]);
+    db.spSmtInspection.findMany.mockClear();
+    expect(await loadSmtOrderShipping('OD-1')).toEqual({ orders: [], holds: [] });
+    expect(db.spSmtInspection.findMany).not.toHaveBeenCalled();
+  });
+
+  it('아직 보낼 수 없거나 이미 보낸 의뢰에는 싣지 않는다', async () => {
+    db.spSmtInspection.findMany.mockResolvedValue([report(7n, 'bom', 'hold')]);
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ assemblyStatus: 'inspecting' }));
+    expect(await loadSmtAssembly(7n)).toMatchObject({ canShip: false, inspectionHolds: [] });
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ assemblyStatus: 'done' }));
+    setShop(shop({ odStatus: '배송' }));
+    expect(await loadSmtAssembly(7n)).toMatchObject({ canShip: false, inspectionHolds: [] });
+  });
+
+  // 두 의뢰를 한 주문으로 보낸다 — 저장은 흉내 표에 한다.
+  const past = (n: number) => ({ from: 'none', to: 'kitting', at: `2026-12-01T00:00:${String(n).padStart(2, '0')}.000Z`, by: 'kim', note: `past-${String(n)}`, forced: false, shipped: false, shippedHeld: null });
+  const store = (rows: [bigint, unknown][]) => {
+    const saved = new Map<bigint, unknown>(rows);
+    db.spSmtOrder.findUnique.mockImplementation(({ where }: { where: { id: bigint } }) => Promise.resolve({ assemblyStatus: 'done', assemblyHistory: saved.get(where.id) }));
+    db.spSmtOrder.update.mockImplementation(({ where, data }: { where: { id: bigint }; data: { assemblyHistory: unknown } }) => {
+      saved.set(where.id, data.assemblyHistory);
+      return Promise.resolve({});
+    });
+    return saved;
+  };
+  const ORDERS = [{ id: 7n, title: '의뢰 1', quoteRowId: 70 }, { id: 8n, title: '의뢰 2', quoteRowId: 80 }];
+  const hold = (orderRowId: number, kind: 'pcba' | 'bom', decision: 'hold' | 'fail') => ({ orderRowId, title: '', quoteRowId: 70, kind, decision });
+
+  it('배송을 의뢰마다 이력에 남긴다 — 걸린 의뢰에는 판정과 사유를, 적합한 의뢰에는 배송한 것만. 되돌리면 방금 적은 것만 지운다', async () => {
+    const saved = store([[7n, [past(1)]], [8n, null]]);
+    const undo = await recordSmtShipping({ orders: ORDERS, holds: [hold(7, 'pcba', 'fail'), hold(7, 'bom', 'hold')] }, '고객이 확인하고 동의함', 'admin', log);
+    const event = { from: 'done', to: 'done', by: 'admin', shipped: true };
+    expect(saved.get(7n)).toEqual([past(1), expect.objectContaining({ ...event, forced: true, note: '고객이 확인하고 동의함', shippedHeld: 'PCBA 검사성적서 부적합 · BOM 자재 검사성적서 보류' })]);
+    expect(saved.get(8n)).toEqual([expect.objectContaining({ ...event, forced: false, note: null, shippedHeld: null })]);
+    await undo();
+    expect([saved.get(7n), saved.get(8n)]).toEqual([[past(1)], []]);
+  });
+
+  it('이력이 가득 차 있어도 되돌리면 그대로다 — 적을 때 오래된 것을 버리지 않는다', async () => {
+    for (const length of [49, 50]) {
+      const before = Array.from({ length }, (_, n) => past(n));
+      const saved = store([[7n, before]]);
+      const undo = await recordSmtShipping({ orders: ORDERS.slice(0, 1), holds: [hold(7, 'bom', 'hold')] }, '사유', 'admin', log);
+      expect(saved.get(7n)).toHaveLength(length + 1);
+      await undo();
+      expect(saved.get(7n)).toEqual(before);
+    }
+  });
+
+  it('한 주문의 뒤 의뢰에 적지 못하면 앞 의뢰에 적은 것도 지우고 알린다', async () => {
+    const saved = store([[7n, [past(1)]], [8n, null]]);
+    const write = db.spSmtOrder.update.getMockImplementation() as (args: { where: { id: bigint }; data: { assemblyHistory: unknown } }) => Promise<object>;
+    db.spSmtOrder.update.mockImplementation((args: { where: { id: bigint }; data: { assemblyHistory: unknown } }) => (args.where.id === 8n ? Promise.reject(new Error('db down')) : write(args)));
+    await expect(recordSmtShipping({ orders: ORDERS, holds: [hold(7, 'bom', 'hold')] }, '사유', 'admin', log)).rejects.toThrow('db down');
+    expect([saved.get(7n), saved.get(8n)]).toEqual([[past(1)], null]);
+  });
+});
+
 describe('「생산·납품」 목록이 읽는 상태', () => {
   it('지금 단계로 바꾼 때와 사람 · 입고 수 · 납기 · 수량을 준다', async () => {
     const event = (from: string, to: string, at: string, by: string) => ({ from, to, at, by, note: null, forced: false });
@@ -647,6 +728,8 @@ describe('「생산·납품」 목록이 읽는 상태', () => {
       event('none', 'kitting', '2026-12-05T01:00:00.000Z', 'kim'),
       event('kitting', 'none', '2026-12-05T02:00:00.000Z', 'lee'),
       event('none', 'kitting', '2026-12-06T01:00:00.000Z', 'park'),
+      // 배송한 기록은 단계가 바뀌지 않는다 — "지금 단계로 바꾼 때"가 아니다.
+      { ...event('kitting', 'kitting', '2026-12-07T01:00:00.000Z', 'choi'), shipped: true },
     ];
     db.spSmtOrder.findMany.mockResolvedValue([order({ assemblyStatus: 'kitting', assemblyHistory: history }), order({ id: 8n, assemblyHistory: history })]);
     db.spSmtEq.findMany.mockResolvedValue([{ orderRefId: 7n }, { orderRefId: 7n }]);

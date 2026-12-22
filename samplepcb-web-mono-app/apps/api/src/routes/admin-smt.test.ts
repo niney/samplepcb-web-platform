@@ -547,11 +547,12 @@ describe('SmartSMT 관리자 API — 생산 · 납품 목록 (docs §13.9 · §2
 
   it('보낼 수 있는, 조립을 시킨 줄에만 검사성적서 상태를 붙인다 — 적은 것이 없으면 둘 다 작성 전 (§26)', async () => {
     workProgress.mockResolvedValue(new Map());
-    inspectionStates.mockResolvedValue(new Map([[2n, { pcba: 'issued', bom: 'draft' }]]));
+    const held = { pcba: 'issued' as const, bom: 'draft' as const, pcbaDecision: 'pass' as const, bomDecision: 'hold' as const, bomApplicable: true };
+    inspectionStates.mockResolvedValue(new Map([[2n, held]]));
     queueItems.mockResolvedValue([row(1, 'check'), row(2, 'to_ship'), row(3, 'to_ship'), { ...row(4, 'to_ship'), assembled: false }, row(5, 'mates')]);
     const res = await call('GET', '/smt/assembly-queue?tab=all');
     expect(inspectionStates).toHaveBeenLastCalledWith([2n, 3n]);
-    expect(res.json<Body>().data.items.map((item) => item.inspections)).toEqual([null, { pcba: 'issued', bom: 'draft' }, { pcba: 'none', bom: 'none' }, null, null]);
+    expect(res.json<Body>().data.items.map((item) => item.inspections)).toEqual([null, held, { pcba: 'none', bom: 'none', pcbaDecision: null, bomDecision: null, bomApplicable: true }, null, null]);
     inspectionStates.mockRejectedValue(new Error('db down'));
     expect((await call('GET', '/smt/assembly-queue?tab=delivery')).statusCode).toBe(200);
     inspectionStates.mockResolvedValue(new Map());
@@ -722,7 +723,7 @@ describe('SmartSMT 관리자 API — 작업지시서 (docs §23.6)', () => {
 });
 
 describe('SmartSMT 관리자 API — 검사성적서 (docs §26)', () => {
-  const meta = { status: 'none' as const, docNo: null, revision: 0, issuedAt: null, issuedBy: null, savedAt: null, savedBy: null, writable: true, blockedText: null };
+  const meta = { status: 'none' as const, docNo: null, revision: 0, issuedAt: null, issuedBy: null, savedAt: null, savedBy: null, writable: true, blockedText: null, applicable: true };
   const results = [null, null, null, null, null];
   const pcbaSheet = { inspectedOn: '2026-12-14', customer: '샘플전자', orderNo: 'OD-1', product: 'MAIN', revLot: '', shipQty: 5, inspectQty: null, side: 'both' as const, pcbReport: null, pcbLot: '', results, notes: '', decision: null, inspector: '', approver: '', photos: [] };
   const bomSheet = { inspectedOn: '', customer: '샘플전자', orderNo: 'OD-1', product: 'MAIN', bomRev: '', sets: 5, arrivedOn: '', rows: [], results, coc: { requested: false, total: 0, done: 0 }, notes: '', decision: null, inspector: '', approver: '', photos: [] };
@@ -732,8 +733,8 @@ describe('SmartSMT 관리자 API — 검사성적서 (docs §26)', () => {
     pcba: { meta, sheet: pcbaSheet, auto: { inspectedOn: '2026-12-14', customer: '샘플전자', orderNo: 'OD-1', product: 'MAIN', shipQty: 5, side: 'both' as const, pcbReport: null } },
     bom: { meta, sheet: bomSheet, auto: { inspectedOn: '', customer: '샘플전자', orderNo: 'OD-1', product: 'MAIN', arrivedOn: '', notes: '' } },
   };
-  const { photos: _pcbaPhotos, ...pcbaFields } = pcbaSheet;
-  const pcbaBody = { ...pcbaFields, photos: [{ fileId: 9, caption: ' 상면 ' }] };
+
+  const pcbaBody = { ...pcbaSheet, photos: [{ fileId: 9, caption: ' 상면 ' }] };
 
   it('두 장을 준다 — 없는 의뢰면 404', async () => {
     inspectionsOf.mockResolvedValue(inspections);
@@ -818,6 +819,7 @@ describe('SmartSMT 관리자 API — SMT 조립 (docs §13.7)', () => {
     odId: '2026120512345678',
     odStatus: '입금',
     canShip: false,
+    inspectionHolds: [],
     canComplete: false,
     history: [],
     ...over,

@@ -48,8 +48,10 @@ export interface SmtInspectionCardRow {
   decision: StatusBadge | null;
   /** 발급한 때와 사람 — 발급 전이면 마지막으로 저장한 때. */
   stamp: string;
-  /** 아직 적을 단계가 아니고 적어 둔 것도 없다 — 열 것이 없다. */
+  /** 지금 적을 수 없는 까닭 — 발급했거나 적을 수 있으면 null. */
   blockedText: string | null;
+  /** 적을 수도 없고 적어 둔 것도 없다 — 열 것이 없다. */
+  empty: boolean;
   /** 열기 단추의 글. */
   action: string;
   primary: boolean;
@@ -65,23 +67,31 @@ export function smtInspectionCardRows(data: AdminSmtInspectionsType): SmtInspect
   return SMT_INSPECTION_KINDS.map((kind) => {
     const { meta, sheet } = data[kind];
     const issued = meta.status === 'issued';
+    const status: StatusBadge = meta.applicable ? smtInspectionStatusBadge(meta.status) : { label: '해당 없음', variant: 'secondary' };
     return {
       kind,
       label: SMT_INSPECTION_KIND_LABELS[kind],
-      status: smtInspectionStatusBadge(meta.status),
+      status,
       docNo: smtInspectionDocNoText(meta),
       decision: issued ? smtInspectionDecisionBadge(sheet.decision) : null,
       stamp: stampOf(meta),
-      blockedText: meta.status === 'none' && !meta.writable ? meta.blockedText : null,
-      action: issued ? '보기 · 인쇄' : meta.status === 'draft' ? '이어서 작성' : '작성',
+      blockedText: issued || meta.writable ? null : meta.blockedText,
+      empty: meta.status === 'none' && !meta.writable,
+      action: issued ? '보기 · 인쇄' : meta.status === 'none' ? '작성' : meta.writable ? '이어서 작성' : '초안 보기',
       primary: !issued && meta.writable,
     };
   });
 }
 
-/** 발급하지 않은 성적서의 이름 — 'PCBA · BOM'. 둘 다 발급했으면 빈 글자. */
-export const smtInspectionMissingText = (states: AdminSmtInspectionStatesType): string =>
-  [states.pcba === 'issued' ? null : 'PCBA', states.bom === 'issued' ? null : 'BOM'].filter((name) => name !== null).join(' · ');
+/** 판정이 「적합」이 아닌 성적서 — 'PCBA 부적합 · BOM 보류'. 없으면 빈 글자. */
+export const smtInspectionHeldNames = (states: Pick<AdminSmtInspectionStatesType, 'pcbaDecision' | 'bomDecision'>): string =>
+  ([['PCBA', states.pcbaDecision], ['BOM', states.bomDecision]] as const)
+    .flatMap(([name, decision]) => (decision === null || decision === 'pass' ? [] : [`${name} ${SMT_INSPECT_DECISION_LABELS[decision]}`]))
+    .join(' · ');
+
+/** 발급하지 않은 성적서의 이름 — 'PCBA · BOM'. 둘 다 발급했으면 빈 글자. 부품 줄이 없는 의뢰에는 BOM 성적서가 없다. */
+export const smtInspectionMissingText = (states: Pick<AdminSmtInspectionStatesType, 'pcba' | 'bom' | 'bomApplicable'>): string =>
+  [states.pcba === 'issued' ? null : 'PCBA', states.bom === 'issued' || !states.bomApplicable ? null : 'BOM'].filter((name) => name !== null).join(' · ');
 
 // ── 종이의 칸 → 보내는 값 ─────────────────────────────────────────────────────────────────
 

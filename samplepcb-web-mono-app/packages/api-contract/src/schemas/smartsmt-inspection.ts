@@ -8,7 +8,8 @@ import { z } from 'zod';
 // 채울 수 있는 칸(고객 · 주문 · 수량 · 부품 줄)은 주문 · 견적서 · 발주에서 채우고, 판정 · 사진 · 서명은 담당자가 넣는다.
 // 저장은 임시 저장과 발급 둘이다 — 발급하면 그때의 문서를 통째로 박제한다(뒤에 발주나 견적이 바뀌어도 발급본은 그대로다).
 // 고치려면 [수정]으로 다시 연다. 번호는 그대로이고 다시 발급하면 개정 차수가 오른다.
-// 배송을 막지 않는다 — 발급하지 않았으면 배송하기 전에 알리기만 한다.
+// 발급하지 않은 것은 배송을 막지 않는다 — 배송하기 전에 알리기만 한다. 「보류」 · 「부적합」으로 발급했으면 사유를 적어야 배송한다
+// (SMT_INSPECTION_HELD). 고치려고 다시 연 동안에도 마지막으로 발급한 판정이 말한다.
 
 export const SMT_INSPECTION_KINDS = ['pcba', 'bom'] as const;
 export type SmtInspectionKind = (typeof SMT_INSPECTION_KINDS)[number];
@@ -91,6 +92,8 @@ export const AdminSmtInspectionMeta = z.object({
   /** 지금 적을 수 있는가 — 아니면 blockedText 가 까닭을 말한다(아직 그 단계가 아니다). 이미 적은 것은 볼 수 있다. */
   writable: z.boolean(),
   blockedText: z.string().nullable(),
+  /** 이 의뢰에 있는 문서인가 — 견적서에 부품 줄이 없으면 BOM 자재 검사성적서는 해당 없음이다. */
+  applicable: z.boolean().default(true),
 });
 export type AdminSmtInspectionMetaType = z.infer<typeof AdminSmtInspectionMeta>;
 
@@ -158,6 +161,8 @@ export const AdminSmtBomInspectRow = z.object({
   status: z.enum(SMT_INSPECT_ROW_STATUSES).nullable(),
   /** 작업지시서에서 이 줄을 확인하며 적은 사유(보유 재고 사용 등). */
   workNote: z.string().nullable(),
+  /** 실장하지 않는 부품일 수 있다(작업지시서의 checkMount) — 적는 동안에만 알린다. 12-22 전의 발급본에는 없다. */
+  checkMount: z.boolean().default(false),
 });
 export type AdminSmtBomInspectRowType = z.infer<typeof AdminSmtBomInspectRow>;
 
@@ -215,8 +220,44 @@ export const AdminSmtInspectionsResponse = z.object({ result: z.literal(true), d
 export type AdminSmtInspectionsResponseType = z.infer<typeof AdminSmtInspectionsResponse>;
 
 /** 의뢰의 두 성적서가 어디까지 됐나 — 「생산·납품」 목록이 보낼 줄에 붙인다. */
-export const AdminSmtInspectionStates = z.object({ pcba: z.enum(SMT_INSPECTION_STATUSES), bom: z.enum(SMT_INSPECTION_STATUSES) });
+export const AdminSmtInspectionStates = z.object({
+  pcba: z.enum(SMT_INSPECTION_STATUSES),
+  bom: z.enum(SMT_INSPECTION_STATUSES),
+  /** 마지막으로 발급한 판정 — 발급한 적이 없으면 null. */
+  pcbaDecision: z.enum(SMT_INSPECT_DECISIONS).nullable().default(null),
+  bomDecision: z.enum(SMT_INSPECT_DECISIONS).nullable().default(null),
+  /** BOM 자재 검사성적서가 있는 의뢰인가 — 견적서에 부품 줄이 없으면 아니다. */
+  bomApplicable: z.boolean().default(true),
+});
 export type AdminSmtInspectionStatesType = z.infer<typeof AdminSmtInspectionStates>;
+
+// ── 「보류」 · 「부적합」인 채 배송하기 — 사유를 적으면 된다 ─────────────────────────────────────────
+
+/** 마지막으로 발급한 판정이 「적합」이 아닌 성적서 한 장. */
+export const AdminSmtInspectionHold = z.object({
+  /** sp_smt_order.id */
+  orderRowId: z.number(),
+  /** 의뢰 이름 — 한 주문에 의뢰가 여럿일 수 있다. */
+  title: z.string(),
+  /** 관리자 SMT 상세로 가는 견적 행 번호 — 다른 의뢰의 성적서면 그 의뢰로 보낸다. */
+  quoteRowId: z.number().nullable(),
+  kind: z.enum(SMT_INSPECTION_KINDS),
+  decision: z.enum(['hold', 'fail']),
+});
+export type AdminSmtInspectionHoldType = z.infer<typeof AdminSmtInspectionHold>;
+
+/** '「의뢰 1」 BOM 자재 검사성적서 보류' — own 은 지금 보고 있는 의뢰라 이름을 뺀다(null 이면 모두 적는다). 없으면 빈 글자. */
+export function smtInspectionHoldText(holds: readonly AdminSmtInspectionHoldType[], own: number | null): string {
+  return holds
+    .map((hold) => `${hold.orderRowId !== own ? `「${hold.title}」 ` : ''}${SMT_INSPECTION_KIND_LABELS[hold.kind]} ${SMT_INSPECT_DECISION_LABELS[hold.decision]}`)
+    .join(' · ');
+}
+
+/** 배송 · 완료 처리(통합 주문 force-status)를 막는 오류 코드 — 판정이 「적합」이 아닌데 사유(inspectionNote)가 없다. */
+export const SMT_INSPECTION_HELD = 'SMT_INSPECTION_HELD';
+export const smtInspectionHeldMessage = (holds: readonly AdminSmtInspectionHoldType[]): string =>
+  `검사 판정이 「적합」이 아닙니다(${smtInspectionHoldText(holds, null)}) — 배송하려면 사유를 적어야 합니다(SMT 「생산·납품」의 [배송 처리])`;
+export const SMT_INSPECTION_NOTE_MAX = 500;
 
 // ── 저장하는 값 ─────────────────────────────────────────────────────────────────────────
 // 화면이 지금 보이는 칸을 통째로 보낸다. 자동 값과 같은 칸은 서버가 "따로 적지 않은 칸"으로 둔다 — 그 칸은 뒤에 주문 · 발주가 바뀌면 따라 바뀐다.

@@ -26,7 +26,7 @@ const { loadSmtWorkOrder, recordSmtWorkChecks, setSmtWorkPlan, smtWorkHeading, s
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as FastifyBaseLogger;
 const line = (key: string, over: Partial<AdminSmtWorkLineType> = {}): AdminSmtWorkLineType => ({
   key, kind: 'part', no: 1, mount: 'SMT', partNo: 'R-1', bomName: null, refs: ['R1'], package: '0402', setQty: 1, needQty: 6, supply: 'turnkey',
-  boughtQty: 10, leftQty: 4, vendor: '디지키', unitPrice: 1, state: 'ok', basis: 'R-1|6', check: null, ...over,
+  boughtQty: 10, leftQty: 4, vendor: '디지키', unitPrice: 1, state: 'ok', checkMount: false, basis: 'R-1|6', check: null, ...over,
 });
 const ENVELOPE = {
   header: { strategy: 'SAMPLE', title: '메인 보드', made_at: '2026-12-01T23:30:00Z', files: [{ part: 'gerber_archive', name: 'MULTI_MAIN_REV0.zip' }] },

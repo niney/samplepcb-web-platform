@@ -130,11 +130,31 @@ async function reopen(): Promise<void> {
   }
 }
 
+const frame = ref<HTMLElement | null>(null);
+const printing = ref(false);
 async function print(): Promise<void> {
-  // 글로 그린 보기로 바꾼 다음에 인쇄한다.
-  if (canEdit.value) preview.value = true;
-  await nextTick();
-  window.print();
+  if (printing.value) return;
+  printing.value = true;
+  try {
+    // 사진을 다 받고 그릴 수 있게 된 다음에 인쇄한다 — 먼저 인쇄하면 사진 자리가 빈 채로 나온다.
+    await Promise.all(wanted.value.map(loadPhoto));
+    await nextTick();
+    // 받지 못한 사진은 그림이 없고, 받았어도 깨진 파일이면 그려지지 않는다 — 둘 다 빈자리로 나온다.
+    const drawn = await Promise.all([...(frame.value?.querySelectorAll('img') ?? [])].map((image) => image.decode().then(() => true, () => false)));
+    // 기다리는 동안 창을 닫았으면 그만둔다 — 성적서 없이 뒤의 화면이 인쇄된다.
+    if (isClosed()) return;
+    const missing = wanted.value.length - drawn.filter(Boolean).length;
+    if (missing > 0) {
+      const ok = await confirmDialog({ title: '불러오지 못한 사진', message: `사진 ${String(missing)}장을 불러오지 못했거나 파일이 깨져 있습니다. 그 자리를 비운 채 인쇄할까요?`, confirmLabel: '그대로 인쇄' });
+      if (!ok || isClosed()) return;
+    }
+    // 글로 그린 보기로 바꾼 다음에 인쇄한다.
+    if (canEdit.value) preview.value = true;
+    await nextTick();
+    window.print();
+  } finally {
+    printing.value = false;
+  }
 }
 
 async function close(): Promise<void> {
@@ -186,21 +206,33 @@ async function removePhoto(fileId: number): Promise<void> {
 // 사진은 인증 헤더가 있어야 받을 수 있다 — 받아서 blob 주소로 바꿔 둔다. 창을 닫으면 풀어 준다.
 const photoUrls = ref<Record<number, string>>({});
 const wanted = computed(() => sheet.value.photos.map((photo) => photo.fileId));
+const photoLoads = new Map<number, Promise<void>>();
+let closed = false;
+const isClosed = (): boolean => closed;
+/** 사진 하나를 받는다 — 이미 받았거나 받는 중이면 그것을 기다린다. 실패한 것은 다음에 다시 받는다(인쇄할 때). */
+function loadPhoto(fileId: number): Promise<void> {
+  const started = photoLoads.get(fileId);
+  if (started !== undefined) return started;
+  const load = fetchSmtInspectionPhotoUrl(props.orderRowId, props.kind, fileId)
+    .then((url) => {
+      if (closed) URL.revokeObjectURL(url);
+      else photoUrls.value = { ...photoUrls.value, [fileId]: url };
+    })
+    .catch(() => {
+      photoLoads.delete(fileId);
+    });
+  photoLoads.set(fileId, load);
+  return load;
+}
 watch(
   wanted,
   (ids) => {
-    for (const fileId of ids) {
-      if (photoUrls.value[fileId] !== undefined) continue;
-      void fetchSmtInspectionPhotoUrl(props.orderRowId, props.kind, fileId)
-        .then((url) => {
-          photoUrls.value = { ...photoUrls.value, [fileId]: url };
-        })
-        .catch(() => undefined);
-    }
+    for (const fileId of ids) void loadPhoto(fileId);
   },
   { immediate: true },
 );
 onBeforeUnmount(() => {
+  closed = true;
   for (const url of Object.values(photoUrls.value)) URL.revokeObjectURL(url);
 });
 
@@ -231,6 +263,9 @@ const PRINT_CSS = `
     overflow: visible !important;
     background: none !important;
     padding: 0 !important;
+    /* 창이 나타나는 효과(fade-in)가 끝나기 전에 인쇄해도 빈 쪽이 나오지 않게. */
+    animation: none !important;
+    opacity: 1 !important;
   }
   [data-smt-inspect-host] {
     position: static !important;
@@ -293,14 +328,16 @@ usePrintIsolation(PRINT_STYLE_ID, PRINT_CSS);
               <PencilIcon />
               계속 작성
             </Button>
-            <Button variant="outline" data-testid="smt-inspection-print" @click="void print()">
-              <PrinterIcon />
+            <Button variant="outline" :disabled="printing" data-testid="smt-inspection-print" @click="void print()">
+              <Spinner v-if="printing" />
+              <PrinterIcon v-else />
               미리보기 · 인쇄
             </Button>
           </template>
           <template v-else>
-            <Button data-testid="smt-inspection-print" @click="void print()">
-              <PrinterIcon />
+            <Button :disabled="printing" data-testid="smt-inspection-print" @click="void print()">
+              <Spinner v-if="printing" />
+              <PrinterIcon v-else />
               인쇄 / PDF 저장
             </Button>
             <Button v-if="issued" variant="outline" :disabled="busy" data-testid="smt-inspection-reopen" @click="void reopen()">
@@ -326,7 +363,7 @@ usePrintIsolation(PRINT_STYLE_ID, PRINT_CSS);
       </DialogHeader>
 
       <!-- 성적서는 흰 A4 문서라 테마와 무관하게 그대로 둔다. 좁은 화면에선 가로 스크롤. -->
-      <div class="overflow-x-auto rounded-md border" data-smt-inspect-frame>
+      <div ref="frame" class="overflow-x-auto rounded-md border" data-smt-inspect-frame>
         <SmtInspectionPcbaDoc
           v-if="kind === 'pcba'"
           v-model:sheet="pcba"

@@ -9,6 +9,8 @@ import { SMT_SUPPLY_SELECT, isSmtAssembled, loadSmtSupplied, orderedSmtProcesses
 // 무엇을 몇 개 실장하는가는 주문한 견적서의 부품 줄(PARTS 블록 detail.lines)이 정한다. 그 줄을 부품 Case(BOM 견적의 복제본)의 행에 잇고,
 // 그 행의 발주 품목에서 구매수량 · 구매처 · 단가를 읽는다 — SmartSMT 는 이 값을 모른다(양식 0.1 의 「없음」 칸).
 //   · 미실장(NC) 줄은 챙길 자재가 없어 확인하지 않는다 — 어느 자리를 비우는지 알리려고 따로 싣는다. BOM 의 빈 줄(이름도 REF 도 없다)은 뺀다.
+//   · 구매에서 뺐는데(EXCLUDED) 미실장으로 오지 않은 줄은 「실장 여부 확인」을 붙인다(checkMount) — BOM 의 NC · DNP 표시가 이렇게 온다.
+//     정말 끼우는 부품(소켓 · 나사)도 섞여 있어 세는 수에서 빼지 않는다.
 //   · 양식에는 부품만 있지만 PCB · 메탈마스크도 함께 확인한다 — 조립에 똑같이 필요하다.
 //   · 확인(sp_smt_work_check)은 그때의 품번 · 소요수량에 묶인다. 바뀌었으면 확인하지 않은 것으로 읽는다(지우지는 않는다).
 //     사유 없이 확인한 줄이 나중에 모자라게 됐을 때도(발주 취소 · 부족 신고) 다시 확인한다.
@@ -28,6 +30,8 @@ export interface SmtSheetPart {
   name: string;
   mpn: string;
   mount: string;
+  /** 부품 검색 결과 — EXCLUDED 는 SmartSMT 가 구매에서 뺀 줄이다. */
+  match: string;
   supply: string;
   qty: number | null;
   unitPrice: number | null;
@@ -61,6 +65,7 @@ export function readSmtWorkSheet(envelope: unknown, quantity: number | null): Sm
         name: asText(line.name),
         mpn: asText(line.mpn),
         mount: asText(line.mount),
+        match: asText(line.match),
         supply: asText(line.supply),
         qty: asNumber(line.qty),
         unitPrice: asNumber(line.unit_price),
@@ -169,6 +174,7 @@ function boardLine(kind: 'pcb' | 'stencil', need: number, source: SmtWorkBoardSo
     vendor: '',
     unitPrice: null,
     state: 'ok',
+    checkMount: false,
   };
   const settled = source.record !== null && source.record.status !== 'waiting' ? source.record : null;
   if (!source.requested) return { ...base, supply: 'customer', vendor: settled?.status === 'waived' ? '받지 않음' : '고객', state: 'customer' };
@@ -229,6 +235,7 @@ export function buildSmtWorkLines(source: SmtWorkSource): { lines: AdminSmtWorkL
       vendor: customer ? '고객' : [...new Set(orders.map((order) => order.vendor))].join(' · '),
       unitPrice: customer ? null : (orders[0]?.unitPrice ?? part.unitPrice),
       state: customer ? 'customer' : stateOf(need, qty),
+      checkMount: part.match === 'EXCLUDED',
     });
   });
 

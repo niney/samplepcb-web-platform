@@ -1037,6 +1037,7 @@ export const en = {
         NOT_PREV_STAGE: 'Not the previous stage',
         NOT_BANK_TRANSFER: 'Not a bank transfer',
         MISSING_INVOICE: 'Missing invoice info',
+        SMT_INSPECTION_HELD: 'SMT inspection not passed — ship from SMT Production with a reason',
         NOT_IN_ORDER: 'Not an item of this order',
         ALREADY_CANCELLED: 'Already cancelled/returned/out-of-stock',
         HAS_POINT: 'Line uses points (needs admin review)',

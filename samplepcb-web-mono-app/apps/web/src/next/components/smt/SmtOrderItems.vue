@@ -190,6 +190,7 @@ const TONE: Readonly<Record<SmtAmountTone, string>> = { normal: '', warning: 'te
       :incomplete-receipt="false"
       :customer-label="fulfillment.customerLabel"
       :project-name="fulfillment.projectName"
+      :held="fulfillment.heldText"
       @close="fulfillment.closeShip()"
     />
   </SectionCard>

@@ -136,14 +136,15 @@ export type PcbOrderDelivery = NonNullable<AdminOrderForceStatusRequestType['del
 // '입금'에 머물러 있으므로(D6 수동 유지) 선형 전이 대신 임의 상태 변경(force-status,
 // 코어 정상 분기 미러)으로 배송 진입: 운송장 반영 + 재고 앵커. 코어 관례상 이 경로는
 // 알림 미발송 — 배송 안내 메일이 필요하면 통합 주문내역에서(SmartBOM D21-3 동형).
+// inspectionNote 는 SMT 검사 판정이 「적합」이 아닌데 보내는 사유다 — 없으면 409 SMT_INSPECTION_HELD.
 export function usePcbShipCustomerOrder() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ odId, delivery }: { odId: string; delivery: PcbOrderDelivery }) =>
+    mutationFn: ({ odId, delivery, inspectionNote }: { odId: string; delivery: PcbOrderDelivery; inspectionNote?: string }) =>
       apiSend(
         'PATCH',
         `${apiRoutes.adminOrders}/${encodeURIComponent(odId)}/force-status`,
-        { target: '배송', delivery },
+        { target: '배송', delivery, ...(inspectionNote === undefined ? {} : { inspectionNote }) },
         AdminOrderEditResponse,
       ),
     onSuccess: () => {

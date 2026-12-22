@@ -6,7 +6,11 @@
 //   ③ 조립 검사 단계 — PCBA 성적서를 적는다. 검사자 · 승인자는 지난번 이름이 채워져 있고, 검사 수량으로 전수 · 표본이 정해진다. 임시 저장
 //   ④ 배송 준비 — 발급하지 않은 성적서를 알리되 막지 않는다(상세의 띠 · 목록의 메모). 발급하면 사라진다
 //   ⑤ 발급본 — 고치려면 [수정]으로 다시 열고, 다시 발급하면 개정 차수가 오른다. 인쇄는 성적서만 A4 세로 한 쪽
-//   ⑥ 배송한 뒤에도 발급본을 볼 수 있다
+//   ⑥ 「보류」로 발급하면 사유를 적어야 배송한다 — 서버도 막고, 적은 사유는 생산 이력에 남는다(12-22)
+//   ⑥-2 되돌려 「적합」으로 다시 발급해 보내면 지난번 사유는 변경 이력에만 남는다
+//   ⑦ 배송한 뒤에도 발급본을 볼 수 있다. 깨진 사진은 알리고 인쇄하고, 기다리는 동안 창을 닫으면 인쇄하지 않는다
+//   ⑧ 견적서에 부품 줄이 없는 의뢰(다른 의뢰 하나) — BOM 성적서는 「해당 없음」이고 미발급이라고 말하지 않는다
+//   ⑨ 한 주문의 다른 의뢰가 부적합 — 알리는 띠에서 그 의뢰로 건너간다
 // 끝나면 만든 것을 지우고 잔재 0 을 확인한다.
 //
 // 실행: cd e2e && PORTAL_E2E=1 NODE_OPTIONS=--use-system-ca npx vitest run smt-inspection
@@ -28,6 +32,7 @@ import {
   newSession,
   openSmtJourney,
   orderSmtByFixture,
+  orderSmtInto,
   receiveSmtQuote,
   recordSmtSupplied,
   shipSmtOrder,
@@ -50,8 +55,16 @@ const INVOICE = `E2EINSP${RUN_TAG}`;
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 const photo = (name: string) => ({ name, mimeType: 'image/png', buffer: PNG });
 
+/** 견적서의 부품 줄 — 고쳐서 보낸다. */
+const partLines = (envelope: { quote: { integrated: { blocks: { block: string; detail: { lines: Record<string, unknown>[] } }[] } } }): Record<string, unknown>[] =>
+  envelope.quote.integrated.blocks.find((block) => block.block === 'PARTS')?.detail.lines ?? [];
+
 describe.skipIf(!RUN)('SMT 검사성적서 — 작성 · 발급 · 개정 · 인쇄', () => {
   let j: SmtJourney;
+  /** 부품 줄이 없는 의뢰(⑧). */
+  let bare: SmtJourney | undefined;
+  /** 한 주문에 담은 두 의뢰(⑨) — 앞의 것이 주문을 맡는다. */
+  const pair: SmtJourney[] = [];
   let admin: E2eSession;
   let outDir = '';
 
@@ -125,7 +138,10 @@ describe.skipIf(!RUN)('SMT 검사성적서 — 작성 · 발급 · 개정 · 인
         w.__printed += 1;
       };
     });
-    await receiveSmtQuote(j);
+    // U1 — SmartSMT 가 구매에서 뺐는데 미실장(NC)으로 보내지는 않은 줄(BOM 의 DNP 표시가 이렇게 온다).
+    await receiveSmtQuote(j, (envelope) => {
+      for (const line of partLines(envelope)) if (JSON.stringify(line.refs) === '["U1"]') line.match = 'EXCLUDED';
+    });
     await confirmSmtReview(j);
     await orderSmtByFixture(j, BUYER);
     expect((await recordSmtSupplied(j, 'pcb', 'received')).status).toBe(200);
@@ -135,6 +151,8 @@ describe.skipIf(!RUN)('SMT 검사성적서 — 작성 · 발급 · 개정 · 인
 
   afterAll(async () => {
     try {
+      for (const one of [...pair].reverse()) expect(smtResidueTotal(await cleanupSmtJourney(one)), `정리 뒤 잔재(${one.title})`).toBe(0);
+      if (bare !== undefined) expect(smtResidueTotal(await cleanupSmtJourney(bare)), '정리 뒤 잔재(부품 줄 없는 의뢰)').toBe(0);
       if (j !== undefined) {
         const left = await cleanupSmtJourney(j);
         expect(smtResidueTotal(left), `정리 뒤 잔재(${j.orderId}): ${JSON.stringify(left)}`).toBe(0);
@@ -177,6 +195,16 @@ describe.skipIf(!RUN)('SMT 검사성적서 — 작성 · 발급 · 개정 · 인
 
   step('② 검수를 마치면 BOM 성적서 — 채워진 칸 · 발급 전 점검 · 빈 칸 채우기 · 입고사진 · 임시 저장 → 발급', async () => {
     const { page } = admin;
+    // 작업지시서 — 구매에서 빠진 U1 에만 「실장 여부 확인」이 붙고, 한꺼번에 확인할 때도 들어 있다고 알린다.
+    await openTab();
+    const marks = page.getByTestId('smt-work-line-check-mount');
+    await marks.first().waitFor();
+    expect(await marks.count()).toBe(1);
+    expect(await page.getByTestId('smt-work-order').locator('tbody tr', { has: marks }).innerText()).toContain('U1');
+    await page.getByTestId('smt-work-check-all').click();
+    expect(await page.getByRole('alertdialog').innerText()).toContain('「실장 여부 확인」 1줄도 들어 있습니다.');
+    await snap(page, 'smt-inspection-check-mount');
+    await page.getByRole('alertdialog').getByRole('button', { name: '취소', exact: true }).click();
     await confirmSmtWorkOrder(j.A(), j.orderRowId);
     expect((await moveSmtAssembly(j, 'kitting')).status).toBe(200);
     const work = await smtWorkOrder(j.A(), j.orderRowId);
@@ -202,6 +230,7 @@ describe.skipIf(!RUN)('SMT 검사성적서 — 작성 · 발급 · 개정 · 인
     expect((await dialog.getByTestId('smt-inspect-sets').innerText()).trim()).toBe(String(bom.sheet.sets));
     expect(await dialog.getByTestId('smt-inspect-row-received').count()).toBe(bom.sheet.rows.length);
     expect(await dialog.getByTestId('smt-inspection-save').isDisabled(), '고친 것이 없으면 저장할 것도 없다').toBe(true);
+    expect(await dialog.getByTestId('smt-inspect-row-check-mount').count(), '적는 동안에는 알린다').toBe(1);
     await snap(page, 'smt-inspection-bom-blank');
 
     // 발급 전 점검 — 빈 칸을 줄마다 알린다.
@@ -276,6 +305,7 @@ describe.skipIf(!RUN)('SMT 검사성적서 — 작성 · 발급 · 개정 · 인
     expect((await again.getByTestId('smt-inspection-dialog-doc-no').innerText()).trim()).toBe(docNoOf('BQ'));
     expect((await again.getByTestId('smt-inspect-doc-no').innerText()).trim()).toBe(docNoOf('BQ'));
     expect(await again.locator('input, select, textarea').count(), '발급본에는 입력칸이 없다').toBe(0);
+    expect(await again.getByTestId('smt-inspect-row-check-mount').count(), '고객에게 가는 문서에는 없다').toBe(0);
     expect((await again.getByTestId('smt-inspect-bom-rev').innerText()).trim()).toBe('Rev.A');
     expect((await again.getByTestId('smt-inspect-coc').innerText()).trim()).toBe('미요청');
     const issued = (await smtInspections(j.A(), j.orderRowId)).bom;
@@ -346,7 +376,7 @@ describe.skipIf(!RUN)('SMT 검사성적서 — 작성 · 발급 · 개정 · 인
     // 미리보기 · 인쇄 — 글로 그린 보기로 바뀌고 인쇄를 부른다. [계속 작성]으로 돌아온다.
     await dialog.getByTestId('smt-inspection-print').click();
     await dialog.getByTestId('smt-inspection-edit').waitFor();
-    expect(await page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
     expect(await dialog.locator('input, select, textarea').count(), '미리보기에는 입력칸이 없다').toBe(0);
     expect((await dialog.getByTestId('smt-inspect-doc-no').innerText()).trim()).toBe('미발급 초안');
     expect((await dialog.getByTestId('smt-inspect-rev-lot').innerText()).trim()).toBe('Rev.B / LOT-01');
@@ -400,6 +430,10 @@ describe.skipIf(!RUN)('SMT 검사성적서 — 작성 · 발급 · 개정 · 인
     const { page } = admin;
     await openTab();
     const dialog = await openDialog('pcba');
+    // 창이 나타나는 중에 인쇄해도 빈 쪽이 아니다 — 인쇄에서는 나타나는 효과를 끈다.
+    await page.emulateMedia({ media: 'print' });
+    expect(await dialog.evaluate((host) => { const { opacity, animationName } = getComputedStyle(host.parentElement ?? host); return { opacity, animationName }; })).toEqual({ opacity: '1', animationName: 'none' });
+    await page.emulateMedia({ media: 'screen' });
     // 발급본은 그대로는 고칠 수 없다 — 서버도.
     const refused = await tryAddSmtInspectionPhoto(j.A(), j.orderRowId, 'pcba', new Uint8Array(PNG));
     expect(refused.status).toBe(409);
@@ -420,7 +454,7 @@ describe.skipIf(!RUN)('SMT 검사성적서 — 작성 · 발급 · 개정 · 인
 
     // 인쇄 — 성적서만, A4 세로 한 쪽.
     await dialog.getByTestId('smt-inspection-print').click();
-    expect(await page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
     await snap(page, 'smt-inspection-pcba-issued');
     const pdf = await printed('smt-inspection-pcba');
     expect(pdf.box, 'A4 세로').toEqual([595, 842]);
@@ -429,17 +463,218 @@ describe.skipIf(!RUN)('SMT 검사성적서 — 작성 · 발급 · 개정 · 인
     expect(await rowText('pcba', 'smt-inspection-doc-no')).toBe(`${docNoOf('QC')}-R1`);
   });
 
-  step('⑥ 배송한 뒤에도 발급본을 볼 수 있다', async () => {
-    expect((await shipSmtOrder(j, INVOICE)).status).toBe(200);
+  step('⑥ 「보류」로 발급하면 사유를 적어야 배송한다 — 서버도 막고, 사유는 생산 이력에 남는다', async () => {
+    const { page } = admin;
+    await openTab();
+    expect(await page.getByTestId('smt-production-held').count(), '모두 적합이면 묻지 않는다').toBe(0);
+    const dialog = await openDialog('bom');
+    await dialog.getByTestId('smt-inspection-reopen').click();
+    await confirm('수정');
+    await dialog.getByTestId('smt-inspection-issue').waitFor({ timeout: 30_000 });
+    await pick(dialog, 'smt-inspect-decision', 'hold');
+    await dialog.getByTestId('smt-inspection-issue').click();
+    await confirm('발급');
+    await dialog.getByTestId('smt-inspection-reopen').waitFor({ timeout: 30_000 });
+    await closeDialog('bom');
+    const band = page.getByTestId('smt-production-held');
+    await band.waitFor({ timeout: 15_000 });
+    expect((await band.innerText()).replace(/\s+/g, ' ')).toContain('검사 판정이 「적합」이 아닙니다(BOM 자재 검사성적서 보류) — 배송하려면 사유를 적어야 합니다');
+    expect((await smtAssembly(j)).inspectionHolds).toMatchObject([{ kind: 'bom', decision: 'hold' }]);
+    await snap(page, 'smt-inspection-held-band');
+
+    // 화면을 거치지 않아도 사유가 없으면 막는다.
+    const refused = await shipSmtOrder(j, INVOICE);
+    expect(refused.status).toBe(409);
+    expect(refused.json).toMatchObject({ error: 'SMT_INSPECTION_HELD' });
+    expect((await smtAssembly(j)).odStatus).toBe('입금');
+
+    // 고치려고 다시 연 동안에도 지난 판정이 남는다.
+    expect((await api(j.A(), 'POST', `/api/admin/smt/orders/${String(j.orderRowId)}/inspections/bom/reopen`)).status).toBe(200);
+    expect((await smtAssembly(j)).inspectionHolds).toHaveLength(1);
+    await gotoApp(page, `/admin/smt/assembly?tab=delivery&q=${encodeURIComponent(TITLE)}&_t=${String(Date.now())}`);
+    const item = page.getByTestId(`smt-queue-${String(j.orderRowId)}`);
+    await item.waitFor();
+    expect((await item.getByTestId('smt-queue-note').innerText()).trim()).toBe('검사 판정: BOM 보류 · 검사성적서 미발급: BOM');
+    await openTab();
+    const again = await openDialog('bom');
+    await again.getByTestId('smt-inspection-issue').click();
+    await confirm('발급');
+    await again.getByTestId('smt-inspection-reopen').waitFor({ timeout: 30_000 });
+    await closeDialog('bom');
+
+    // 화면으로 배송 — 사유를 적기 전에는 보내지 않는다.
+    await page.getByTestId('smt-production-ship').click();
+    const ship = page.getByRole('dialog');
+    await ship.getByTestId('ship-held').waitFor();
+    expect((await ship.getByTestId('ship-held').innerText()).trim()).toBe('검사 판정이 「적합」이 아닙니다 — BOM 자재 검사성적서 보류');
+    await ship.getByLabel('택배사').fill('CJ대한통운');
+    await ship.getByLabel('송장번호').fill(INVOICE);
+    await ship.getByRole('button', { name: '배송 처리', exact: true }).click();
+    expect((await ship.getByRole('alert').last().innerText()).trim()).toBe('그대로 배송하는 사유를 적어 주세요.');
+    await snap(page, 'smt-inspection-held-ship');
+    await ship.getByTestId('ship-held-note').fill('부족 1개는 후속 발송 — 고객 동의');
+    await ship.getByRole('button', { name: '배송 처리', exact: true }).click();
+    await ship.waitFor({ state: 'detached', timeout: 30_000 });
+    const shipped = await smtAssembly(j);
+    expect(shipped).toMatchObject({ odStatus: '배송', stage: 'done', inspectionHolds: [] });
+    expect(shipped.history.at(-1)).toMatchObject({ from: 'done', to: 'done', by: 'e2e-admin', forced: true, shipped: true, note: '부족 1개는 후속 발송 — 고객 동의', shippedHeld: 'BOM 자재 검사성적서 보류' });
+    await expect.poll(async () => (await page.getByTestId('smt-production-row-ship').innerText()).replace(/\s+/g, ' ')).toContain('BOM 자재 검사성적서 보류인 채 배송 — 부족 1개는 후속 발송 — 고객 동의');
+    await page.getByTestId('smt-production-history-toggle').click();
+    expect((await page.getByTestId('smt-production-history').locator('li').first().innerText()).replace(/\s+/g, ' ')).toContain('배송 처리(BOM 자재 검사성적서 보류) — 부족 1개는 후속 발송 — 고객 동의');
+    await snap(page, 'smt-inspection-held-shipped');
+  }, 300_000);
+
+  step('⑥-2 되돌려 「적합」으로 다시 발급해 보내면 — 지난번 사유는 변경 이력에만 남는다', async () => {
+    const { page } = admin;
+    expect((await api(j.A(), 'PATCH', `/api/admin/orders/${j.odId}/force-status`, { target: '생산완료', preserveCanceled: true })).status).toBe(200);
+    await openTab();
+    const dialog = await openDialog('bom');
+    await dialog.getByTestId('smt-inspection-reopen').click();
+    await confirm('수정');
+    await dialog.getByTestId('smt-inspection-issue').waitFor({ timeout: 30_000 });
+    await pick(dialog, 'smt-inspect-decision', 'pass');
+    await dialog.getByTestId('smt-inspection-issue').click();
+    await confirm('발급');
+    await dialog.getByTestId('smt-inspection-reopen').waitFor({ timeout: 30_000 });
+    await closeDialog('bom');
+    expect((await smtAssembly(j)).inspectionHolds).toEqual([]);
+    expect((await shipSmtOrder(j, `${INVOICE}2`)).status, '적합이면 사유를 묻지 않는다').toBe(200);
+    expect((await smtAssembly(j)).history.filter((event) => event.shipped).map((event) => [event.shippedHeld, event.forced])).toEqual([['BOM 자재 검사성적서 보류', true], [null, false]]);
+    await openTab();
+    const ship = (await page.getByTestId('smt-production-row-ship').innerText()).replace(/\s+/g, ' ');
+    expect(ship).toContain(`${INVOICE}2`);
+    expect(ship, '이번 배송에는 사유가 없다').not.toContain('보류');
+    await page.getByTestId('smt-production-history-toggle').click();
+    const rows = (await page.getByTestId('smt-production-history').locator('li').allInnerTexts()).map((text) => text.replace(/\s+/g, ' ').trim());
+    expect(rows[0]).toMatch(/· 배송 처리$/);
+    expect(rows[1]).toContain('배송 처리(BOM 자재 검사성적서 보류) — 부족 1개는 후속 발송 — 고객 동의');
+    await snap(page, 'smt-inspection-reshipped');
+  }, 300_000);
+
+  step('⑦ 배송한 뒤에도 발급본을 볼 수 있다 — 깨진 사진은 알리고, 창을 닫으면 인쇄하지 않는다', async () => {
     await openTab();
     for (const kind of ['pcba', 'bom'] as const) {
       expect(await rowText(kind, 'smt-inspection-status')).toBe('발급됨');
       expect(await rowText(kind, 'smt-inspection-open')).toBe('보기 · 인쇄');
     }
     const dialog = await openDialog('bom');
-    expect((await dialog.getByTestId('smt-inspect-doc-no').innerText()).trim()).toBe(docNoOf('BQ'));
+    expect((await dialog.getByTestId('smt-inspect-doc-no').innerText()).trim()).toBe(`${docNoOf('BQ')}-R3`);
     await dialog.getByTestId('smt-inspect-bom-photo-1').locator('img').waitFor({ timeout: 30_000 });
     await closeDialog('bom');
+
+    const { page } = admin;
+    const printedTimes = (): Promise<number> => page.evaluate(() => (window as unknown as { __printed: number }).__printed);
+    const photos = '**/inspections/bom/photos/*';
+    // 200 으로 왔지만 그림이 아니다 — 받은 것으로 치고 넘어가면 사진 없이 인쇄된다.
+    await page.route(photos, (route) => route.fulfill({ status: 200, contentType: 'image/png', body: 'broken' }));
+    const broken = await openDialog('bom');
+    await broken.getByTestId('smt-inspection-print').click();
+    const ask = page.getByRole('alertdialog');
+    await ask.waitFor();
+    expect(await ask.innerText()).toContain('사진 1장을 불러오지 못했거나 파일이 깨져 있습니다');
+    await ask.getByRole('button', { name: '취소', exact: true }).click();
+    await ask.waitFor({ state: 'detached' });
+    expect(await printedTimes()).toBe(0);
+    await broken.getByTestId('smt-inspection-print').click();
+    await confirm('그대로 인쇄');
+    await expect.poll(printedTimes).toBe(1);
+    await closeDialog('bom');
+    await page.unroute(photos);
+    // 사진을 기다리는 동안 닫는다 — 묻지도 인쇄하지도 않는다.
+    await page.route(photos, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1_200));
+      await route.continue().catch(() => undefined);
+    });
+    const slow = await openDialog('bom');
+    await slow.getByTestId('smt-inspection-print').click();
+    await closeDialog('bom');
+    await page.waitForTimeout(2_000);
+    expect(await ask.count()).toBe(0);
+    expect(await printedTimes()).toBe(1);
+    await page.unroute(photos);
     expect(admin.pageErrors).toEqual([]);
   });
+
+  /** 조립만 시킨 의뢰를 배송 준비까지 — 주문에 담은 뒤부터. */
+  const toShipReady = async (one: SmtJourney): Promise<void> => {
+    expect((await recordSmtSupplied(one, 'pcb', 'received')).status).toBe(200);
+    expect((await recordSmtSupplied(one, 'stencil', 'waived', '보유 메탈마스크 재사용')).status).toBe(200);
+    expect((await recordSmtSupplied(one, 'parts', 'received')).status).toBe(200);
+    await confirmSmtWorkOrder(one.A(), one.orderRowId);
+    for (const stage of ['kitting', 'assembling', 'inspecting', 'done']) expect((await moveSmtAssembly(one, stage)).status, stage).toBe(200);
+  };
+
+  step('⑧ 부품 줄이 없는 의뢰 — BOM 성적서는 「해당 없음」, 알리는 것은 PCBA 뿐이다', async () => {
+    const { page } = admin;
+    const title = `${TITLE}-줄없음`;
+    bare = await openSmtJourney({ tag: RUN_TAG, key: 'BARE', title, processes: ['smt'] });
+    await receiveSmtQuote(bare, (envelope) => {
+      partLines(envelope).length = 0;
+    });
+    await confirmSmtReview(bare);
+    await orderSmtByFixture(bare, BUYER);
+    await toShipReady(bare);
+    expect((await smtInspections(bare.A(), bare.orderRowId)).bom.meta).toMatchObject({ applicable: false, writable: false });
+
+    await gotoApp(page, `/admin/smt/assembly?tab=delivery&q=${encodeURIComponent(title)}&_t=${String(Date.now())}`);
+    const item = page.getByTestId(`smt-queue-${String(bare.orderRowId)}`);
+    await item.waitFor();
+    expect((await item.getByTestId('smt-queue-note').innerText()).trim()).toBe('검사성적서 미발급: PCBA');
+    await gotoApp(page, `/admin/smt/quotes/${String(bare.quoteRowId)}?returnTo=${encodeURIComponent('/admin/smt/assembly?tab=delivery')}&_t=${String(Date.now())}`);
+    await row('bom').waitFor();
+    expect(await rowText('bom', 'smt-inspection-status')).toBe('해당 없음');
+    expect(await rowText('bom', 'smt-inspection-blocked')).toBe('견적서에 부품 줄이 없어 적을 것이 없습니다');
+    expect(await row('bom').getByTestId('smt-inspection-open').isDisabled()).toBe(true);
+    expect((await page.getByTestId('smt-production-inspection').innerText()).replace(/\s+/g, ' ')).toContain('검사성적서를 발급하지 않았습니다(PCBA)');
+    await snap(page, 'smt-inspection-no-parts');
+    // 12-22 전에 적어 둔 초안이 있으면 — 볼 수만 있다. 단추가 「이어서 작성」이라고 말하지 않는다.
+    await getPrisma().spSmtInspection.create({ data: { orderRefId: bare.orderRowId, kind: 'bom', status: 'draft', input: {}, updatedBy: 'e2e-admin' } });
+    await page.reload();
+    await expect.poll(() => rowText('bom', 'smt-inspection-open')).toBe('초안 보기');
+    expect(await rowText('bom', 'smt-inspection-blocked')).toBe('견적서에 부품 줄이 없어 적을 것이 없습니다');
+    const draft = await openDialog('bom');
+    expect(await draft.getByTestId('smt-inspection-save').count(), '볼 수만 있다').toBe(0);
+    await closeDialog('bom');
+    expect((await shipSmtOrder(bare, `${INVOICE}B`)).status, '발급하지 않아도 배송된다').toBe(200);
+    expect(admin.pageErrors).toEqual([]);
+  });
+
+  step('⑨ 한 주문의 다른 의뢰가 부적합 — 띠에서 그 의뢰로 건너간다', async () => {
+    const { page } = admin;
+    for (const key of ['HOST', 'MATE']) {
+      const one = await openSmtJourney({ tag: RUN_TAG, key, title: `${TITLE}-${key}`, processes: ['smt'] });
+      pair.push(one);
+      await receiveSmtQuote(one);
+      await confirmSmtReview(one);
+      const [first] = pair;
+      if (first === undefined || first === one) await orderSmtByFixture(one, BUYER);
+      else await orderSmtInto(one, first);
+    }
+    const [host, mate] = pair as [SmtJourney, SmtJourney];
+    await toShipReady(host);
+    await toShipReady(mate);
+    const issued = await api(mate.A(), 'POST', `/api/admin/smt/orders/${String(mate.orderRowId)}/inspections/pcba/issue`, {
+      inspectedOn: today(), customer: 'E2E', orderNo: host.odId, product: mate.title, revLot: 'A / 1', shipQty: 5, inspectQty: 5, side: 'top', pcbReport: 'na', pcbLot: '',
+      results: ['ok', 'bad', 'ok', 'ok', 'ok'], notes: '브리지', decision: 'fail', inspector: '김검사', approver: '박승인', photos: [],
+    });
+    expect(issued.status, JSON.stringify(issued.json).slice(0, 200)).toBe(200);
+    await gotoApp(page, `/admin/smt/quotes/${String(host.quoteRowId)}?returnTo=${encodeURIComponent('/admin/smt/assembly?tab=delivery')}&_t=${String(Date.now())}`);
+    const band = page.getByTestId('smt-production-held');
+    await band.waitFor();
+    expect((await band.innerText()).replace(/\s+/g, ' ')).toContain(`(「${mate.title}」 PCBA 검사성적서 부적합)`);
+    expect(await band.getByTestId('smt-production-held-open').count(), '이 의뢰의 성적서가 아니다').toBe(0);
+    await snap(page, 'smt-inspection-held-mate');
+    await band.getByTestId('smt-production-held-mate').click();
+    await page.waitForURL((url) => url.pathname.endsWith(`/admin/smt/quotes/${String(mate.quoteRowId)}`));
+    await expect.poll(() => rowText('pcba', 'smt-inspection-decision')).toBe('부적합');
+    expect(await band.getByTestId('smt-production-held-open').count()).toBe(1);
+    // 사유를 적고 보내면 두 의뢰 모두에 배송이 남고, 사유는 걸린 의뢰에만 있다.
+    const sent = await api(host.A(), 'PATCH', `/api/admin/orders/${host.odId}/force-status`, {
+      target: '배송', inspectionNote: '재작업분은 따로 보냄', preserveCanceled: true, delivery: { method: 'pickup', deliveryCompany: '', invoiceNo: '', invoiceTime: `${today()} 10:00:00` },
+    });
+    expect(sent.status, JSON.stringify(sent.json).slice(0, 200)).toBe(200);
+    expect((await smtAssembly(host)).history.at(-1)).toMatchObject({ shipped: true, shippedHeld: null, note: null });
+    expect((await smtAssembly(mate)).history.at(-1)).toMatchObject({ shipped: true, shippedHeld: 'PCBA 검사성적서 부적합', note: '재작업분은 따로 보냄' });
+    expect(admin.pageErrors).toEqual([]);
+  }, 300_000);
 });

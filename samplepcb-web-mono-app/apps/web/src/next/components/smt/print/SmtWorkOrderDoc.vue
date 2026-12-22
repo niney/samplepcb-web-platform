@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import type { AdminSmtWorkLineType, AdminSmtWorkOrderType } from '@sp/api-contract';
 import { smtCount } from '../smt-format';
 import { smtStamp } from '../smt-production';
-import { smtWorkPinsText, smtWorkSidesText } from '../smt-work-order';
+import { SMT_CHECK_MOUNT_LABEL, smtWorkPinsText, smtWorkSidesText } from '../smt-work-order';
 
 // 작업지시서(A4 가로) 인쇄 문서 — SmartSMT 의 「작업지시서 양식 0.1」(2026-12-16)의 칸과 차례 그대로다(docs/SMARTSMT_INTEGRATION.md §23.6).
 // 미실장(NC) 부품은 부품 표 끝에 회색 줄로 잇는다 — 비워 둘 자리(REF)를 알리는 줄이라 수량과 확인이 없고, 머리의 종수 · 점수에도 들지 않는다.
@@ -145,7 +145,7 @@ const leftStyle = (line: AdminSmtWorkLineType): string => (line.leftQty !== null
       <tbody>
         <tr v-for="line in parts" :key="line.key" :style="rowStyle(line)">
           <td :style="C">{{ line.no }}</td>
-          <td :style="TD">{{ line.partNo }}</td>
+          <td :style="TD">{{ line.partNo }}<div v-if="line.checkMount" style="color: #b91c1c; font-weight: 700">{{ SMT_CHECK_MOUNT_LABEL }}</div></td>
           <td :style="TD">{{ line.refs.join(', ') }}</td>
           <td :style="TD">{{ line.package ?? '' }}</td>
           <td :style="C">{{ qty(line.setQty) }}</td>

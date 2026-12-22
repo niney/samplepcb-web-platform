@@ -2724,7 +2724,8 @@ export type OrderActionReason =
   | 'NOT_SHIPPING_STATUS'
   | 'NOT_BANK_TRANSFER'
   | 'MISSING_INVOICE'
-  | 'NOT_PREV_STAGE'; // 제작 단계·배송 전이에서 직전 단계가 아님
+  | 'NOT_PREV_STAGE' // 제작 단계·배송 전이에서 직전 단계가 아님
+  | 'SMT_INSPECTION_HELD'; // SMT 검사 판정이 「적합」이 아님 — 사유를 적는 화면에서 보낸다(라우트가 붙인다)
 
 // od 단위 독립 처리 결과 — 성공(processed)·가드 위반(skipped). 하나 실패해도 나머지 진행.
 export interface OrderActionResult {

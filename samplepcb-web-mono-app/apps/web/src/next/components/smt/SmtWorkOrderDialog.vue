@@ -31,6 +31,9 @@ const PRINT_CSS = `
     overflow: visible !important;
     background: none !important;
     padding: 0 !important;
+    /* 창이 나타나는 효과(fade-in)가 끝나기 전에 인쇄해도 빈 쪽이 나오지 않게. */
+    animation: none !important;
+    opacity: 1 !important;
   }
   [data-smt-work-host] {
     position: static !important;

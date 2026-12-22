@@ -1043,6 +1043,7 @@ export const ko = {
         NOT_PREV_STAGE: '직전 단계가 아님',
         NOT_BANK_TRANSFER: '무통장 결제 아님',
         MISSING_INVOICE: '운송장 정보 누락',
+        SMT_INSPECTION_HELD: 'SMT 검사 판정이 「적합」이 아님 — SMT 「생산·납품」에서 사유를 적고 배송',
         NOT_IN_ORDER: '이 주문의 상품 아님',
         ALREADY_CANCELLED: '이미 취소/반품/품절 처리됨',
         HAS_POINT: '포인트 사용 행(관리자 확인 필요)',

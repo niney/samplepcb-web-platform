@@ -2,7 +2,7 @@
 import { computed, ref, toRef } from 'vue';
 import { useRoute } from 'vue-router';
 import { ChevronDownIcon, ChevronUpIcon, Undo2Icon } from '@lucide/vue';
-import { SMT_ASSEMBLY_STAGE_LABELS, type AdminSmtAssemblyType } from '@sp/api-contract';
+import type { AdminSmtAssemblyType } from '@sp/api-contract';
 import { safeSmtReturnTo, smtQuoteTo } from '@/next/smt-navigation';
 import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
@@ -16,7 +16,7 @@ import SmtInspectionCard from './SmtInspectionCard.vue';
 import SmtWorkOrderCard from './SmtWorkOrderCard.vue';
 import { smtInspectionMissingText } from './smt-inspection';
 import { useSmtFulfillment, type SmtFulfillmentSource } from './smt-fulfillment';
-import { readSmtWork, smtProductionRows, smtStamp, smtWaitingNames, type SmtWorkSource } from './smt-production';
+import { readSmtWork, smtEventTitle, smtProductionRows, smtStamp, smtWaitingNames, type SmtWorkSource } from './smt-production';
 import { useAdminSmtInspections } from './useAdminSmt';
 
 // 「생산·납품」 탭(docs/SMARTSMT_INTEGRATION.md §23) — 자재 검수 → 키팅 → SMT 작업 → 조립 검사를 한 칸씩 올리고, 끝나면 고객에게 보낸다.
@@ -60,12 +60,22 @@ const note = computed(() => (lacking.value !== '' || mates.value.length > 0 ? ''
 
 /** 작업지시서는 결제된, 조립을 시킨 의뢰에만 있다 — 배송한 뒤에도 본다. */
 const hasWorkOrder = computed(() => props.assembly.assembled && (props.assembly.blockReason === null || props.assembly.blockReason === 'ORDER_SHIPPED'));
-// 보낼 수 있는데 검사성적서를 발급하지 않았으면 알린다(§26) — 막지는 않는다. 카드(SmtInspectionCard)와 같은 조회다.
+// 보낼 수 있는데 검사성적서를 발급하지 않았으면 알린다(§26) — 막지는 않는다. 「보류」 · 「부적합」이면 배송할 때 사유를 묻는다. 카드(SmtInspectionCard)와 같은 조회다.
 const inspections = useAdminSmtInspections(toRef(() => props.progress.orderRowId), hasWorkOrder);
 const inspectionEl = ref<HTMLElement | null>(null);
 const missingInspection = computed(() => {
   const found = inspections.data.value;
-  return !props.assembly.canShip || found === undefined ? '' : smtInspectionMissingText({ pcba: found.pcba.meta.status, bom: found.bom.meta.status });
+  return !props.assembly.canShip || found === undefined ? '' : smtInspectionMissingText({ pcba: found.pcba.meta.status, bom: found.bom.meta.status, bomApplicable: found.bom.meta.applicable });
+});
+/** 「보류」 · 「부적합」인 성적서 — 배송은 할 수 있지만 사유를 적는다(같은 주문의 다른 의뢰 것도). */
+const heldTone = computed(() => (props.assembly.inspectionHolds.some((hold) => hold.decision === 'fail') ? 'destructive' : 'warning'));
+const heldHere = computed(() => props.assembly.inspectionHolds.some((hold) => hold.orderRowId === props.progress.orderRowId));
+/** 걸린 성적서가 같은 주문의 다른 의뢰 것이면 그 의뢰로 보낸다 — 여기 카드에는 없다. */
+const heldMates = computed(() => {
+  const found = new Map(props.assembly.inspectionHolds.filter((hold) => hold.orderRowId !== props.progress.orderRowId).map((hold) => [hold.orderRowId, hold]));
+  return [...found.values()].flatMap(({ orderRowId, title, quoteRowId }) =>
+    quoteRowId === null ? [] : [{ key: orderRowId, title, to: smtQuoteTo(quoteRowId, safeSmtReturnTo(route.query.returnTo), { view: 'production' }) }],
+  );
 });
 const work = computed(() => (props.work === null || !props.assembly.assembled ? null : readSmtWork(props.work)));
 const delivery = computed(() => {
@@ -112,6 +122,13 @@ const delivery = computed(() => {
       <NoticeBand v-if="open && assembly.openEqs > 0" tone="warning" data-testid="smt-production-eq">
         끝나지 않은 고객 확인 요청이 {{ assembly.openEqs }}건 있습니다
         <Button variant="link" size="xs" data-testid="smt-production-eq-open" @click="emit('eq')">확인 요청 보기</Button>
+      </NoticeBand>
+      <NoticeBand v-if="fulfillment.heldText !== ''" :tone="heldTone" data-testid="smt-production-held">
+        검사 판정이 「적합」이 아닙니다({{ fulfillment.heldText }}) — 배송하려면 사유를 적어야 합니다
+        <Button v-for="mate in heldMates" :key="mate.key" variant="link" size="xs" as-child>
+          <RouterLink :to="mate.to" data-testid="smt-production-held-mate">「{{ mate.title }}」 열기</RouterLink>
+        </Button>
+        <Button v-if="heldHere" variant="link" size="xs" data-testid="smt-production-held-open" @click="inspectionEl?.scrollIntoView({ behavior: 'smooth', block: 'start' })">검사성적서 보기</Button>
       </NoticeBand>
       <NoticeBand v-if="missingInspection !== ''" tone="warning" data-testid="smt-production-inspection">
         검사성적서를 발급하지 않았습니다({{ missingInspection }}) — 그대로 배송할 수도 있습니다
@@ -161,8 +178,8 @@ const delivery = computed(() => {
       </Button>
       <ol v-if="historyOpen" class="text-muted-foreground flex flex-col gap-0.5 pb-1 pl-2 text-xs" data-testid="smt-production-history">
         <li v-for="event in view.history" :key="event.at">
-          {{ smtDateTime(event.at) }} · {{ event.by }} · {{ SMT_ASSEMBLY_STAGE_LABELS[event.from] }} → {{ SMT_ASSEMBLY_STAGE_LABELS[event.to] }}
-          <template v-if="event.forced"> · 먼저 진행</template>
+          {{ smtDateTime(event.at) }} · {{ event.by }} · {{ smtEventTitle(event) }}
+          <template v-if="event.forced && !event.shipped"> · 먼저 진행</template>
           <template v-if="event.note !== null"> — {{ event.note }}</template>
         </li>
       </ol>
@@ -173,6 +190,7 @@ const delivery = computed(() => {
       :incomplete-receipt="false"
       :customer-label="fulfillment.customerLabel"
       :project-name="fulfillment.projectName"
+      :held="fulfillment.heldText"
       @close="fulfillment.closeShip()"
     />
   </SectionCard>

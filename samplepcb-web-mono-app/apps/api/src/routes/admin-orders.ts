@@ -21,6 +21,8 @@ import {
   ApiError,
   SMT_ASSEMBLY_INCOMPLETE,
   SMT_ASSEMBLY_INCOMPLETE_MESSAGE,
+  SMT_INSPECTION_HELD,
+  smtInspectionHeldMessage,
 } from '@sp/api-contract';
 import type {
   AdminOrderCartItemType,
@@ -30,7 +32,9 @@ import type {
 } from '@sp/api-contract';
 import { clientIp } from '../lib/client-ip';
 import { loadBomOrderShippingReadiness } from '../lib/bom-order-shipping';
-import { loadSmtOrderShippingReadiness } from '../lib/smartsmt-assembly';
+import { loadSmtOrderShipping, loadSmtOrderShippingReadiness, recordSmtShipping } from '../lib/smartsmt-assembly';
+import type { SmtOrderShipping } from '../lib/smartsmt-assembly';
+import { SHIPPED_OD } from '../lib/smartsmt-paid-lines';
 import {
   deleteOrders,
   getCartRowsByOdId,
@@ -68,6 +72,34 @@ import { recordMailLog } from '../lib/mail-log';
 import type { MailLogMeta } from '../lib/mail-log';
 import { prisma } from '../lib/prisma';
 import { signedThumbUrl } from '../lib/thumb-url';
+
+/**
+ * 운송장이 있는 주문을 배송으로 넘긴다(일괄 · 엑셀). SMT 검사 판정이 「적합」이 아닌 주문은 사유를 적어야 하는데 여기는 적을 자리가
+ * 없어 건너뛴다 — SMT 「생산·납품」의 [배송 처리]에서 보낸다(docs/SMARTSMT_INTEGRATION.md §26).
+ */
+async function deliverOrders(rows: Parameters<typeof setOrdersDelivery>[0], actor: string, log: FastifyBaseLogger): Promise<OrderActionResult> {
+  const held: OrderActionResult['skipped'] = [];
+  const free: typeof rows = [];
+  const shippings = new Map<string, SmtOrderShipping>();
+  for (const row of rows) {
+    const shipping = await loadSmtOrderShipping(row.odId);
+    if (shipping.holds.length > 0) {
+      held.push({ odId: row.odId, reason: SMT_INSPECTION_HELD });
+      continue;
+    }
+    free.push(row);
+    shippings.set(row.odId, shipping);
+  }
+  const action = await setOrdersDelivery(free);
+  for (const odId of action.processed) {
+    const shipping = shippings.get(odId);
+    // 남길 사유가 없는 배송이다 — 기록에 실패해도 이미 나간 배송을 실패로 만들지 않는다.
+    if (shipping !== undefined) await recordSmtShipping(shipping, null, actor, log).catch((err: unknown) => {
+      log.error({ err, odId }, 'smartsmt: 배송 기록을 남기지 못했습니다');
+    });
+  }
+  return { ...action, skipped: [...held, ...action.skipped] };
+}
 
 // ── /api/admin/orders — 관리자 주문내역 (sp-vue /app/admin/orders) ────────────
 // 레거시 adm/shop_admin/orderlist.php 를 sp-vue 로 마이그레이션. 이번 WP 는 읽기 경로만
@@ -386,7 +418,7 @@ export const adminOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
           // 선택 odIds ↔ 운송장 행 매칭. 행 없거나 3필드 미비 → MISSING_INVOICE(전이 전 skip).
           const matched = matchDeliveryRows(odIds, delivery ?? []);
           preSkipped.push(...matched.skipped);
-          action = await setOrdersDelivery(matched.rows);
+          action = await deliverOrders(matched.rows, request.user.mbId, request.log);
           break;
         }
         case '완료':
@@ -526,7 +558,7 @@ export const adminOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
         invoiceTime,
       }));
       const matched = matchDeliveryRows(odIds, delivery);
-      const action = await setOrdersDelivery(matched.rows);
+      const action = await deliverOrders(matched.rows, request.user.mbId, request.log);
 
       // 알림(opt-in) — 성공 배송 건에 한해 PHP 브리지(입금·배송만 코어가 발송).
       const notify: { odId: string; mail?: NotifyStatus; sms?: NotifyStatus }[] = [];
@@ -749,7 +781,7 @@ export const adminOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
       const order = await getOrderRow(odId);
       if (order === null) return reply.notFound('주문이 없습니다');
 
-      const { target, delivery, sendMail, preserveCanceled } = request.body;
+      const { target, delivery, sendMail, preserveCanceled, inspectionNote } = request.body;
       // '완료'도 같은 게이트 — 배송을 건너뛰어 완료로 점프하면 미입고 주문이 종결됐다(08-25 실측).
       // 이미 '배송'인 주문의 완료 전이는 배송 때 통과한 게이트라 다시 묻지 않는다.
       if (target === '배송' || (target === '완료' && order.status !== '배송')) {
@@ -773,6 +805,14 @@ export const adminOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
           return reply.status(409).send({ error: SMT_ASSEMBLY_INCOMPLETE, message: SMT_ASSEMBLY_INCOMPLETE_MESSAGE });
         }
       }
+      // SMT 검사 판정이 「보류」 · 「부적합」이면 사유를 적어야 보낸다(§26). 이미 보낸 주문(송장 고치기 · 배송 → 완료)에는 다시 묻지 않는다.
+      const shipping = SHIPPED_OD.has(target) && !SHIPPED_OD.has(order.status) ? await loadSmtOrderShipping(odId) : null;
+      const heldNote = inspectionNote ?? '';
+      if (shipping !== null && shipping.holds.length > 0 && heldNote === '') {
+        return reply.status(409).send({ error: SMT_INSPECTION_HELD, message: smtInspectionHeldMessage(shipping.holds) });
+      }
+      // 배송 기록(사유)을 먼저 남기고 보낸다. 배송되지 않았으면 방금 적은 것만 지운다.
+      const undoShipping = shipping === null ? null : await recordSmtShipping(shipping, heldNote, request.user.mbId, request.log);
       const outcome = await setOrderForceStatus(
         odId,
         target,
@@ -780,7 +820,17 @@ export const adminOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
         request.user.mbId,
         clientIp(request),
         { preserveCanceled },
-      );
+      ).catch(async (err: unknown) => {
+        // 어디까지 바뀌었는지 모른다 — 주문 상태를 다시 읽어 배송되지 않은 것이 확실할 때만 지운다.
+        try {
+          const now = await getOrderRow(odId);
+          if (now !== null && !SHIPPED_OD.has(now.status)) await undoShipping?.();
+        } catch (failed) {
+          request.log.error({ err: failed, odId }, 'smartsmt: 실패한 배송의 기록을 지우지 못했습니다');
+        }
+        throw err;
+      });
+      if (outcome !== 'ok') await undoShipping?.();
       if (outcome === 'HAS_POINT') {
         return reply.status(409).send({
           error: 'HAS_POINT',

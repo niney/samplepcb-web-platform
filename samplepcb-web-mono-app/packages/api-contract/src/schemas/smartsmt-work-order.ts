@@ -57,6 +57,11 @@ export const AdminSmtWorkLine = z.object({
   /** 단가(원, 부가세 별도) — 발주 단가, 없으면 견적 단가. */
   unitPrice: z.number().nullable(),
   state: z.enum(SMT_WORK_LINE_STATES),
+  /**
+   * 실장하지 않는 부품일 수 있다 — SmartSMT 가 구매에서 뺐는데(match EXCLUDED) 미실장(NC)으로 보내지는 않은 줄.
+   * BOM 의 NC · DNP 표시가 이렇게 오고, 소켓 · 나사처럼 정말 끼우는 것도 있어 사람이 본다. 수량에서 빼지 않는다.
+   */
+  checkMount: z.boolean().default(false),
   /** 확인이 묶이는 내용(품번 · 소요수량) — 확인할 때 그대로 돌려보낸다. 그사이 바뀌었으면 서버가 받지 않는다. */
   basis: z.string(),
   /** 확인 — 아직이거나, 확인한 뒤 품번 · 소요가 바뀌었으면 null. */

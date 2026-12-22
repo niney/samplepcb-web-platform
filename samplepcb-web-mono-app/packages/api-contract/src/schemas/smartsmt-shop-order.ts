@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AdminSmtInspectionStates } from './smartsmt-inspection';
+import { AdminSmtInspectionHold, AdminSmtInspectionStates } from './smartsmt-inspection';
 import { AdminSmtWorkProgress } from './smartsmt-work-order';
 
 // SmartSMT 의뢰의 주문 · 결제 전환 (docs/SMARTSMT_INTEGRATION.md §13).
@@ -363,6 +363,10 @@ export const AdminSmtAssemblyEvent = z.object({
   note: z.string().nullable(),
   /** 자재 입고 전 · 고객 확인이 끝나기 전에 강제로 올렸다. */
   forced: z.boolean(),
+  /** 고객에게 배송한 기록 — 배송할 때마다 한 줄이고 단계는 바뀌지 않는다(from = to). 되돌린 뒤 다시 보내면 줄이 하나 더 선다(§26). */
+  shipped: z.boolean().default(false),
+  /** 배송할 때 이 의뢰의 검사 판정이 「적합」이 아니었으면 그 판정('BOM 자재 검사성적서 보류'), 아니면 null. 배송한 까닭은 note 에 있다. */
+  shippedHeld: z.string().nullable().default(null),
 });
 export type AdminSmtAssemblyEventType = z.infer<typeof AdminSmtAssemblyEvent>;
 
@@ -519,6 +523,8 @@ export const AdminSmtAssembly = z.object({
   waitingMates: z.array(AdminSmtOrderMate),
   /** 고객 배송을 열 수 있는가(생산이 끝남 — 조립을 시키지 않았으면 자재가 다 들어옴 · 결제됨 · 아직 배송 전 · 기다릴 다른 의뢰 없음). */
   canShip: z.boolean(),
+  /** 배송할 수 있는데 검사 판정이 「적합」이 아닌 성적서 — 같은 주문의 다른 의뢰 것도. 있으면 배송할 때 사유를 적는다(§26). */
+  inspectionHolds: z.array(AdminSmtInspectionHold).default([]),
   /** 배송 완료(구매확정)로 올릴 수 있는가(주문이 '배송'). */
   canComplete: z.boolean(),
   /** 받는 곳 · 송장 — 주문을 읽지 못했으면 null. */

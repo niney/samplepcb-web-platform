@@ -15,7 +15,8 @@ import { useAdminSmtInspections } from './useAdminSmt';
 //   PCBA 검사성적서      조립 검사의 결과 — 조립 검사 단계부터 적는다
 //   BOM 자재 검사성적서  자재 검수의 결과 — 검수를 마친 뒤부터 적는다
 // 여기는 어디까지 됐는지 보이고 창을 여는 자리다. 적고 · 발급하고 · 인쇄하는 일은 창(SmtInspectionDialog)에서 한다.
-// 발급하지 않아도 배송은 된다 — 보낼 수 있는데 발급하지 않았으면 생산 현황이 알린다.
+// 발급하지 않아도 배송은 된다 — 보낼 수 있는데 발급하지 않았으면 생산 현황이 알린다. 「보류」 · 「부적합」이면 배송할 때 사유를 적는다.
+// 견적서에 부품 줄이 없는 의뢰의 BOM 성적서는 「해당 없음」이다.
 const props = defineProps<{ orderRowId: number }>();
 
 const orderRowId = toRef(() => props.orderRowId);
@@ -31,7 +32,7 @@ const open = (kind: SmtInspectionKind): void => {
 
 <template>
   <SectionCard title="검사성적서" flush data-testid="smt-inspection">
-    <template #meta>고객에게 보내기 전에 남기는 문서입니다 — 발급하지 않아도 배송은 할 수 있습니다</template>
+    <template #meta>고객에게 보내기 전에 남기는 문서입니다 — 발급하지 않아도 배송할 수 있고, 보류 · 부적합이면 사유를 적고 배송합니다</template>
     <p v-if="query.isPending.value" class="text-muted-foreground flex items-center gap-2 p-4 text-sm">
       <Spinner />
       검사성적서를 불러오는 중…
@@ -76,7 +77,7 @@ const open = (kind: SmtInspectionKind): void => {
             <span v-else class="tabular-nums" :class="row.stamp === '—' ? 'text-muted-foreground' : ''">{{ row.stamp }}</span>
           </TableCell>
           <TableCell class="text-right">
-            <Button size="xs" :variant="row.primary ? 'default' : 'outline'" :disabled="row.blockedText !== null" data-testid="smt-inspection-open" @click="open(row.kind)">{{ row.action }}</Button>
+            <Button size="xs" :variant="row.primary ? 'default' : 'outline'" :disabled="row.empty" data-testid="smt-inspection-open" @click="open(row.kind)">{{ row.action }}</Button>
           </TableCell>
         </TableRow>
       </TableBody>

@@ -27,6 +27,10 @@ export const smtWorkMatches = (line: AdminSmtWorkLineType, filter: SmtWorkFilter
 export const smtWorkProblemBadge = (line: AdminSmtWorkLineType): StatusBadge | null =>
   line.state === 'short' ? { label: '모자람', variant: 'danger' } : line.state === 'unordered' ? { label: '발주 없음', variant: 'danger' } : null;
 
+/** 실장하지 않는 부품일 수 있는 줄 — BOM 의 NC · DNP 표시가 미실장으로 오지 않은 것(줄의 checkMount). */
+export const SMT_CHECK_MOUNT_LABEL = '실장 여부 확인';
+export const SMT_CHECK_MOUNT_HINT = 'SmartSMT 가 구매에서 뺀 부품입니다 — BOM 에 NC · DNP 로 적힌 자리일 수 있으니 실장하는지 확인해 주세요. 수량에서는 빼지 않았습니다';
+
 /** 순번 — 부품은 양식의 번호, 양식에 없는 PCB · 메탈마스크는 A · B. */
 export const smtWorkNoText = (line: AdminSmtWorkLineType): string => (line.kind === 'pcb' ? 'A' : line.kind === 'stencil' ? 'B' : String(line.no ?? ''));
 

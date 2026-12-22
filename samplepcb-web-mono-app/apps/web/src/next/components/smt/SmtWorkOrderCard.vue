@@ -19,6 +19,8 @@ import SmtWorkOrderDialog from './SmtWorkOrderDialog.vue';
 import { smtCount } from './smt-format';
 import { smtStamp } from './smt-production';
 import {
+  SMT_CHECK_MOUNT_HINT,
+  SMT_CHECK_MOUNT_LABEL,
   smtWorkMatches,
   smtWorkMissingText,
   smtWorkNoText,
@@ -35,6 +37,7 @@ import { useAdminSmtWorkOrder, useCheckSmtWork, usePlanSmtWork } from './useAdmi
 // 모두 확인해야 위의 [검수 완료]가 열린다. 누가 언제 확인했는지는 저절로 적힌다.
 //   · 모자라거나 발주하지 않은 줄은 사유를 적어야 확인된다 — 보유 재고를 쓴다 · 실장하지 않기로 했다. 같은 사유면 한 번에 적는다.
 //   · 확인한 뒤 품번이나 소요수량이 바뀌면 그 확인은 풀려 있다(서버가 그렇게 읽는다).
+//   · 「실장 여부 확인」 — 구매에서 뺐는데 미실장으로 오지 않은 줄이다. 사람이 보라고 붙일 뿐 수량 · 확인 수에서 빼지 않는다.
 //   · 미실장(NC) 부품은 표 끝에 흐리게 적는다 — 어느 자리를 비우는지 알리는 줄이라 확인하지 않고, 확인 수에도 들지 않는다.
 //   · 「남은 것」처럼 걸러 보는 동안 확인한 줄은 자리에 남는다 — 눌렀더니 사라지면 잘못 눌렀을 때 찾을 수 없다.
 // 자재가 오기 전에도 보고 인쇄하고 확인할 수 있다. 검수를 마치면 접혀 있다.
@@ -164,9 +167,10 @@ async function checkAll(): Promise<void> {
     await checkWithNote(targets);
     return;
   }
+  const doubtful = targets.filter((line) => line.checkMount).length;
   const ok = await confirmDialog({
     title: '보이는 줄 모두 확인',
-    message: `${String(targets.length)}줄을 확인한 것으로 적습니다.${skipped === 0 ? '' : ` 모자라거나 발주하지 않은 ${String(skipped)}줄은 사유가 필요해 빼고 적습니다.`}`,
+    message: `${String(targets.length)}줄을 확인한 것으로 적습니다.${doubtful === 0 ? '' : ` 「${SMT_CHECK_MOUNT_LABEL}」 ${String(doubtful)}줄도 들어 있습니다.`}${skipped === 0 ? '' : ` 모자라거나 발주하지 않은 ${String(skipped)}줄은 사유가 필요해 빼고 적습니다.`}`,
     confirmLabel: '모두 확인',
   });
   if (ok) await sendOrTell(targets, true);
@@ -302,6 +306,7 @@ const facts = computed(() => {
                 <span class="min-w-0 truncate font-medium" :title="row.line.bomName === null ? row.line.partNo : `${row.line.partNo} (BOM 표기: ${row.line.bomName})`">{{ row.line.partNo }}</span>
                 <Badge v-if="row.line.mount === 'THT'" variant="warning">수삽</Badge>
               </span>
+              <Badge v-if="row.line.checkMount" variant="warning" class="mt-1" :title="SMT_CHECK_MOUNT_HINT" data-testid="smt-work-line-check-mount">{{ SMT_CHECK_MOUNT_LABEL }}</Badge>
             </TableCell>
             <TableCell><span class="text-muted-foreground block truncate text-xs" :title="row.line.refs.join(', ')">{{ row.refs === '' ? '—' : row.refs }}</span></TableCell>
             <TableCell><span class="block truncate text-xs" :title="row.line.package ?? ''">{{ row.line.package ?? '—' }}</span></TableCell>

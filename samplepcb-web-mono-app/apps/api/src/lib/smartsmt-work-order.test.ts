@@ -15,6 +15,7 @@ const part = (refs: string[], over: Partial<Part> = {}): Part => ({
   name: '100nF',
   mpn: 'CL05B104KO5NNNC',
   mount: 'SMT',
+  match: 'MATCHED',
   supply: 'SAMPLEPCB',
   qty: refs.length * 6,
   unitPrice: 3,
@@ -61,7 +62,7 @@ describe('견적서 읽기', () => {
         integrated: {
           blocks: [
             { block: 'PCB', detail: {} },
-            { block: 'PARTS', detail: { lines: [{ refs: ['R1', ' R2 ', 3], name: '10K', mpn: 'RC0402', mount: 'SMT', supply: 'CUSTOMER', qty: 44, unit_price: 1.5, footprint: '0402' }, null] } },
+            { block: 'PARTS', detail: { lines: [{ refs: ['R1', ' R2 ', 3], name: '10K', mpn: 'RC0402', mount: 'SMT', match: 'EXCLUDED', supply: 'CUSTOMER', qty: 44, unit_price: 1.5, footprint: '0402' }, null] } },
           ],
         },
       },
@@ -69,12 +70,21 @@ describe('견적서 읽기', () => {
     const sheet = readSmtWorkSheet(envelope, 20);
     expect(sheet).toMatchObject({ sets: 22, sides: 'DOUBLE', maskSets: 2 });
     expect(sheet.parts).toHaveLength(2);
-    expect(sheet.parts[0]).toEqual({ refs: ['R1', 'R2'], name: '10K', mpn: 'RC0402', mount: 'SMT', supply: 'CUSTOMER', qty: 44, unitPrice: 1.5, package: '0402' });
+    expect(sheet.parts[0]).toEqual({ refs: ['R1', 'R2'], name: '10K', mpn: 'RC0402', mount: 'SMT', match: 'EXCLUDED', supply: 'CUSTOMER', qty: 44, unitPrice: 1.5, package: '0402' });
   });
 
   it('모르는 모양 — 비우고, 작업수량은 견적의 수량으로 읽는다', () => {
     expect(readSmtWorkSheet(null, 20)).toEqual({ sets: 20, sides: null, maskSets: null, parts: [] });
     expect(readSmtWorkSheet({ header: { assembly_sides: 'TOP' }, quote: { integrated: { blocks: 'x' } } }, null)).toEqual({ sets: null, sides: null, maskSets: null, parts: [] });
+  });
+});
+
+describe('실장 여부 확인', () => {
+  it('구매에서 뺐는데(EXCLUDED) 미실장으로 오지 않은 줄에만 붙인다 — 수량에서는 빼지 않는다', () => {
+    const { lines, ncLines } = build({}, [part(['AE1'], { name: 'Antenna', match: 'EXCLUDED' }), part(['R1']), part(['C102'], { match: 'EXCLUDED', mount: 'NC' })]);
+    expect(lines.map((line) => [line.key, line.checkMount, line.needQty])).toEqual([['pcb', false, 6], ['stencil', false, 1], ['l0', true, 6], ['l1', false, 6]]);
+    expect(ncLines.map((line) => line.key)).toEqual(['l2']);
+    expect(smtWorkProgressOf(lines).total).toBe(4);
   });
 });
 
@@ -103,7 +113,7 @@ describe('작업지시서의 줄', () => {
     expect(lines[1]).toMatchObject({ kind: 'stencil', partNo: '메탈마스크', needQty: 1, vendor: '을스텐실', state: 'ok' });
     expect(lines[2]).toEqual({
       key: 'l0', kind: 'part', no: 1, mount: 'SMT', partNo: 'CL05B104KO5NNNC', bomName: '100nF', refs: ['C1', 'C2'], package: '0402',
-      setQty: 2, needQty: 12, supply: 'turnkey', boughtQty: 20, leftQty: 8, vendor: '디지키', unitPrice: 2.5, state: 'ok',
+      setQty: 2, needQty: 12, supply: 'turnkey', boughtQty: 20, leftQty: 8, vendor: '디지키', unitPrice: 2.5, state: 'ok', checkMount: false,
       basis: 'CL05B104KO5NNNC|12', check: null,
     });
   });

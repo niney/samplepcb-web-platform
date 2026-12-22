@@ -15,7 +15,7 @@ import {
 import { kstToday } from '@sp/utils';
 import type { StatusBadge } from '@/next/components/common/badge-types';
 import { smtQuoteTo } from '@/next/smt-navigation';
-import { smtInspectionMissingText } from './smt-inspection';
+import { smtInspectionHeldNames, smtInspectionMissingText } from './smt-inspection';
 import type { SmtAddonsView } from './smt-addons';
 import type { SmtAssemblyView } from './smt-assembly';
 import { smtCount, smtDateTime } from './smt-format';
@@ -94,9 +94,11 @@ export const smtQueueNote = (item: AdminSmtQueueItemType): string => {
       return item.materialsReady ? '' : `덜 들어온 자재: ${smtWaitingNames(item)}`;
     case 'to_ship': {
       if (!item.assembled) return '조립을 시키지 않은 의뢰';
-      // 보낼 수 있는데 검사성적서를 내지 않았다(§26) — 막지는 않고 알린다.
-      const missing = item.inspections === null ? '' : smtInspectionMissingText(item.inspections);
-      return missing === '' ? '' : `검사성적서 미발급: ${missing}`;
+      if (item.inspections === null) return '';
+      // 판정이 「적합」이 아니면 배송할 때 사유를 묻는다. 검사성적서를 내지 않은 것은 알리기만 한다(§26).
+      const held = smtInspectionHeldNames(item.inspections);
+      const missing = smtInspectionMissingText(item.inspections);
+      return [held === '' ? '' : `검사 판정: ${held}`, missing === '' ? '' : `검사성적서 미발급: ${missing}`].filter((text) => text !== '').join(' · ');
     }
     case 'mates':
       return `같은 주문의 「${smtMatesText(item.waitingMates)}」를 기다림`;
@@ -167,6 +169,7 @@ interface WorkRecord {
 const recordsOf = (history: readonly AdminSmtAssemblyEventType[]): Map<WorkStage, WorkRecord> => {
   const records = new Map<WorkStage, WorkRecord>();
   for (const event of history) {
+    if (event.shipped) continue;
     const forward = SMT_ASSEMBLY_STAGES.indexOf(event.to) > SMT_ASSEMBLY_STAGES.indexOf(event.from);
     const from = isWorkStage(event.from) ? records.get(event.from) : undefined;
     if (forward) {
@@ -179,6 +182,12 @@ const recordsOf = (history: readonly AdminSmtAssemblyEventType[]): Map<WorkStage
     if (back !== undefined) back.end = null;
   }
   return records;
+};
+
+/** 변경 이력 한 줄의 제목 — '키팅 중 → SMT 작업 중' · '배송 처리' · '배송 처리(BOM 자재 검사성적서 보류)'. */
+export const smtEventTitle = (event: AdminSmtAssemblyEventType): string => {
+  if (!event.shipped) return `${SMT_ASSEMBLY_STAGE_LABELS[event.from]} → ${SMT_ASSEMBLY_STAGE_LABELS[event.to]}`;
+  return event.shippedHeld === null ? '배송 처리' : `배송 처리(${event.shippedHeld})`;
 };
 
 const eventText = (event: AdminSmtAssemblyEventType | null | undefined): string =>
@@ -227,6 +236,9 @@ export function smtProductionRows(assembly: AdminSmtAssemblyType, arrivedAt: str
       });
   const { odStatus, delivery } = assembly;
   const sent = odStatus === '배송' || odStatus === '완료';
+  // 지금 나가 있는 배송(마지막 배송 기록)의 사유만 — 되돌린 뒤 적합으로 다시 보냈으면 지난번의 사유는 변경 이력에만 있다.
+  const lastShip = sent ? assembly.history.filter((event) => event.shipped).at(-1) : undefined;
+  const heldNote = lastShip?.shippedHeld == null ? '' : `${lastShip.shippedHeld}인 채 배송 — ${lastShip.note ?? ''}`;
   const ship: SmtProductionRow = {
     key: 'ship',
     label: '배송',
@@ -241,7 +253,7 @@ export function smtProductionRows(assembly: AdminSmtAssemblyType, arrivedAt: str
             : ROW_BADGES.todo,
     startedAt: sent ? smtStamp(delivery?.shippedAt ?? null) : '—',
     endedAt: '—',
-    note: sent ? smtInvoiceText(delivery) : '',
+    note: [sent ? smtInvoiceText(delivery) : '', heldNote].filter((text) => text !== '').join(' / '),
   };
   return [...(assembly.assembled ? [checkRow(assembly, arrivedAt)] : []), ...work, ship];
 }

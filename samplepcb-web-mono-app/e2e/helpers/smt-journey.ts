@@ -272,8 +272,10 @@ export interface SmtJourneyAssembly {
   odId: string | null;
   odStatus: string | null;
   canShip: boolean;
+  /** 「적합」이 아닌 검사성적서(§26) — 있으면 사유를 적어야 배송한다. */
+  inspectionHolds: { orderRowId: number; title: string; quoteRowId: number | null; kind: string; decision: string }[];
   canComplete: boolean;
-  history: { from: string; to: string; by: string; note: string | null; forced: boolean }[];
+  history: { from: string; to: string; by: string; note: string | null; forced: boolean; shipped: boolean; shippedHeld: string | null }[];
 }
 export interface SmtJourneyDetail {
   parts: { kind: string; requested: boolean; refId: number | null; creatable: boolean; received: boolean; summary: string | null; stale: boolean }[];
@@ -715,7 +717,7 @@ export async function confirmSmtWorkOrder(token: string, orderRowId: bigint | nu
   return done;
 }
 export interface SmtJourneyInspection {
-  meta: { status: string; docNo: string | null; revision: number; writable: boolean; blockedText: string | null; issuedBy: string | null };
+  meta: { status: string; docNo: string | null; revision: number; writable: boolean; blockedText: string | null; applicable: boolean; issuedBy: string | null };
   sheet: Record<string, unknown> & { photos: { fileId: number }[] };
   auto: Record<string, unknown>;
 }

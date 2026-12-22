@@ -283,6 +283,7 @@ export type SmtInspectionSend = { kind: 'pcba'; body: AdminSmtPcbaInspectionBody
 /**
  * 검사성적서를 적는 일들 — 임시 저장 · 발급 · 다시 열기 · 사진 붙이기 · 떼기. 모두 두 장을 통째로 돌려받아 그 자리에 놓는다.
  * 상세의 다른 값은 바뀌지 않으므로 다시 부르지 않고, 목록(보낼 줄의 성적서 표시)만 다음에 열 때 새로 읽게 둔다.
+ * 발급만 다르다 — 판정이 배송 처리(사유를 물을지)를 바꾸므로 상세를 다시 읽는다.
  */
 export function useSmtInspectionActions(orderRowId: () => number) {
   const qc = useQueryClient();
@@ -293,7 +294,10 @@ export function useSmtInspectionActions(orderRowId: () => number) {
   };
   const path = (): string => inspectionsPath(orderRowId());
   const save = useMutation({ mutationFn: (input: SmtInspectionSend) => apiSend('PUT', `${path()}/${input.kind}`, input.body, AdminSmtInspectionsResponse).then(put) });
-  const issue = useMutation({ mutationFn: (input: SmtInspectionSend) => apiSend('POST', `${path()}/${input.kind}/issue`, input.body, AdminSmtInspectionsResponse).then(put) });
+  const issue = useMutation({
+    mutationFn: (input: SmtInspectionSend) => apiSend('POST', `${path()}/${input.kind}/issue`, input.body, AdminSmtInspectionsResponse).then(put),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: [...SMT_KEY, 'quote'] }),
+  });
   const reopen = useMutation({ mutationFn: (kind: SmtInspectionKind) => apiSend('POST', `${path()}/${kind}/reopen`, {}, AdminSmtInspectionsResponse).then(put) });
   const addPhoto = useMutation({
     mutationFn: ({ kind, file }: { kind: SmtInspectionKind; file: File }) => {

@@ -1,10 +1,11 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type { Prisma } from '@prisma/client';
-import { SMT_ASSEMBLY_STAGES, SMT_PART_KINDS, isSmtCustomerSupplied } from '@sp/api-contract';
+import { SMT_ASSEMBLY_STAGES, SMT_PART_KINDS, isSmtCustomerSupplied, smtInspectionHoldText } from '@sp/api-contract';
 import type {
   AdminSmtAssemblyBodyType,
   AdminSmtAssemblyEventType,
   AdminSmtAssemblyType,
+  AdminSmtInspectionHoldType,
   AdminSmtOrderMateType,
   AdminSmtSuppliedBodyType,
   AdminSmtSuppliedType,
@@ -19,6 +20,7 @@ import { getCartRowsByOdId, isCanceledCartStatus } from './g5-db';
 import { prisma } from './prisma';
 import { loadSmtDeliveries } from './smartsmt-delivery';
 import { countOpenSmtEqs } from './smartsmt-eq';
+import { loadSmtInspectionHolds } from './smartsmt-inspection-hold';
 import { loadSmtMaterials, requestedSmtKinds } from './smartsmt-materials';
 import type { SmtMaterialRow } from './smartsmt-materials';
 import { smtOrderTitle } from './smartsmt-orders';
@@ -64,6 +66,8 @@ export function readSmtAssemblyHistory(value: Prisma.JsonValue | null | undefine
       by: asText(raw.by) ?? '',
       note: asText(raw.note),
       forced: raw.forced === true,
+      shipped: raw.shipped === true,
+      shippedHeld: asText(raw.shippedHeld),
     });
   }
   return out;
@@ -297,7 +301,7 @@ export async function loadSmtQueueStates(orderRowIds: readonly bigint[]): Promis
   for (const row of open) openEqs.set(row.orderRefId, (openEqs.get(row.orderRefId) ?? 0) + 1);
   for (const order of orders) {
     const state = await loadState(order);
-    const reached = state.stage === 'none' ? undefined : readSmtAssemblyHistory(order.assemblyHistory).filter((event) => event.to === state.stage).at(-1);
+    const reached = state.stage === 'none' ? undefined : readSmtAssemblyHistory(order.assemblyHistory).filter((event) => event.to === state.stage && !event.shipped).at(-1);
     out.set(order.id, {
       stage: state.stage,
       stageAt: reached?.at ?? null,
@@ -319,35 +323,43 @@ export async function loadSmtQueueStates(orderRowIds: readonly bigint[]): Promis
 
 // ── 같은 주문의 다른 의뢰 ──────────────────────────────────────────────────────────────────
 
+/** 한 주문에 담긴 의뢰 하나. */
+export interface SmtOrderEntry {
+  id: bigint;
+  title: string;
+  /** 상세로 가는 견적 행 번호 — 주문한 견적, 없으면 마지막 견적. */
+  quoteRowId: number | null;
+}
 interface SmtOrderMates {
-  /** 이 주문에 담긴 SMT 의뢰 수. */
-  total: number;
+  /** 이 주문에 담긴 SMT 의뢰. */
+  orders: SmtOrderEntry[];
   /** 아직 끝나지 않은 의뢰. */
   unfinished: { id: bigint; mate: AdminSmtOrderMateType }[];
 }
 
-/** 이 주문에 담긴 SMT 의뢰 가운데 아직 끝나지 않은 것 — 배송은 주문 하나로 나가므로 화면과 게이트가 같은 것을 본다. */
-async function loadSmtOrderMates(odId: string): Promise<SmtOrderMates> {
+const entryOf = (order: StateOrder): SmtOrderEntry => {
+  const quoteRowId = order.orderedQuoteId ?? order.latestQuoteId;
+  return { id: order.id, title: smtOrderTitle(order.title, order.latestQuote?.files ?? null, order.orderId), quoteRowId: quoteRowId === null ? null : Number(quoteRowId) };
+};
+
+/** 이 주문의 살아 있는 줄에 담긴 SMT 의뢰 — 취소된 줄은 세지 않는다. */
+async function findSmtOrdersOf(odId: string): Promise<StateOrder[]> {
   const ctIds = (await getCartRowsByOdId(odId))
     .filter((row) => row.ctStatus !== '쇼핑' && !isCanceledCartStatus(row.ctStatus))
     .map((row) => row.ctId);
-  if (ctIds.length === 0) return { total: 0, unfinished: [] };
-  const orders = await prisma.spSmtOrder.findMany({ where: { ctId: { in: ctIds } }, select: STATE_SELECT });
+  return ctIds.length === 0 ? [] : prisma.spSmtOrder.findMany({ where: { ctId: { in: ctIds } }, select: STATE_SELECT });
+}
+
+/** 이 주문에 담긴 SMT 의뢰 가운데 아직 끝나지 않은 것 — 배송은 주문 하나로 나가므로 화면과 게이트가 같은 것을 본다. */
+async function loadSmtOrderMates(odId: string): Promise<SmtOrderMates> {
+  const orders = await findSmtOrdersOf(odId);
   const unfinished: SmtOrderMates['unfinished'] = [];
   for (const order of orders) {
     if (isSmtFinished(await loadState(order))) continue;
-    const quoteRowId = order.orderedQuoteId ?? order.latestQuoteId;
-    unfinished.push({
-      id: order.id,
-      mate: {
-        orderRowId: Number(order.id),
-        orderId: order.orderId,
-        title: smtOrderTitle(order.title, order.latestQuote?.files ?? null, order.orderId),
-        quoteRowId: quoteRowId === null ? null : Number(quoteRowId),
-      },
-    });
+    const { id, title, quoteRowId } = entryOf(order);
+    unfinished.push({ id, mate: { orderRowId: Number(id), orderId: order.orderId, title, quoteRowId } });
   }
-  return { total: orders.length, unfinished };
+  return { orders: orders.map(entryOf), unfinished };
 }
 
 // ── 관리자 — 생산 카드 ───────────────────────────────────────────────────────────────────
@@ -369,6 +381,7 @@ async function buildAssembly(order: StateOrder): Promise<AdminSmtAssemblyType | 
     blockReason === null || blockReason === 'ORDER_SHIPPED' ? loadSmtWorkLines(order.id) : null,
   ]);
   const waitingMates = (mates?.unfinished ?? []).filter(({ id }) => id !== order.id).map(({ mate }) => mate);
+  const canShip = blockReason === null && isSmtFinished(state) && waitingMates.length === 0;
   const index = SMT_ASSEMBLY_STAGES.indexOf(state.stage);
   // 조립을 시키지 않은 의뢰에는 올리고 내릴 단계가 없다.
   const movable = blockReason === null && state.assembled;
@@ -389,7 +402,9 @@ async function buildAssembly(order: StateOrder): Promise<AdminSmtAssemblyType | 
     odId: shop.odId,
     odStatus: shop.odStatus,
     waitingMates,
-    canShip: blockReason === null && isSmtFinished(state) && waitingMates.length === 0,
+    canShip,
+    // 배송은 주문 하나로 나가므로 같은 주문의 다른 의뢰 것도 함께 본다(§26).
+    inspectionHolds: canShip ? await loadSmtInspectionHolds(mates?.orders ?? []) : [],
     canComplete: shop.state === 'ordered' && shop.odStatus === '배송',
     delivery: shop.odId === null ? null : (deliveries?.get(shop.odId) ?? null),
     history: readSmtAssemblyHistory(order.assemblyHistory),
@@ -448,6 +463,8 @@ export async function moveSmtAssembly(
     by: actor.slice(0, 60),
     note,
     forced,
+    shipped: false,
+    shippedHeld: null,
   };
   const history: Prisma.InputJsonValue = [...view.history, event].slice(-HISTORY_LIMIT);
   // 읽은 뒤 누가 먼저 바꿨으면 건드리지 않는다 — 두 사람이 같은 단추를 눌러 두 칸 가는 일을 막는다.
@@ -513,6 +530,57 @@ export interface SmtOrderShippingReadiness {
  * (화면을 거치지 않고 force-status 를 직접 불러도 생산 전 주문이 배송되지 않게). SMT 가 없는 주문은 대상이 아니다.
  */
 export async function loadSmtOrderShippingReadiness(odId: string): Promise<SmtOrderShippingReadiness> {
-  const { total, unfinished } = await loadSmtOrderMates(odId);
-  return { hasSmt: total > 0, ready: unfinished.length === 0 };
+  const { orders, unfinished } = await loadSmtOrderMates(odId);
+  return { hasSmt: orders.length > 0, ready: unfinished.length === 0 };
+}
+
+export interface SmtOrderShipping {
+  /** 이 주문에 담긴 SMT 의뢰. */
+  orders: SmtOrderEntry[];
+  /** 마지막으로 발급한 검사 판정이 「적합」이 아닌 성적서 — 있으면 사유를 적어야 배송한다(§26). */
+  holds: AdminSmtInspectionHoldType[];
+}
+
+/** 배송하려는 주문의 SMT 의뢰와 걸린 성적서 — SMT 가 없는 주문은 둘 다 비어 있다. */
+export async function loadSmtOrderShipping(odId: string): Promise<SmtOrderShipping> {
+  const orders = (await findSmtOrdersOf(odId)).map(entryOf);
+  return { orders, holds: await loadSmtInspectionHolds(orders) };
+}
+
+/**
+ * 배송을 의뢰마다 생산 이력에 한 줄로 남긴다 — 「적합」이 아니면 그 판정과 사유도. 적합한 배송도 적어야 다시 보냈을 때
+ * 지난번의 사유가 이번 것으로 보이지 않는다.
+ *   · 배송 처리보다 먼저 부른다(사유 없이 나간 배송이 생기지 않게). 배송되지 않았으면 돌려받은 함수로 지운다.
+ *   · 하나라도 적지 못하면 앞에서 적은 것을 지우고 던진다.
+ *   · 여기서는 오래된 기록을 버리지 않는다 — 지울 때 되살릴 수 없다. 다음에 단계를 바꿀 때 정리된다.
+ */
+export async function recordSmtShipping(shipping: SmtOrderShipping, note: string | null, actor: string, log: FastifyBaseLogger): Promise<() => Promise<void>> {
+  const at = new Date().toISOString();
+  const rewrite = async (id: bigint, change: (history: AdminSmtAssemblyEventType[], stage: SmtAssemblyStage) => AdminSmtAssemblyEventType[]): Promise<void> => {
+    const order = await prisma.spSmtOrder.findUnique({ where: { id }, select: { assemblyStatus: true, assemblyHistory: true } });
+    if (order === null) return;
+    const assemblyHistory: Prisma.InputJsonValue = change(readSmtAssemblyHistory(order.assemblyHistory), smtAssemblyStageOf(order.assemblyStatus));
+    await prisma.spSmtOrder.update({ where: { id }, data: { assemblyHistory } });
+  };
+  const written: bigint[] = [];
+  const undo = async (): Promise<void> => {
+    for (const id of written) await rewrite(id, (history) => history.filter((event) => !event.shipped || event.at !== at));
+  };
+  try {
+    for (const { id } of shipping.orders) {
+      const held = smtInspectionHoldText(shipping.holds.filter((hold) => BigInt(hold.orderRowId) === id), Number(id));
+      await rewrite(id, (history, stage) => [
+        ...history,
+        { from: stage, to: stage, at, by: actor.slice(0, 60), note: held === '' ? null : note, forced: held !== '', shipped: true, shippedHeld: held === '' ? null : held },
+      ]);
+      written.push(id);
+    }
+  } catch (err) {
+    await undo().catch((failed: unknown) => {
+      log.error({ err: failed, orderRowIds: written.map(String) }, 'smartsmt: 적다 만 배송 기록을 지우지 못했습니다');
+    });
+    throw err;
+  }
+  if (shipping.holds.length > 0) log.info({ orderRowIds: written.map(String), by: actor }, 'smartsmt: 검사 판정이 적합이 아닌 의뢰를 배송');
+  return undo;
 }

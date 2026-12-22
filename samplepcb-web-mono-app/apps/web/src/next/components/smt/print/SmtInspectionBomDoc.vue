@@ -49,6 +49,7 @@ import {
   WARN,
 } from './inspection-style';
 import { inspectQtyOf, inspectQtyText, optionsOf } from '../smt-inspection';
+import { SMT_CHECK_MOUNT_HINT, SMT_CHECK_MOUNT_LABEL } from '../smt-work-order';
 
 // BOM 자재 검사성적서(A4 세로) + 별첨 A 입고사진 — 사내 양식 「BOM 자재 검사성적서」(BOM-QC Rev. 1.0)의 칸과 차례 그대로다
 // (docs/SMARTSMT_INTEGRATION.md §26). 이 종이가 곧 입력 화면이다: editable 이면 칸이 입력칸이 된다(인쇄는 글로만).
@@ -189,6 +190,8 @@ const SELECT = 'box-sizing: border-box; width: 100%; font: inherit; color: inher
           <td :style="`${CELL}; text-align: left; padding-left: 1.6mm`">
             <div style="font-weight: 700; font-size: 9pt; overflow-wrap: anywhere">{{ row.partNo }}</div>
             <div :style="`color: ${MUTED}; overflow-wrap: anywhere`">{{ row.refs.join(', ') }}<template v-if="row.package !== null"> · {{ row.package }}</template></div>
+            <!-- 고객에게 가는 문서라 적는 동안에만 알린다. -->
+            <div v-if="editable && row.checkMount" :style="`color: ${WARN}; font-weight: 700`" :title="SMT_CHECK_MOUNT_HINT" data-testid="smt-inspect-row-check-mount">{{ SMT_CHECK_MOUNT_LABEL }}</div>
             <div v-if="row.workNote !== null" :style="`color: ${WARN}; overflow-wrap: anywhere`">{{ row.workNote }}</div>
           </td>
           <td :style="CELL">{{ row.supply === 'customer' ? '사급' : '도급' }}</td>

@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { TriangleAlertIcon } from '@lucide/vue';
 import { Alert, AlertTitle } from '@/next/components/ui/alert';
+import { SMT_INSPECTION_HELD, SMT_INSPECTION_NOTE_MAX } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
 import { usePcbShipCustomerOrder } from '@/admin/useAdminPcbOrders';
 import {
@@ -24,11 +25,14 @@ import {
 import { Field, FieldDescription, FieldLabel } from '@/next/components/ui/field';
 import { Input } from '@/next/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/next/components/ui/native-select';
+import { Textarea } from '@/next/components/ui/textarea';
 
 // 고객 배송 처리(P4.6) — 입고확인 끝난 PCB 주문을 고객에게 발송한다. 옛 PcbCustomerShipModal 과
 // props·emits 가 같다(선적·배송 워크큐와 Case 상세가 함께 쓴다).
 // 방법+운송장 → 코어 force-status '배송'(운송장 반영+재고 앵커, 조작 경로 단일). 비택배(퀵/방문
 // 수령/직배송)는 송장 없이 처리하고 서버가 od_delivery_company 에 방법명을 기록한다.
+// SMT 검사 판정이 「보류」 · 「부적합」인 주문은 사유를 적어야 보낸다(docs/SMARTSMT_INTEGRATION.md §26) — SMT 화면은 미리 알려 주고(held),
+// 그 밖의 화면에서는 서버가 거절하면(SMT_INSPECTION_HELD) 그때 사유를 묻는다.
 
 const METHOD_LABELS: Record<string, string> = {
   parcel: '택배',
@@ -48,6 +52,8 @@ const props = defineProps<{
    */
   customerLabel?: string;
   projectName?: string;
+  /** 「적합」이 아닌 SMT 검사 판정('BOM 자재 검사성적서 보류') — 있으면 사유를 적어야 보낸다. */
+  held?: string;
 }>();
 const emit = defineEmits<{ close: [] }>();
 
@@ -57,6 +63,10 @@ const company = ref('');
 const invoiceNo = ref('');
 const invoiceTime = ref('');
 const error = ref('');
+const heldNote = ref('');
+/** 서버가 물어 온 판정 — 화면이 미리 알지 못한 주문(다른 메뉴에서 열었거나 그사이 판정이 바뀌었다). */
+const askedHeld = ref('');
+const heldText = computed(() => (askedHeld.value !== '' ? askedHeld.value : (props.held ?? '') === '' ? '' : `검사 판정이 「적합」이 아닙니다 — ${props.held ?? ''}`));
 
 const isParcel = computed(() => isParcelDeliveryMethod(method.value));
 
@@ -69,6 +79,8 @@ watch(
     invoiceNo.value = '';
     invoiceTime.value = nowLocalDateTime();
     error.value = '';
+    heldNote.value = '';
+    askedHeld.value = '';
   },
   { immediate: true },
 );
@@ -91,6 +103,10 @@ async function submit(): Promise<void> {
     error.value = '택배사와 송장번호를 입력해 주세요.';
     return;
   }
+  if (heldText.value !== '' && heldNote.value.trim() === '') {
+    error.value = '그대로 배송하는 사유를 적어 주세요.';
+    return;
+  }
   if (
     props.incompleteReceipt &&
     !(await confirmDialog('아직 입고 확인되지 않은 발주가 있습니다. 그래도 배송 처리할까요?'))
@@ -106,9 +122,14 @@ async function submit(): Promise<void> {
         invoiceNo: isParcel.value ? invoiceNo.value.trim() : '',
         invoiceTime: toG5DateTime(invoiceTime.value),
       },
+      ...(heldText.value === '' ? {} : { inspectionNote: heldNote.value.trim() }),
     });
     emit('close');
   } catch (e) {
+    if (e instanceof ApiRequestError && e.payload?.error === SMT_INSPECTION_HELD) {
+      askedHeld.value = e.message;
+      return;
+    }
     error.value = e instanceof ApiRequestError ? e.message : '배송 처리에 실패했습니다.';
   }
 }
@@ -132,7 +153,17 @@ async function submit(): Promise<void> {
         <AlertTitle>입고 확인이 끝나지 않은 발주가 있습니다 — 검수 후 발송을 권장합니다.</AlertTitle>
       </Alert>
 
+      <Alert v-if="heldText !== ''" variant="warning" size="sm" data-testid="ship-held">
+        <TriangleAlertIcon />
+        <AlertTitle>{{ heldText }}</AlertTitle>
+      </Alert>
+
       <form class="grid gap-4" @submit.prevent="submit">
+        <Field v-if="heldText !== ''">
+          <FieldLabel for="pcb-ship-held-note">그대로 배송하는 사유</FieldLabel>
+          <Textarea id="pcb-ship-held-note" v-model="heldNote" :maxlength="SMT_INSPECTION_NOTE_MAX" placeholder="예: 고객이 부족 수량을 확인하고 출고에 동의함(12/22 통화)" data-testid="ship-held-note" />
+          <FieldDescription>누가 언제 적었는지와 함께 생산 이력에 남습니다.</FieldDescription>
+        </Field>
         <Field>
           <FieldLabel for="pcb-ship-method">배송방법</FieldLabel>
           <NativeSelect id="pcb-ship-method" :model-value="method" @change="onMethodChange">

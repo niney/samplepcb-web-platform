@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger } from 'fastify';
-import { Prisma } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import {
   AdminSmtBomCoc,
@@ -46,6 +46,7 @@ import { getOrderHeadersLite } from './g5-db';
 import { PCB_SHIPMENT_FILE_REF } from './pcb-shipment';
 import { prisma } from './prisma';
 import { loadSmtAssembly } from './smartsmt-assembly';
+import { smtIssuedDecision } from './smartsmt-inspection-hold';
 import { loadSmtLogiBoard } from './smartsmt-logistics-board';
 import { smtOrderTitle } from './smartsmt-orders';
 import { readSmtRecipient } from './smartsmt-parties';
@@ -59,7 +60,8 @@ import { loadSmtWorkLines } from './smartsmt-work-order';
 //   · 부품 줄의 실입고 · 확인 — 작업지시서에서 사유 없이 확인한 줄은 「구매 수량 · 양호」가 기본이다. 고친 줄만 적어 둔다.
 //     줄은 작업지시서와 같이 그때의 품번 · 소요수량에 묶인다(바뀌면 적어 둔 값을 쓰지 않는다).
 // 발급하면 그때의 문서를 통째로 박제한다(snapshot) — 발급본은 이 박제만 읽는다.
-// 결제된, 조립을 시킨 의뢰에만 있다. 배송한 뒤에도 적고 발급할 수 있다(배송을 막지 않으므로 뒤늦게 낼 수 있어야 한다).
+// 결제된, 조립을 시킨 의뢰에만 있다. 배송한 뒤에도 적고 발급할 수 있다(발급하지 않아도 배송되므로 뒤늦게 낼 수 있어야 한다).
+// 「보류」 · 「부적합」으로 발급한 채 배송하려면 사유를 적는다 — lib/smartsmt-inspection-hold.ts.
 
 export const SMT_INSPECTION_FILE_REF = 'sp_smt_inspection';
 /** 파일서버의 보관 구분 — 클레임 사진과 같은 곳을 쓴다. */
@@ -275,6 +277,7 @@ export function mergeSmtBomSheet(
         photoNo: mine?.photoNo ?? '',
         status: mine === null ? base.status : mine.status,
         workNote: line.check?.note ?? null,
+        checkMount: line.checkMount,
       },
     ];
   });
@@ -306,7 +309,7 @@ export function splitSmtBomInput(body: AdminSmtBomInspectionBodyType, auto: Admi
   const rows: StoredBomType['rows'] = {};
   for (const row of body.rows) {
     const line = lineOf.get(row.key);
-    if (line === undefined || line.kind !== 'part' || line.basis !== row.basis) continue;
+    if (line?.kind !== 'part' || line.basis !== row.basis) continue;
     const base = smtBomRowDefaults(line);
     if (row.received === base.received && row.status === base.status && row.photoNo === '') continue;
     rows[row.key] = { basis: row.basis, received: row.received, photoNo: row.photoNo, status: row.status };
@@ -329,8 +332,12 @@ export function splitSmtBomInput(body: AdminSmtBomInspectionBodyType, auto: Admi
   };
 }
 
-/** 순수 — 지금 적을 수 있는 단계인가. PCBA 는 조립 검사부터, BOM 은 자재 검수를 마친 뒤부터다. */
-export function smtInspectionBlockedText(kind: SmtInspectionKind, stage: SmtAssemblyStage): string | null {
+/** 적을 부품 줄이 있는가 — 없으면 BOM 자재 검사성적서는 해당 없음이다(부품을 시키지 않은 의뢰에 SmartSMT 가 줄을 보내지 않는다). */
+const hasPartLines = (lines: readonly AdminSmtWorkLineType[]): boolean => lines.some((line) => line.kind === 'part');
+
+/** 순수 — 지금 적을 수 있는가. PCBA 는 조립 검사부터, BOM 은 자재 검수를 마친 뒤부터다. 부품 줄이 없으면 BOM 은 적을 것이 없다. */
+export function smtInspectionBlockedText(kind: SmtInspectionKind, stage: SmtAssemblyStage, hasParts = true): string | null {
+  if (kind === 'bom' && !hasParts) return '견적서에 부품 줄이 없어 적을 것이 없습니다';
   if (kind === 'pcba') return stage === 'inspecting' || stage === 'done' ? null : '조립 검사 단계부터 적을 수 있습니다';
   return stage === 'none' ? '자재 검수를 마친 뒤부터 적을 수 있습니다' : null;
 }
@@ -404,10 +411,12 @@ async function loadContext(orderRowId: bigint, log: FastifyBaseLogger): Promise<
 
 const statusOf = (row: Row | undefined): SmtInspectionStatus => (row === undefined ? 'none' : row.status === 'issued' ? 'issued' : 'draft');
 
-const metaOf = (kind: SmtInspectionKind, row: Row | undefined, stage: SmtAssemblyStage): AdminSmtInspectionMetaType => {
-  const blockedText = smtInspectionBlockedText(kind, stage);
+const metaOf = (kind: SmtInspectionKind, row: Row | undefined, { stage, lines }: SmtInspectionSource): AdminSmtInspectionMetaType => {
+  const hasParts = hasPartLines(lines);
+  const status = statusOf(row);
+  const blockedText = smtInspectionBlockedText(kind, stage, hasParts);
   return {
-    status: statusOf(row),
+    status,
     docNo: row?.docNo ?? null,
     revision: row?.revision ?? 0,
     issuedAt: row?.issuedAt?.toISOString() ?? null,
@@ -416,6 +425,8 @@ const metaOf = (kind: SmtInspectionKind, row: Row | undefined, stage: SmtAssembl
     savedBy: row?.updatedBy ?? null,
     writable: blockedText === null,
     blockedText,
+    // 이미 발급했으면 그 문서가 있는 것이다.
+    applicable: kind === 'pcba' || hasParts || status === 'issued',
   };
 };
 
@@ -430,10 +441,10 @@ async function loadRows(orderRowId: bigint): Promise<{ rows: Map<SmtInspectionKi
 }
 
 /** 발급본은 박제를 읽는다 — 박제가 없거나 읽히지 않으면(없어야 한다) 지금 값으로 대신한다. */
-const issuedSheet = <T>(schema: z.ZodType<T>, row: Row | undefined): T | null => {
+const issuedSheet = <S extends z.ZodTypeAny>(schema: S, row: Row | undefined): z.infer<S> | null => {
   if (row?.status !== 'issued') return null;
   const parsed = schema.safeParse(row.snapshot);
-  return parsed.success ? parsed.data : null;
+  return parsed.success ? (parsed.data as z.infer<S>) : null;
 };
 
 function viewOf(context: Context, loaded: Awaited<ReturnType<typeof loadRows>>): AdminSmtInspectionsType {
@@ -443,12 +454,12 @@ function viewOf(context: Context, loaded: Awaited<ReturnType<typeof loadRows>>):
   const pcbaAuto = smtPcbaInspectionAuto(source);
   const bomAuto = smtBomInspectionAuto(source);
   const pcba: AdminSmtPcbaInspectionType = {
-    meta: metaOf('pcba', pcbaRow, source.stage),
+    meta: metaOf('pcba', pcbaRow, source),
     sheet: issuedSheet(AdminSmtPcbaSheet, pcbaRow) ?? mergeSmtPcbaSheet(pcbaAuto, readStored(StoredPcba, pcbaRow?.input), loaded.files.get('pcba') ?? []),
     auto: pcbaAuto,
   };
   const bom: AdminSmtBomInspectionType = {
-    meta: metaOf('bom', bomRow, source.stage),
+    meta: metaOf('bom', bomRow, source),
     sheet: issuedSheet(AdminSmtBomSheet, bomRow) ?? mergeSmtBomSheet(bomAuto, source, readStored(StoredBom, bomRow?.input), loaded.files.get('bom') ?? []),
     auto: bomAuto,
   };
@@ -461,15 +472,27 @@ export async function loadSmtInspections(orderRowId: bigint, log: FastifyBaseLog
   return typeof context === 'string' ? null : viewOf(context, await loadRows(orderRowId));
 }
 
-/** 의뢰 행 번호 → 두 성적서의 상태. 「생산·납품」 목록이 보낼 줄에 붙인다 — 적은 것이 없는 의뢰는 싣지 않는다. */
+/**
+ * 의뢰 행 번호 → 두 성적서의 상태와 마지막으로 발급한 판정. 「생산·납품」 목록이 보낼 줄에 붙인다(보이는 쪽의 것만).
+ * BOM 성적서를 내지 않은 의뢰는 부품 줄이 있는지 견적서를 읽어 본다 — 없으면 해당 없음이라 미발급이라고 말하지 않는다.
+ */
 export async function loadSmtInspectionStates(orderRowIds: readonly bigint[]): Promise<Map<bigint, AdminSmtInspectionStatesType>> {
   const out = new Map<bigint, AdminSmtInspectionStatesType>();
   if (orderRowIds.length === 0) return out;
-  const rows = await prisma.spSmtInspection.findMany({ where: { orderRefId: { in: [...new Set(orderRowIds)] } }, select: { orderRefId: true, kind: true, status: true } });
+  const ids = [...new Set(orderRowIds)];
+  for (const id of ids) out.set(id, { pcba: 'none', bom: 'none', pcbaDecision: null, bomDecision: null, bomApplicable: true });
+  const rows = await prisma.spSmtInspection.findMany({ where: { orderRefId: { in: ids } }, select: { orderRefId: true, kind: true, status: true, snapshot: true } });
   for (const row of rows) {
-    const states = out.get(row.orderRefId) ?? { pcba: 'none', bom: 'none' };
-    if (row.kind === 'pcba' || row.kind === 'bom') states[row.kind] = row.status === 'issued' ? 'issued' : 'draft';
-    out.set(row.orderRefId, states);
+    const states = out.get(row.orderRefId);
+    if (states === undefined) continue;
+    const status = row.status === 'issued' ? 'issued' : 'draft';
+    if (row.kind === 'pcba') Object.assign(states, { pcba: status, pcbaDecision: smtIssuedDecision(row.snapshot) });
+    if (row.kind === 'bom') Object.assign(states, { bom: status, bomDecision: smtIssuedDecision(row.snapshot) });
+  }
+  for (const [id, states] of out) {
+    if (states.bom === 'issued') continue;
+    const core = await loadSmtWorkLines(id);
+    states.bomApplicable = core === null || hasPartLines(core.lines);
   }
   return out;
 }
@@ -485,7 +508,7 @@ const refuse = (error: SmtInspectionError, message?: string): SmtInspectionResul
 async function open(orderRowId: bigint, kind: SmtInspectionKind, log: FastifyBaseLogger): Promise<{ ok: true; context: Context; row: Row | null } | { ok: false; refused: SmtInspectionResult }> {
   const context = await loadContext(orderRowId, log);
   if (typeof context === 'string') return { ok: false, refused: refuse(context) };
-  const blockedText = smtInspectionBlockedText(kind, context.source.stage);
+  const blockedText = smtInspectionBlockedText(kind, context.source.stage, hasPartLines(context.source.lines));
   if (blockedText !== null) return { ok: false, refused: refuse('NOT_READY', blockedText) };
   const row = await prisma.spSmtInspection.findUnique({ where: { orderRefId_kind: { orderRefId: orderRowId, kind } } });
   return { ok: true, context, row };

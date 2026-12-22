@@ -9,6 +9,7 @@ import {
   SMT_SUPPLIED_KIND_LABELS,
   isSmtCustomerSupplied,
   smartsmtLabel,
+  smtInspectionHoldText,
   type AdminSmtAssemblyBodyType,
   type AdminSmtAssemblyType,
   type AdminSmtPartType,
@@ -404,6 +405,8 @@ export function useSmtFulfillment(source: () => SmtFulfillmentSource | null) {
     supplying: supply.isPending,
     moving: move.isPending,
     completing: complete.isPending,
+    /** 「적합」이 아닌 검사 판정 — 있으면 배송할 때 사유를 적는다(§26). */
+    heldText: computed(() => smtInspectionHoldText(source()?.assembly?.inspectionHolds ?? [], source()?.orderRowId ?? null)),
     shipOdId,
     make,
     recordSupplied,

@@ -67,7 +67,7 @@ const HISTORY = [
 const CHECKED = { at: '2026-12-10T00:30:00.000Z', by: 'kim', note: null };
 const line = (key: string, no: number | null, over: Partial<AdminSmtWorkLineType> = {}): AdminSmtWorkLineType => ({
   key, kind: 'part', no, mount: 'SMT', partNo: `P-${key}`, bomName: null, refs: ['R1', 'R2'], package: '0402', setQty: 2, needQty: 10, supply: 'turnkey',
-  boughtQty: 12, leftQty: 2, vendor: '디지키', unitPrice: 1, state: 'ok', basis: `P-${key}|10`, check: CHECKED, ...over,
+  boughtQty: 12, leftQty: 2, vendor: '디지키', unitPrice: 1, state: 'ok', checkMount: false, basis: `P-${key}|10`, check: CHECKED, ...over,
 });
 const LINES = [
   line('pcb', null, { kind: 'pcb' }),
@@ -108,7 +108,7 @@ describe('자동으로 채우는 값', () => {
     expect(smtBomInspectionAuto(source())).toEqual({
       inspectedOn: '2026-12-10', customer: '샘플전자', orderNo: '2026121200000001', product: 'MAIN_BOARD', arrivedOn: '2026-12-09', notes: '보유 재고 사용 — No. 3, 4',
     });
-    expect(smtBomInspectionAuto(source({ history: [], arrivedAt: null, lines: [LINES[1] as AdminSmtWorkLineType] }))).toMatchObject({ inspectedOn: '', arrivedOn: '', notes: '' });
+    expect(smtBomInspectionAuto(source({ history: [], arrivedAt: null, lines: LINES.slice(1, 2) }))).toMatchObject({ inspectedOn: '', arrivedOn: '', notes: '' });
   });
 
   it('부품 줄 — 사유 없이 확인한 산 부품만 「구매 수량 · 양호」로 채운다', () => {
@@ -178,7 +178,7 @@ describe('담당자가 적은 값만 남긴다', () => {
 describe('발급 전 점검', () => {
   const pcbaSheet = (over: Partial<AdminSmtPcbaSheetType> = {}): AdminSmtPcbaSheetType => ({ ...pcbaBody(), photos: [], ...over });
   const bomSheet = (over: Partial<AdminSmtBomSheetType> = {}): AdminSmtBomSheetType => ({
-    ...mergeSmtBomSheet(smtBomInspectionAuto(source()), { lines: [LINES[1] as AdminSmtWorkLineType], sets: 5 }, splitSmtBomInput(bomBody(), smtBomInspectionAuto(source()), LINES), [
+    ...mergeSmtBomSheet(smtBomInspectionAuto(source()), { lines: LINES.slice(1, 2), sets: 5 }, splitSmtBomInput(bomBody(), smtBomInspectionAuto(source()), LINES), [
       { id: 5n, originFileName: 'reel.jpg' },
     ]),
     bomRev: 'A',
@@ -348,7 +348,7 @@ describe('저장 · 발급 · 다시 열기', () => {
     expect(await addSmtInspectionPhoto(7n, 'pcba', { ...photo, buffer: Buffer.alloc(0) }, 'admin', log)).toEqual({ ok: false, error: 'BAD_FILE' });
     expect((await addSmtInspectionPhoto(7n, 'pcba', photo, 'admin', log)).ok).toBe(true);
     expect(db.spSmtInspection.create).toHaveBeenCalledWith({ data: { orderRefId: 7n, kind: 'pcba', status: 'draft', input: {}, updatedBy: 'admin' } });
-    expect(db.spFile.create).toHaveBeenCalledWith({ data: expect.objectContaining({ refType: 'sp_smt_inspection', refId: 31n, originFileName: 'top.jpg', fileType: 'photo', uploadedBy: 'ADMIN' }) });
+    expect(db.spFile.create).toHaveBeenCalledWith({ data: expect.objectContaining({ refType: 'sp_smt_inspection', refId: 31n, originFileName: 'top.jpg', fileType: 'photo', uploadedBy: 'ADMIN' }) as unknown });
 
     db.spFile.count.mockResolvedValue(2);
     expect(await addSmtInspectionPhoto(7n, 'pcba', photo, 'admin', log)).toEqual({ ok: false, error: 'PHOTO_LIMIT' });
@@ -357,14 +357,44 @@ describe('저장 · 발급 · 다시 열기', () => {
     expect(upload).toHaveBeenCalledTimes(1);
   });
 
-  it('목록에 붙이는 상태 — 적은 것이 있는 의뢰만 싣는다', async () => {
+  it('목록에 붙이는 상태 — 마지막으로 발급한 판정과, 부품 줄이 있는 의뢰인지를 함께 준다', async () => {
     db.spSmtInspection.findMany.mockResolvedValue([
-      { orderRefId: 7n, kind: 'pcba', status: 'issued' },
-      { orderRefId: 7n, kind: 'bom', status: 'draft' },
-      { orderRefId: 8n, kind: 'bom', status: 'issued' },
+      { orderRefId: 7n, kind: 'pcba', status: 'issued', snapshot: { decision: 'pass' } },
+      // 고치려고 다시 연 성적서 — 다시 발급하기 전까지는 지난 판정이 남는다.
+      { orderRefId: 7n, kind: 'bom', status: 'draft', snapshot: { decision: 'hold' } },
+      { orderRefId: 8n, kind: 'bom', status: 'issued', snapshot: { decision: 'fail' } },
     ]);
+    linesOf.mockImplementation((id: bigint) => Promise.resolve({ lines: id === 9n ? LINES.slice(0, 1) : LINES }));
     const states = await loadSmtInspectionStates([7n, 8n, 9n]);
-    expect([states.get(7n), states.get(8n), states.get(9n)]).toEqual([{ pcba: 'issued', bom: 'draft' }, { pcba: 'none', bom: 'issued' }, undefined]);
+    expect([states.get(7n), states.get(8n), states.get(9n)]).toEqual([
+      { pcba: 'issued', bom: 'draft', pcbaDecision: 'pass', bomDecision: 'hold', bomApplicable: true },
+      { pcba: 'none', bom: 'issued', pcbaDecision: null, bomDecision: 'fail', bomApplicable: true },
+      { pcba: 'none', bom: 'none', pcbaDecision: null, bomDecision: null, bomApplicable: false },
+    ]);
+    // 발급한 BOM 성적서가 있으면 견적서를 읽지 않는다.
+    expect(linesOf.mock.calls.map(([id]) => id as bigint)).toEqual([7n, 9n]);
     expect((await loadSmtInspectionStates([])).size).toBe(0);
+  });
+
+  it('부품 줄이 없는 의뢰 — BOM 성적서는 해당 없음이고 적을 수 없다. PCBA 는 그대로 적는다', async () => {
+    linesOf.mockResolvedValue({ sheet: { sets: 5, sides: 'DOUBLE' }, lines: LINES.slice(0, 1) });
+    const view = await loadSmtInspections(7n, log);
+    expect(view?.bom.meta).toMatchObject({ status: 'none', applicable: false, writable: false, blockedText: '견적서에 부품 줄이 없어 적을 것이 없습니다' });
+    expect(view?.pcba.meta).toMatchObject({ applicable: true, writable: true });
+    expect(await saveSmtInspection(7n, { kind: 'bom', body: bomBody() }, 'admin', log)).toEqual({ ok: false, error: 'NOT_READY', message: '견적서에 부품 줄이 없어 적을 것이 없습니다' });
+    // 이미 발급한 것이 있으면 그 문서는 그대로 본다.
+    db.spSmtInspection.findMany.mockResolvedValue([row({ kind: 'bom', status: 'issued', docNo: 'BQ-1' })]);
+    expect((await loadSmtInspections(7n, log))?.bom.meta).toMatchObject({ status: 'issued', applicable: true });
+  });
+
+  it('「실장 여부 확인」 줄 — 적는 동안 알리려고 싣는다. 이 칸이 없던 때의 발급본도 박제를 그대로 읽는다', async () => {
+    const doubtful = LINES.map((entry) => (entry.key === 'l1' ? { ...entry, checkMount: true } : entry));
+    linesOf.mockResolvedValue({ sheet: { sets: 5, sides: 'DOUBLE' }, lines: doubtful });
+    const rows = (await loadSmtInspections(7n, log))?.bom.sheet.rows ?? [];
+    expect(rows.map((entry) => entry.checkMount)).toEqual([false, true, false, false, false]);
+    const old = rows.map(({ checkMount: _checkMount, ...rest }) => ({ ...rest, partNo: '발급 때의 품번' }));
+    const sheet = { ...bomBody(), sets: 5, rows: old, photos: [] };
+    db.spSmtInspection.findMany.mockResolvedValue([row({ kind: 'bom', status: 'issued', docNo: 'BQ-1', snapshot: sheet })]);
+    expect((await loadSmtInspections(7n, log))?.bom.sheet.rows[1]).toMatchObject({ partNo: '발급 때의 품번', checkMount: false });
   });
 });

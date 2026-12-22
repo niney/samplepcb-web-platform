@@ -356,7 +356,7 @@ export type AdminOrderDeleteRequestType = z.infer<typeof AdminOrderDeleteRequest
 
 // 전이/삭제 공통 응답 — processed(성공 od), skipped(가드 위반 od+reason), notify(성공 od별 발송 결과).
 // reason 코드: NOT_FOUND · NOT_ORDER_STATUS · NOT_DEPOSIT_STATUS · NOT_READY_STATUS ·
-//   NOT_SHIPPING_STATUS · NOT_BANK_TRANSFER · MISSING_INVOICE. notify 상태: sent|failed|skipped.
+//   NOT_SHIPPING_STATUS · NOT_BANK_TRANSFER · MISSING_INVOICE · SMT_INSPECTION_HELD. notify 상태: sent|failed|skipped.
 export const AdminOrderNotifyStatus = z.enum(['sent', 'failed', 'skipped']);
 export type AdminOrderNotifyStatusType = z.infer<typeof AdminOrderNotifyStatus>;
 
@@ -541,5 +541,7 @@ export const AdminOrderForceStatusRequest = z.object({
   sendMail: z.boolean().optional(),
   /** 부분취소 주문의 이행 화면에서 취소·반품·품절 행을 되살리지 않고 활성 행만 전이한다. */
   preserveCanceled: z.boolean().optional(),
+  /** SMT 검사 판정이 「보류」 · 「부적합」인데 배송하는 사유 — 없으면 409 SMT_INSPECTION_HELD. 의뢰의 생산 이력에 남는다. */
+  inspectionNote: z.string().trim().max(500).optional(),
 });
 export type AdminOrderForceStatusRequestType = z.infer<typeof AdminOrderForceStatusRequest>;

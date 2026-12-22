@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, Undo2Icon } from '@lucide/vue';
-import { SMT_ASSEMBLY_STAGE_LABELS } from '@sp/api-contract';
 import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import { Spinner } from '@/next/components/ui/spinner';
@@ -10,6 +9,7 @@ import SmtSuppliedRow from './SmtSuppliedRow.vue';
 import { smtDateTime } from './smt-format';
 import type { SmtFulfillment } from './smt-fulfillment';
 import type { SmtOrderGroupKey } from './smt-order-items';
+import { smtEventTitle } from './smt-production';
 
 // 「주요 내용」 묶음의 진행 줄 — 그 묶음의 일이 지금 어디까지 왔고 다음에 무엇을 하는가(docs/SMARTSMT_INTEGRATION.md §18).
 //   · PCB · PARTS  그 트랙의 Case(번호 · 입고 · 진행 한 줄)와 [Case 열기]. 시키지 않았으면 고객이 보내는 자재의 입고.
@@ -185,8 +185,8 @@ const historyOpen = ref(false);
       </div>
       <ol v-if="historyOpen && assembly.history.length > 0" class="text-muted-foreground flex flex-col gap-0.5" data-testid="smt-assembly-history">
         <li v-for="event in assembly.history" :key="event.at">
-          {{ smtDateTime(event.at) }} · {{ event.by }} · {{ SMT_ASSEMBLY_STAGE_LABELS[event.from] }} → {{ SMT_ASSEMBLY_STAGE_LABELS[event.to] }}
-          <template v-if="event.forced"> · {{ event.from === 'none' ? '자재 입고 · 고객 확인 전 시작' : '고객 확인 전 진행' }}</template>
+          {{ smtDateTime(event.at) }} · {{ event.by }} · {{ smtEventTitle(event) }}
+          <template v-if="event.forced && !event.shipped"> · {{ event.from === 'none' ? '자재 입고 · 고객 확인 전 시작' : '고객 확인 전 진행' }}</template>
           <template v-if="event.note !== null"> — {{ event.note }}</template>
         </li>
       </ol>
