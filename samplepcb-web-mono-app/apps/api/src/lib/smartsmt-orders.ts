@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { applySmartsmtReview, readSmartsmtPartLineEdits } from '@sp/api-contract';
 import type { SmartsmtPartSelection, SmartsmtPcbSpecEditType } from '@sp/api-contract';
+import { PARTNER_SUPPLIER_LABEL, SAMPLEPCB_SUPPLIER } from './parts-facts';
 import { prisma } from './prisma';
 import { SMARTSMT_FILE_REF_TYPE } from './smartsmt';
 import { loadSmtPartSelections } from './smartsmt-part-selections';
@@ -303,6 +304,35 @@ export const readFrozenEnvelope = (text: string | null | undefined): JsonObject 
   return isObject(parsed) ? parsed : null;
 };
 
+/** 이름을 그대로 내보내는 판매처 — 공개된 유통사와 자사. 여기 없는 이름은 협력사로 본다. */
+const PUBLIC_SUPPLIERS: ReadonlySet<string> = new Set(['digikey', 'mouser', 'unikeyic', 'lcsc', SAMPLEPCB_SUPPLIER]);
+
+const partsLinesOf = (envelope: JsonObject): unknown[] => {
+  const quote = isObject(envelope.quote) ? envelope.quote : {};
+  const blocks = isObject(quote.integrated) ? quote.integrated.blocks : null;
+  const block: unknown = (Array.isArray(blocks) ? (blocks as unknown[]) : []).find((entry) => isObject(entry) && entry.block === 'PARTS');
+  const lines = isObject(block) && isObject(block.detail) ? block.detail.lines : null;
+  return Array.isArray(lines) ? (lines as unknown[]) : [];
+};
+
+/**
+ * 밖으로 내보내기 직전 — 담당자가 협력사로 바꾼 부품의 판매처에서 협력사 실명을 가린다(§28.3). 저장본에는 실명이 남아 있다.
+ * 고객이 고른 판매처(받은 값 그대로인 줄)와 공개된 유통사는 건드리지 않는다. 모르는 이름은 협력사로 보고 가린다. 받은 객체를 고친다.
+ */
+export function hidePartnerNames(confirmed: JsonObject, received: JsonObject): JsonObject {
+  const before = partsLinesOf(received);
+  for (const [index, line] of partsLinesOf(confirmed).entries()) {
+    if (!isObject(line) || typeof line.supplier !== 'string') continue;
+    const name = line.supplier.trim();
+    const was = before[index];
+    if (name === '' || PUBLIC_SUPPLIERS.has(name.toLowerCase()) || (isObject(was) && was.supplier === line.supplier)) continue;
+    line.supplier = PARTNER_SUPPLIER_LABEL;
+    // 협력사의 판매처 번호는 없거나 우리 원장의 행 번호다(PARTNER_SUPPLIER) — 밖에서는 뜻이 없다.
+    line.supplier_sku = null;
+  }
+  return confirmed;
+}
+
 /** 그 회원의 의뢰 한 건. 없거나 주인이 다르면 null. */
 export async function loadSmtOrderOf(owner: string, orderId: string): Promise<SmtOrderDetail | null> {
   const order = await prisma.spSmtOrder.findFirst({
@@ -350,7 +380,7 @@ export async function loadSmtOrderOf(owner: string, orderId: string): Promise<Sm
   return {
     row: toRow(order, latest),
     envelope,
-    confirmedEnvelope,
+    confirmedEnvelope: confirmedEnvelope === null ? null : hidePartnerNames(confirmedEnvelope, envelope),
     confirmedAt: review === null ? null : smtConfirmedAtOf(review),
     customerNote: review?.customerNote ?? '',
     state: stateText === null ? null : stateJson === undefined ? stateText : stateJson,

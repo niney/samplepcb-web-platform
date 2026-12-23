@@ -1,6 +1,6 @@
 // SMT — 결제한 견적서는 그대로 · 한 자리만 미실장으로 바꾼 부품 (docs/SMARTSMT_INTEGRATION.md §28 · §23.6)
 //
-//   ① 확정할 때 고친 PCB 사양이 실린 확정 견적서가 저장본으로 남고, 읽기 주소가 그것을 준다
+//   ① 확정할 때 고친 PCB 사양이 실린 확정 견적서가 저장본으로 남고, 읽기 주소가 그것을 준다 — 협력사 실명은 가린다
 //   ② 결제한 뒤 PCB 사양 · 부품을 바꿔도 고객이 결제한 견적서(읽기 주소 · 관리자 「견적」 탭)는 그대로다 — 제작 사양은 진행 건에서 바뀐다
 //   ③ 고객이 한 자리(R9)만 미실장으로 바꾼 줄 — 작업지시서 · 검사성적서가 그 자리를 빼고 세고, 뺀 자리는 미실장 줄로 적는다
 // 끝나면 만든 것을 지우고 잔재 0 을 확인한다.
@@ -106,7 +106,10 @@ describe.skipIf(!RUN)('SMT — 결제한 견적서 고정 · 한 자리 미실�
     const review = (await getPrisma().spSmtReview.findUnique({ where: { quoteRefId: j.quoteRowId }, select: { confirmedEnvelope: true } })) as { confirmedEnvelope: string | null };
     const { confirmed_envelope: confirmed } = await readPeer();
     if (confirmed === null || review.confirmedEnvelope === null) throw new Error('확정 견적서가 없습니다');
-    expect(JSON.parse(review.confirmedEnvelope)).toEqual(confirmed);
+    // 저장본 = 읽기 주소가 주는 것. 다른 것은 협력사 실명을 가린 것뿐이다(§28.3).
+    expect(review.confirmedEnvelope).toContain(JSON.stringify(j.partner.name));
+    expect(JSON.stringify(confirmed)).not.toContain(j.partner.name);
+    expect(JSON.parse(review.confirmedEnvelope.replaceAll(JSON.stringify(j.partner.name), JSON.stringify('당사 협력 공급처')))).toEqual(confirmed);
     expect(confirmed.header.user_edits.pcb_spec_inputs).toMatchObject({ surfaceFinish: 'ENIG' });
     expect(confirmed.staff_edits.map((edit) => edit.path)).toContain(`${SPEC_PATH}.surfaceFinish`);
     paid = confirmed;

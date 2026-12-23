@@ -99,7 +99,7 @@ import {
 } from './g5-db';
 import { isBomOrderFulfillmentClosed, isBomOrderLinePaid } from './bom-order-cancel';
 import { bomCaseNo } from './bom-case-delete';
-import { PARTNER_SUPPLIER, SAMPLEPCB_SUPPLIER } from './parts-facts';
+import { PARTNER_SUPPLIER, PARTNER_SUPPLIER_LABEL, SAMPLEPCB_SUPPLIER } from './parts-facts';
 import { recordMailLog, type MailLogMeta } from './mail-log';
 import { sendBomRfqMail } from './rfq-email';
 import { buildBomConfirmAnsweredEmail, buildBomConfirmNoticeEmail, buildBomConfirmRequestEmail } from './bom-confirm-email';
@@ -170,7 +170,7 @@ export function customerSupplierLabel(
     selectionSource === 'partner'
     || (offer.offerKey ?? '').startsWith('rfq:')
     || supplier.toLowerCase() === PARTNER_SUPPLIER
-  ) return '당사 협력 공급처';
+  ) return PARTNER_SUPPLIER_LABEL;
   const lower = supplier.toLowerCase();
   if (lower === SAMPLEPCB_SUPPLIER) return '샘플피씨비';
   const known: Record<string, string> = { digikey: 'DigiKey', mouser: 'Mouser', unikeyic: 'UniKeyIC', lcsc: 'LCSC' };

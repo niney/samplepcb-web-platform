@@ -18,6 +18,8 @@ export const SAMPLEPCB_SUPPLIER = 'samplepcb';
  * `supplierSku`(원장 행 id)에 담는다.
  */
 export const PARTNER_SUPPLIER = 'partner';
+/** 고객에게 보이는 협력사의 이름 — 실명 대신 이 말로 적는다(공급망 비노출). */
+export const PARTNER_SUPPLIER_LABEL = '당사 협력 공급처';
 export const SAMPLEPCB_POLICY_VERSION = 1;
 
 /** 데이터 품질 신뢰 순위(스펙 판정용) — 목록에 없는 공급사는 그 뒤 순위. */

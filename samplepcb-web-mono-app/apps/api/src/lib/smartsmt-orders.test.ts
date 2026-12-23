@@ -318,6 +318,35 @@ describe('SMT 의뢰 — 바꾼 부품을 확정 견적서에 싣기 (§14.2)', 
     expect(db.spSmtPart.findFirst, '진행 건을 읽지 않는다').not.toHaveBeenCalled();
   });
 
+  it('협력사 실명은 내보내지 않는다 — 저장본에 있어도 가리고, 유통사 · 고객이 고른 판매처는 그대로 (§28.3)', async () => {
+    db.spSmtPart.findFirst.mockImplementation(({ where }: { where: { kind: string } }) => Promise.resolve(where.kind === 'parts' ? { refId: 1900n, quoteRefId: 70n } : null));
+    const rows = caseRows({
+      1: { selectedOffer: { supplier: '파트너사1', supplierSku: '' } },
+      2: { mpn: 'ALT-1', selectedOffer: { supplier: 'partner', supplierSku: '77410' } },
+      3: { selectedOffer: { supplier: 'UniKeyIC', supplierSku: 'UK-3' } },
+    });
+    db.spBomQuoteItem.findMany.mockResolvedValue(rows);
+    // 0번 줄 — 고객이 이미 그 이름의 판매처를 골라 보냈다.
+    const envelope = JSON.parse(v15()) as { quote: { integrated: { blocks: { detail?: { lines: Record<string, unknown>[] } }[] } } };
+    Object.assign(envelope.quote.integrated.blocks[1]?.detail?.lines[0] ?? {}, { supplier: '고객 거래처' });
+    rows[0] = { ...rows[0], selectedOffer: { supplier: '고객 거래처', supplierSku: 'DK-0' } } as (typeof rows)[number];
+    const text = await freezeSmtConfirmedEnvelope(7n, 70n, envelope, { partLines: null, ...confirmedReview });
+    expect(text, '저장본에는 실명이 남는다').toContain('파트너사1');
+
+    const suppliersWith = async (confirmedEnvelope: string | null): Promise<unknown[]> => {
+      db.spSmtOrder.findFirst.mockResolvedValue({
+        ...order(), latestQuote: latest({ envelope: JSON.stringify(envelope), state: null, review: { ...confirmedReview, confirmedEnvelope } }),
+      });
+      const detail = await loadSmtOrderOf('hong123', 'o1');
+      expect(JSON.stringify(detail?.confirmedEnvelope)).not.toMatch(/파트너사1|"partner"|77410/);
+      const out = detail?.confirmedEnvelope as typeof envelope | null | undefined;
+      return (out?.quote.integrated.blocks[1]?.detail?.lines ?? []).map((line) => [line.supplier, line.supplier_sku]);
+    };
+    const shown = [['고객 거래처', 'DK-0'], ['당사 협력 공급처', null], ['당사 협력 공급처', null], ['UniKeyIC', 'UK-3'], ['digikey', 'DK-4']];
+    expect(await suppliersWith(text)).toEqual(shown);
+    expect(await suppliersWith(null), '저장본이 없는 확정도 같다').toEqual(shown);
+  });
+
   it('저장본 — 임시 저장에는 쓰지 않고, 읽을 수 없으면 읽을 때 만든다. 진행 건을 읽지 못하면 굳히지 않는다 (§28)', async () => {
     const withReview = (review: Record<string, unknown>) => ({ ...order(), latestQuote: latest({ envelope: v15(), state: null, review }) });
     db.spSmtOrder.findFirst.mockResolvedValue(withReview({ ...confirmedReview, status: 'draft', confirmedEnvelope: '{"a":1}' }));
