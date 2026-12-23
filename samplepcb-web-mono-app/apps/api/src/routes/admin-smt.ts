@@ -64,6 +64,7 @@ import type {
   AdminSmtQuoteSummaryType,
   AdminSmtReviewType,
   AdminSmtShopOrderType,
+  SmartsmtPcbSpecEditType,
 } from '@sp/api-contract';
 import { downloadFromFileServer } from '../lib/file-server';
 import { getMembersByIds } from '../lib/g5-db';
@@ -76,14 +77,14 @@ import { getSmtBomBuild, startSmtBomBuild } from '../lib/smartsmt-bom-build';
 import { smartsmtStaffViewUrl } from '../lib/smartsmt-open';
 import { createSmtPart, loadSmtParts } from '../lib/smartsmt-parts';
 import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
-import { loadSmtPcbSpecEdits } from '../lib/smartsmt-pcb-spec';
+import { confirmedPcbSpecEdits, loadSmtPcbSpecEdits } from '../lib/smartsmt-pcb-spec';
 import { loadSmtOrderTracks, loadSmtTrackPrices, smtTrackAmountsOf, smtTrackLineAmountsOf } from '../lib/smartsmt-pricing';
 import { SMT_PAYMENT_TAB_FILTERS, countSmtPayments, loadSmtPaymentItems } from '../lib/smartsmt-payments';
 import { pullSmartsmtQuote, smartsmtBaseUrl, smartsmtTimeoutMs } from '../lib/smartsmt-pull';
 import { fillSmartsmtPulledQuote } from '../lib/smartsmt-replay';
 import { countSmtQueue, loadSmtQueueItems, matchesSmtQueueSearch, smtQueueTabItems } from '../lib/smartsmt-queue';
 import { SMT_ORDER_TAB_WHERE } from '../lib/smartsmt-order-tabs';
-import { liveSmtOrderRequest, smtOrderTitle } from '../lib/smartsmt-orders';
+import { freezeSmtConfirmedEnvelope, liveSmtOrderRequest, readFrozenEnvelope, smtOrderTitle } from '../lib/smartsmt-orders';
 import { countSmtLogiBoard, isSmtLogiInTab, loadSmtLogiBoard, matchesSmtLogiSearch } from '../lib/smartsmt-logistics-board';
 import { countSmtPoBoard, isSmtPoInTab, loadSmtPoBoard, matchesSmtPoSearch } from '../lib/smartsmt-po-board';
 import { loadSmtPoDetail } from '../lib/smartsmt-po-detail';
@@ -801,12 +802,16 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
           })
         : [];
       // 담당자가 PCB 진행 건에서 고친 사양(§27.3) — 확정하면 고객 화면에 전해지는 칸. 읽지 못해도 화면은 뜬다.
-      const pcbSpecEdits = isCurrentQuote
-        ? await loadSmtPcbSpecEdits(quote.order.id, quote.id, envelope).catch((err: unknown) => {
-            request.log.warn({ err }, 'smartsmt: 고친 PCB 사양을 읽지 못했습니다');
-            return [];
-          })
-        : [];
+      // 결제한 견적은 확정할 때 남긴 저장본의 것이다(§28) — 그 뒤 바뀐 제작 사양은 PCB 진행 건에서 본다.
+      const frozen = shopOrder?.locked === true ? readFrozenEnvelope(quote.review?.confirmedEnvelope) : null;
+      const livePcbSpecEdits = async (): Promise<SmartsmtPcbSpecEditType[]> => {
+        if (!isCurrentQuote) return [];
+        return loadSmtPcbSpecEdits(quote.order.id, quote.id, envelope).catch((err: unknown) => {
+          request.log.warn({ err }, 'smartsmt: 고친 PCB 사양을 읽지 못했습니다');
+          return [];
+        });
+      };
+      const pcbSpecEdits = frozen === null ? await livePcbSpecEdits() : confirmedPcbSpecEdits(frozen, envelope);
 
       const latestId = quote.order.latestQuoteId;
       reply.header('cache-control', 'no-store');
@@ -927,10 +932,18 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         updatedBy: request.user.mbId,
         confirmedAt: request.body.confirm ? new Date() : null,
       };
+      // 고객에게 내주는 확정 견적서를 지금 모습으로 남긴다(§28). 진행 건을 읽지 못했으면 비워 둔다 — 그 확정은 읽을 때 만든다.
+      const confirmedEnvelope =
+        data.confirmedAt === null
+          ? null
+          : await freezeSmtConfirmedEnvelope(quote.order.id, quote.id, envelope, { ...data, updatedAt: data.confirmedAt }).catch((err: unknown) => {
+              request.log.warn({ err, quoteId: quote.quoteId }, 'smartsmt: 확정 견적서의 저장본을 남기지 못했습니다');
+              return null;
+            });
       const row = await prisma.spSmtReview.upsert({
         where: { quoteRefId: quote.id },
-        create: { quoteRefId: quote.id, ...data },
-        update: data,
+        create: { quoteRefId: quote.id, ...data, confirmedEnvelope },
+        update: { ...data, confirmedEnvelope },
       });
       // 고객이 장바구니에 담아 둔 견적이면 그 카트 줄을 뺀다 — 옛 금액(또는 확정이 풀린 견적)으로 주문되지 않게.
       if (carted === 'cart') await dropStaleCart(quote.order, request.log);

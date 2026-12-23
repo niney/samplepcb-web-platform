@@ -2842,6 +2842,8 @@ model SpSmtReview {
   totals       Json // 계산 결과 전체(요율 · 빈 항목 포함) — 계약 SmartsmtSheetTotals
   updatedBy    String?    @db.VarChar(60)
   confirmedAt  DateTime?
+  // 확정할 때 고객에게 내준 견적서 전체(JSON 글자, §28) — 확정이 풀리면 비운다. null 이면 읽을 때 만든다
+  confirmedEnvelope String? @db.MediumText
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
   quote        SpSmtQuote @relation(fields: [quoteRefId], references: [id], onDelete: Cascade)

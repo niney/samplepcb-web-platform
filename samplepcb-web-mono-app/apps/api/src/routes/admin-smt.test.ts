@@ -25,6 +25,7 @@ import { loadSmtQueueItems } from '../lib/smartsmt-queue';
 import { loadSmtBadgeCounts } from '../lib/smartsmt-badges';
 import { loadSmtLogiBoard } from '../lib/smartsmt-logistics-board';
 import type * as SmartsmtLogiBoard from '../lib/smartsmt-logistics-board';
+import type * as SmartsmtPcbSpec from '../lib/smartsmt-pcb-spec';
 import { loadSmtPoBoard } from '../lib/smartsmt-po-board';
 import type * as SmartsmtPoBoard from '../lib/smartsmt-po-board';
 import { loadSmtPoDetail } from '../lib/smartsmt-po-detail';
@@ -77,7 +78,7 @@ vi.mock('../lib/smartsmt-payments', async (original) => ({
 // 이행 파트(docs §13.6) — 만들기 · 요약은 lib/smartsmt-parts.test.ts 가 본다. 여기서는 라우트의 연결만.
 vi.mock('../lib/smartsmt-parts', () => ({ loadSmtParts: vi.fn(), createSmtPart: vi.fn(), smtPartsHavePo: vi.fn(), discardSmtParts: vi.fn() }));
 // 담당자가 고친 PCB 사양(docs §27.3) — 옮기는 규칙은 lib/smartsmt-pcb-spec.test.ts 가 본다. 여기서는 라우트의 연결만.
-vi.mock('../lib/smartsmt-pcb-spec', () => ({ loadSmtPcbSpecEdits: vi.fn() }));
+vi.mock('../lib/smartsmt-pcb-spec', async (original) => ({ ...(await original<typeof SmartsmtPcbSpec>()), loadSmtPcbSpecEdits: vi.fn() }));
 // 트랙의 금액(docs §13.8) — 읽기는 lib/smartsmt-pricing.test.ts 가 본다. 블록 맵은 진짜 함수를 쓴다.
 vi.mock('../lib/smartsmt-pricing', async (original) => ({
   ...(await original<typeof SmartsmtPricing>()),
@@ -1068,6 +1069,27 @@ describe('SmartSMT 관리자 API — 견적 상세', () => {
     expect(pcbSpecEditsOf).not.toHaveBeenCalled();
   });
 
+  it('결제한 견적의 고친 PCB 사양은 확정할 때의 저장본에서 — 그 뒤 바뀐 진행 건의 사양을 끼우지 않는다(§28)', async () => {
+    const kept = { header: { user_edits: { pcb_spec_inputs: { surfaceFinish: 'ENIG' } } }, staff_edits: [{ path: 'header.user_edits.pcb_spec_inputs.surfaceFinish', note: null }] };
+    const row = (confirmedEnvelope: string | null) => {
+      const base = detailRow();
+      return { ...base, order: { ...base.order, ctId: 501, orderedQuoteId: 70n }, review: { status: 'confirmed', total: new Prisma.Decimal(308616), totals: null, confirmedAt: new Date(), updatedAt: new Date(), confirmedEnvelope } };
+    };
+    const live = [{ key: 'surfaceFinish', value: 'OSP', received: null }];
+    pcbSpecEditsOf.mockResolvedValue(live);
+    const editsWhen = async (state: 'ordered' | 'cart', text: string | null): Promise<unknown> => {
+      db.spSmtQuote.findUnique.mockResolvedValue(row(text));
+      shopOrders.mockResolvedValue(new Map([[7n, { state, quoteRowId: 70, ctId: 501, odId: state === 'ordered' ? '2026122312345678' : null, odStatus: null, isPaid: false, locked: state === 'ordered' }]]));
+      const res = await call('GET', '/smt/quotes/70');
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json<Body>().data.pcbSpecEdits;
+    };
+    expect(await editsWhen('ordered', JSON.stringify(kept))).toEqual([{ key: 'surfaceFinish', value: 'ENIG', received: null }]);
+    expect(pcbSpecEditsOf).not.toHaveBeenCalled();
+    expect(await editsWhen('ordered', null), '저장본이 없는 옛 확정').toEqual(live);
+    expect(await editsWhen('cart', JSON.stringify(kept)), '결제 전').toEqual(live);
+  });
+
   it('조달 방식 — 목록과 같은 판정이고, 사급 줄 수는 견적서에서 센다(§17)', async () => {
     const withLines = { ...envelope, quote: { integrated: { blocks: [{ block: 'PARTS', detail: { customer_line_count: 2 } }] } } };
     db.spSmtQuote.findUnique.mockResolvedValue(detailRow({ processes: ['parts', 'smt'], envelope: JSON.stringify(withLines) }));
@@ -1340,6 +1362,7 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
       body: { lineAmounts: { 'STN-01': 100000 }, blockAmounts: {}, customerNote: '  피더 수량 확인 중입니다  ' },
     });
     expect(res.statusCode).toBe(200);
+    expect(saved().confirmedEnvelope, '임시 저장에는 저장본이 없다').toBeNull();
     expect(saved()).toMatchObject({
       quoteRefId: 70n,
       status: 'draft',
@@ -1359,6 +1382,26 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
     expect(review.status).toBe('draft');
     expect(review.totals).toMatchObject({ total: 243276, unknownLines: ['SMT-P03'], unknownBlocks: ['SHIPPING'], complete: false });
     expect(review.confirmedAt).toBeNull();
+  });
+
+  it('확정하면 고객에게 내줄 확정 견적서를 함께 남긴다 — 고친 PCB 사양도 실린다. 진행 건을 읽지 못하면 비운다 (§28)', async () => {
+    const body = { lineAmounts: { 'SMT-P03': 30000 }, blockAmounts: { SHIPPING: 0 }, customerNote: '안내', confirm: true };
+    pcbSpecEditsOf.mockResolvedValue([{ key: 'surfaceFinish', value: 'ENIG', received: 'HASL(lead)' }]);
+    expect((await call('PUT', '/smt/quotes/70/review', { body })).statusCode).toBe(200);
+    const row = saved() as { confirmedEnvelope: string; confirmedAt: Date };
+    const kept = JSON.parse(row.confirmedEnvelope) as { staff_edits: { path: string }[] };
+    expect(kept).toMatchObject({
+      review_status: 'CONFIRMED',
+      customer_note: '안내',
+      reviewed_at: row.confirmedAt.toISOString(),
+      header: { user_edits: { pcb_spec_inputs: { surfaceFinish: 'ENIG' } } },
+    });
+    expect(kept.staff_edits.map((edit) => edit.path)).toContain('header.user_edits.pcb_spec_inputs.surfaceFinish');
+
+    pcbSpecEditsOf.mockRejectedValue(new Error('db down'));
+    db.spSmtReview.upsert.mockClear();
+    expect((await call('PUT', '/smt/quotes/70/review', { body })).statusCode, '저장본을 못 남겨도 확정은 된다').toBe(200);
+    expect(saved()).toMatchObject({ status: 'confirmed', confirmedEnvelope: null });
   });
 
   it('빈 금액이 남아 있으면 확정하지 않는다 (409, 저장하지 않는다)', async () => {

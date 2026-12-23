@@ -239,7 +239,7 @@ export interface SmtOrderDetail {
   files: SmtOrderStoredFile[];
 }
 
-const toAmounts = (value: Prisma.JsonValue): Record<string, number> =>
+const toAmounts = (value: unknown): Record<string, number> =>
   isObject(value)
     ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === 'number'))
     : {};
@@ -250,6 +250,57 @@ const parseJson = (text: string): unknown => {
   } catch {
     return undefined;
   }
+};
+
+/** 확정 견적서를 만드는 데 쓰는 확정의 칸. */
+export interface SmtConfirmedReview {
+  lineAmounts: unknown;
+  blockAmounts: unknown;
+  partLines: unknown;
+  customerNote: string | null;
+  confirmedAt: Date | null;
+  updatedAt: Date;
+}
+
+/** 순수 — 받은 견적서 + 확정 + 진행 건에서 읽은 것(바꾼 부품 · 고친 PCB 사양) → 확정 견적서. */
+const fillConfirmed = (
+  envelope: JsonObject,
+  review: SmtConfirmedReview,
+  partSelections: SmartsmtPartSelection[],
+  pcbSpec: SmartsmtPcbSpecEditType[],
+): JsonObject =>
+  applySmartsmtReview(envelope, {
+    lineAmounts: toAmounts(review.lineAmounts),
+    blockAmounts: toAmounts(review.blockAmounts),
+    partLines: readSmartsmtPartLineEdits(review.partLines),
+    customerNote: review.customerNote ?? '',
+    reviewedAt: smtConfirmedAtOf(review).toISOString(),
+    partSelections,
+    pcbSpec,
+  });
+
+/**
+ * 확정 견적서의 저장본(§28) — 확정할 때 만들어 확정과 함께 남긴다(sp_smt_review.confirmedEnvelope). 결제한 뒤 진행 건의 사양 · 부품을
+ * 바꿔도 고객이 결제한 견적서는 그대로여야 한다. 진행 건을 읽지 못하면 던진다 — 빠진 채로 굳히지 않는다(부르는 쪽이 비워 두면 읽을 때 만든다).
+ */
+export async function freezeSmtConfirmedEnvelope(
+  orderRowId: bigint,
+  quoteRowId: bigint,
+  envelope: unknown,
+  review: SmtConfirmedReview,
+): Promise<string> {
+  const [partSelections, pcbSpec] = await Promise.all([
+    loadSmtPartSelections(orderRowId, quoteRowId, envelope),
+    loadSmtPcbSpecEdits(orderRowId, quoteRowId, envelope),
+  ]);
+  return JSON.stringify(fillConfirmed(isObject(envelope) ? envelope : {}, review, partSelections, pcbSpec));
+}
+
+/** 저장본을 읽는다 — 없거나 읽을 수 없으면 null(읽을 때 만든다). */
+export const readFrozenEnvelope = (text: string | null | undefined): JsonObject | null => {
+  if (text === null || text === undefined) return null;
+  const parsed = parseJson(text);
+  return isObject(parsed) ? parsed : null;
 };
 
 /** 그 회원의 의뢰 한 건. 없거나 주인이 다르면 null. */
@@ -285,32 +336,21 @@ export async function loadSmtOrderOf(owner: string, orderId: string): Promise<Sm
   }
   const stateJson = stateText === null ? undefined : parseJson(stateText);
 
-  // 담당자가 바꾼 부품(§14.2) · 고친 PCB 사양(§27.3) — 그 진행 건의 지금 값. 읽지 못해도 확정 견적서는 내준다(그 칸은 받은 값 그대로).
-  // 확정한 뒤 진행 건에서 다시 바꾸면 보낸 견적이 풀리므로(unconfirmSmtQuoteOfPart) 확정된 동안은 확정할 때의 값과 같다.
-  let partSelections: SmartsmtPartSelection[] = [];
-  let pcbSpec: SmartsmtPcbSpecEditType[] = [];
-  if (review !== null) {
-    [partSelections, pcbSpec] = await Promise.all([
+  // 확정 견적서 — 확정할 때 남긴 저장본을 그대로 준다(§28). 저장본이 없는 확정(그 칸이 생기기 전)은 진행 건의 지금 값으로 만든다:
+  // 담당자가 바꾼 부품(§14.2) · 고친 PCB 사양(§27.3). 읽지 못해도 확정 견적서는 내준다(그 칸은 받은 값).
+  let confirmedEnvelope = readFrozenEnvelope(review?.confirmedEnvelope);
+  if (review !== null && confirmedEnvelope === null) {
+    const [partSelections, pcbSpec] = await Promise.all([
       loadSmtPartSelections(order.id, latest.id, envelope).catch(() => []),
       loadSmtPcbSpecEdits(order.id, latest.id, envelope).catch(() => []),
     ]);
+    confirmedEnvelope = fillConfirmed(envelope, review, partSelections, pcbSpec);
   }
 
   return {
     row: toRow(order, latest),
     envelope,
-    confirmedEnvelope:
-      review !== null
-        ? applySmartsmtReview(envelope, {
-            lineAmounts: toAmounts(review.lineAmounts),
-            blockAmounts: toAmounts(review.blockAmounts),
-            partLines: readSmartsmtPartLineEdits(review.partLines),
-            customerNote: review.customerNote ?? '',
-            reviewedAt: smtConfirmedAtOf(review).toISOString(),
-            partSelections,
-            pcbSpec,
-          })
-        : null,
+    confirmedEnvelope,
     confirmedAt: review === null ? null : smtConfirmedAtOf(review),
     customerNote: review?.customerNote ?? '',
     state: stateText === null ? null : stateJson === undefined ? stateText : stateJson,

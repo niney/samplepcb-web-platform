@@ -161,7 +161,7 @@ export async function unconfirmSmtQuote(orderRowId: bigint, reason: string, log:
   if (link?.state === 'ordered') return false;
   const updated = await prisma.spSmtReview.updateMany({
     where: { quoteRefId: quoteRowId, status: 'confirmed' },
-    data: { status: 'draft', confirmedAt: null },
+    data: { status: 'draft', confirmedAt: null, confirmedEnvelope: null },
   });
   if (updated.count === 0) return false;
   if (link?.state === 'cart') {

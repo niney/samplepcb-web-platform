@@ -20,7 +20,7 @@ vi.mock('./file-server', () => ({ uploadToFileServer: vi.fn(), deleteFromFileSer
 // 주문 상태는 카트 줄에서 읽는다 — 흉내로 바꾼다(판정은 smartsmt-shop-order.test.ts 가 본다).
 vi.mock('./smartsmt-shop-order', async (original) => ({ ...(await original<typeof SmartsmtShopOrder>()), smtShopLinkOf: shopLink }));
 
-const { liveSmtOrderRequest, listSmtOrdersOf, loadSmtOrderForCart, loadSmtOrderOf, requestSmtOrder, smtOrderTitle } =
+const { freezeSmtConfirmedEnvelope, liveSmtOrderRequest, listSmtOrdersOf, loadSmtOrderForCart, loadSmtOrderOf, requestSmtOrder, smtOrderTitle } =
   await import('./smartsmt-orders');
 
 const at = (iso: string): Date => new Date(iso);
@@ -293,6 +293,39 @@ describe('SMT 의뢰 — 바꾼 부품을 확정 견적서에 싣기 (§14.2)', 
     expect(detail?.envelope).toMatchObject({ header: { user_edits: { pcb_spec_inputs: { surfaceFinish: 'HASL(lead)' } } } });
     db.spOrderSpec.findUnique.mockRejectedValue(new Error('db down'));
     expect(await editsOf()).toEqual(AMOUNTS);
+  });
+
+  it('저장본이 있으면 그대로 준다 — 결제한 뒤 진행 건의 사양 · 부품을 바꿔도 확정 견적서는 같다 (§28)', async () => {
+    db.spSmtPart.findFirst.mockImplementation(({ where }: { where: { kind: string } }) =>
+      Promise.resolve(where.kind === 'pcb' ? { refId: 21485n, quoteRefId: 70n } : { refId: 1900n, quoteRefId: 70n }),
+    );
+    db.spBomQuoteItem.findMany.mockResolvedValue(caseRows({ 2: { mpn: 'STM32G031F6P6' } }));
+    db.spOrderSpec.findUnique.mockResolvedValue({ status: 'active', specJson: { surfaceFinish: 'enig', layers: '4', pcbThickness: '1.6' } });
+    db.spSmtOrder.findFirst.mockResolvedValue(order());
+    const live = await loadSmtOrderOf('hong123', 'o1');
+    const text = await freezeSmtConfirmedEnvelope(7n, 70n, JSON.parse(v15()), { partLines: null, ...confirmedReview });
+    expect(JSON.parse(text), '굳힌 것 = 읽을 때 만든 것').toEqual(live?.confirmedEnvelope);
+
+    // 결제한 뒤 — 진행 건의 사양과 부품이 또 바뀌었다.
+    db.spBomQuoteItem.findMany.mockResolvedValue(caseRows({ 2: { mpn: 'AFTER-ORDER' } }));
+    db.spOrderSpec.findUnique.mockResolvedValue({ status: 'active', specJson: { surfaceFinish: 'osp', layers: '4', pcbThickness: '1.6' } });
+    db.spSmtPart.findFirst.mockClear();
+    const frozen = { ...confirmedReview, confirmedEnvelope: text };
+    db.spSmtOrder.findFirst.mockResolvedValue({ ...order(), latestQuote: latest({ envelope: v15(), state: null, review: frozen }) });
+    const after = await loadSmtOrderOf('hong123', 'o1');
+    expect(after?.confirmedEnvelope).toEqual(live?.confirmedEnvelope);
+    expect(after?.confirmedAt?.toISOString()).toBe('2026-11-19T01:30:00.000Z');
+    expect(db.spSmtPart.findFirst, '진행 건을 읽지 않는다').not.toHaveBeenCalled();
+  });
+
+  it('저장본 — 임시 저장에는 쓰지 않고, 읽을 수 없으면 읽을 때 만든다. 진행 건을 읽지 못하면 굳히지 않는다 (§28)', async () => {
+    const withReview = (review: Record<string, unknown>) => ({ ...order(), latestQuote: latest({ envelope: v15(), state: null, review }) });
+    db.spSmtOrder.findFirst.mockResolvedValue(withReview({ ...confirmedReview, status: 'draft', confirmedEnvelope: '{"a":1}' }));
+    expect((await loadSmtOrderOf('hong123', 'o1'))?.confirmedEnvelope).toBeNull();
+    db.spSmtOrder.findFirst.mockResolvedValue(withReview({ ...confirmedReview, confirmedEnvelope: '{깨짐' }));
+    expect(await editsOf()).toEqual(AMOUNTS);
+    db.spSmtPart.findFirst.mockRejectedValue(new Error('db down'));
+    await expect(freezeSmtConfirmedEnvelope(7n, 70n, JSON.parse(v15()), { partLines: null, ...confirmedReview })).rejects.toThrow('db down');
   });
 
   it('확정 전에는 부품 파트를 읽지 않는다', async () => {

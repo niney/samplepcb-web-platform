@@ -3,12 +3,15 @@ import type { AdminSmtSuppliedType, AdminSmtWorkLineType, AdminSmtWorkNcLineType
 import { filterActiveQuoteItems } from './bom-quote';
 import { prisma } from './prisma';
 import { requestedSmtKinds } from './smartsmt-materials';
+import { smtEnvelopeLineEdits } from './smartsmt-parts-lines';
 import { SMT_SUPPLY_SELECT, isSmtAssembled, loadSmtSupplied, orderedSmtProcesses } from './smartsmt-supplied';
 
 // ── SMT 작업지시서 — 줄 만들기와 확인 세기 (docs/SMARTSMT_INTEGRATION.md §23.6) ──────────────────────────
 // 무엇을 몇 개 실장하는가는 주문한 견적서의 부품 줄(PARTS 블록 detail.lines)이 정한다. 그 줄을 부품 Case(BOM 견적의 복제본)의 행에 잇고,
 // 그 행의 발주 품목에서 구매수량 · 구매처 · 단가를 읽는다 — SmartSMT 는 이 값을 모른다(양식 0.1 의 「없음」 칸).
 //   · 미실장(NC) 줄은 챙길 자재가 없어 확인하지 않는다 — 어느 자리를 비우는지 알리려고 따로 싣는다. BOM 의 빈 줄(이름도 REF 도 없다)은 뺀다.
+//   · 고객이 자리 하나만 미실장으로 바꾼 것(user_edits.nc_overrides)은 줄의 refs · mount 에 드러나지 않는다 — 그 자리를 빼고 소요를 세고,
+//     뺀 자리는 미실장 줄로 따로 적는다. 줄의 qty 로는 세지 않는다(최소 주문 수량이 섞여 있다).
 //   · 구매에서 뺐는데(EXCLUDED) 미실장으로 오지 않은 줄은 「실장 여부 확인」을 붙인다(checkMount) — BOM 의 NC · DNP 표시가 이렇게 온다.
 //     정말 끼우는 부품(소켓 · 나사)도 섞여 있어 세는 수에서 빼지 않는다.
 //   · 양식에는 부품만 있지만 PCB · 메탈마스크도 함께 확인한다 — 조립에 똑같이 필요하다.
@@ -26,7 +29,10 @@ const firstText = (...texts: readonly string[]): string => texts.find((text) => 
 
 /** 견적서의 부품 줄 하나. */
 export interface SmtSheetPart {
+  /** BOM 의 자리 전부 — 부품 Case 의 행과 잇는 데 쓴다. 실장하는 자리는 ncRefs 를 뺀 것이다. */
   refs: string[];
+  /** 그 가운데 고객이 미실장으로 바꾼 자리(user_edits.nc_overrides). */
+  ncRefs: string[];
   name: string;
   mpn: string;
   mount: string;
@@ -54,14 +60,17 @@ export function readSmtWorkSheet(envelope: unknown, quantity: number | null): Sm
   const block = asRecord((Array.isArray(blocks) ? blocks : []).find((entry) => asRecord(entry).block === 'PARTS'));
   const lines = asRecord(block.detail).lines;
   const sides = header.assembly_sides;
+  const { ncRefs } = smtEnvelopeLineEdits(envelope);
   return {
     sets: asNumber(asRecord(header.quantities).total_set_qty) ?? quantity,
     sides: sides === 'SINGLE' || sides === 'DOUBLE' ? sides : null,
     maskSets: asNumber(header.metal_mask_sets),
     parts: (Array.isArray(lines) ? lines : []).map((raw) => {
       const line = asRecord(raw);
+      const refs = textList(line.refs);
       return {
-        refs: textList(line.refs),
+        refs,
+        ncRefs: refs.filter((ref) => ncRefs.has(ref)),
         name: asText(line.name),
         mpn: asText(line.mpn),
         mount: asText(line.mount),
@@ -184,7 +193,10 @@ function boardLine(kind: 'pcb' | 'stencil', need: number, source: SmtWorkBoardSo
   return { ...base, vendor, boughtQty: qty, leftQty: qty - need, state: stateOf(need, qty) };
 }
 
-/** 순수 — 작업지시서의 줄. PCB · 메탈마스크 다음에 견적서의 부품 줄 차례다. 미실장(NC) 줄은 따로, 번호는 부품 다음으로 잇는다. */
+/**
+ * 순수 — 작업지시서의 줄. PCB · 메탈마스크 다음에 견적서의 부품 줄 차례다. 미실장(NC) 줄은 따로, 번호는 부품 다음으로 잇는다.
+ * 한 줄에서 일부 자리만 미실장이면 남은 자리로 부품 줄을 만들고, 뺀 자리는 미실장 줄로도 적는다(이름은 '<부품 줄>-nc').
+ */
 export function buildSmtWorkLines(source: SmtWorkSource): { lines: AdminSmtWorkLineType[]; ncLines: AdminSmtWorkNcLineType[] } {
   const { sheet } = source;
   const sets = sheet.sets ?? 0;
@@ -199,15 +211,23 @@ export function buildSmtWorkLines(source: SmtWorkSource): { lines: AdminSmtWorkL
     if (part.refs.length === 0 && part.name === '' && part.mpn === '') return;
     const item = matched[index] ?? null;
     const packageName = firstText(part.package, asText(asRecord(item?.sourceRow).packageCode)) || null;
-    if (part.mount === 'NC') {
+    const refs = part.refs.filter((ref) => !part.ncRefs.includes(ref));
+    // 줄이 통째로 미실장인가 — 줄에 NC 로 오거나, 자리를 모두 미실장으로 바꿨다.
+    const allNc = part.mount === 'NC' || (part.refs.length > 0 && refs.length === 0);
+    if (allNc || part.ncRefs.length > 0) {
       // 사지 않는 부품이라 산 품번이 없다 — BOM 에 적힌 이름으로 적는다(「견적」 탭의 NC 줄과 같은 말).
-      ncLines.push({ key: `l${String(index)}`, partNo: firstText(part.name, part.mpn) || '(이름 없음)', refs: part.refs, package: packageName });
-      return;
+      ncLines.push({
+        key: allNc ? `l${String(index)}` : `l${String(index)}-nc`,
+        partNo: firstText(part.name, part.mpn) || '(이름 없음)',
+        refs: allNc ? part.refs : part.ncRefs,
+        package: packageName,
+      });
     }
+    if (allNc) return;
     no += 1;
     // 금액이 큰 발주가 그 줄의 얼굴이다(품번 · 단가).
     const orders = [...(item === null ? [] : (bought.get(String(item.id)) ?? []))].sort((a, b) => b.qty * b.unitPrice - a.qty * a.unitPrice);
-    const need = part.refs.length > 0 ? part.refs.length * sets : Math.round(part.qty ?? 0);
+    const need = refs.length > 0 ? refs.length * sets : Math.round(part.qty ?? 0);
     const customer = !source.partsRequested || part.supply === 'CUSTOMER' || item?.fulfillment === 'customer_supply';
     const qty = orders.reduce((sum, order) => sum + Math.max(0, order.qty - order.shortageQty), 0);
     const partNo =
@@ -225,9 +245,9 @@ export function buildSmtWorkLines(source: SmtWorkSource): { lines: AdminSmtWorkL
       mount: part.mount === 'THT' ? 'THT' : 'SMT',
       partNo,
       bomName: part.name === '' || part.name === partNo ? null : part.name,
-      refs: part.refs,
+      refs,
       package: packageName,
-      setQty: part.refs.length,
+      setQty: refs.length,
       needQty: need,
       supply: customer ? 'customer' : 'turnkey',
       boughtQty: customer ? null : qty,

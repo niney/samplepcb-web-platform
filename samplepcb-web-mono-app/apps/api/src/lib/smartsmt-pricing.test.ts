@@ -282,7 +282,7 @@ describe('보낸 견적과 트랙', () => {
     shop.smtShopLinkOf.mockResolvedValue({ state: 'cart', ctId: 501 });
     db.spSmtOrder.findUnique.mockResolvedValue(order({ ctId: 501 }));
     expect(await unconfirmSmtQuote(7n, 'pcb 확정가 변경', log)).toBe(true);
-    expect(db.spSmtReview.updateMany).toHaveBeenCalledWith({ where: { quoteRefId: 71n, status: 'confirmed' }, data: { status: 'draft', confirmedAt: null } });
+    expect(db.spSmtReview.updateMany).toHaveBeenCalledWith({ where: { quoteRefId: 71n, status: 'confirmed' }, data: { status: 'draft', confirmedAt: null, confirmedEnvelope: null } });
     expect(shop.releaseSmtCart).toHaveBeenCalledTimes(1);
   });
 

@@ -8,7 +8,7 @@ const { db } = vi.hoisted(() => ({
 vi.mock('./prisma', () => ({ prisma: db }));
 vi.mock('./file-server', () => ({ downloadFromFileServer: vi.fn(), uploadToFileServer: vi.fn(), deleteFromFileServer: vi.fn() }));
 
-const { loadSmtPcbSpecEdits, sameSmtPeerSpec, smtPcbSpecEdits } = await import('./smartsmt-pcb-spec');
+const { confirmedPcbSpecEdits, loadSmtPcbSpecEdits, sameSmtPeerSpec, smtPcbSpecEdits } = await import('./smartsmt-pcb-spec');
 const { smtPcbSpecOf } = await import('./smartsmt-parts');
 
 // 실제로 받은 버전 "17" Advance 견적서의 사양 칸(주문 75e605c6abc3) — 크기 · 수량은 header.pcb_spec 에만 있다.
@@ -119,6 +119,21 @@ describe('보낸 견적을 풀 만큼 사양이 달라졌는가', () => {
     expect(sameSmtPeerSpec(spec, { ...spec, surfaceFinish: 'enig' })).toBe(false);
     expect(sameSmtPeerSpec(spec, { ...spec, surfaceFinish: '' })).toBe(false);
     expect(sameSmtPeerSpec({}, null)).toBe(true);
+  });
+});
+
+describe('확정 견적서의 저장본에서 읽기 (§28)', () => {
+  it('저장본의 staff_edits 가 말하는 사양 칸만 — 고객 값은 받은 견적서에서', () => {
+    const received = { header: { user_edits: { pcb_spec_inputs: { surfaceFinish: 'HASL(lead)', layers: 4 } } } };
+    const confirmed = {
+      header: { user_edits: { pcb_spec_inputs: { surfaceFinish: 'ENIG', layers: 4, cutting: 'V-Cut' } } },
+      staff_edits: ['quote.lines[code=SMT-P03].amount', 'header.user_edits.pcb_spec_inputs.surfaceFinish', 'header.user_edits.pcb_spec_inputs.cutting', 'header.user_edits.pcb_spec_inputs.none'].map((path) => ({ path, note: null })),
+    };
+    expect(confirmedPcbSpecEdits(confirmed, received)).toEqual([
+      { key: 'surfaceFinish', value: 'ENIG', received: 'HASL(lead)' },
+      { key: 'cutting', value: 'V-Cut', received: null },
+    ]);
+    expect(confirmedPcbSpecEdits({}, received)).toEqual([]);
   });
 });
 

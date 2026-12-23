@@ -159,6 +159,26 @@ export function smtPcbSpecEdits(envelope: unknown, spec: unknown): SmartsmtPcbSp
   });
 }
 
+const PCB_SPEC_PATH = 'header.user_edits.pcb_spec_inputs.';
+
+/**
+ * 순수 — 확정 견적서의 저장본(§28)에 실린, 담당자가 고친 PCB 사양. 결제한 견적은 이 값으로 보인다 — 그 뒤 진행 건의 사양이 바뀌어도 그대로다.
+ * 고친 칸은 저장본의 staff_edits 가 말하고, 고객이 보낸 값은 받은 견적서에서 읽는다.
+ */
+export function confirmedPcbSpecEdits(confirmed: unknown, envelope: unknown): SmartsmtPcbSpecEditType[] {
+  const root = asRecord(confirmed);
+  const saved = asRecord(asRecord(asRecord(root.header).user_edits).pcb_spec_inputs);
+  const received = readSmartsmtPcbSpec(envelope).spec;
+  const valueOf = (value: unknown): PeerValue | null => (typeof value === 'string' || typeof value === 'number' ? value : null);
+  return (Array.isArray(root.staff_edits) ? root.staff_edits : []).flatMap((entry: unknown): SmartsmtPcbSpecEditType[] => {
+    const path = asRecord(entry).path;
+    if (typeof path !== 'string' || !path.startsWith(PCB_SPEC_PATH)) return [];
+    const key = path.slice(PCB_SPEC_PATH.length);
+    const value = valueOf(saved[key]);
+    return value === null ? [] : [{ key, value, received: valueOf(received[key]) }];
+  });
+}
+
 /** SmartSMT 에 전하는 칸만 놓고 보면 두 사양이 같은가 — 다르면 이미 보낸 견적을 풀어 다시 보내게 한다(§27.3). */
 export function sameSmtPeerSpec(a: unknown, b: unknown): boolean {
   const [left, right] = [asRecord(a), asRecord(b)];

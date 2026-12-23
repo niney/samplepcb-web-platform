@@ -40,6 +40,7 @@ export const AdminSmtWorkLine = z.object({
   partNo: z.string(),
   /** BOM 에 적힌 이름 — 품번과 다를 때만. */
   bomName: z.string().nullable(),
+  /** 실장하는 자리 — 고객이 미실장으로 바꾼 자리는 뺐다(그 자리는 ncLines 에 있다). */
   refs: z.array(z.string()),
   package: z.string().nullable(),
   /** 보드 1장에 드는 수. PCB · 메탈마스크는 null. */

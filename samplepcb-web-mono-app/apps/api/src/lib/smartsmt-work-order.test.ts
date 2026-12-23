@@ -12,6 +12,7 @@ type PoItem = Source['poItems'][number];
 
 const part = (refs: string[], over: Partial<Part> = {}): Part => ({
   refs,
+  ncRefs: [],
   name: '100nF',
   mpn: 'CL05B104KO5NNNC',
   mount: 'SMT',
@@ -70,7 +71,15 @@ describe('견적서 읽기', () => {
     const sheet = readSmtWorkSheet(envelope, 20);
     expect(sheet).toMatchObject({ sets: 22, sides: 'DOUBLE', maskSets: 2 });
     expect(sheet.parts).toHaveLength(2);
-    expect(sheet.parts[0]).toEqual({ refs: ['R1', 'R2'], name: '10K', mpn: 'RC0402', mount: 'SMT', match: 'EXCLUDED', supply: 'CUSTOMER', qty: 44, unitPrice: 1.5, package: '0402' });
+    expect(sheet.parts[0]).toEqual({ refs: ['R1', 'R2'], ncRefs: [], name: '10K', mpn: 'RC0402', mount: 'SMT', match: 'EXCLUDED', supply: 'CUSTOMER', qty: 44, unitPrice: 1.5, package: '0402' });
+  });
+
+  it('고객이 미실장으로 바꾼 자리(nc_overrides)를 줄마다 표시한다 — true 인 것만, refs 는 그대로 둔다', () => {
+    const envelope = {
+      header: { user_edits: { nc_overrides: { U20: true, U16: false, X9: true } } },
+      quote: { integrated: { blocks: [{ block: 'PARTS', detail: { lines: [{ refs: ['U16', 'U20'], mount: 'SMT' }, { refs: ['C1'], mount: 'SMT' }] } }] } },
+    };
+    expect(readSmtWorkSheet(envelope, 6).parts.map((row) => [row.refs, row.ncRefs])).toEqual([[['U16', 'U20'], ['U20']], [['C1'], []]]);
   });
 
   it('모르는 모양 — 비우고, 작업수량은 견적의 수량으로 읽는다', () => {
@@ -125,6 +134,21 @@ describe('작업지시서의 줄', () => {
     expect(lines.filter((line) => line.kind === 'part')).toEqual([expect.objectContaining({ key: 'l2', no: 1, mount: 'THT' })]);
     expect(ncLines).toEqual([{ key: 'l0', no: 2, partNo: '0R_NI', refs: ['R9', 'R10'], package: '0402' }]);
     expect(smtWorkProgressOf(lines).total, 'PCB · 메탈마스크 · J1').toBe(3);
+  });
+
+  it('한 줄에서 일부 자리만 미실장 — 그 자리를 빼고 세고, 뺀 자리는 미실장 줄로 적는다. 자리가 모두 빠지면 통째로 미실장이다', () => {
+    const parts = [part(['U16', 'U20'], { ncRefs: ['U20'], qty: 50, name: 'LDO' }), part(['R1', 'R2'], { ncRefs: ['R1', 'R2'], name: '10K' }), part(['C1'])];
+    // 부품 Case 의 행에는 BOM 의 자리가 그대로 있다 — 자리를 빼고 견주면 이어지지 않는다.
+    const items = [item(1, ['U16', 'U20'], { mpn: 'LDO-1' }), item(2, ['R1', 'R2']), item(3, ['C1'])];
+    const { lines, ncLines } = build({ items, poItems: [bought(1, 6, { mpn: 'LDO-1' }), bought(3, 6)] }, parts);
+    const [ldo, cap] = lines.filter((line) => line.kind === 'part');
+    expect(ldo, '줄의 qty(최소 주문 수량)가 아니라 남은 자리 × 작업수량').toMatchObject({ key: 'l0', no: 1, refs: ['U16'], setQty: 1, needQty: 6, boughtQty: 6, leftQty: 0, state: 'ok' });
+    expect(cap).toMatchObject({ key: 'l2', no: 2, refs: ['C1'] });
+    expect(ncLines).toEqual([
+      { key: 'l0-nc', no: 3, partNo: 'LDO', refs: ['U20'], package: '0402' },
+      { key: 'l1', no: 4, partNo: '10K', refs: ['R1', 'R2'], package: '0402' },
+    ]);
+    expect(smtWorkProgressOf(lines).total, 'PCB · 메탈마스크 · 부품 둘').toBe(4);
   });
 
   it('산 것이 모자라다 · 발주가 없다 — 협력사가 신고한 부족분은 빼고 대체 발주는 더한다', () => {
