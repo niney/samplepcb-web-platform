@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { createConnection } from 'mysql2/promise';
 import type { RowDataPacket } from 'mysql2/promise';
-import { apiDirectory, createDatabaseSnapshot, databaseTarget, prismaExecutable } from './db-snapshot';
+import { apiDirectory, createDatabaseSnapshot, databaseTarget, prismaExecutable, pruneDatabaseSnapshots, SNAPSHOT_KEEP } from './db-snapshot';
 
 interface MigrationRow extends RowDataPacket { migration_name: string }
 interface ExistsRow extends RowDataPacket { count: number }
@@ -58,5 +58,12 @@ export async function prepareDatabase(options: { localOnly?: boolean; codeRef?: 
     try { if (pending.length > 0) await runPrisma(['migrate', 'deploy']); }
     catch (error) { throw new Error(`DB 마이그레이션 실패. 백업: ${snapshot}`, { cause: error }); }
     await preparePrismaClient();
+    // 배포에서만, 새 백업과 DB 변경이 모두 끝난 뒤에 정리한다. 정리에 실패해도 배포는 계속한다.
+    if (options.alwaysBackup) {
+      try {
+        const removed = await pruneDatabaseSnapshots({ database: target.database, latest: snapshot });
+        if (removed.length > 0) process.stdout.write(`오래된 자동 백업 ${String(removed.length)}개 삭제(최근 ${String(SNAPSHOT_KEEP)}개 보관):\n${removed.map((folder) => `  ${folder}`).join('\n')}\n`);
+      } catch (error) { process.stdout.write(`⚠ 오래된 백업을 정리하지 못했습니다(배포는 계속): ${error instanceof Error ? error.message : String(error)}\n`); }
+    }
   } finally { await lock.query('SELECT RELEASE_LOCK(?)', [name]).catch(() => undefined); await lock.end(); }
 }

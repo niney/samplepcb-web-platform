@@ -1,9 +1,9 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
@@ -110,6 +110,38 @@ export async function inspectDatabaseSnapshot(folder: string, target?: DatabaseT
   const archive = join(folder, manifest.archive);
   if ((await stat(archive)).size !== manifest.bytes || await fileHash(archive) !== manifest.sha256) throw new Error('백업 파일 크기 또는 SHA-256이 일치하지 않습니다. DB는 변경하지 않았습니다');
   return manifest;
+}
+
+// 배포가 자동으로 만든 백업만 이 이름이다. before-restore·before-legacy-reset·manual 등은 사람이 정리한다.
+const AUTOMATIC_SNAPSHOT = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-before-(?:deploy|migration)-[a-f0-9]{6}$/;
+const SNAPSHOT_FILES = new Set(['database.sql.gz', 'manifest.json', 'backup-error.log']);
+export const SNAPSHOT_KEEP = 10;
+
+async function isAutomaticSnapshot(folder: string, database: string): Promise<boolean> {
+  try {
+    // 사람이 다른 파일을 넣어 둔 폴더와 온전하지 않은 백업은 지우지도, 남길 개수에 세지도 않는다.
+    if ((await readdir(folder)).some((name) => !SNAPSHOT_FILES.has(name))) return false;
+    const manifest = SnapshotManifest.parse(JSON.parse(await readFile(join(folder, 'manifest.json'), 'utf8')) as unknown);
+    return manifest.database === database && (await stat(join(folder, manifest.archive))).size === manifest.bytes;
+  } catch { return false; }
+}
+
+/** 같은 DB의 자동 백업을 최근 keep개만 남긴다. latest(방금 만든 백업)가 목록에 없으면 아무것도 지우지 않는다. */
+export async function pruneDatabaseSnapshots(options: { database: string; latest: string; keep?: number }): Promise<string[]> {
+  const keep = options.keep ?? SNAPSHOT_KEEP;
+  if (!Number.isInteger(keep) || keep < 1) throw new Error('남길 백업 수는 1 이상이어야 합니다');
+  const directory = dirname(resolve(options.latest));
+  // 이름이 UTC 시각으로 시작하므로 이름순이 시간순이다. isDirectory는 링크를 따라가지 않는다.
+  const names = (await readdir(directory, { withFileTypes: true })).filter((entry) => entry.isDirectory() && AUTOMATIC_SNAPSHOT.test(entry.name)).map((entry) => entry.name).sort().reverse();
+  const snapshots: string[] = [];
+  for (const name of names) if (await isAutomaticSnapshot(join(directory, name), options.database)) snapshots.push(name);
+  if (!snapshots.slice(0, keep).includes(basename(options.latest))) return [];
+  const removed: string[] = [];
+  for (const name of snapshots.slice(keep)) {
+    await rm(join(directory, name), { recursive: true });
+    removed.push(name);
+  }
+  return removed;
 }
 
 // dump의 INSERT는 한 줄이며, 루틴은 DELIMITER 블록 안에 있다. 나머지 SQL의 전체 크기를
