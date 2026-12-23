@@ -1002,6 +1002,11 @@
 .sp-quotes--fig .sp-cart-meta { margin: 12px 0 0; gap: 4px 10px; align-items: center; font-size: 14px; color: var(--acc-muted, #666); }
 .sp-quotes--fig .sp-cart-meta span + span::before { content: "|"; display: inline; width: auto; height: auto; margin: 0 10px 0 0; background: none; vertical-align: 0; color: var(--acc-muted, #666); }
 .sp-quotes--fig .sp-cart-meta .sp-ico { margin-right: 6px; }
+/* 메타 줄 아래 — SMT 의뢰의 화면 골라 열기(PCB · PART · SMT · Order · 견적서). 시안에 없는 기능 */
+.sp-quotes--fig .sp-smt__views { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 10px 0 0; font-size: 13px; line-height: 1.3; color: var(--acc-muted, #666); }
+.sp-quotes--fig .sp-smt__views span { margin-right: 4px; }
+.sp-quotes--fig .sp-smt__views a { padding: 3px 8px; border: 1px solid #d8d8d8; border-radius: 4px; background: #fff; color: var(--acc-text, #141e34); text-decoration: none; }
+.sp-quotes--fig .sp-smt__views a:hover, .sp-quotes--fig .sp-smt__views a:focus-visible { border-color: var(--acc-primary, #1e64fd); color: var(--acc-primary, #1e64fd); }
 
 /* 우측 금액 칸 — 금액 18 Bold · VAT포함 11 · 배지 pill(단계별 색 유지) */
 .sp-quotes--fig .sp-quotes__item > .sp-cart-calc { gap: 4px; min-width: 110px; padding-left: 16px; align-items: flex-end; }

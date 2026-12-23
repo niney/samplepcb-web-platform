@@ -11,6 +11,7 @@ const { db } = vi.hoisted(() => ({
     spFile: { findMany: vi.fn() },
     spSmtPart: { findFirst: vi.fn() },
     spBomQuoteItem: { findMany: vi.fn() },
+    spOrderSpec: { findUnique: vi.fn() },
   },
 }));
 const { shopLink } = vi.hoisted(() => ({ shopLink: vi.fn() }));
@@ -19,7 +20,7 @@ vi.mock('./file-server', () => ({ uploadToFileServer: vi.fn(), deleteFromFileSer
 // 주문 상태는 카트 줄에서 읽는다 — 흉내로 바꾼다(판정은 smartsmt-shop-order.test.ts 가 본다).
 vi.mock('./smartsmt-shop-order', async (original) => ({ ...(await original<typeof SmartsmtShopOrder>()), smtShopLinkOf: shopLink }));
 
-const { liveSmtOrderRequest, listSmtOrdersOf, loadSmtOrderForCart, loadSmtOrderOf, requestSmtOrder, smartsmtOpenUrl, smtOrderTitle } =
+const { liveSmtOrderRequest, listSmtOrdersOf, loadSmtOrderForCart, loadSmtOrderOf, requestSmtOrder, smtOrderTitle } =
   await import('./smartsmt-orders');
 
 const at = (iso: string): Date => new Date(iso);
@@ -59,6 +60,7 @@ beforeEach(() => {
   db.spFile.findMany.mockResolvedValue([]);
   db.spSmtPart.findFirst.mockResolvedValue(null);
   db.spBomQuoteItem.findMany.mockResolvedValue([]);
+  db.spOrderSpec.findUnique.mockResolvedValue(null);
   db.spSmtOrder.update.mockResolvedValue({});
   shopLink.mockResolvedValue(null);
 });
@@ -263,7 +265,9 @@ describe('SMT 의뢰 — 바꾼 부품을 확정 견적서에 싣기 (§14.2)', 
     db.spBomQuoteItem.findMany.mockResolvedValue(
       caseRows({ 2: { mpn: 'STM32G031F6P6', selectedOffer: { supplier: 'mouser', supplierSku: '511-STM32G031F6P6' } } }),
     );
-    expect(await editsOf()).toEqual([...AMOUNTS.slice(0, 1), `${LINES}[row_idx=2].mpn`, `${LINES}[row_idx=2].supplier`, `${LINES}[row_idx=2].supplier_sku`, ...AMOUNTS.slice(1)]);
+    // 제조사는 그대로지만 네 칸을 함께 싣는다(§27.1).
+    const part = ['mpn', 'manufacturer', 'supplier', 'supplier_sku'].map((key) => `${LINES}[row_idx=2].${key}`);
+    expect(await editsOf()).toEqual([...AMOUNTS.slice(0, 1), ...part, ...AMOUNTS.slice(1)]);
     expect(db.spSmtPart.findFirst.mock.calls[0]?.[0]).toMatchObject({ where: { orderRefId: 7n, kind: 'parts' } });
   });
 
@@ -274,6 +278,20 @@ describe('SMT 의뢰 — 바꾼 부품을 확정 견적서에 싣기 (§14.2)', 
     db.spBomQuoteItem.findMany.mockResolvedValue(caseRows({ 2: { mpn: 'OTHER' } }));
     expect(await editsOf()).toEqual(AMOUNTS);
     db.spSmtPart.findFirst.mockRejectedValue(new Error('db down'));
+    expect(await editsOf()).toEqual(AMOUNTS);
+  });
+
+  it('PCB 진행 건에서 고친 사양을 함께 싣는다 — 읽지 못해도 확정 견적서는 내준다 (§27.3)', async () => {
+    db.spSmtOrder.findFirst.mockResolvedValue(order());
+    db.spSmtPart.findFirst.mockImplementation(({ where }: { where: { kind: string } }) =>
+      Promise.resolve(where.kind === 'pcb' ? { refId: 21485n, quoteRefId: 70n } : null),
+    );
+    db.spOrderSpec.findUnique.mockResolvedValue({ status: 'active', specJson: { surfaceFinish: 'enig', layers: '4', pcbThickness: '1.6' } });
+    const detail = await loadSmtOrderOf('hong123', 'o1');
+    expect(await editsOf()).toEqual(['header.user_edits.pcb_spec_inputs.surfaceFinish', ...AMOUNTS]);
+    expect(detail?.confirmedEnvelope).toMatchObject({ header: { user_edits: { pcb_spec_inputs: { surfaceFinish: 'ENIG', layers: 4 } } } });
+    expect(detail?.envelope).toMatchObject({ header: { user_edits: { pcb_spec_inputs: { surfaceFinish: 'HASL(lead)' } } } });
+    db.spOrderSpec.findUnique.mockRejectedValue(new Error('db down'));
     expect(await editsOf()).toEqual(AMOUNTS);
   });
 
@@ -388,19 +406,5 @@ describe('SMT 의뢰 — 고객의 주문 요청 (§14.3)', () => {
     expect(await ask()).toMatchObject({ ok: true });
     shopLink.mockRejectedValue(new Error('g5 down'));
     expect(await ask()).toMatchObject({ ok: true });
-  });
-});
-
-describe('SmartSMT 화면으로 가는 주소', () => {
-  it('기본은 SmartSMT 의 열기 주소(/open), 설정이 있으면 그것을, SmartSMT 주소가 없으면 null', () => {
-    const base = { SMARTSMT_BASE_URL: 'https://smteyes.samplepcb.co.kr/' };
-    expect(smartsmtOpenUrl('a b/1', base)).toBe('https://smteyes.samplepcb.co.kr/open?order=a%20b%2F1');
-    expect(
-      smartsmtOpenUrl('o1', { ...base, SMARTSMT_OPEN_URL_TEMPLATE: 'https://other.example/view/{order_id}' }),
-    ).toBe('https://other.example/view/o1');
-    // 자리 표시가 없거나 http(s) 주소가 아닌 설정은 쓰지 않는다.
-    expect(smartsmtOpenUrl('o1', { ...base, SMARTSMT_OPEN_URL_TEMPLATE: 'https://x.test/open' })).toBe('https://smteyes.samplepcb.co.kr/open?order=o1');
-    expect(smartsmtOpenUrl('o1', { ...base, SMARTSMT_OPEN_URL_TEMPLATE: 'javascript:alert({order_id})' })).toBe('https://smteyes.samplepcb.co.kr/open?order=o1');
-    expect(smartsmtOpenUrl('o1', {})).toBeNull();
   });
 });

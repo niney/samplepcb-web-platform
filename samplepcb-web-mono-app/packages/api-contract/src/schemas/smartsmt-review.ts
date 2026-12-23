@@ -460,12 +460,48 @@ export interface SmartsmtStaffEdit {
   note: string | null;
 }
 
+/**
+ * 담당자가 고친 PCB 사양 한 칸(docs/SMARTSMT_INTEGRATION.md §27.3) — 그 의뢰의 PCB 진행 건에서 고친 값을 smteyes 의 칸 이름 · 값으로 옮긴 것.
+ * 칸 이름은 견적서의 `header.user_edits.pcb_spec_inputs` 와 같다. 값은 글자(64자 이하) 또는 수만 — SmartSMT 는 모르는 칸이나 꼴이 틀린 값이
+ * 하나라도 있으면 그 의뢰의 담당자 값 전체를 버린다. 옮기고 거르는 일은 서버(lib/smartsmt-pcb-spec.ts)가 한다.
+ */
+export const SmartsmtPcbSpecEdit = z.object({
+  key: z.string(),
+  value: z.union([z.string(), z.number()]),
+  /** 고객이 보낸 값. 오지 않은 칸이면 null. */
+  received: z.union([z.string(), z.number()]).nullable(),
+});
+export type SmartsmtPcbSpecEditType = z.infer<typeof SmartsmtPcbSpecEdit>;
+
 export interface SmartsmtReviewToApply extends SmartsmtSheetEdits {
   customerNote: string;
   /** 확정한 시각(ISO 8601). */
   reviewedAt: string;
   /** 담당자가 바꾼 부품(부품 파트의 지금 선택). 주지 않으면 부품 줄의 품번 · 제조사 · 판매처는 받은 값 그대로다. */
   partSelections?: readonly SmartsmtPartSelection[];
+  /** 담당자가 고친 PCB 사양(PCB 진행 건의 지금 사양). 주지 않으면 사양은 받은 값 그대로다. */
+  pcbSpec?: readonly SmartsmtPcbSpecEditType[];
+}
+
+const PCB_SPEC_PATH = 'header.user_edits.pcb_spec_inputs';
+
+/**
+ * 고친 PCB 사양을 견적서(사본)의 `header.user_edits.pcb_spec_inputs` 에 적고 그 위 칸(user_edits)을 준다. 고친 것이 없으면 null.
+ * 두께는 글자 칸(pcbThickness)만 고친 칸이다 — 숫자 칸(thickness)은 따라 바뀐 값이라 함께 맞추되 고친 칸으로 세지 않는다(SmartSMT 도 그렇게 맞춘다).
+ */
+function writePcbSpec(root: Json, edits: readonly SmartsmtPcbSpecEditType[]): Json | null {
+  if (edits.length === 0) return null;
+  const header = isJson(root.header) ? root.header : {};
+  root.header = header;
+  const userEdits = isJson(header.user_edits) ? header.user_edits : {};
+  header.user_edits = userEdits;
+  const spec = isJson(userEdits.pcb_spec_inputs) ? userEdits.pcb_spec_inputs : {};
+  userEdits.pcb_spec_inputs = spec;
+  for (const { key, value } of edits) {
+    spec[key] = value;
+    if (key === 'pcbThickness' && Number.isFinite(Number(value))) spec.thickness = Number(value);
+  }
+  return userEdits;
 }
 
 const PARTS_LINES_PATH = `quote.integrated.blocks[block=${SMARTSMT_PARTS_BLOCK}].detail.lines`;
@@ -488,12 +524,15 @@ const optionalText = (value: unknown): string | null => (textOf(value) === '' ? 
  *   quote.integrated.totals.supply_price · vat · total         다시 계산한 통합 합계
  *   quote.quote_status=CALCULATED, quote.unknown_lines=[], quote.integrated.blocked_by=[]
  *   PARTS 블록의 detail.lines[] (담당자가 부품을 바꾼 줄만)     mpn · manufacturer · supplier · supplier_sku — review.partSelections 를 줬을 때
+ *   header.user_edits.pcb_spec_inputs (담당자가 고친 칸만)      review.pcbSpec 을 줬을 때(§27.3)
  *   맨 위 review_status=CONFIRMED · customer_note · reviewed_at
  *   맨 위 staff_edits                                          담당자가 직접 고친 칸의 경로 목록(§14.1) — 고친 것이 없으면 빈 목록
  * 그 밖의 칸(header · estimated_* · 경고 · 가격 없는 부품 줄 …)은 받은 값 그대로다.
  *
- * staff_edits 에는 **받은 값과 달라진, 직접 고친 칸**만 싣는다: 줄 금액 · 블록 금액(트랙의 확정가로 채운 PCB · 부품 블록 포함) ·
- * 부품 줄의 수량 · 단가 · 바꾼 부품의 네 칸. 거기서 따라 바뀐 값(소계 · 합계 · 부품 줄 금액)은 싣지 않는다.
+ * staff_edits 에는 **받은 값과 달라진, 직접 고친 칸**만 싣는다: PCB 사양 · 줄 금액 · 블록 금액(트랙의 확정가로 채운 PCB · 부품 블록 포함) ·
+ * 부품 줄의 수량 · 단가 · 바꾼 부품. 거기서 따라 바뀐 값(소계 · 합계 · 부품 줄 금액)은 싣지 않는다.
+ * 바꾼 부품은 네 칸(품번 · 제조사 · 판매처 · 판매처 번호)의 경로를 **함께** 싣는다 — SmartSMT 는 네 칸이 다 적힌 줄만 작업 화면에 얹는다(§27.1).
+ * 그래서 판매처가 그대로인 교체도 판매처 칸이 실린다.
  * 부품 줄은 `row_idx` 로 고른다 — `row_idx` 가 없는 줄(버전 "14" 이하)은 값은 고치되 경로는 싣지 않는다.
  */
 export function applySmartsmtReview(envelope: unknown, review: SmartsmtReviewToApply): Record<string, unknown> {
@@ -508,6 +547,9 @@ export function applySmartsmtReview(envelope: unknown, review: SmartsmtReviewToA
     staffEdits.push({ path, note: null });
   };
   const selections = new Map((review.partSelections ?? []).map((pick) => [pick.rowIdx, pick]));
+
+  const pcbSpec = review.pcbSpec ?? [];
+  if (writePcbSpec(root, pcbSpec) !== null) for (const { key } of pcbSpec) edited(`${PCB_SPEC_PATH}.${key}`);
 
   const quote = isJson(root.quote) ? root.quote : {};
   root.quote = quote;
@@ -598,22 +640,21 @@ export function applySmartsmtReview(envelope: unknown, review: SmartsmtReviewToA
           // 담당자가 부품을 바꿨으면 그 줄의 품번 · 제조사 · 판매처를 지금 고른 부품으로 고친다(§14.2).
           const pick = rowIdx === null ? undefined : selections.get(rowIdx);
           if (pick === undefined || at === null) continue;
-          if (textOf(line.mpn) !== textOf(pick.mpn)) {
-            line.mpn = textOf(pick.mpn);
-            edited(`${at}.mpn`);
-          }
-          if (textOf(line.manufacturer) !== textOf(pick.manufacturer)) {
-            line.manufacturer = textOf(pick.manufacturer);
-            edited(`${at}.manufacturer`);
-          }
-          if (optionalText(line.supplier) !== optionalText(pick.supplier)) {
-            line.supplier = optionalText(pick.supplier);
-            edited(`${at}.supplier`);
-          }
-          if (optionalText(line.supplier_sku) !== optionalText(pick.supplierSku)) {
-            line.supplier_sku = optionalText(pick.supplierSku);
-            edited(`${at}.supplier_sku`);
-          }
+          const chosen = {
+            mpn: textOf(pick.mpn),
+            manufacturer: textOf(pick.manufacturer),
+            supplier: optionalText(pick.supplier),
+            supplier_sku: optionalText(pick.supplierSku),
+          };
+          const samePart =
+            textOf(line.mpn) === chosen.mpn &&
+            textOf(line.manufacturer) === chosen.manufacturer &&
+            optionalText(line.supplier) === chosen.supplier &&
+            optionalText(line.supplier_sku) === chosen.supplier_sku;
+          if (samePart) continue;
+          // 한 칸만 달라졌어도 네 칸을 다 적는다 — SmartSMT 는 하나라도 빠진 줄을 고객 부품 그대로 둔다(§27.1).
+          Object.assign(line, chosen);
+          for (const key of Object.keys(chosen)) edited(`${at}.${key}`);
         }
         if (parts.editedCount > 0 && typeof detail.items_total_krw === 'number') {
           detail.items_total_krw = Math.max(0, detail.items_total_krw + parts.sum - parts.originalSum);
@@ -660,6 +701,37 @@ export interface SmartsmtDraftToApply {
   edits: SmartsmtSheetEdits;
   /** 트랙이 정하는 블록 이름 · 견적 줄 코드(STN-01, §19) — 값이 같아도 원래 값을 남긴다(카드가 "확정가"라고 말하게). */
   tracked: readonly string[];
+  /** 담당자가 고친 PCB 사양(§27.3) — 고친 칸의 고객 값은 user_edits 의 SMARTSMT_SOURCE_KEY 에 남긴다. */
+  pcbSpec?: readonly SmartsmtPcbSpecEditType[];
+}
+
+/**
+ * 견적서가 실어 온 PCB 사양 — smteyes 의 칸 이름 그대로. 서버(PCB 진행 건 만들기 · 고친 칸 찾기)와 관리자 화면(「PCB 제작」)이 함께 쓴다(§27.2).
+ * 고객 사양(`header.user_edits.pcb_spec_inputs`, 버전 "17" 부터 늘 온다)이 먼저고, 없으면 PCB 블록의 `price_inputs`(가격을 물은 값)다.
+ * 거기 없는 칸은 `header.pcb_spec`(버전 "16"~)에서 채운다 — 버전 "17" 부터 **크기와 수량은 거기에만** 온다.
+ */
+export function readSmartsmtPcbSpec(envelope: unknown): {
+  /** 어느 칸에서 읽었나(채운 칸은 빼고). 아무 데도 없으면 null. */
+  from: 'pcb_spec_inputs' | 'price_inputs' | 'pcb_spec' | null;
+  spec: Readonly<Record<string, unknown>>;
+} {
+  const header = asRecord(asRecord(envelope).header);
+  const block = asList(asRecord(asRecord(asRecord(envelope).quote).integrated).blocks).find((entry) => asRecord(entry).block === 'PCB');
+  const customer = asRecord(asRecord(header.user_edits).pcb_spec_inputs);
+  const asked = asRecord(asRecord(asRecord(block).detail).price_inputs);
+  const priced = asRecord(header.pcb_spec);
+  const isFilled = (box: Json): boolean => Object.keys(box).length > 0;
+  const from = isFilled(customer) ? 'pcb_spec_inputs' : isFilled(asked) ? 'price_inputs' : isFilled(priced) ? 'pcb_spec' : null;
+  const sent = from === 'pcb_spec_inputs' ? customer : from === 'price_inputs' ? asked : {};
+  const isEmpty = (value: unknown): boolean => value === undefined || value === null || value === '';
+  return { from, spec: { ...sent, ...Object.fromEntries(Object.entries(priced).filter(([key]) => isEmpty(sent[key]))) } };
+}
+
+/** 반영본에서 고친 PCB 사양 칸 → 고객이 보낸 값(오지 않은 칸이면 null). 고친 것이 없거나 받은 견적서면 빈 객체. */
+export function readSmartsmtPcbSpecSource(envelope: unknown): Readonly<Record<string, unknown>> {
+  const header = isJson(envelope) && isJson(envelope.header) ? envelope.header : {};
+  const source = isJson(header.user_edits) ? header.user_edits[SMARTSMT_SOURCE_KEY] : undefined;
+  return isJson(source) && isJson(source.pcb_spec_inputs) ? source.pcb_spec_inputs : {};
 }
 
 /** 받은 견적서에 고친 금액 · 트랙의 확정가를 넣은 사본(반영본). 받은 견적서는 바꾸지 않는다. 순수 함수. */
@@ -671,6 +743,12 @@ export function applySmartsmtDraft(envelope: unknown, draft: SmartsmtDraftToAppl
   const totals = computeSmartsmtSheet(input, edits);
   const parts = computeSmartsmtParts(input, edits);
   const sets = readSmartsmtSetQty(root);
+
+  const pcbSpec = draft.pcbSpec ?? [];
+  const userEdits = writePcbSpec(root, pcbSpec);
+  if (userEdits !== null) {
+    userEdits[SMARTSMT_SOURCE_KEY] = { pcb_spec_inputs: Object.fromEntries(pcbSpec.map(({ key, received }) => [key, received])) };
+  }
 
   const quote = isJson(root.quote) ? root.quote : {};
   root.quote = quote;

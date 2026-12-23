@@ -85,6 +85,7 @@ import {
 import { isBomQuoteAdminEditable } from '@sp/utils';
 import { isServiceMbId } from '../lib/service-actor';
 import { SMT_BOM_OWNER_MB_ID, loadSmtParentCtIds, loadSmtTags } from '../lib/smartsmt-part-gate';
+import { unconfirmSmtQuoteOfPart } from '../lib/smartsmt-pricing';
 
 // ── /api/admin/bom-quotes — 고객 BOM 견적요청 검토 (requireAdmin) ─────────────
 // 1차 범위: 목록·상세·상태 전이·확정가(운송료/관리비/총액)·메모·원본 다운로드.
@@ -609,6 +610,8 @@ export const adminBomQuoteRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
       return reply.status(409).send(errors[result]);
     }
 
+    // SMT 의뢰의 부품 파트면(§27.3) 이미 보낸 SMT 견적을 푼다 — 다시 확정해야 바뀐 부품이 고객 화면에 간다.
+    await unconfirmSmtQuoteOfPart('bom', request.params.id, request.log, '부품');
     const fresh = await prisma.spBomQuote.findUnique({
       where: { id: request.params.id },
       include: { items: true, sheets: true },
@@ -683,6 +686,8 @@ export const adminBomQuoteRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
       return reply.status(409).send(errors[result]);
     }
 
+    // SMT 의뢰의 부품 파트면(§27.3) 이미 보낸 SMT 견적을 푼다 — 다시 확정해야 바뀐 부품이 고객 화면에 간다.
+    await unconfirmSmtQuoteOfPart('bom', request.params.id, request.log, '부품');
     const fresh = await prisma.spBomQuote.findUnique({
       where: { id: request.params.id },
       include: { items: true, sheets: true },
@@ -742,6 +747,8 @@ export const adminBomQuoteRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
       return reply.status(409).send(errors[result]);
     }
 
+    // SMT 의뢰의 부품 파트면(§27.3) 이미 보낸 SMT 견적을 푼다 — 다시 확정해야 바뀐 부품이 고객 화면에 간다.
+    await unconfirmSmtQuoteOfPart('bom', request.params.id, request.log, '부품');
     const fresh = await prisma.spBomQuote.findUnique({
       where: { id: request.params.id },
       include: { items: true, sheets: true },

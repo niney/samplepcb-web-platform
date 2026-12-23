@@ -5,7 +5,7 @@
 //      읽기 주소(목록 · 한 건 · 파일)가 **그 회원에게만** 보낸 그대로 돌려준다(작업 상태는 뜻을 보지 않는다)
 //   ② 다른 회원 아이디로는 없는 의뢰와 똑같이 404 다
 //   ③ 마이페이지 견적관리(/shop/quotes)에 그 의뢰가 PCB · 부품 견적과 함께 보인다 — 검토 중에는 가견적("예상"),
-//      제목은 SmartSMT 화면으로 가는 링크, [SMT] 필터로 거를 수 있다
+//      제목은 SmartSMT 화면으로 가는 링크, '화면 열기'는 그 다섯 화면 중 하나로 가는 링크(§27.4), [SMT] 필터로 거를 수 있다
 //   ④ 담당자가 항목 금액을 확정하면 읽기 주소가 확정 금액을 채운 견적서를 주고, 견적관리의 금액 · 표지도 바뀐다
 //
 // 준비: 고객 계정(e2e/.env.e2e)을 주인으로 한 견적서 1건을 SmartSMT 처럼 보낸다(가짜 견본 판 9 모양 + 파일 3개 + 작업 상태).
@@ -253,6 +253,15 @@ describe.skipIf(!RUN)('SMT 의뢰 데이터 — 보관 · 읽기 주소 · 견�
       expect(await link.getAttribute('target')).toBe('_blank');
       expect(await link.getAttribute('rel')).toBe('noopener');
     }
+    // 화면 골라 열기 — smteyes 의 화면 순서. 검토 중인 의뢰는 고른 화면이 바로 열리므로 안내(툴팁)가 없다.
+    if (base !== null && readApiEnv('SMARTSMT_OPEN_URL_TEMPLATE') === null) {
+      const views = smtRow().locator('.sp-smt__views a');
+      expect(await views.allInnerTexts()).toEqual(['PCB', 'PART', 'SMT', 'Order', '견적서']);
+      expect(await views.evaluateAll((links) => links.map((link) => link.getAttribute('href')))).toEqual(
+        ['pcb', 'parts', 'smt', 'order', 'quote'].map((view) => `${base.replace(/\/+$/, '')}/open?order=${encodeURIComponent(ORDER)}&view=${view}`),
+      );
+      expect(await views.evaluateAll((links) => links.every((link) => link.getAttribute('target') === '_blank' && link.getAttribute('rel') === 'noopener' && !link.hasAttribute('title')))).toBe(true);
+    }
 
     // 검토 중에는 주문할 수 없다 — 체크는 잠겨 있고 전체선택 · 합계에 들지 않는다(확정 뒤의 주문은 smt-order-flow 가 본다, §13).
     expect(await smtRow().locator('input[type=checkbox]').isDisabled()).toBe(true);
@@ -314,6 +323,12 @@ describe.skipIf(!RUN)('SMT 의뢰 데이터 — 보관 · 읽기 주소 · 견�
     expect(text).not.toContain('검토 중');
     expect(text).not.toContain('509,575원');
     expect(await smtRow().locator('.sp-quotes__vat').getAttribute('data-tip')).toBe('확정 공급가 285,560원 + 부가세 28,556원');
+    // 확정된 의뢰는 SmartSMT 가 확정 견적서를 먼저 보인다 — 화면 링크가 그렇게 말한다(견적서 링크는 바로 그 화면이다).
+    if (readApiEnv('SMARTSMT_BASE_URL') !== null && readApiEnv('SMARTSMT_OPEN_URL_TEMPLATE') === null) {
+      const titles = await smtRow().locator('.sp-smt__views a').evaluateAll((links) => links.map((link) => link.getAttribute('title')));
+      expect(titles[0]).toBe('확정 견적서가 먼저 열리고, [수정]을 누르면 PCB 화면으로 갑니다');
+      expect(titles[4]).toBeNull();
+    }
     await snap(page, 'smt-quotes-confirmed');
     await smtRow().screenshot({ path: join(outputDir, 'smt-quotes-row-confirmed.png') });
     expect(customer.pageErrors).toEqual([]);

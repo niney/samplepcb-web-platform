@@ -274,6 +274,8 @@ export const AdminSpecReviseResponse = z.object({
     changedKeys: z.array(z.string()),
     /** 주문된 건이라 주문행 사양 표기(ct_option)까지 함께 갱신됐다 — 결제 금액은 불변. */
     orderRowSynced: z.boolean(),
+    /** SMT 의뢰의 PCB 파트라 이미 보낸 SMT 견적을 임시 저장으로 되돌렸다 — 다시 확정해야 고친 사양이 고객 화면에 간다. */
+    smtQuoteReopened: z.boolean(),
   }),
 });
 export type AdminSpecReviseResponseType = z.infer<typeof AdminSpecReviseResponse>;

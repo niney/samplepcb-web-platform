@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AdminCaseCustomer, AdminEstimateCompany } from './admin';
-import { AdminSmtReview } from './smartsmt-review';
+import { SMARTSMT_VIEWS } from './smartsmt-orders';
+import { AdminSmtReview, SmartsmtPcbSpecEdit } from './smartsmt-review';
 import { AdminSmtAssembly, AdminSmtPart, AdminSmtShopOrder, AdminSmtTrackPrice, SMT_PART_KINDS } from './smartsmt-shop-order';
 
 // SmartSMT 연동 — 견적서 수신 계약 (docs/SMARTSMT_INTEGRATION.md).
@@ -406,6 +407,8 @@ export const AdminSmtQuoteDetailResponse = z.object({
     assembly: AdminSmtAssembly.nullable().default(null),
     /** 트랙의 금액(§13.8) — 이 견적이 의뢰의 지금 견적일 때 PCB · 메탈마스크 · 부품 금액이 어디까지 정해졌나. 지난 견적이면 빈 목록. */
     trackPrices: z.array(AdminSmtTrackPrice).default([]),
+    /** 담당자가 PCB 진행 건에서 고친 사양(§27.3) — 확정하면 고객 화면에 전해지는 칸만. 고친 것이 없거나 지난 견적이면 빈 목록. */
+    pcbSpecEdits: z.array(SmartsmtPcbSpecEdit).default([]),
   }),
 });
 export type AdminSmtQuoteDetailResponseType = z.infer<typeof AdminSmtQuoteDetailResponse>;
@@ -480,6 +483,19 @@ export type AdminSmtLinkStatusResponseType = z.infer<typeof AdminSmtLinkStatusRe
  */
 export const SMARTSMT_PROTECTED_ORDER_IDS: readonly string[] = ['8f02810503a5'];
 export const isSmartsmtProtectedOrder = (orderId: string): boolean => SMARTSMT_PROTECTED_ORDER_IDS.includes(orderId);
+
+// ── 고객 화면 보기 (관리자) — POST /api/admin/smt/orders/:id/staff-view (docs/SMARTSMT_INTEGRATION.md §27.5) ──────────
+// 담당자가 고객이 본 smteyes 화면을 **보기 전용**으로 연다. 누를 때마다 한 번만 쓸 수 있는 2분짜리 주소를 새로 만든다 —
+// 주소 안의 토큰이 곧 열람 권한이라 저장하거나 다른 사람에게 건네지 않는다.
+
+export const AdminSmtStaffViewBody = z.object({ view: z.enum(SMARTSMT_VIEWS) });
+export type AdminSmtStaffViewBodyType = z.infer<typeof AdminSmtStaffViewBody>;
+
+export const AdminSmtStaffViewResponse = z.object({
+  result: z.literal(true),
+  data: z.object({ url: z.string() }),
+});
+export type AdminSmtStaffViewResponseType = z.infer<typeof AdminSmtStaffViewResponse>;
 
 /** 한 번에 지울 수 있는 주문 수 — 목록의 한 쪽(최대 100). */
 export const ADMIN_SMT_ORDER_DELETE_MAX = 100;

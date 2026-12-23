@@ -4,9 +4,11 @@ import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router';
 import {
   ArrowLeftIcon,
   CheckIcon,
+  ChevronDownIcon,
   CircleCheckIcon,
   CopyIcon,
   DownloadIcon,
+  EyeIcon,
   FileTextIcon,
   InfoIcon,
   ListChecksIcon,
@@ -18,12 +20,15 @@ import {
 } from '@lucide/vue';
 import {
   SMARTSMT_FILE_PART_LABELS,
+  SMARTSMT_VIEWS,
+  SMARTSMT_VIEW_LABELS,
   isSmartsmtProtectedOrder,
   isSmtClaimPending,
   smartsmtLabel,
   smtLogiRowTurn,
   smtPoRowTurn,
   type AdminSmtQuoteFileType,
+  type SmartsmtView,
 } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
 import { confirmDialog } from '@/next/lib/dialog';
@@ -42,6 +47,14 @@ import { Alert, AlertDescription } from '@/next/components/ui/alert';
 import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import { ButtonGroup } from '@/next/components/ui/button-group';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/next/components/ui/dropdown-menu';
 import { Spinner } from '@/next/components/ui/spinner';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
@@ -104,6 +117,7 @@ import type { SmtWorkSource } from '@/next/components/smt/smt-production';
 import { readSmtRequest } from '@/next/components/smt/smt-request';
 import {
   downloadAdminSmtFile,
+  fetchSmtStaffViewUrl,
   findSmtQuoteRowId,
   useAdminSmtEqsOfOrder,
   useAdminSmtLogiDetail,
@@ -115,7 +129,7 @@ import {
 import { useAdminSmtClaimsOfOrder } from '@/next/components/smt/useAdminSmtClaims';
 
 // SMT 견적 상세 — docs/SMARTSMT_INTEGRATION.md §4.6 · §12.16. 받은 견적서 한 건을 smteyes Order 화면과 같은 짜임으로 보인다:
-// 머리(주문 번호 · 상태 · 단추 [PCBA Details][예상 견적][검토서]) → 「고객 요청」(§17) → 왼쪽 「주요 내용」(예상 견적과 같은 네 묶음 —
+// 머리(주문 번호 · 상태 · 단추 [PCBA Details][예상 견적][검토서][고객 화면 ▾ — 고객이 보는 smteyes 화면을 보기 전용으로, §27.5]) → 「고객 요청」(§17) → 왼쪽 「주요 내용」(예상 견적과 같은 네 묶음 —
 // 묶음마다 진행 줄(Case · 입고 · 조립 · 배송, §18)과 항목 줄([상세보기]는 팝업, §16)) + 오른쪽 견적 확정 패널 · 분석 결과 패널(스크롤을 따라온다) → 견적 확정 표 → 고객 확인 요청 · 클레임 · A/S(주문된 의뢰) →
 // 동봉 파일 · 견적 이력 → 접힌 구획: 통합 합계 블록 · 경고. 주소에 ?debug=1 을 붙이면 점검용 구획(요율 · 제어값 · 원문)이 더 보인다.
 // 견적 확정(§9 · §12.21) — 항목별 금액을 고쳐 [임시 저장] · [확정]. 입력 상태 한 벌(useSmtReviewDraft)을 세 곳이 고친다:
@@ -264,6 +278,8 @@ const draft = useSmtReviewDraft({
   locked: () => detail.value?.shopOrder?.locked === true,
   // PCB · 부품 블록은 그 트랙의 확정가다(§13.8).
   trackPrices: () => detail.value?.trackPrices ?? [],
+  // PCB 진행 건에서 고친 사양 — 반영 금액으로 볼 때 고친 값으로 보인다(§27.3).
+  pcbSpecEdits: () => detail.value?.pcbSpecEdits ?? [],
 });
 // ── 보기 기준(§9.7) — [반영 금액](기본): 카드 · 창 · 머리가 견적 확정 표의 지금 값(고친 금액 · 트랙의 확정가)으로 그린다.
 // [SmartSMT 원본]: SmartSMT 가 보낸 값 · 상태 그대로(고치지 못한다). 견적 확정 표 · 패널은 두 기준을 늘 나란히 보인다.
@@ -469,6 +485,7 @@ watch(quoteRowId, () => {
   pullError.value = '';
   fileError.value = '';
   deleteError.value = '';
+  customerViewError.value = '';
   dialog.value = null;
 });
 
@@ -484,6 +501,28 @@ async function repull(): Promise<void> {
     pullNotice.value = { duplicate: data.duplicate, quoteId: data.quoteId, fileNote: smtPullReplayNote(data.replay) };
   } catch (e) {
     pullError.value = e instanceof ApiRequestError && e.message !== '' ? e.message : '견적서를 가져오지 못했습니다.';
+  }
+}
+
+// ── 고객 화면(§27.5) — 고객이 본 smteyes 화면을 새 창에 보기 전용으로 연다. 저장 · 견적 요청 · 주문 요청은 SmartSMT 가 막는다. ──────────
+const customerViewError = ref('');
+async function openCustomerView(view: SmartsmtView): Promise<void> {
+  const orderRowId = detail.value?.order.id;
+  if (orderRowId === undefined) return;
+  customerViewError.value = '';
+  // 창은 누른 그 순간에 열어야 브라우저가 막지 않는다 — 빈 창을 먼저 열고, 서버가 만든 주소(2분 안에 한 번만 쓸 수 있다)가 오면 그리로 옮긴다.
+  const tab = window.open('', '_blank');
+  if (tab === null) {
+    customerViewError.value = '새 창이 막혔습니다 — 브라우저에서 이 사이트의 팝업을 허용해 주세요.';
+    return;
+  }
+  tab.opener = null;
+  tab.document.title = '고객 화면을 여는 중…';
+  try {
+    tab.location.replace(await fetchSmtStaffViewUrl(orderRowId, view));
+  } catch (e) {
+    tab.close();
+    customerViewError.value = e instanceof ApiRequestError && e.message !== '' ? e.message : '고객 화면을 열지 못했습니다.';
   }
 }
 
@@ -677,6 +716,35 @@ async function copyRaw(): Promise<void> {
             <FileTextIcon />
             검토서
           </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger as-child>
+              <Button
+                variant="outline"
+                size="sm"
+                :disabled="detail.order.ownerMbId === null"
+                :title="detail.order.ownerMbId === null ? '의뢰한 회원을 알 수 없어 열 수 없습니다' : '고객이 보는 smteyes 화면을 보기 전용으로 엽니다'"
+                data-testid="smt-customer-view"
+              >
+                <EyeIcon />
+                고객 화면
+                <ChevronDownIcon />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" class="w-56">
+              <DropdownMenuLabel>
+                <span class="text-muted-foreground text-xs font-normal">고객이 마지막으로 보낸 견적을 새 창에 보기 전용으로 엽니다</span>
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                v-for="key in SMARTSMT_VIEWS"
+                :key="key"
+                :data-testid="`smt-customer-view-${key}`"
+                @select="void openCustomerView(key)"
+              >
+                {{ SMARTSMT_VIEW_LABELS[key] }}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <!-- 견적을 고치는 일(다시 가져오기 · 삭제)은 「견적」 탭에만 둔다. -->
           <Button
             v-if="!workView"
@@ -731,6 +799,10 @@ async function copyRaw(): Promise<void> {
     <Alert v-if="pullError !== ''" variant="destructive" size="sm" role="alert">
       <TriangleAlertIcon />
       <AlertDescription>{{ pullError }}</AlertDescription>
+    </Alert>
+    <Alert v-if="customerViewError !== ''" variant="destructive" size="sm" role="alert" data-testid="smt-customer-view-error">
+      <TriangleAlertIcon />
+      <AlertDescription>{{ customerViewError }}</AlertDescription>
     </Alert>
     <Alert v-if="deleteError !== ''" variant="destructive" size="sm" role="alert">
       <TriangleAlertIcon />

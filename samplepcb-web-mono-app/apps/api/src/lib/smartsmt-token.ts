@@ -5,6 +5,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 //
 // 쓰임은 aud 가 가른다.
 //   회원 로그인 인계        iss=samplepcb aud=smartsmt-login  (sp-php spcb/sso/smartsmt.php 가 발급)
+//   담당자 보기 전용 열람    iss=samplepcb aud=smartsmt-login + smt_view · order_id · order_owner · jti  (lib/smartsmt-open.ts, §27.5)
 //   우리 → SmartSMT 호출    iss=samplepcb aud=smartsmt
 //   SmartSMT → 우리 호출    iss=smartsmt  aud=samplepcb
 //
@@ -14,6 +15,8 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export const SMARTSMT_SELF = 'samplepcb';
 export const SMARTSMT_PEER = 'smartsmt';
+/** 로그인 인계 토큰의 쓰임(aud) — SmartSMT 의 로그인 수신 주소만 받는다. */
+export const SMARTSMT_LOGIN = 'smartsmt-login';
 /** 토큰 수명(초) — 만드는 쪽 규칙. */
 export const SMARTSMT_TOKEN_TTL_SECONDS = 120;
 /** 받는 쪽이 봐주는 시계 오차(초). */
@@ -56,13 +59,18 @@ const encode = (value: unknown): string => Buffer.from(JSON.stringify(value)).to
 const hmac = (signingInput: string, secret: string): Buffer =>
   createHmac('sha256', secret).update(signingInput).digest();
 
-/** 서버 간 호출용 토큰을 만든다. 요청마다 새로 만든다(만드는 비용이 거의 없다). */
+/**
+ * 토큰을 만든다. 요청마다 새로 만든다(만드는 비용이 거의 없다).
+ * `extra` 는 쓰임마다 더 싣는 칸(로그인 토큰의 sub · name …) — 공통 칸(iss · aud · iat · exp)은 덮지 못한다.
+ */
 export function signSmartsmtToken(
   secret: string,
   target: { iss: string; aud: string },
   now: number = nowSeconds(),
+  extra: Readonly<Record<string, string>> = {},
 ): string {
   const signingInput = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({
+    ...extra,
     iss: target.iss,
     aud: target.aud,
     iat: now,

@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
+  SMARTSMT_LOGIN,
   SMARTSMT_PEER,
   SMARTSMT_SELF,
   SMARTSMT_TOKEN_LEEWAY_SECONDS,
@@ -68,6 +69,16 @@ describe('SmartSMT 토큰 — 만들기와 검사', () => {
       ok: true,
       claims: { iss: 'smartsmt', aud: 'samplepcb', iat: NOW, exp: NOW + SMARTSMT_TOKEN_TTL_SECONDS },
     });
+  });
+
+  it('쓰임마다 더 싣는 칸을 넣을 수 있다 — 공통 칸(보낸 쪽 · 쓰임 · 수명)은 덮지 못한다', () => {
+    const extra = { sub: 'admin', name: '최고관리자', smt_view: 'staff_readonly', iss: 'someone', aud: 'samplepcb', exp: '9999999999' };
+    const token = signSmartsmtToken(SECRET, { iss: SMARTSMT_SELF, aud: SMARTSMT_LOGIN }, NOW, extra);
+    expect(verifySmartsmtToken(token, SECRET, { iss: SMARTSMT_SELF, aud: SMARTSMT_LOGIN }, NOW)).toEqual({
+      ok: true,
+      claims: { iss: 'samplepcb', aud: 'smartsmt-login', sub: 'admin', name: '최고관리자', iat: NOW, exp: NOW + SMARTSMT_TOKEN_TTL_SECONDS },
+    });
+    expect(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8')).toContain('"smt_view":"staff_readonly"');
   });
 
   it('만료는 시계 오차만큼만 봐준다', () => {

@@ -9,7 +9,8 @@ import {
 import type { SmtOrderBatchFailedType, SmtShopOrderState } from '@sp/api-contract';
 import { clientIp } from '../lib/client-ip';
 import { selectCartRows } from '../lib/g5-db';
-import { listSmtOrdersOf, loadSmtOrderForCart, smartsmtOpenUrl } from '../lib/smartsmt-orders';
+import { smartsmtOpenUrl, smartsmtViewLinks } from '../lib/smartsmt-open';
+import { listSmtOrdersOf, loadSmtOrderForCart } from '../lib/smartsmt-orders';
 import { smtQuoteMatchesTracks } from '../lib/smartsmt-pricing';
 import { loadSmtShopLinks, orderSmtOrder, smtOrderformUrl } from '../lib/smartsmt-shop-order';
 import type { SmtShopLink } from '../lib/smartsmt-shop-order';
@@ -54,6 +55,8 @@ export const smtOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
               confirmedTotal: row.confirmedTotal,
               currency: row.currency,
               openUrl: smartsmtOpenUrl(row.orderId),
+              // 주문된 의뢰는 SmartSMT 가 작업 화면을 다시 열지 않는다(회신 12-21) — 확정 견적서(openUrl)만 남긴다.
+              views: orderState === 'ordered' ? [] : smartsmtViewLinks(row.orderId),
               orderState,
               orderable: row.orderBlock === null && orderState !== 'ordered',
               odId: link?.odId ?? null,

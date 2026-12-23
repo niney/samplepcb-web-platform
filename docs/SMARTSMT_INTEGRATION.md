@@ -102,6 +102,7 @@ SmartSMT 에 전달하는 규격은 `docs/SMARTSMT_AUTH_REQUEST.html` 이 정본
 | 쓰임 | `iss` | `aud` | 싣는 곳 |
 |---|---|---|---|
 | 회원 로그인 인계 | `samplepcb` | `smartsmt-login` | 주소의 `token` 파라미터 |
+| 담당자 보기 전용 열람(§27.5) | `samplepcb` | `smartsmt-login` + `smt_view` · `order_id` · `order_owner` · `jti` | 주소의 `token` 파라미터 |
 | 우리 → SmartSMT 호출 | `samplepcb` | `smartsmt` | `Authorization: Bearer` |
 | SmartSMT → 우리 호출 | `smartsmt` | `samplepcb` | `Authorization: Bearer` |
 
@@ -606,6 +607,7 @@ SmartSMT 에 전달하는 규격은 `docs/SMARTSMT_DATA_REQUEST.html`(의뢰 데
    이름 · 공정 · 접수일, 확정이면 확정 금액 · "견적 확정", 아니면 가견적 · "검토 중". 제목이 SmartSMT 화면으로 가는 링크(새 창)이고
    주문 · 삭제 대상이 아니라 체크는 잠근다(→ 확정된 의뢰는 §13 부터 주문할 수 있다). 의뢰가 없으면 [SMT] 필터를 보이지 않는다. CSS 를 고쳐 `G5_CSS_VER` 를 올렸다.
    링크 주소는 `SMARTSMT_OPEN_URL_TEMPLATE`(`{order_id}` 자리), 없으면 `{SMARTSMT_BASE_URL}/quote?order=…` — SmartSMT 가 열기 주소를 알려 주면 설정만 바꾼다.
+   (→ 지금 기본값은 `/open?order=…`. 화면을 골라 여는 링크는 §27.4)
 - 검증: API 테스트(수신 · 조회 · 읽기 주소 · 가져오기 · 확정 견적서) + e2e `smt-order-data`(보내기 → 읽기 주소 → 견적관리 → 확정 → 다시 읽기).
 - **운영 반영**: `prisma migrate deploy` → API · 웹 · sp-php 재배포(CSS 버전 포함). 그 뒤에 요청서(`SMARTSMT_DATA_REQUEST.html`)를 전달한다.
 
@@ -801,7 +803,7 @@ PCB 를 첫 카드로 ③ 사양 층수 ↔ 거버에서 잰 구리층이 다르
 
 | | |
 |---|---|
-| 읽기 | `apps/web/src/next/components/smt/smt-pcb.ts` `readSmtPcb(envelope)` — 사양은 `pcb_spec_inputs`, 없으면 `price_inputs`. PCB 블록도 사양도 없으면 null(카드 없음) |
+| 읽기 | `apps/web/src/next/components/smt/smt-pcb.ts` `readSmtPcb(envelope)` — 사양은 `pcb_spec_inputs`, 없으면 `price_inputs`, 거기 없는 칸은 `header.pcb_spec`(→ §27.2, 계약 `readSmartsmtPcbSpec`). PCB 블록도 사양도 없으면 null(카드 없음). 담당자가 고친 칸은 「고침」(→ §27.3) |
 | 카드 | `SmtPcbCard.vue` — 머리: 등급 · 장 수 · 요약 · 금액(없으면 `KIND_NOT_PRICED` 는 "담당자 견적", 그 밖은 "미정") / 띠: 경고 / 본문: 근거(장당 × 장 수 또는 사유) · "조립 N세트 (제작 + 예비) → PCB 가격 N장" · 제작 사양 2열 · 거버에서 잰 값(금액이 나온 견적만) · 가격 근거 · 사양 출처 · 제조 파일. 시키지 않은 주문은 머리 한 줄("이 주문에서 시키지 않음") |
 | 견적서 표 | PCB 줄 = "PCB 제작" · 적용 "6층 · FR-4 · 1.6mm · …" · 수량 N장(블록이 센 수, 없으면 `price_set_qty`). smteyes 통합 견적서의 "1세트"는 따르지 않았다 |
 | 계약 | 사유 `KIND_NOT_PRICED`("자동 가격 없는 종류 — 담당자 견적", 합계에 안 든다) · 요청 상태 `NOT_PRICED`("가격 안 냄") · `SMARTSMT_PCB_PRICE_BASIS_LABELS`(USER_SPEC · DEFAULT_SPEC) — **우리가 붙인 이름**, 표시 전용(계산과 무관) |
@@ -1478,7 +1480,7 @@ BOM 도 그대로** — 견적부터다. SMT 메뉴는 그것을 묶어 보는 �
 | 트랙의 금액 | `lib/smartsmt-pricing.ts` `loadSmtTrackPrices` — 저장하지 않고 읽는다. PCB 블록 ← 확정가(`finalPrice`, **부가세 포함**)의 공급가(÷1.1), 부품 블록 ← BOM 견적이 `answered` 일 때의 `confirmedTotal`(부가세 별도). 메탈마스크는 트랙이 정하지 않는다. 상태 `confirmed`·`pending`·`unlinked`(이어진 Case 없음 — 전처럼 직접 넣는다) |
 | 계산 | 계약 `applySmartsmtTrackAmounts` — 트랙이 정하는 블록은 트랙의 값만 쓴다(화면이 보낸 값 · 부품 줄 고침은 버린다). 확정 전이면 그 블록은 **금액 없음**이다 — SmartSMT 의 자동 금액으로 대신하지 않는다. 서버(저장)와 화면(미리 보기)이 같은 함수 |
 | 견적 보내기 | `PUT /api/admin/smt/quotes/:id/review` 가 의뢰의 지금 견적에 트랙을 끼운다. 트랙이 값을 안 정했으면 409 `TRACK_PRICE_PENDING`("PCB 제작의 확정가가 아직 없습니다 — 그 Case 에서 …"). 저장된 확정에는 그때의 트랙 금액이 박힌다 |
-| 값이 바뀌면 | PCB 확정가를 다시 넣으면(가격 등록 · 선정과 함께 등록) 보낸 SMT 견적을 **임시 저장으로 되돌리고** 담아 둔 카트 줄을 뺀다(`unconfirmSmtQuoteOfPart`). 고객이 담았거나 주문한 뒤에는 PCB 확정가를 고칠 수 없다(`IN_CART` · `ALREADY_ORDERED` — 일반 견적과 같은 규칙). BOM 은 회신 확정 뒤 금액이 바뀌는 길이 없다 |
+| 값이 바뀌면 | PCB 확정가를 다시 넣으면(가격 등록 · 선정과 함께 등록) 보낸 SMT 견적을 **임시 저장으로 되돌리고** 담아 둔 카트 줄을 뺀다(`unconfirmSmtQuoteOfPart`). 고객이 담았거나 주문한 뒤에는 PCB 확정가를 고칠 수 없다(`IN_CART` · `ALREADY_ORDERED` — 일반 견적과 같은 규칙). BOM 은 회신 확정 뒤에도 **강제 변경**(부품 교체 · 추가 · 제거)으로 검토 중으로 돌아가고 확정 합계가 비워진다 — 그때도, 고객에게 가는 PCB 사양을 고쳤을 때도 푼다(12-22, §27.3) |
 | 주문 직전 | 고객 `POST /api/smt/orders/order` 가 박힌 금액과 지금 트랙의 값을 한 번 더 견준다 — 다르면 `NOT_CONFIRMED` |
 | 화면 | SMT 상세 오른쪽 패널에 트랙 줄(PCB 제작 · 부품 구매 — 확정/확정 전/연결 없음 · 금액 · [Case 열기]). 견적서 표의 그 두 줄은 입력칸 대신 트랙의 값("확정 전")과 [PCB 확정가] · [BOM 확정가] 표지. 부품이 트랙에 있으면 [BOM 단가 가져오기](12.21)는 뜨지 않는다 |
 | 삭제 | 의뢰 삭제가 파트의 Case 를 함께 지운다(`discardSmtParts`). 발주가 있으면 `in_fulfillment` 로 건너뛴다 |
@@ -2026,7 +2028,7 @@ SmartSMT 가 "담당자가 재전달하는 견적서 부분을 수정했다"며 
 
 | 규칙 | |
 |---|---|
-| 싣는 칸 | **받은 값과 달라진, 직접 고친 칸**만 — 줄 금액 `quote.lines[code=…].amount` · 블록 금액 `quote.integrated.blocks[block=…].amount` · 부품 줄 `…lines[row_idx=…].qty` / `.unit_price` · 바꾼 부품의 네 칸(14.2) |
+| 싣는 칸 | **받은 값과 달라진, 직접 고친 칸**만 — 줄 금액 `quote.lines[code=…].amount` · 블록 금액 `quote.integrated.blocks[block=…].amount` · 부품 줄 `…lines[row_idx=…].qty` / `.unit_price` · 바꾼 부품의 네 칸(14.2 — 한 칸만 달라졌어도 넷 다, §27.1) · 고친 PCB 사양 `header.user_edits.pcb_spec_inputs.{키}`(§27.3) |
 | 트랙 확정가 | PCB · 부품 트랙의 확정가로 채운 블록 금액(§13.8)도 받은 값과 다르면 싣는다 — 고객 눈에는 "samplepcb 가 정한 금액"이다(사용자 결정) |
 | 안 싣는 칸 | 따라 바뀐 값 — 소계 · 합계 · 부품 줄 금액 · 블록 단가. 같은 값을 다시 넣은 칸 |
 | 고친 것이 없으면 | 빈 목록(칸은 언제나 있다) |
@@ -2039,6 +2041,7 @@ SmartSMT 가 "담당자가 재전달하는 견적서 부분을 수정했다"며 
 ### 14.2 부품 줄 네 칸 — 담당자가 부품을 바꾸면 (확인 요청 3절 · 구현)
 
 담당자가 그 의뢰의 **부품 파트**(BOM 견적의 복제본, §13.8)에서 하던 대로 부품을 바꾸면, 확정 견적서의 그 부품 줄 `mpn` · `manufacturer` · `supplier` · `supplier_sku` 가 지금 고른 부품으로 바뀌고 `staff_edits` 에 그 경로가 실린다.
+**네 칸의 경로를 함께 싣는다**(12-22, §27.1) — 처음에는 달라진 칸만 실어, 같은 판매처 안에서 바꾼 부품이 SmartSMT 의 작업 화면에 얹히지 않았다.
 
 - 잇는 열쇠 = `row_idx`(= BOM 견적의 줄 차례). 복제본은 원본 줄을 그대로 옮기므로(`cloneBomPart`) 바꾸지 않은 줄은 받은 값과 같다 — 실견적 141줄로 확인(바꾸지 않으면 0건, 한 줄을 바꾸면 그 줄의 네 경로만).
 - 후보를 바꾸면 BOM 줄의 `mpn` · `manufacturerName` · `selectedOffer` 가 함께 바뀐다(`bom-quote.ts` 의 후보 선택) — 그 값을 읽는다(`lib/smartsmt-part-selections.ts`).
@@ -2583,6 +2586,8 @@ SmartSMT 가 "담당자가 재전달하는 견적서 부분을 수정했다"며 
 
 **시험 흔적(개발 서버)** — 위 두 의뢰와 함께 생긴 PCB Case #21419 · #21421, BOM Case #1874 · #1876, 메탈마스크 Case #21420 · #21422. SmartSMT 가 재현해 볼 수 있게 회신 전까지 두는 것이 낫다.
 
+**결과(12-16 · 12-18 SmartSMT 반영)** — 버전 "16" 부터 `header.pcb_spec`(가격에 쓴 값 · 화면 기본값 · 보드 크기), 버전 "17" 부터 `pcb_spec_inputs` 가 늘 사양 전체다(고치지 않은 의뢰 포함, PCB 를 시킨 견적서만). 고객이 저장한 칸은 `pcb_spec_stored_keys` 로 따로 온다. 다만 버전 "17" 부터 크기 · 수량이 `pcb_spec_inputs` 에서 빠져 우리 쪽을 고쳤다(§27.2).
+
 ## 25. 고객이 보내는 자재 · 부품 줄 맞추기 — 옵션 시험의 받는 쪽 결함 (2026-12-18 구현)
 
 **계기** — 12-18 smteyes 옵션 전수 시험(T01~T10 · P01~P10, 보고서 `docs/SAMPLEPCB_SMT_OPTION_TEST_REPORT.html`)에서 받는 쪽 결함 ①②③⑤를 고쳤다. ④(후보 없는 BOM 줄의 세트 수량)와 ⑥(사소한 화면)은 이번에 하지 않았다(사용자 결정).
@@ -2688,3 +2693,78 @@ SmartSMT 가 "담당자가 재전달하는 견적서 부분을 수정했다"며 
 **운영** — `prisma migrate deploy` 1본(`20261220120000_smartsmt_inspection` — 표 하나). API · 웹을 함께 재배포한다(목록 줄에 칸이 하나 늘었다).  12-22 분은 DB 변경 없음 — API · 웹을 함께 재배포한다.
 
 **2단계(남은 것)** — CoC 원본(PDF) 등록과 별첨 B · 성적서 + 첨부 묶음(ZIP) 내려받기 · 고객 주문내역에서 발급본 내려받기 · 실입고를 라벨 스캔(§22)에서 채우기.
+
+## 27. 담당자가 고친 값을 고객의 smteyes 화면에 · 화면 골라 열기 · 고객 화면 보기 (2026-12-22 구현)
+
+**계기** — 우리 협의 요청(12-18, "담당자가 고친 것이 고객의 smteyes 화면에 보이게")에 SmartSMT 가 12-21 회신했다(문서 판 0.2, 사본 `.tmp/smt-sync/2026-12-21_smartSMT_reply_all.xlsx`). 전달 방식은 지금 것 그대로 — 확정 견적서(`confirmed_envelope`) + `staff_edits`. SmartSMT 쪽은 12-18 · 12-19 부터 적용돼 있다. 맞춰 보니 우리 쪽에 고칠 것 둘(27.1 · 27.2)과 새로 만들 것 셋(27.3 ~ 27.5)이 있었다. DB 변경 없음.
+
+**SmartSMT 가 받는 규칙** — 어기면 조용히 버려지므로 바꿀 때 먼저 볼 것.
+
+| 무엇 | 규칙 |
+|---|---|
+| 얹는 때 | 작업 세션을 **새로 만들 때** `staff_edits` 에 적힌 칸만 얹는다. 적지 않은 칸은 값이 달라도 얹지 않는다 |
+| 세션을 새로 만드는 때 | `quote_id` · `confirmed_at` 이 세션이 받은 값과 달라졌을 때(12-18~). 고객이 고치고 보내지 않은 값은 그때 사라진다 |
+| PCB 사양 | `header.user_edits.pcb_spec_inputs.{키}` 로만(`header.pcb_spec` 을 고쳐도 얹지 않는다). 키 30개, 값은 글자(64자 이하) 또는 수. **모르는 키나 꼴이 틀린 값이 하나라도 있으면 그 의뢰의 담당자 값 전체를 얹지 않는다**(null · 참거짓 · 목록 불가) |
+| 두께 · 내층 동박 | 두께는 `pcbThickness` 만 고치면 `thickness` 는 SmartSMT 가 맞춘다. 층수를 4 이상으로 바꾸고 `finishedCopperAdvance` 가 없으면 0.5oz 로 채운다 |
+| 크기 · 수량 · 샘플/양산 | 사양 칸으로 바꿔도 SmartSMT 값을 쓴다. 수량은 `header.quantities.make_set_qty` · `spare_set_qty`, 샘플/양산은 `header.quantities.order_type` 으로(우리는 고치지 않는다) |
+| 부품 | `mpn` · `manufacturer` · `supplier` · `supplier_sku` 경로가 **넷 다** 있어야 한다. `row_idx` 가 없는 줄과, 고객이 판매처 무관(`any_vendor_agreed`)으로 보낸 줄은 고객 부품 그대로다 |
+| 금액 | 확정 견적서의 값을 그대로 보인다 — 화면 입력으로 다시 셈하지 않는다 |
+
+**화면별로 보이는 것** — 사양은 PCB · Order · 견적서, 부품은 Part · SMT · Order · 견적서(Order 와 견적서에는 판매처 칸이 없다), 금액은 모두 확정 값. 고객에게 보이지 않는 것: 안내 글은 견적서에서만(내 의뢰에서 열 때), 부품 **수량**은 Part · Order 화면에서 고객 값 그대로(단가 · 줄 금액만 확정 값). 담당자가 고친 칸은 노랑, 고객이 확정 뒤 고친 칸은 빨강. 주문된 의뢰는 다시 열기와 수정을 막는다.
+
+### 27.1 부품 — 네 칸을 함께 (결함)
+
+바꾼 부품에서 **달라진 칸만** `staff_edits` 에 실었다. 같은 판매처 안에서 품번을 바꾸면 `supplier` 가 빠져 SmartSMT 가 그 줄을 고객 부품 그대로 두었다 — 확정 견적서에는 새 부품, 고객의 작업 화면에는 옛 부품이 보인다. 이제 한 칸이라도 다르면 네 칸의 값과 경로를 함께 싣는다(계약 `applySmartsmtReview`). 네 칸이 다 같은 줄은 전처럼 싣지 않는다.
+
+### 27.2 PCB 크기 — 버전 "17" 부터 `header.pcb_spec` 에만 (결함)
+
+버전 "17" 부터 `pcb_spec_inputs` 에는 `maxWidth` · `maxHeight` · `qty` 가 없다. Standard 는 PCB 블록의 잰 크기(`width_mm`)로 채워졌지만 **Advance 는 금액을 내지 않아 그것도 없어** 크기가 빈 PCB 진행 건이 만들어졌다(12-22 개발 서버 조회: 버전 17 · 18 의 Advance 진행 건 전부).
+
+- 견적서의 사양 읽기를 계약 한 곳으로 모았다 — `readSmartsmtPcbSpec(envelope)`: `pcb_spec_inputs` → 없으면 PCB 블록 `price_inputs`, 거기 없는 칸은 `header.pcb_spec`. 진행 건 만들기(`smtPcbSpecOf`)와 관리자 「PCB 제작」(`readSmtPcb`)이 함께 쓴다.
+- 저장해 둔 견적서 52건으로 확인 — 고치기 전과 견줘 달라진 것은 버전 "17" Advance 29건의 크기뿐이고(나머지 23건은 같다), 관리자 화면에 없던 경고가 새로 생기지 않는다.
+- **이미 만든 진행 건은 바뀌지 않는다**(개발 서버에 22건, 12-22) — 크기를 [사양 수정]으로 넣는다. [다시 만들기]는 새 견적과 내용이 다를 때만 나오고, 새 견적이 와도 사양이 같으면 옛 진행 건이 그대로 이어진다.
+
+### 27.3 담당자가 고친 PCB 사양 전하기
+
+담당자는 하던 대로 그 의뢰의 PCB 진행 건에서 [사양 수정]을 한다. 확정하면 고친 칸이 확정 견적서의 `pcb_spec_inputs` 와 `staff_edits` 에 실린다.
+
+- **저장하지 않고 읽는다** — 부품(§14.2)처럼 진행 건의 지금 사양을 읽는다. `lib/smartsmt-pcb-spec.ts` 가 우리 사양(거버 앱의 저장 칸 · 값 — `surfaceFinish: enig` · `minTraceSpacing: 6/6mil`)을 smteyes 의 칸 · 값(`ENIG` · `traceSpace: 0.1524`)으로 옮겨 고객이 보낸 값과 다른 칸만 준다. 받을 때 옮기는 표(`smtPcbSpecOf`)의 반대라 **한쪽을 고치면 다른 쪽도** 고친다.
+- **확실히 옮길 수 있는 값만 싣는다** — 하나라도 틀리면 금액 · 부품까지 그 의뢰의 담당자 값 전체가 버려지기 때문이다. 싣지 않는 것: 받는 키에 없는 칸(임피던스 …), 적어도 쓰지 않는 칸(크기 · 수량), 수로 읽히지 않는 층수 · 두께 · 홀 · 패턴(5/6mil 처럼 폭과 간격이 다른 것 포함), 지운 칸(비우기를 전할 길이 없다), 64자를 넘는 글자. smteyes 의 선택지에 없는 값(yellow · Hard Gold …)은 적은 글자 그대로 싣는다.
+- 배포 전 확인(12-22) — 개발 서버의 PCB 진행 건 58건을 읽어 대 보니, 고치지 않은 사양이 고친 것으로 잡힌 건은 없다.
+- 동박은 글자(`copperWeights`)와 수(`copper`) 두 칸을 함께, 두께는 `pcbThickness` 만 경로로 싣는다(확정 견적서의 `thickness` 값은 맞춰 둔다).
+- 가드(부품과 같다) — 그 진행 건이 **이 견적**의 것이 아니면(`quoteRefId`) 아무것도 싣지 않는다. 그래서 「새 견적과 다름」인 진행 건을 [다시 만들기] 대신 손으로 맞추면 고친 사양이 고객에게 가지 않는다. 읽기에 실패해도 확정 견적서는 내준다.
+- **확정한 뒤 고치면 보낸 견적을 푼다** — SmartSMT 는 `confirmed_at` 이 달라져야 새로 읽는다. 풀지 않으면 고친 사양이 고객 화면에 가지 않고, 고객이 본 것과 만드는 것이 어긋난 채 주문된다. 고객에게 가는 칸이 바뀌었을 때만 푼다(`sameSmtPeerSpec` — 크기 · 임피던스만 고치면 그대로). 고객이 담아 둔 카트 줄도 빠진다(§13.8). 사양 수정 창이 "고객에게 보낸 SMT 견적을 임시 저장으로 되돌렸습니다"를 알린다. 주문된 의뢰는 풀지 않는다.
+- BOM 진행 건의 **강제 변경**(부품 교체 · 추가 · 제거)도 같다 — 그 변경은 BOM 의 회신 확정까지 되돌리는데 SMT 의 보낸 견적은 옛 금액 · 옛 부품으로 남아 있었다.
+- 화면 — SMT 상세 「PCB 제작」의 고친 칸에 「고침」(툴팁에 고객이 보낸 값), 견적 확정 패널에 "고친 PCB 사양 — 표면마감 · …". [SmartSMT 원본]으로 보면 고객이 보낸 사양 그대로다. 예상 견적 · 검토서도 고친 값으로 나온다.
+- 메탈마스크의 제작 사양은 싣지 않는다 — 견적서에 없는 값을 우리가 기본값으로 채운 것이라(§19) 고친 것과 가를 수 없다.
+
+### 27.4 고객 견적관리 — 화면 골라 열기
+
+SMT 행의 메타 줄 아래에 「화면 열기 [PCB] [PART] [SMT] [Order] [견적서]」. 주소는 `{SMARTSMT_BASE_URL}/open?order=…&view=pcb|parts|smt|order|quote`, 목록 응답의 `views`(서버 `smartsmtViewLinks`)로 온다. 제목 · 썸네일의 링크(`openUrl`)는 전과 같다.
+
+- 확정 전 의뢰는 고른 화면이 바로 열린다(견적서 = Order 화면의 예상 견적서). **확정된 의뢰는 확정 견적서가 먼저 열리고 [수정]을 누르면 고른 화면으로 간다** — 링크의 툴팁이 그렇게 말한다.
+- 주문된 의뢰에는 두지 않는다 — SmartSMT 가 다시 열기를 막는다.
+- `SMARTSMT_OPEN_URL_TEMPLATE` 로 주소를 덮어쓴 환경은 그 주소에 `{view}` 자리가 있어야 보인다.
+
+### 27.5 관리자 — 고객 화면 보기(보기 전용)
+
+SMT 상세 머리의 **[고객 화면 ▾]** — 화면을 고르면 고객이 **마지막으로 보낸** 견적을 새 창에 보기 전용으로 연다. 저장 · 견적 요청 · 주문 요청은 SmartSMT 가 막는다. 확정된 의뢰면 담당자 값을 얹어 보인다. 고객이 지금 고치고 있는 화면은 아니다.
+
+| | |
+|---|---|
+| 주소 | `POST /api/admin/smt/orders/:id/staff-view {view}` → `{url}`. 누를 때마다 새로 만든다. 없는 의뢰 404 · 고객을 모르는 의뢰 409 `NO_OWNER` · 미설정 503 `SMARTSMT_NOT_CONFIGURED` |
+| url | `{SMARTSMT_BASE_URL}/auth/samplepcb?token=…&state=…` — 로그인 인계(§4.2)와 같은 자리 |
+| 토큰 | 로그인 토큰(`aud smartsmt-login`, 120초)에 `sub` = 담당자 · `smt_view: staff_readonly` · `order_id` · `order_owner` = 고객 아이디 · `jti` = 한 번만 쓰는 번호. SmartSMT 는 모르는 `smt_view`, `order_id` · `jti` 없음, 같은 `jti` 두 번, 120초 초과를 거절하고 돌아가는 주소에 `login_error` 를 붙인다 |
+| `state` | 돌아갈 경로 `/open?order=…&view=…` 의 base64url(§10.4 에서 확인한 꼴). 의뢰 번호는 토큰의 `order_id` 를 쓴다 |
+| 기록 | 누가 어느 의뢰를 열었는지 서버 로그에 남긴다. **주소는 남기지 않는다** — 주소가 곧 열람 권한이고 고객 아이디가 그대로 보인다(서명일 뿐 암호화가 아니다) |
+
+- 창은 누른 그 순간에 빈 창으로 먼저 열고 주소가 오면 옮긴다(기다렸다 열면 브라우저가 막는다). 못 만들면 빈 창을 닫고 까닭을 말한다.
+- ⚠ **실제 smteyes 에서는 아직 열어 보지 않았다** — SmartSMT 가 "인계 표를 보내 주시면 실제 서버에서 같이 확인하겠다"고 했다. 배포한 뒤 [고객 화면]을 눌러 함께 확인한다: 고른 화면이 열리는가 · 저장과 견적 요청이 막히는가 · 확정된 의뢰에 담당자 값이 보이는가 · 주문된 의뢰도 열리는가 · 같은 브라우저에서 쓰던 smteyes 로그인이 어떻게 되는가.
+
+### 27.6 시험 · 운영 · 남은 것
+
+- 단위 — `smartsmt-pcb-spec`(새로: 사양 읽기 · 값 옮기기 · 싣지 않는 값 · 가드) · `smartsmt-open`(새로: 화면별 주소 · 열람 표) · `smartsmt-review` · `smartsmt-orders` · `smartsmt-parts` · `smartsmt-pricing` · `smartsmt-token` · 라우트 `admin-smt` · `smartsmt-orders`.
+- e2e — `smt-sync`(새로: 버전 "17" 크기 → 사양 수정 → 「고침」 표시 → 확정 → 읽기 주소 → 다시 고쳐 풀림 → 부품 네 칸 → 고객 화면 열기) · `smt-order-data`(화면 열기 링크) · `smt-order-flow`(주문된 의뢰에는 없음). ⚠ 열람 표는 진짜 비밀로 서명되므로 e2e 는 smteyes 로 가는 요청을 가로챈다.
+- **운영** — `migrate deploy` 없음. API · 웹 · sp-php 를 함께 재배포한다(목록 응답에 `views` 가 늘고, `G5_CSS_VER` 를 올렸다).
+- 새 의뢰부터가 아니라 **읽을 때 만드는 값**이라, 이미 확정된 의뢰도 배포하면 고친 사양 · 부품 네 칸이 실린다. 다만 SmartSMT 는 `confirmed_at` 이 같으면 살아 있는 세션을 그대로 쓴다 — 바로 보이게 하려면 다시 확정한다.
+- 하지 않은 것 — 면적배열 부품 개수 직접 입력(버전 "18" `header.user_edits.manual_counts`)의 담당자 수정 화면. 받는 쪽에 꼭 필요한 변경은 없다.

@@ -6,6 +6,7 @@ import {
   SMARTSMT_VALUATION_LABELS,
   smartsmtLabel,
 } from '@sp/api-contract';
+import { Badge } from '@/next/components/ui/badge';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
 import SmtItemDetail from './SmtItemDetail.vue';
 import { smtBlockReasonLabel } from './smt-badges';
@@ -15,16 +16,15 @@ import type { SmtPcbView } from './smt-pcb';
 // 「PCB 제작」 상세 — smteyes Order 화면의 PCB 제작 카드와 같은 내용(docs/SMARTSMT_INTEGRATION.md §12.3). 「주요 내용」 PCB 팝업의 본문(§16) —
 // 등급 · 장 수 · 요약 · 금액은 줄과 팝업 머리에 있다(smt-order-items.ts). 시킨 주문에만 열린다.
 // 본문: 금액의 근거 · 제작 사양 20칸(smteyes 순서) · 거버에서 잰 값(금액이 나온 견적만) · 가격 근거. 관리자가 볼 어긋남(층수 ↔ 측정 구리층 등)은 위 띠로.
-// 보기만 한다.
+// 보기만 한다 — 사양은 PCB 진행 건에서 고친다. 고친 칸에는 「고침」이 붙고 툴팁에 고객이 보낸 값이 있다(반영 금액으로 볼 때, §27.3).
 const props = defineProps<{ pcb: SmtPcbView }>();
 
-const sourceText = computed(() =>
-  props.pcb.specSource === 'pcb_spec_inputs'
-    ? '고객 입력 (user_edits.pcb_spec_inputs)'
-    : props.pcb.specSource === 'price_inputs'
-      ? '가격을 물은 값 (고객 입력이 오지 않음)'
-      : '없음',
-);
+const SOURCE_TEXT: Readonly<Record<NonNullable<SmtPcbView['specSource']>, string>> = {
+  pcb_spec_inputs: '고객이 보낸 사양 (user_edits.pcb_spec_inputs)',
+  price_inputs: '가격을 물은 값 (고객 사양이 오지 않음)',
+  pcb_spec: '가격에 쓴 값 (header.pcb_spec — 고객 사양이 오지 않음)',
+};
+const sourceText = computed(() => (props.pcb.specSource === null ? '없음' : SOURCE_TEXT[props.pcb.specSource]));
 const sizeText = (w: number | null, h: number | null): string =>
   w === null || h === null ? '—' : `${String(w)} × ${String(h)} mm`;
 </script>
@@ -53,7 +53,10 @@ const sizeText = (w: number | null, h: number | null): string =>
       <dl class="grid gap-x-8 text-sm sm:grid-cols-2" data-testid="smt-pcb-spec">
         <div v-for="field in pcb.spec" :key="field.key" class="flex min-w-0 items-baseline justify-between gap-3 border-b py-1.5">
           <dt class="text-muted-foreground shrink-0" :title="`${field.key}: ${field.raw}`">{{ field.label }}</dt>
-          <dd class="min-w-0 truncate text-right font-medium tabular-nums" :title="field.value">{{ field.value }}</dd>
+          <dd class="flex min-w-0 items-center justify-end gap-1.5 font-medium tabular-nums">
+            <Badge v-if="field.sent !== null" variant="info" :title="`고객이 보낸 값 ${field.sent}`" data-testid="smt-pcb-spec-edited">고침</Badge>
+            <span class="truncate" :title="field.value">{{ field.value }}</span>
+          </dd>
         </div>
       </dl>
     </div>

@@ -109,6 +109,15 @@ describe('견적서 → PCB 프로젝트 사양', () => {
     expect(part.spec).toEqual({ width: '68.999', length: '37.998', layers: '4' });
   });
 
+  // 버전 "17" 부터 고객 사양 칸에 크기 · 수량이 없다 — Advance 는 PCB 블록에도 잰 크기가 없어 진행 건의 크기가 비었다(§27.2).
+  it('크기가 고객 사양에 없으면 header.pcb_spec 에서 채운다 — 금액을 내지 않은 Advance 도 크기가 있다', () => {
+    const { maxWidth, maxHeight, qty, ...customer } = SPEC_INPUTS;
+    const v17 = envelope({ spec: customer, pcb: { detail: {} }, header: { pcb_spec: { ...SPEC_INPUTS, maxWidth, maxHeight, qty: Number(qty) } } });
+    expect(smtPcbSpecOf(v17, 6)).toEqual(smtPcbSpecOf(envelope(), 6));
+    // 어디에도 없으면 비운다.
+    expect(smtPcbSpecOf(envelope({ spec: customer, pcb: { detail: {} } }), 6).spec).not.toHaveProperty('width');
+  });
+
   it('종류 · 구분 — Standard/Advance/Flexible, 양산은 mass. mil 로 안 떨어지는 간격은 mm 로 둔다', () => {
     expect(smtPcbSpecOf(envelope({ spec: { currentKind: 'Standard' } }), 1).category).toBe('standard');
     expect(smtPcbSpecOf(envelope({ spec: { currentKind: 'Flexible' } }), 1).category).toBe('flexible');

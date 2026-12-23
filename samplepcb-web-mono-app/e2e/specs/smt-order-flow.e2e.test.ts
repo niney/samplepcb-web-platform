@@ -390,6 +390,8 @@ describe.skipIf(!RUN)('SMT 의뢰 주문 · 결제 — 확정 → 주문 → 잠
     expect(text).toContain('견적 확정');
     expect(text).toContain('주문됨');
     expect(await row.locator('a.sp-smt__order').getAttribute('href')).toContain(`od_id=${odId}`);
+    // 주문된 의뢰는 SmartSMT 가 작업 화면을 다시 열지 않는다 — 화면 골라 열기를 두지 않는다(§27.4).
+    expect(await row.locator('.sp-smt__views').count()).toBe(0);
     await row.screenshot({ path: join(outputDir, 'smt-order-quotes-row-ordered.png') });
 
     // 관리자 — 주문한 견적의 확정은 고칠 수도 되돌릴 수도 없다.

@@ -247,6 +247,14 @@ const previewPriceLabel = computed(() => {
               <p class="text-warning font-medium">확정가의 근거가 된 사양이 바뀌었습니다 — 확정가를 다시 매겨 주세요.</p>
             </AlertDescription>
           </Alert>
+          <Alert v-if="result.smtQuoteReopened" variant="warning" size="sm" data-testid="spec-smt-reopened">
+            <TriangleAlertIcon />
+            <AlertDescription>
+              <p class="text-warning font-medium">
+                고객에게 보낸 SMT 견적을 임시 저장으로 되돌렸습니다 — SMT 견적을 다시 확정해야 바뀐 사양이 고객 화면에 보입니다.
+              </p>
+            </AlertDescription>
+          </Alert>
           <Alert v-if="result.answeredRfqCount > 0" variant="warning" size="sm">
             <TriangleAlertIcon />
             <AlertDescription>

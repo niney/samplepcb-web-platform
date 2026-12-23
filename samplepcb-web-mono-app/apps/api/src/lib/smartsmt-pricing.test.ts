@@ -296,14 +296,16 @@ describe('보낸 견적과 트랙', () => {
     expect(shop.releaseSmtCart).not.toHaveBeenCalled();
   });
 
-  it('파트의 확정가가 바뀌면 그 의뢰를 찾아 푼다 — 파트가 아니면 아무 일도 없고, 실패해도 트랙의 저장을 막지 않는다', async () => {
-    await unconfirmSmtQuoteOfPart('pcb', 21n, log);
+  it('파트의 확정가 · 사양 · 부품이 바뀌면 그 의뢰를 찾아 푼다 — 파트가 아니면 아무 일도 없고, 실패해도 트랙의 저장을 막지 않는다', async () => {
+    await expect(unconfirmSmtQuoteOfPart('pcb', 21n, log)).resolves.toBe(false);
     expect(db.spSmtPart.findFirst).toHaveBeenCalledWith({ where: { kind: { in: ['pcb'] }, refId: 21n }, select: { orderRefId: true } });
     expect(db.spSmtReview.updateMany).not.toHaveBeenCalled();
     db.spSmtPart.findFirst.mockResolvedValue({ orderRefId: 7n });
-    await unconfirmSmtQuoteOfPart('pcb', 21n, log);
+    await expect(unconfirmSmtQuoteOfPart('pcb', 21n, log, '사양')).resolves.toBe(true);
     expect(db.spSmtReview.updateMany).toHaveBeenCalledTimes(1);
+    await unconfirmSmtQuoteOfPart('bom', 88n, log, '부품');
+    expect(db.spSmtPart.findFirst).toHaveBeenLastCalledWith({ where: { kind: { in: ['parts'] }, refId: 88n }, select: { orderRefId: true } });
     db.spSmtPart.findFirst.mockRejectedValue(new Error('db down'));
-    await expect(unconfirmSmtQuoteOfPart('bom', 88n, log)).resolves.toBeUndefined();
+    await expect(unconfirmSmtQuoteOfPart('bom', 88n, log)).resolves.toBe(false);
   });
 });

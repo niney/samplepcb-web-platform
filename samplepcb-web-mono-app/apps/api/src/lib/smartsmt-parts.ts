@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
 import { Prisma } from '@prisma/client';
-import { SMT_PART_KINDS, SMT_PART_KIND_LABELS, clampPcbProjectName } from '@sp/api-contract';
+import { SMT_PART_KINDS, SMT_PART_KIND_LABELS, clampPcbProjectName, readSmartsmtPcbSpec } from '@sp/api-contract';
 import type { AdminSmtPartType, SmtPartBlockReason, SmtPartKind } from '@sp/api-contract';
 import { computeTotals } from '@sp/utils';
 import { filterActiveQuoteItems } from './bom-quote';
@@ -58,9 +58,9 @@ const parseEnvelope = (text: string): JsonRecord => {
 };
 
 // ── 견적서 → PCB 프로젝트 사양 ────────────────────────────────────────────────────────────
-// 견적서의 사양(header.user_edits.pcb_spec_inputs, 없으면 PCB 블록의 price_inputs)은 거버 앱의 상태 키다 —
-// 프로젝트 저장 키로 이름을 바꾼다(거버 toProjectPayload 의 SPEC_KEY_MAP 과 같은 표). 값은 사람이 읽는 글자 그대로 둔다:
-// 이 사양으로 가격을 내지 않는다(협력사가 읽는다).
+// 견적서의 사양(계약 readSmartsmtPcbSpec — header.user_edits.pcb_spec_inputs, 없으면 PCB 블록의 price_inputs, 크기는 header.pcb_spec)은 거버 앱의
+// 상태 키다 — 프로젝트 저장 키로 이름을 바꾼다(거버 toProjectPayload 의 SPEC_KEY_MAP 과 같은 표). 값은 사람이 읽는 글자 그대로 둔다:
+// 이 사양으로 가격을 내지 않는다(협력사가 읽는다). 담당자가 고친 사양을 되돌려 줄 때의 반대 표는 smartsmt-pcb-spec.ts 에 있다 — 함께 바꾼다.
 
 const SPEC_KEY_RENAMES: Readonly<Record<string, string>> = {
   kindpcb: 'kindPcb',
@@ -99,8 +99,7 @@ export function smtPcbSpecOf(envelope: JsonRecord, fallbackQty: number | null): 
   const header = asRecord(envelope.header);
   const block = pcbBlockOf(envelope);
   const detail = asRecord(block.detail);
-  const userSpec = asRecord(asRecord(header.user_edits).pcb_spec_inputs);
-  const source = Object.keys(userSpec).length > 0 ? userSpec : asRecord(detail.price_inputs);
+  const source = readSmartsmtPcbSpec(envelope).spec;
 
   const spec: Record<string, string> = {};
   const width = asNumber(source.maxWidth) ?? asNumber(detail.width_mm);

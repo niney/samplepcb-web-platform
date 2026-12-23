@@ -426,6 +426,12 @@ describe('고객 본인의 SMT 의뢰 — GET /api/smt/orders', () => {
             confirmedTotal: 314116,
             currency: 'KRW',
             openUrl: 'https://smteyes.samplepcb.co.kr/open?order=a49af3b5fa9f',
+            // 화면 골라 열기(§27.4) — smteyes 의 화면 순서.
+            views: [['pcb', 'PCB'], ['parts', 'PART'], ['smt', 'SMT'], ['order', 'Order'], ['quote', '견적서']].map(([view, label]) => ({
+              view,
+              label,
+              url: `https://smteyes.samplepcb.co.kr/open?order=a49af3b5fa9f&view=${String(view)}`,
+            })),
             // 확정됐고 담은 적이 없다 — 주문할 수 있다.
             orderState: 'none',
             orderable: true,
@@ -459,7 +465,9 @@ describe('고객 본인의 SMT 의뢰 — GET /api/smt/orders', () => {
     shopLinks.mockResolvedValue(new Map([link(11, 'ordered', '2026120512345678'), link(12, 'canceled', '2026120411111111'), link(13, 'cart', null)]));
     const res = await app.inject({ method: 'GET', url: '/api/smt/orders', headers: member('hong123') });
     expect(shopLinks).toHaveBeenCalledWith([11, 12, 13, 14]);
-    const items = res.json<{ data: { items: { orderId: string; orderState: string; orderable: boolean; odId: string | null }[] } }>().data.items;
+    const items = res.json<{ data: { items: { orderId: string; orderState: string; orderable: boolean; odId: string | null; views: unknown[] }[] } }>().data.items;
+    // 주문된 의뢰는 SmartSMT 가 작업 화면을 다시 열지 않는다 — 화면을 고르는 주소를 주지 않는다(§27.4).
+    expect(items.map((item) => item.views.length)).toEqual([0, 5, 5, 5, 5, 5]);
     expect(items.map((item) => [item.orderId, item.orderState, item.orderable, item.odId])).toEqual([
       ['ordered', 'ordered', false, '2026120512345678'],
       ['canceled', 'canceled', true, '2026120411111111'],

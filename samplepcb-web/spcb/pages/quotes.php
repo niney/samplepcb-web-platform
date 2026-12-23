@@ -352,6 +352,7 @@ foreach (array(
     }
 
     // SMT 의뢰 행 — SmartSMT 에서 견적 요청한 의뢰. 제목 · 썸네일이 SmartSMT 화면으로 가는 링크(새 창).
+    // 메타 줄 아래의 '화면 열기'는 PCB · PART · SMT · Order · 견적서 중 하나로 바로 간다(§27.4) — 서버가 주소(views)를 줄 때만.
     // 금액은 부가세 포함: 담당자가 확정했으면 확정 금액, 아니면 SmartSMT 의 가견적("예상").
     // 체크는 주문 전용 — 담당자가 확정했고 아직 주문되지 않은 의뢰만 켜진다(서버가 orderable 로 알려 준다, §13).
     // 주문된 의뢰는 잠기고 주문내역으로 가는 링크가 붙는다. 삭제는 여기서 하지 않는다.
@@ -415,7 +416,34 @@ foreach (array(
                 a.setAttribute('rel', 'noopener');
             });
         }
+        var viewsEl = smtViewLinks(o.views, confirmed);
+        if (viewsEl) { li.querySelector('.sp-cart-info').appendChild(viewsEl); }
         return li;
+    }
+
+    // 화면 골라 열기 — 확정된 의뢰는 SmartSMT 가 확정 견적서를 먼저 보이고 [수정]을 누르면 고른 화면으로 간다. 주문된 의뢰는 주소가 오지 않는다.
+    function smtViewLinks(views, confirmed) {
+        var links = (Array.isArray(views) ? views : []).filter(function (v) {
+            return v && v.label && /^https?:\/\//i.test(String(v.url || ''));
+        });
+        if (links.length === 0) { return null; }
+        var box = document.createElement('div');
+        box.className = 'sp-smt__views';
+        var lead = document.createElement('span');
+        lead.textContent = '화면 열기';
+        box.appendChild(lead);
+        links.forEach(function (v) {
+            var a = document.createElement('a');
+            a.setAttribute('href', String(v.url));
+            a.setAttribute('target', '_blank');
+            a.setAttribute('rel', 'noopener');
+            a.textContent = String(v.label);
+            if (confirmed && v.view !== 'quote') {
+                a.setAttribute('title', '확정 견적서가 먼저 열리고, [수정]을 누르면 ' + String(v.label) + ' 화면으로 갑니다');
+            }
+            box.appendChild(a);
+        });
+        return box;
     }
 
     // ── 통합 렌더 — 세 트랙을 최신순으로 섞고, 실패한 트랙은 상태줄로 안내 ──────

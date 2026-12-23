@@ -32,6 +32,8 @@ import {
   AdminSmtReceiveLogResponse,
   AdminSmtReviewBody,
   AdminSmtReviewResponse,
+  AdminSmtStaffViewBody,
+  AdminSmtStaffViewResponse,
   AdminSmtBomInspectionBody,
   AdminSmtInspectionsResponse,
   AdminSmtPcbaInspectionBody,
@@ -71,8 +73,10 @@ import { loadSmtAssembly, moveSmtAssembly, recordSmtSupplied } from '../lib/smar
 import { deleteSmartsmtOrders } from '../lib/smartsmt-delete';
 import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
 import { getSmtBomBuild, startSmtBomBuild } from '../lib/smartsmt-bom-build';
+import { smartsmtStaffViewUrl } from '../lib/smartsmt-open';
 import { createSmtPart, loadSmtParts } from '../lib/smartsmt-parts';
 import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
+import { loadSmtPcbSpecEdits } from '../lib/smartsmt-pcb-spec';
 import { loadSmtOrderTracks, loadSmtTrackPrices, smtTrackAmountsOf, smtTrackLineAmountsOf } from '../lib/smartsmt-pricing';
 import { SMT_PAYMENT_TAB_FILTERS, countSmtPayments, loadSmtPaymentItems } from '../lib/smartsmt-payments';
 import { pullSmartsmtQuote, smartsmtBaseUrl, smartsmtTimeoutMs } from '../lib/smartsmt-pull';
@@ -377,6 +381,43 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       result: true as const,
       data: await deleteSmartsmtOrders(request.body.ids.map(BigInt), request.user.mbId, request.log),
     }),
+  );
+
+  // 고객 화면 보기(§27.5) — 고객이 본 smteyes 화면을 보기 전용으로 여는 주소. 누를 때마다 한 번만 쓰는 2분짜리 주소를 새로 만든다.
+  // 고객의 자료를 여는 일이라 누가 어느 의뢰를 열었는지 남긴다. 주소(토큰)는 남기지 않는다.
+  fastify.post(
+    '/smt/orders/:id/staff-view',
+    {
+      schema: {
+        params: IdParams,
+        body: AdminSmtStaffViewBody,
+        response: { 200: AdminSmtStaffViewResponse, 404: ApiError, 409: ApiError, 503: ApiError },
+      },
+    },
+    async (request, reply) => {
+      const order = await prisma.spSmtOrder.findUnique({
+        where: { id: request.params.id },
+        select: { orderId: true, ownerMbId: true },
+      });
+      if (order === null) return reply.notFound('의뢰를 찾을 수 없습니다');
+      const owner = order.ownerMbId ?? '';
+      if (owner === '') {
+        return reply.status(409).send({ error: 'NO_OWNER', message: '의뢰한 회원을 알 수 없어 고객 화면을 열 수 없습니다' });
+      }
+      const { view } = request.body;
+      const url = smartsmtStaffViewUrl({
+        orderId: order.orderId,
+        owner,
+        view,
+        staff: { mbId: request.user.mbId, name: request.user.mbNick },
+      });
+      if (url === null) {
+        return reply.status(503).send({ error: 'SMARTSMT_NOT_CONFIGURED', message: 'SmartSMT 주소 또는 공유 비밀이 설정되지 않았습니다' });
+      }
+      request.log.info({ orderId: order.orderId, view, by: request.user.mbId }, 'smartsmt: 고객 화면 보기(보기 전용) 주소를 만들었습니다');
+      reply.header('cache-control', 'no-store');
+      return { result: true as const, data: { url } };
+    },
   );
 
   // 이행 파트의 Case 만들기(§13.6) — PCB · 메탈마스크는 PCB 프로젝트(견적 대기), 부품은 BOM 견적의 복제본.
@@ -759,6 +800,13 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
             return [];
           })
         : [];
+      // 담당자가 PCB 진행 건에서 고친 사양(§27.3) — 확정하면 고객 화면에 전해지는 칸. 읽지 못해도 화면은 뜬다.
+      const pcbSpecEdits = isCurrentQuote
+        ? await loadSmtPcbSpecEdits(quote.order.id, quote.id, envelope).catch((err: unknown) => {
+            request.log.warn({ err }, 'smartsmt: 고친 PCB 사양을 읽지 못했습니다');
+            return [];
+          })
+        : [];
 
       const latestId = quote.order.latestQuoteId;
       reply.header('cache-control', 'no-store');
@@ -791,6 +839,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
           parts,
           assembly,
           trackPrices,
+          pcbSpecEdits,
         },
       };
     },

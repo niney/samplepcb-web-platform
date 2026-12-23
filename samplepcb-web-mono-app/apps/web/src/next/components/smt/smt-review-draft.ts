@@ -11,9 +11,11 @@ import {
   type AdminSmtReviewType,
   type AdminSmtTrackPriceType,
   type SmartsmtPartLineEdit,
+  type SmartsmtPcbSpecEditType,
 } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
 import { smtBlockNames } from './smt-badges';
+import { smtPcbSpecLabel } from './smt-pcb';
 import {
   parseSheetAmount,
   parseSheetPrice,
@@ -55,6 +57,8 @@ export interface SmtReviewDraftSource {
   locked?: () => boolean;
   /** 트랙의 금액(§13.8) — 의뢰의 지금 견적일 때 PCB · 부품 블록이 어디까지 정해졌나. 주지 않으면 트랙이 정하는 블록이 없다. */
   trackPrices?: () => readonly AdminSmtTrackPriceType[];
+  /** 담당자가 PCB 진행 건에서 고친 사양(§27.3) — 입력이 아니다. 반영본에 보이고, 확정하면 서버가 확정 견적서에 싣는다. */
+  pcbSpecEdits?: () => readonly SmartsmtPcbSpecEditType[];
 }
 
 /** 부품 줄에 넣을 값 — null 은 그 칸을 비운다(SmartSMT 값 그대로). */
@@ -193,14 +197,17 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
   const totals = computed(() => computeSmartsmtSheet(applied.value.input, applied.value.edits));
   /** 부품 줄의 합 — 줄마다의 금액과, 줄에서 계산한 부품 금액. */
   const parts = computed(() => computeSmartsmtParts(applied.value.input, applied.value.edits));
+  const pcbSpec = computed(() => source.pcbSpecEdits?.() ?? []);
+  /** 고친 PCB 사양의 칸 이름 — 동박처럼 두 칸이 한 이름이면 한 번만. */
+  const pcbSpecLabels = computed(() => [...new Set(pcbSpec.value.map((edit) => smtPcbSpecLabel(edit.key)))]);
   /**
-   * 반영본 — 고친 금액 · 트랙의 확정가를 넣은 견적서 사본. 상세의 카드 · 창이 [반영 금액]으로 볼 때 이것을 읽는다(§9.7).
+   * 반영본 — 고친 금액 · 트랙의 확정가 · 고친 PCB 사양을 넣은 견적서 사본. 상세의 카드 · 창이 [반영 금액]으로 볼 때 이것을 읽는다(§9.7).
    * 고친 것도 트랙이 정하는 블록도 없으면 받은 견적서 그대로다.
    */
   const appliedEnvelope = computed<Readonly<Record<string, unknown>>>(() => {
     const tracked = [...Object.keys(trackAmounts.value), ...Object.keys(trackLineAmounts.value)];
-    if (editCount.value === 0 && tracked.length === 0) return envelope.value;
-    return applySmartsmtDraft(envelope.value, { ...applied.value, tracked });
+    if (editCount.value === 0 && tracked.length === 0 && pcbSpec.value.length === 0) return envelope.value;
+    return applySmartsmtDraft(envelope.value, { ...applied.value, tracked, pcbSpec: pcbSpec.value });
   });
   const partsOverridden = computed(() => typeof parsed.value.get(`block:${SMARTSMT_PARTS_BLOCK}`) === 'number');
 
@@ -325,6 +332,7 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
     base,
     totals,
     parts,
+    pcbSpecLabels,
     appliedEnvelope,
     partsOverridden,
     tracks,

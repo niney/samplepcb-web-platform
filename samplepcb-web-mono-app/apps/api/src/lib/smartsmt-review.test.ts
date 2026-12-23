@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  SMARTSMT_SOURCE_KEY,
   applySmartsmtDraft,
   applySmartsmtReview,
   applySmartsmtTrackAmounts,
@@ -7,6 +8,7 @@ import {
   computeSmartsmtSheet,
   pickSmartsmtSheetEdits,
   readSmartsmtPartLineEdits,
+  readSmartsmtPcbSpecSource,
   readSmartsmtSource,
   readSmartsmtSheetInput,
   smartsmtAddonDefault,
@@ -510,7 +512,8 @@ describe('SmartSMT 확정 견적서 — 담당자가 고친 칸(staff_edits)과 
     expect(partLinesOf(picked)).toEqual(partLinesOf(buildSampleEnvelope({ review: true })));
   });
 
-  it('담당자가 부품을 바꾼 줄만 네 칸을 고치고 싣는다 — 같은 부품은 그대로', () => {
+  // SmartSMT 는 네 칸이 다 적힌 줄만 작업 화면에 얹는다(회신 12-21, §27.1) — 그대로인 칸도 함께 싣는다.
+  it('담당자가 부품을 바꾼 줄은 네 칸을 모두 싣는다 — 바뀐 칸이 하나여도. 같은 부품은 그대로', () => {
     const filled = applySmartsmtReview(v15(), {
       ...base,
       partSelections: [
@@ -532,8 +535,12 @@ describe('SmartSMT 확정 견적서 — 담당자가 고친 칸(staff_edits)과 
       `${LINES}[row_idx=30].manufacturer`,
       `${LINES}[row_idx=30].supplier`,
       `${LINES}[row_idx=30].supplier_sku`,
+      `${LINES}[row_idx=40].mpn`,
+      `${LINES}[row_idx=40].manufacturer`,
       `${LINES}[row_idx=40].supplier`,
       `${LINES}[row_idx=40].supplier_sku`,
+      `${LINES}[row_idx=50].mpn`,
+      `${LINES}[row_idx=50].manufacturer`,
       `${LINES}[row_idx=50].supplier`,
       `${LINES}[row_idx=50].supplier_sku`,
     ]);
@@ -558,9 +565,63 @@ describe('SmartSMT 확정 견적서 — 담당자가 고친 칸(staff_edits)과 
       partLines: { 2: { qty: 6, unitPrice: null } },
       partSelections: [{ ...same(2), mpn: 'STM32G031F6P6' }],
     });
-    expect(pathsOf(filled)).toEqual(['quote.lines[code=SMT-P03].amount', `${LINES}[row_idx=30].qty`, `${LINES}[row_idx=30].mpn`]);
+    expect(pathsOf(filled)).toEqual([
+      'quote.lines[code=SMT-P03].amount',
+      ...['qty', 'mpn', 'manufacturer', 'supplier', 'supplier_sku'].map((key) => `${LINES}[row_idx=30].${key}`),
+    ]);
     expect(original).toEqual(v15());
     expect(original).not.toHaveProperty('staff_edits');
+  });
+});
+
+describe('SmartSMT 확정 견적서 · 반영본 — 담당자가 고친 PCB 사양 (§27.3)', () => {
+  const base = { lineAmounts: {}, blockAmounts: {}, partLines: {}, customerNote: '', reviewedAt: '2026-12-22T00:00:00.000Z' };
+  const SPEC = 'header.user_edits.pcb_spec_inputs';
+  interface WithSpec {
+    header: { user_edits: Record<string, unknown> & { pcb_spec_inputs: Record<string, unknown> } };
+    staff_edits: { path: string }[];
+  }
+  const edits = [
+    { key: 'pcbThickness', value: '1.2', received: '1.6' },
+    { key: 'surfaceFinish', value: 'ENIG', received: 'HASL(lead)' },
+    { key: 'panelX', value: '2', received: null },
+  ];
+  const sample = (): Record<string, unknown> => buildSampleEnvelope({ review: true });
+  const specOf = (envelope: unknown): Record<string, unknown> => (envelope as WithSpec).header.user_edits.pcb_spec_inputs;
+
+  it('고친 칸만 고쳐서 싣는다 — 그 밖의 사양 · 받은 견적서는 그대로', () => {
+    const original = sample();
+    const before = { ...specOf(original) };
+    const filled = applySmartsmtReview(original, { ...base, pcbSpec: edits });
+    // 숫자 칸 두께는 글자 칸을 따라 맞춘다 — 고친 칸으로 세지 않는다.
+    expect(specOf(filled)).toEqual({ ...before, pcbThickness: '1.2', thickness: 1.2, surfaceFinish: 'ENIG', panelX: '2' });
+    expect((filled as unknown as WithSpec).staff_edits).toEqual([
+      { path: `${SPEC}.pcbThickness`, note: null },
+      { path: `${SPEC}.surfaceFinish`, note: null },
+      { path: `${SPEC}.panelX`, note: null },
+    ]);
+    expect(specOf(original)).toEqual(before);
+  });
+
+  it('고친 것이 없으면 머리를 건드리지 않는다', () => {
+    expect(applySmartsmtReview(sample(), { ...base, pcbSpec: [] }).header).toEqual(sample().header);
+    expect(applySmartsmtReview(sample(), base).header).toEqual(sample().header);
+  });
+
+  it('사양 칸이 오지 않은 옛 견적서에는 고친 칸만 새로 적는다', () => {
+    const filled = applySmartsmtReview({ header: {}, quote: {} }, { ...base, pcbSpec: edits.slice(1, 2) });
+    expect(specOf(filled)).toEqual({ surfaceFinish: 'ENIG' });
+  });
+
+  it('반영본 — 고친 값으로 보이고 고객이 보낸 값을 남긴다. 확정 견적서에는 그 칸이 없다', () => {
+    const envelope = sample();
+    const draft = applySmartsmtDraft(envelope, { input: readSmartsmtSheetInput(envelope), edits: base, tracked: [], pcbSpec: edits });
+    expect(specOf(draft)).toMatchObject({ pcbThickness: '1.2', surfaceFinish: 'ENIG' });
+    expect(readSmartsmtPcbSpecSource(draft)).toEqual({ pcbThickness: '1.6', surfaceFinish: 'HASL(lead)', panelX: null });
+    expect(readSmartsmtPcbSpecSource(envelope)).toEqual({});
+    expect(readSmartsmtPcbSpecSource(null)).toEqual({});
+    const confirmed = applySmartsmtReview(envelope, { ...base, pcbSpec: edits }) as unknown as WithSpec;
+    expect(confirmed.header.user_edits).not.toHaveProperty(SMARTSMT_SOURCE_KEY);
   });
 });
 

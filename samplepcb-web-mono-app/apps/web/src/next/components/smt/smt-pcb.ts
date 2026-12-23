@@ -1,10 +1,13 @@
+import { readSmartsmtPcbSpec, readSmartsmtPcbSpecSource } from '@sp/api-contract';
 import { pcbSpecValueLabel } from '@/lib/pcb-spec';
 import { asArray, asNumber, asRecord, asText, isRecord, rawText } from './smt-envelope';
 import { smtSourceNote, type SmtSourceNote } from './smt-source';
 
 // 견적 상세의 「PCB 제작」 카드 — smteyes Order 화면의 PCB 제작 카드와 같은 것을 견적서에서 읽는다(docs/SMARTSMT_INTEGRATION.md §12.3).
 //
-// 사양은 header.user_edits.pcb_spec_inputs(고객이 고른 값), 없으면 PCB 블록 detail.price_inputs(GerberEye 에 값을 물은 값)다.
+// 사양은 header.user_edits.pcb_spec_inputs(고객이 보낸 사양), 없으면 PCB 블록 detail.price_inputs(GerberEye 에 값을 물은 값)다. 거기 없는 칸은
+// header.pcb_spec 에서 채운다 — 버전 "17" 부터 크기 · 수량이 거기에만 온다(계약 readSmartsmtPcbSpec, §27.2).
+// 반영본(§9.7)이면 담당자가 PCB 진행 건에서 고친 값이 들어 있고, 그 칸에 고객이 보낸 값을 함께 적는다(§27.3).
 // 칸 이름은 **거버 앱의 상태 키**(kindpcb · edgerail · goldfingers · traceSpace(mm) · maxWidth …)라 우리 사양 사전(pcb-spec.ts,
 // 프로젝트 저장 키)과 다르다. 칸 이름 · 순서는 smteyes 카드의 고정 20칸을 따르고(Advance 여도 같은 20칸 — 거버 세트와 다르다),
 // 값 표시명은 smteyes 가 바꿔 보이는 것(녹색 · No)만 우리 사전에서 빌린다. 나머지는 받은 글자 그대로.
@@ -18,6 +21,8 @@ export interface SmtPcbSpecField {
   value: string;
   /** 받은 값 그대로. */
   raw: string;
+  /** 담당자가 고친 칸이면 고객이 보낸 값(보내지 않은 칸은 '없음'). 고치지 않았으면 null. */
+  sent: string | null;
 }
 
 export interface SmtPcbMeasured {
@@ -49,8 +54,8 @@ export interface SmtPcbView {
   requestStatus: string | null;
   valuation: string | null;
   priceBasis: string | null;
-  /** 사양을 어디서 읽었나 — 고객 입력(pcb_spec_inputs) · 가격을 물은 값(price_inputs) · 없음. */
-  specSource: 'pcb_spec_inputs' | 'price_inputs' | null;
+  /** 사양을 어디서 읽었나 — 고객이 보낸 사양(pcb_spec_inputs) · 가격을 물은 값(price_inputs) · 가격에 쓴 값(pcb_spec) · 없음. */
+  specSource: 'pcb_spec_inputs' | 'price_inputs' | 'pcb_spec' | null;
   spec: SmtPcbSpecField[];
   /** GerberEye 가 잰 값 — 금액이 나온 견적에만 온다. */
   measured: SmtPcbMeasured | null;
@@ -128,7 +133,13 @@ const SPEC_ROWS: readonly SpecRow[] = [
 // 카드 머리에 따로 보이는 칸 — 표에는 다시 싣지 않는다.
 const HEAD_KEYS: readonly string[] = ['currentKind', 'currentOrderType'];
 
-function readSpecFields(spec: Readonly<Record<string, unknown>>): SmtPcbSpecField[] {
+/** 그 칸의 화면 이름 — 카드의 이름과 같다. 표에 없는 칸은 칸 이름 그대로. */
+export const smtPcbSpecLabel = (key: string): string => SPEC_ROWS.find((row) => row.keys.includes(key))?.label ?? key;
+
+/** `sent` = 담당자가 고친 칸 → 고객이 보낸 값(계약 readSmartsmtPcbSpecSource). */
+function readSpecFields(spec: Readonly<Record<string, unknown>>, sent: Readonly<Record<string, unknown>>): SmtPcbSpecField[] {
+  const sentText = (key: string, format: (value: unknown) => string): string | null =>
+    !(key in sent) ? null : isEmpty(sent[key]) ? '없음' : format(sent[key]);
   const out: SmtPcbSpecField[] = [];
   const consumed = new Set<string>(HEAD_KEYS);
   for (const row of SPEC_ROWS) {
@@ -137,17 +148,24 @@ function readSpecFields(spec: Readonly<Record<string, unknown>>): SmtPcbSpecFiel
       const w = numberOf(spec.maxWidth);
       const h = numberOf(spec.maxHeight);
       if (w === null || h === null) continue;
-      out.push({ key: SIZE_KEYS.join(' · '), label: row.label, value: `${tidy(w)} X ${tidy(h)}mm`, raw: `${rawText(spec.maxWidth)} × ${rawText(spec.maxHeight)}` });
+      out.push({
+        key: SIZE_KEYS.join(' · '),
+        label: row.label,
+        value: `${tidy(w)} X ${tidy(h)}mm`,
+        raw: `${rawText(spec.maxWidth)} × ${rawText(spec.maxHeight)}`,
+        sent: null,
+      });
       continue;
     }
     const key = row.keys.find((k) => !isEmpty(spec[k]));
     if (key === undefined) continue;
     const value = spec[key];
-    out.push({ key, label: row.label, value: (row.format ?? rawText)(value), raw: rawText(value) });
+    const format = row.format ?? rawText;
+    out.push({ key, label: row.label, value: format(value), raw: rawText(value), sent: sentText(key, format) });
   }
   for (const [key, value] of Object.entries(spec)) {
     if (consumed.has(key) || isEmpty(value)) continue;
-    out.push({ key, label: key, value: rawText(value), raw: rawText(value) });
+    out.push({ key, label: key, value: rawText(value), raw: rawText(value), sent: sentText(key, rawText) });
   }
   return out;
 }
@@ -191,12 +209,10 @@ export function readSmtPcb(envelope: Readonly<Record<string, unknown>>): SmtPcbV
   const block = asArray(asRecord(quote.integrated).blocks).find((entry) => isRecord(entry) && entry.block === 'PCB');
   const pcb = asRecord(block);
   const detail = asRecord(pcb.detail);
-  const userSpec = asRecord(asRecord(header.user_edits).pcb_spec_inputs);
   const priceInputs = asRecord(detail.price_inputs);
-  const specSource =
-    Object.keys(userSpec).length > 0 ? 'pcb_spec_inputs' : Object.keys(priceInputs).length > 0 ? 'price_inputs' : null;
+  const { from: specSource, spec } = readSmartsmtPcbSpec(envelope);
   if (block === undefined && specSource === null) return null;
-  const spec = specSource === 'pcb_spec_inputs' ? userSpec : priceInputs;
+  const sent = readSmartsmtPcbSpecSource(envelope);
 
   const reason = asText(pcb.reason);
   const quantities = asRecord(header.quantities);
@@ -234,7 +250,9 @@ export function readSmtPcb(envelope: Readonly<Record<string, unknown>>): SmtPcbV
     );
   }
   if (specSource === 'pcb_spec_inputs') {
-    const diffs = inputDiffs(userSpec, priceInputs);
+    // 담당자가 고친 칸은 고객이 보낸 값으로 견준다 — 고친 것이 어긋남으로 보이지 않게. 숫자 칸 두께는 글자 칸을 따라 바뀐 값이다.
+    const customerSpec = { ...spec, ...sent, ...('pcbThickness' in sent ? { thickness: sent.pcbThickness } : {}) };
+    const diffs = inputDiffs(customerSpec, priceInputs);
     if (diffs.length > 0) warnings.push(`가격을 물은 값이 고객 사양과 다릅니다 — ${diffs.join(', ')}`);
   }
   if (specQty !== null && qty !== null && specQty !== qty) {
@@ -258,7 +276,7 @@ export function readSmtPcb(envelope: Readonly<Record<string, unknown>>): SmtPcbV
     valuation: asText(pcb.valuation),
     priceBasis: asText(detail.price_basis),
     specSource,
-    spec: readSpecFields(spec),
+    spec: readSpecFields(spec, sent),
     measured,
     warnings,
     gerberFile: asText(asRecord(gerber).name),

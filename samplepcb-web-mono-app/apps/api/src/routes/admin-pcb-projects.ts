@@ -75,6 +75,7 @@ import {
 } from '../lib/pcb-case-delete';
 import { purgeQuoteData, removeCartRow } from '../lib/quote-delete';
 import { loadSmtPaidRefIds, loadSmtParent } from '../lib/smartsmt-part-gate';
+import { sameSmtPeerSpec } from '../lib/smartsmt-pcb-spec';
 import { unconfirmSmtQuoteOfPart } from '../lib/smartsmt-pricing';
 import { signedThumbUrl } from '../lib/thumb-url';
 
@@ -875,6 +876,11 @@ export const adminPcbProjectRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
         }
       }
 
+      // SMT 의뢰의 파트면(§27.3) 이 사양이 SMT 확정 견적서로 고객 화면에 간다 — 그 칸이 바뀌었으면 이미 보낸 견적을 풀어
+      // 다시 확정하게 한다. 고객에게 가지 않는 칸(크기 · 수량 · 임피던스 …)만 바뀌었으면 그대로 둔다.
+      const smtQuoteReopened =
+        !sameSmtPeerSpec(before, nextSpec) && (await unconfirmSmtQuoteOfPart('pcb', spec.id, request.log, '사양'));
+
       // 이미 회신받은 협력사 견적 — 사양이 바뀌었으니 그 회신의 전제가 달라졌다(차단 아님).
       const answeredRfqCount = await prisma.spPcbRfq.count({
         where: { specId: spec.id, status: { in: ['quoted', 'selected'] } },
@@ -891,6 +897,7 @@ export const adminPcbProjectRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
           answeredRfqCount,
           changedKeys,
           orderRowSynced,
+          smtQuoteReopened,
         },
       };
     },

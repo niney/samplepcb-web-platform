@@ -1,10 +1,10 @@
 import type { Prisma } from '@prisma/client';
 import { applySmartsmtReview, readSmartsmtPartLineEdits } from '@sp/api-contract';
-import type { SmartsmtPartSelection } from '@sp/api-contract';
+import type { SmartsmtPartSelection, SmartsmtPcbSpecEditType } from '@sp/api-contract';
 import { prisma } from './prisma';
 import { SMARTSMT_FILE_REF_TYPE } from './smartsmt';
 import { loadSmtPartSelections } from './smartsmt-part-selections';
-import { smartsmtBaseUrl } from './smartsmt-pull';
+import { loadSmtPcbSpecEdits } from './smartsmt-pcb-spec';
 import { smtOrderBlockReason, smtShopLinkOf } from './smartsmt-shop-order';
 import type { SmtOrderCartRef, SmtQuoteForCart } from './smartsmt-shop-order';
 
@@ -285,10 +285,15 @@ export async function loadSmtOrderOf(owner: string, orderId: string): Promise<Sm
   }
   const stateJson = stateText === null ? undefined : parseJson(stateText);
 
-  // 담당자가 바꾼 부품(§14.2) — 부품 파트의 지금 선택. 읽지 못해도 확정 견적서는 내준다(부품 줄은 받은 값 그대로).
+  // 담당자가 바꾼 부품(§14.2) · 고친 PCB 사양(§27.3) — 그 진행 건의 지금 값. 읽지 못해도 확정 견적서는 내준다(그 칸은 받은 값 그대로).
+  // 확정한 뒤 진행 건에서 다시 바꾸면 보낸 견적이 풀리므로(unconfirmSmtQuoteOfPart) 확정된 동안은 확정할 때의 값과 같다.
   let partSelections: SmartsmtPartSelection[] = [];
+  let pcbSpec: SmartsmtPcbSpecEditType[] = [];
   if (review !== null) {
-    partSelections = await loadSmtPartSelections(order.id, latest.id, envelope).catch(() => []);
+    [partSelections, pcbSpec] = await Promise.all([
+      loadSmtPartSelections(order.id, latest.id, envelope).catch(() => []),
+      loadSmtPcbSpecEdits(order.id, latest.id, envelope).catch(() => []),
+    ]);
   }
 
   return {
@@ -303,6 +308,7 @@ export async function loadSmtOrderOf(owner: string, orderId: string): Promise<Sm
             customerNote: review.customerNote ?? '',
             reviewedAt: smtConfirmedAtOf(review).toISOString(),
             partSelections,
+            pcbSpec,
           })
         : null,
     confirmedAt: review === null ? null : smtConfirmedAtOf(review),
@@ -368,18 +374,4 @@ export async function requestSmtOrder(
     },
   });
   return { ok: true, orderId: order.orderId, quoteId: latest.quoteId, requestedAt: now, duplicate: false };
-}
-
-/**
- * 고객이 SmartSMT 화면에서 그 의뢰를 여는 주소. 견적관리의 SMT 행이 건다.
- * 기본은 SmartSMT 의 열기 주소(`{SMARTSMT_BASE_URL}/open?order=…`)다 — 검토 중인 의뢰는 다시 불러 작업 화면으로,
- * 확정된 의뢰는 확정 견적서로 간다(2026-12-01 운영 확인). 주소가 바뀌면 `SMARTSMT_OPEN_URL_TEMPLATE`(`{order_id}` 자리 포함)로 덮는다.
- */
-export function smartsmtOpenUrl(orderId: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  const template = (env.SMARTSMT_OPEN_URL_TEMPLATE ?? '').trim();
-  if (/^https?:\/\/[^\s]+$/i.test(template) && template.includes('{order_id}')) {
-    return template.replaceAll('{order_id}', encodeURIComponent(orderId));
-  }
-  const base = smartsmtBaseUrl(env);
-  return base === null ? null : `${base}/open?order=${encodeURIComponent(orderId)}`;
 }

@@ -26,8 +26,9 @@ import { releaseSmtCart, smtShopLinkOf } from './smartsmt-shop-order';
 // 파트가 이어지지 않은 블록(제조 파일 없음 · BOM 견적 없음 · 옛 의뢰)은 트랙이 정하지 않는다 — 전처럼 직접 넣는다.
 //
 // 저장하지 않고 읽는다. 다만 고객에게 보낸 견적(확정)은 금액을 박아 두므로, 그 뒤에 트랙의 값이 바뀌면 보낸 견적을 푼다
-// (unconfirmSmtQuoteOfPart) — 고객이 옛 금액으로 주문하지 않게. 메탈마스크는 풀지 않는다 — SmartSMT 금액으로도 보낼 수 있는 줄이라,
-// 보낸 뒤에 확정된 값은 다음에 다시 보낼 때 들어간다.
+// (unconfirmSmtQuoteOfPart) — 고객이 옛 금액으로 주문하지 않게. 고객에게 보이는 PCB 사양 · 부품이 바뀌었을 때도 푼다(§27.3):
+// SmartSMT 는 확정 시각이 달라졌을 때만 화면을 새로 만들므로, 다시 확정해야 바뀐 값이 고객 화면에 간다.
+// 메탈마스크는 풀지 않는다 — SmartSMT 금액으로도 보낼 수 있는 줄이라, 보낸 뒤에 확정된 값은 다음에 다시 보낼 때 들어간다.
 
 /** 파트가 정하는 자리 — 견적서의 블록 또는 견적 줄. */
 const TARGET_OF: Readonly<Record<SmtPartKind, { block: string | null; line: string | null }>> = {
@@ -173,17 +174,23 @@ export async function unconfirmSmtQuote(orderRowId: bigint, reason: string, log:
 }
 
 /**
- * 트랙에서 그 Case(PCB 스펙 · BOM 견적)의 확정가가 바뀌었다 — SMT 의뢰의 파트면 보낸 견적을 푼다.
+ * 트랙에서 그 Case(PCB 스펙 · BOM 견적)의 확정가 · 사양 · 부품이 바뀌었다 — SMT 의뢰의 파트면 보낸 견적을 푼다. 풀었으면 true.
  * 파트가 아니면 아무 일도 없다. 트랙의 저장을 막지 않는다(실패는 삼키고 적는다).
  */
-export async function unconfirmSmtQuoteOfPart(track: SmtPartTrack, refId: bigint, log: FastifyBaseLogger): Promise<void> {
+export async function unconfirmSmtQuoteOfPart(
+  track: SmtPartTrack,
+  refId: bigint,
+  log: FastifyBaseLogger,
+  what = '확정가',
+): Promise<boolean> {
   try {
     const part = await prisma.spSmtPart.findFirst({
       where: { kind: { in: [...TRACK_KINDS[track]] }, refId },
       select: { orderRefId: true },
     });
-    if (part !== null) await unconfirmSmtQuote(part.orderRefId, `${track} 확정가 변경`, log);
+    return part === null ? false : await unconfirmSmtQuote(part.orderRefId, `${track} ${what} 변경`, log);
   } catch (err) {
-    log.warn({ err, track, refId: Number(refId) }, 'smartsmt: 확정가가 바뀐 파트의 보낸 견적을 풀지 못했습니다');
+    log.warn({ err, track, refId: Number(refId) }, 'smartsmt: 값이 바뀐 파트의 보낸 견적을 풀지 못했습니다');
+    return false;
   }
 }

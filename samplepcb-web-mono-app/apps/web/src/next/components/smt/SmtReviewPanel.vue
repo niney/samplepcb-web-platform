@@ -90,6 +90,12 @@ const stateText = computed(() => smtDraftStateText(props.draft));
       </li>
     </ul>
 
+    <!-- PCB 진행 건에서 고친 사양(§27.3) — 금액과 함께 확정 견적서에 실려 고객 화면에 보인다. -->
+    <p v-if="draft.pcbSpecLabels.length > 0" class="text-muted-foreground border-b pb-3 text-xs" data-testid="smt-panel-pcb-spec">
+      고친 PCB 사양 — <span class="text-foreground font-medium">{{ draft.pcbSpecLabels.join(' · ') }}</span>.
+      {{ draft.review?.status === 'confirmed' ? '고객 화면에도 이 값으로 보입니다.' : '확정하면 고객 화면에도 이 값으로 보입니다.' }}
+    </p>
+
     <dl class="flex flex-col gap-1 text-sm" data-testid="smt-panel-totals">
       <div class="text-muted-foreground flex justify-between gap-3 text-xs">
         <dt />

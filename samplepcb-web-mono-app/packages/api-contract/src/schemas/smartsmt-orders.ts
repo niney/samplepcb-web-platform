@@ -25,6 +25,20 @@ export type SmartsmtPublicOrderState = (typeof SMARTSMT_PUBLIC_ORDER_STATES)[num
 export const toSmartsmtPublicOrderState = (state: SmtShopOrderState): SmartsmtPublicOrderState =>
   state === 'cart' ? 'CART' : state === 'ordered' ? 'ORDERED' : state === 'canceled' ? 'CANCELED' : 'NONE';
 
+/**
+ * smteyes 에서 바로 여는 화면(§27.4) — 열기 주소의 `view` 값. 이름은 smteyes 의 화면 메뉴 그대로다.
+ * 확정된 의뢰는 어느 화면을 골라도 확정 견적서가 먼저 열리고, 거기서 [수정]을 누르면 고른 화면으로 간다.
+ */
+export const SMARTSMT_VIEWS = ['pcb', 'parts', 'smt', 'order', 'quote'] as const;
+export type SmartsmtView = (typeof SMARTSMT_VIEWS)[number];
+export const SMARTSMT_VIEW_LABELS: Readonly<Record<SmartsmtView, string>> = {
+  pcb: 'PCB',
+  parts: 'PART',
+  smt: 'SMT',
+  order: 'Order',
+  quote: '견적서',
+};
+
 /** 회원 아이디 — 로그인 인계 토큰의 sub. SmartSMT 가 세션에서 꺼내 넘긴다. */
 const Owner = z.string().trim().min(1).max(60);
 
@@ -158,6 +172,11 @@ export const SmtMyOrder = z.object({
   currency: z.string().nullable(),
   /** SmartSMT 화면으로 가는 주소. 설정이 없으면 null(링크를 걸지 않는다). */
   openUrl: z.string().nullable(),
+  /**
+   * 화면을 골라 여는 주소(§27.4) — smteyes 의 화면 순서. 주소를 모르거나 **주문된 의뢰**면 빈 목록이다
+   * (주문된 의뢰는 SmartSMT 가 작업 화면을 다시 열지 않는다 — openUrl 의 확정 견적서만 본다).
+   */
+  views: z.array(z.object({ view: z.enum(SMARTSMT_VIEWS), label: z.string(), url: z.string() })),
   /** 영카트 주문 상태(§13) — 카트 줄에서 읽는다. 카트를 읽지 못하면 'none'. */
   orderState: z.enum(SMT_SHOP_ORDER_STATES),
   /** 지금 주문할 수 있는가 — 담당자 확정 · 원화 · 아직 주문되지 않음. */

@@ -22,6 +22,7 @@ import {
   AdminSmtQuoteDetailResponse,
   AdminSmtReceiveLogResponse,
   AdminSmtReviewResponse,
+  AdminSmtStaffViewResponse,
   AdminSmtInspectionsResponse,
   AdminSmtWorkOrderResponse,
   apiRoutes,
@@ -46,6 +47,7 @@ import {
   type AdminSmtPcbaInspectionBodyType,
   type SmtInspectionKind,
   type SmartsmtReceiveResult,
+  type SmartsmtView,
   type SmtPartKind,
 } from '@sp/api-contract';
 import { apiGet, apiGetBlob, apiSend, apiSendForm } from '@sp/shared';
@@ -552,6 +554,15 @@ export function useSaveSmtReview() {
       void qc.invalidateQueries({ queryKey: SMT_KEY });
     },
   });
+}
+
+/**
+ * 고객이 보는 smteyes 화면을 보기 전용으로 여는 주소(docs §27.5) — 누를 때마다 새로 받는다(2분 안에 한 번만 쓸 수 있다).
+ * 주소가 곧 열람 권한이라 조회 캐시에 남지 않게 훅이 아니라 함수로 둔다.
+ */
+export async function fetchSmtStaffViewUrl(orderRowId: number, view: SmartsmtView): Promise<string> {
+  const res = await apiSend('POST', `${base}/orders/${String(orderRowId)}/staff-view`, { view }, AdminSmtStaffViewResponse);
+  return res.data.url;
 }
 
 /**

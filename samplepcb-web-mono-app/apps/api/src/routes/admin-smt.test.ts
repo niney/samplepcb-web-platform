@@ -13,6 +13,7 @@ import { loadSmtAssembly, moveSmtAssembly, recordSmtSupplied } from '../lib/smar
 import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
 import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
 import { createSmtPart, discardSmtParts, loadSmtParts, smtPartsHavePo } from '../lib/smartsmt-parts';
+import { loadSmtPcbSpecEdits } from '../lib/smartsmt-pcb-spec';
 import { loadSmtOrderTracks, loadSmtTrackPrices } from '../lib/smartsmt-pricing';
 import type * as SmartsmtPricing from '../lib/smartsmt-pricing';
 import { loadSmtPaymentItems } from '../lib/smartsmt-payments';
@@ -75,6 +76,8 @@ vi.mock('../lib/smartsmt-payments', async (original) => ({
 }));
 // 이행 파트(docs §13.6) — 만들기 · 요약은 lib/smartsmt-parts.test.ts 가 본다. 여기서는 라우트의 연결만.
 vi.mock('../lib/smartsmt-parts', () => ({ loadSmtParts: vi.fn(), createSmtPart: vi.fn(), smtPartsHavePo: vi.fn(), discardSmtParts: vi.fn() }));
+// 담당자가 고친 PCB 사양(docs §27.3) — 옮기는 규칙은 lib/smartsmt-pcb-spec.test.ts 가 본다. 여기서는 라우트의 연결만.
+vi.mock('../lib/smartsmt-pcb-spec', () => ({ loadSmtPcbSpecEdits: vi.fn() }));
 // 트랙의 금액(docs §13.8) — 읽기는 lib/smartsmt-pricing.test.ts 가 본다. 블록 맵은 진짜 함수를 쓴다.
 vi.mock('../lib/smartsmt-pricing', async (original) => ({
   ...(await original<typeof SmartsmtPricing>()),
@@ -114,6 +117,7 @@ const partsOf = vi.mocked(loadSmtParts);
 const makePart = vi.mocked(createSmtPart);
 const partsHavePo = vi.mocked(smtPartsHavePo);
 const discardParts = vi.mocked(discardSmtParts);
+const pcbSpecEditsOf = vi.mocked(loadSmtPcbSpecEdits);
 const trackPrices = vi.mocked(loadSmtTrackPrices);
 const orderTracks = vi.mocked(loadSmtOrderTracks);
 const assemblyOf = vi.mocked(loadSmtAssembly);
@@ -233,6 +237,7 @@ beforeEach(() => {
   queueItems.mockResolvedValue([]);
   partsOf.mockResolvedValue([]);
   assemblyOf.mockResolvedValue(null);
+  pcbSpecEditsOf.mockResolvedValue([]);
   trackPrices.mockResolvedValue([]);
   orderTracks.mockResolvedValue(new Map());
   partsHavePo.mockResolvedValue(false);
@@ -271,6 +276,7 @@ describe('SmartSMT 관리자 API — 권한', () => {
     ['POST', '/smt/orders/7/parts'],
     ['GET', '/smt/orders/7/bom-build'],
     ['POST', '/smt/orders/7/bom-build'],
+    ['POST', '/smt/orders/7/staff-view'],
   ] as const)('%s %s — 비로그인 401, 일반 회원 403, 아무것도 조회하지 않는다', async (method, url) => {
     // 본문 검증은 권한 검사(preHandler)보다 먼저 돈다 — 올바른 모양을 보내야 401·403 까지 닿는다.
     const body =
@@ -278,11 +284,13 @@ describe('SmartSMT 관리자 API — 권한', () => {
         ? { ids: [7] }
         : url === '/smt/orders/7/parts'
           ? { kind: 'pcb' }
-          : method === 'POST'
-          ? { orderId: 'O-1' }
-          : method === 'PUT'
-            ? { lineAmounts: {} }
-            : undefined;
+          : url === '/smt/orders/7/staff-view'
+            ? { view: 'pcb' }
+            : method === 'POST'
+              ? { orderId: 'O-1' }
+              : method === 'PUT'
+                ? { lineAmounts: {} }
+                : undefined;
     expect((await call(method, url, { identity: null, body })).statusCode).toBe(401);
     expect((await call(method, url, { identity: member, body })).statusCode).toBe(403);
     for (const model of Object.values(db)) {
@@ -1042,6 +1050,24 @@ describe('SmartSMT 관리자 API — 견적 상세', () => {
     expect(partsBomOf).toHaveBeenCalledWith(envelope, expect.anything());
   });
 
+  it('담당자가 고친 PCB 사양을 함께 준다 — 읽지 못하면 빈 목록, 지난 견적에는 끼우지 않는다(§27.3)', async () => {
+    const edits = [{ key: 'surfaceFinish', value: 'ENIG', received: 'HASL(lead)' }];
+    db.spSmtQuote.findUnique.mockResolvedValue(detailRow());
+    pcbSpecEditsOf.mockResolvedValue(edits);
+    expect((await call('GET', '/smt/quotes/70')).json<Body>().data.pcbSpecEdits).toEqual(edits);
+    expect(pcbSpecEditsOf).toHaveBeenCalledWith(7n, 70n, envelope);
+
+    pcbSpecEditsOf.mockRejectedValue(new Error('db down'));
+    const failed = await call('GET', '/smt/quotes/70');
+    expect(failed.statusCode).toBe(200);
+    expect(failed.json<Body>().data.pcbSpecEdits).toEqual([]);
+
+    pcbSpecEditsOf.mockClear();
+    db.spSmtQuote.findUnique.mockResolvedValue(detailRow({ id: 60n, quoteId: 'Q-0' }));
+    expect((await call('GET', '/smt/quotes/60')).json<Body>().data.pcbSpecEdits).toEqual([]);
+    expect(pcbSpecEditsOf).not.toHaveBeenCalled();
+  });
+
   it('조달 방식 — 목록과 같은 판정이고, 사급 줄 수는 견적서에서 센다(§17)', async () => {
     const withLines = { ...envelope, quote: { integrated: { blocks: [{ block: 'PARTS', detail: { customer_line_count: 2 } }] } } };
     db.spSmtQuote.findUnique.mockResolvedValue(detailRow({ processes: ['parts', 'smt'], envelope: JSON.stringify(withLines) }));
@@ -1086,6 +1112,49 @@ describe('SmartSMT 관리자 API — 견적 상세', () => {
     const res = await call('GET', '/smt/quotes/70');
     expect(res.statusCode).toBe(200);
     expect(res.json<Body>().data).toMatchObject({ envelope: {}, files: [] });
+  });
+});
+
+describe('SmartSMT 관리자 API — 고객 화면 보기(보기 전용, §27.5)', () => {
+  const open = (body: unknown = { view: 'parts' }, id = '7') => call('POST', `/smt/orders/${id}/staff-view`, { body });
+  /** 주소에 실린 토큰의 내용 — 규격 자체는 lib/smartsmt-open.test.ts 가 본다. */
+  const claimsOf = (url: string): Record<string, unknown> =>
+    JSON.parse(Buffer.from((new URL(url).searchParams.get('token') ?? '').split('.')[1] ?? '', 'base64url').toString('utf8')) as Record<string, unknown>;
+
+  it('그 의뢰 · 그 고객 · 로그인한 담당자로 주소를 만든다 — 저장하지 않는 응답이다', async () => {
+    db.spSmtOrder.findUnique.mockResolvedValue({ orderId: 'O-1', ownerMbId: 'hong123' });
+    const res = await open();
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    const url = String(res.json<Body>().data.url);
+    expect(url.startsWith('http://smartsmt.test:8090/auth/samplepcb?token=')).toBe(true);
+    expect(claimsOf(url)).toMatchObject({ aud: 'smartsmt-login', sub: 'admin', name: '관리자', smt_view: 'staff_readonly', order_id: 'O-1', order_owner: 'hong123' });
+    expect(Buffer.from(new URL(url).searchParams.get('state') ?? '', 'base64url').toString('utf8')).toBe('/open?order=O-1&view=parts');
+    expect(db.spSmtOrder.findUnique).toHaveBeenCalledWith({ where: { id: 7n }, select: { orderId: true, ownerMbId: true } });
+  });
+
+  it('없는 의뢰는 404, 고객을 모르는 의뢰는 409, 모르는 화면 · 숫자가 아닌 번호는 400', async () => {
+    db.spSmtOrder.findUnique.mockResolvedValue(null);
+    expect((await open()).statusCode).toBe(404);
+    for (const ownerMbId of [null, '']) {
+      db.spSmtOrder.findUnique.mockResolvedValue({ orderId: 'O-1', ownerMbId });
+      const res = await open();
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({ error: 'NO_OWNER' });
+    }
+    db.spSmtOrder.findUnique.mockClear();
+    expect((await open({ view: 'PCB' })).statusCode).toBe(400);
+    expect((await open({})).statusCode).toBe(400);
+    expect((await open({ view: 'pcb' }, 'abc')).statusCode).toBe(400);
+    expect(db.spSmtOrder.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('SmartSMT 주소나 공유 비밀이 없으면 503', async () => {
+    db.spSmtOrder.findUnique.mockResolvedValue({ orderId: 'O-1', ownerMbId: 'hong123' });
+    vi.stubEnv('SMARTSMT_SHARED_SECRET', '');
+    const res = await open();
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toMatchObject({ error: 'SMARTSMT_NOT_CONFIGURED' });
   });
 });
 
