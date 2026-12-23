@@ -45,6 +45,9 @@ echo "== sudoers·도구 삭제"
 rm -f /etc/sudoers.d/claude-access \
       /usr/local/sbin/claude-ssh-exec /usr/local/sbin/claude-access-refresh \
       /usr/local/sbin/sp-secret-fingerprint /usr/local/sbin/sp-logs /usr/local/bin/claude-selfcheck
+# 「승인하면 실행」 도구(claude-ops-setup.sh) — 요청 기록 · DB 백업(/var/lib/claude-ops)은 남긴다.
+rm -f /etc/sudoers.d/claude-ops /usr/local/sbin/claude-ops /usr/local/sbin/claude-approve
+rm -rf -- /usr/local/lib/claude-ops /run/claude-ops
 for f in /etc/cron.deny /etc/at.deny; do
   if [ -f "$f" ]; then sed -i "/^${U}\$/d" "$f"; fi
 done

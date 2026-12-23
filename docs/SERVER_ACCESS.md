@@ -2,6 +2,7 @@
 
 > 2026-12-17 신설. Claude Code 가 운영 서버(new.samplepcb.co.kr, 175.126.38.180)에 **직접 붙어 조회**하기 위한 상시 환경.
 > 원칙: **안전은 서버 권한이 지킨다**(계정에 쓰기 권한이 아예 없다). Claude 의 운영 규칙은 그다음 겹이다.
+> 바꾸는 일은 사용자가 서버에서 승인한 요청만 — §9 「승인하면 실행」(2026-12-23).
 > 설치·해지 = `ops/server/claude-access-setup.sh` · `ops/server/claude-access-revoke.sh`.
 
 ## 1. 구조
@@ -30,7 +31,7 @@
 ## 3. Claude 운영 규칙
 
 - 접속하면 **먼저 `ssh sp-prod claude-selfcheck`**. ✗ 가 있으면 조회 전에 사용자에게 알린다.
-- 조회는 바로 한다. **쓰기(재시작·`migrate deploy`·`git pull`·`.env` 수정·파일 변경)는 명령을 제시하고 사용자가 `samplepcb` 계정으로 실행**한다(계정에 권한 자체가 없다).
+- 조회는 바로 한다. **쓰기(재시작·`migrate deploy`·`git pull`·`.env` 수정·파일 변경)는 명령을 제시하고 사용자가 `samplepcb` 계정으로 실행**한다(계정에 권한 자체가 없다). §9 의 도구가 설치돼 있으면 요청으로 올리고, 사용자가 승인한 것만 실행한다.
 - ⚠ 운영 리포는 그대로 서비스 중이다 — `git pull` 은 PHP 를 **즉시 배포**한다. 서버에 파일을 옮길 땐 pull 대신 SFTP·붙여넣기, 또는 `git fetch` 뒤 `git show origin/main:<경로> > /tmp/…`(작업 트리를 안 바꿈).
 - 부분 허용 표에는 `SELECT *` 가 안 된다(권한 오류) — 열을 고른다. 뺀 열 목록: `ssh sp-prod cat /etc/claude-access/db-excluded.txt`.
 - Claude Code 의 Bash 샌드박스는 바깥 22번을 막는다 → ssh 는 샌드박스 밖에서 실행.
@@ -83,3 +84,37 @@ ssh sp-prod 'sudo -n /usr/local/sbin/sp-logs audit 50'          # Claude 가 실
   호스트 키 ED25519 `SHA256:OgKWEch3uCX7KTIQfcCY+XIP/7nyvlvbeWZPeOLjmOY` 를 설치 출력과 대조해 `~/.ssh/known_hosts_sp_prod` 에 고정.
   바깥에서 확인: 대화형 셸 거부 · `.env`·`dbconfig.php`·`secret.php`·`~samplepcb/.bash_history`·앱 홈 목록 **Permission denied** · `sudo -n cat /etc/shadow` 거부 ·
   DB `DELETE` 1142 · `od_hp` 1143 · 원본 `sp_config` 1142 · 포트 포워딩 `administratively prohibited` · 실행 명령이 `sp-logs audit` 에 남음.
+
+## 9. 승인하면 실행 (claude-ops, 2026-12-23)
+
+Claude 의 계정은 읽기 전용 그대로 두고, **사용자가 서버에서 내용을 보고 승인한 요청만 한 번** 실행한다. Claude Code 의 확인 창에 기대지 않는다 — 확인 없이 도는 모드로도 쓰기 때문에 승인은 서버가 지킨다.
+
+```bash
+# ① Claude — 요청(아무것도 실행하지 않는다). 번호를 사용자에게 알린다
+ssh sp-prod "sudo -n claude-ops request --title '무엇을 하는지' --backup 표,표 --restart sp-api" < 스크립트.sh
+ssh sp-prod "sudo -n claude-ops request --title '무엇을 하는지' --kind sql --backup 고칠표" < 고치기.sql
+# ② 사용자 — 서버에서. 전체 내용이 줄 번호와 함께 보이고 y 로 승인한다(번호 없이 부르면 기다리는 목록)
+sudo claude-approve 12          # 거절: sudo claude-approve --reject 12
+# ③ Claude — 30분 안에 한 번
+ssh sp-prod 'sudo -n claude-ops run 12'      # log 12(끊겼을 때 이어 보기) · show 12 · list · cancel 12
+```
+
+| | |
+|---|---|
+| 실행 계정 | 늘 앱 계정(`samplepcb`). sudo 로 올라가지 못한다(no-new-privs). root 가 하는 것은 표 백업 저장과 **정해진 서비스 재시작**뿐 |
+| 셸 요청 | 리포에서 `bash -euo pipefail` 로 — 첫 오류에서 멈추고 재시작하지 않는다. PATH 는 앱 계정의 터미널과 같다(pnpm) |
+| SQL 요청 | 앱의 DB 계정으로, 한 트랜잭션으로. `--backup` 필수이고 고치는 표가 거기 없으면 받지 않는다. 되돌리기가 안 되는 경우(MyISAM 인 g5_* · ALTER 등)는 승인 화면이 알린다 |
+| 승인 | 내용의 해시에 묶인다. 한 번 · 30분. 승인 전 요청은 24시간 뒤 사라진다. claude 는 승인할 수 없다(sudo 권한이 없고, 터미널에서만 된다) |
+| 받지 않는 것 | 눈에 보이지 않는 글자(제어 · 폭 없는 글자 · 방향 바꿈), 64KB · 600줄을 넘는 것, mysql 클라이언트 명령 |
+| 기록 | journal 태그 `claude-ops`(요청 · 승인 · 실행 · 결과). 내용 · 출력 · 백업은 `/var/lib/claude-ops/jobs/<번호>/`(root 만) |
+| 끊김 | 실행은 systemd 단위로 돌아 접속이 끊겨도 끝까지 간다. 30분을 넘으면 끊는다 |
+
+**요청으로 하지 않는 것** — 비밀번호 · 비밀값, sshd · 방화벽 · sudoers, 데이터 대량 삭제, apt, 이 도구의 변경. 사용자가 직접 한다.
+
+**Claude 규칙** — 요청에는 할 일을 모두 적는다(리포의 다른 스크립트를 부르면 승인 화면에 내용이 보이지 않는다). 비밀값을 출력하지 않는다(.env 의 값은 도구가 가리지만 모양을 바꾸면 못 가린다). 실행 뒤에는 결과를 조회로 확인해 보고한다.
+
+**약한 곳** — 승인은 `samplepcb` 비밀번호를 아는 사람이면 누구나 할 수 있다. 앱 계정으로 도는 스크립트는 앱 파일과 비밀 파일을 읽고 쓸 수 있으니 승인할 때 내용을 본다.
+
+**검증(2026-12-23)** — 시험용 Ubuntu 22.04 · MariaDB 10.6 에서 56항목(승인 없이 실행 안 됨 · 바꿔치기 · 기한 · 두 번 실행 · SQL 되돌리기 · 숨은 글자 · 접속 끊김 · 시간 초과 …) 통과. 서버 설치 15:16, 첫 실행 #1(확정 견적서 저장본 채우기) 성공 — 도구 안에서 git · node · pnpm · GitHub 접속 확인.
+
+**설치 · 걷기** — `claude-ops-setup.sh` 와 `claude_ops.py` 를 같은 폴더에 두고 `sudo bash claude-ops-setup.sh`(다시 돌리면 갱신), 걷기는 `--remove`. 읽기 계정까지 모두 걷는 `claude-access-revoke.sh` 도 함께 지운다.
