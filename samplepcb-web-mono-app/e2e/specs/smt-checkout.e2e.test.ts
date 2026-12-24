@@ -10,16 +10,18 @@
 //   ④ 담당자가 금액을 고쳐 확정하는 사이 고객이 담으면 — 담긴 금액은 고친 금액이다. 확정을 푸는 사이였으면 담기지 않는다
 //   ⑤ 저장하다 연결이 끊기면 — 확정 · 카트 줄 · 진행 건 · 견적이 모두 바꾸기 전 그대로다(반쪽 없음)
 //   ⑥ 주문된 의뢰는 고객 화면과 SmartSMT 에 **주문한 견적**을 보인다 — 마지막 견적이 달라도
+//   ⑦ 결제를 처리하는 중이라 거절된 까닭이 화면에 보인다 — 담당자의 [임시 저장], 고객의 [주문하기]. 고친 글은 남아 다시 누르면 저장된다
 //
 // ⚠ 혼자 돌릴 것 — 주문 저장을 세워 두려고 g5_shop_order 의 새 주문 자리를 잠근다(그동안 다른 시험의 주문도 멈춘다).
 // 주문 번호는 SIM-E2E-<실행 꼬리>- 로 시작한다. 정리(afterAll)는 실패해도 돌고, 이 실행이 만든 것만 지운다.
 // 실행: cd e2e && PORTAL_E2E=1 NODE_OPTIONS=--use-system-ca npx vitest run smt-checkout
-// 사전: smt-order-flow 와 같다(API · nginx · PHP · 고객 자격 · 결제용 고정 상품). 웹(5173)은 쓰지 않는다.
+// 사전: smt-order-flow 와 같다(API · 웹 · nginx · PHP · 고객 자격 · 결제용 고정 상품).
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
   API_URL,
   RUN,
   SMT_ANCHOR_ITEM,
+  SMT_JOURNEY_ADMIN,
   api,
   cleanupSmtJourney,
   closeBrowser,
@@ -28,7 +30,9 @@ import {
   disconnectPrisma,
   fillShopOrderForm,
   getPrisma,
+  gotoApp,
   newPhpSession,
+  newSession,
   openSmtJourney,
   priceSmtPcbPart,
   receiveSmtQuote,
@@ -401,6 +405,49 @@ describe.skipIf(!RUN)('SMT 의뢰의 결제와 겹치는 일', () => {
       expect(data).toMatchObject({ quote_id: paid.quoteId, review_status: 'CONFIRMED', confirmed_envelope: { review_status: 'CONFIRMED' } });
     } finally {
       await getPrisma().spSmtOrder.update({ where: { orderId: a.orderId }, data: { latestQuoteId } });
+    }
+  });
+
+  test('⑦ 결제를 처리하는 중이라 거절된 까닭이 화면에 보인다', async () => {
+    const NOTE = '결제하는 사이 고친 안내 글';
+    await reset();
+    expect((await place([a])).status).toBe(200);
+    const name = `sp-order:${(await cartLine(a))?.bucket ?? ''}`;
+    const admin = await newSession(SMT_JOURNEY_ADMIN, { localStorage: { 'sp-theme': 'light' } });
+    try {
+      const { page } = admin;
+      await gotoApp(page, `/admin/smt/quotes/${String(a.quoteRowId)}`);
+      await page.getByTestId('smt-panel-sheet').click();
+      await page.locator('#smt-review-note').fill(NOTE);
+      await getPrisma().$transaction(
+        async (tx: ReturnType<typeof getPrisma>) => {
+          // 영카트가 주문을 처리하는 중인 것처럼 그 장바구니를 맡아 둔다. 되돌려도 풀리지 않으므로 반드시 놓는다.
+          await tx.$queryRawUnsafe(`SELECT GET_LOCK(?, 5) AS held`, name);
+          try {
+            await page.getByTestId('smt-review-save').click();
+            await page.getByRole('alert').filter({ hasText: '고객이 결제를 진행하고 있습니다' }).first().waitFor();
+            expect(await review(a)).toMatchObject({ status: 'confirmed' });
+
+            const shop = customer.page;
+            await shop.goto(`/shop/quotes?_t=${String(Date.now())}`);
+            const row = shop.locator('#sp-quotes-rows li[data-type="smt"]').filter({ has: shop.locator(`input.sp-smt__check[value="${b.orderId}"]`) });
+            await row.waitFor();
+            await row.locator('label[for^="sp-smt-check-"]').click();
+            await shop.locator('.js-sp-quotes-direct:visible').first().click();
+            await expect.poll(() => dialogs.join('\n'), { timeout: 10_000 }).toContain('지금 결제를 처리하고 있습니다');
+            expect(await cartLine(b)).toBeNull();
+          } finally {
+            await tx.$executeRawUnsafe(`DO RELEASE_LOCK(?)`, name);
+          }
+        },
+        { timeout: 40_000 },
+      );
+      expect(await page.locator('#smt-review-note').inputValue()).toBe(NOTE);
+      await page.getByTestId('smt-review-save').click();
+      await expect.poll(async () => (await review(a)).status).toBe('draft');
+      expect(await cartLine(a)).toBeNull();
+    } finally {
+      await admin.close();
     }
   });
 });
