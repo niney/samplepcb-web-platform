@@ -6,14 +6,15 @@ import { prisma } from './prisma';
 import { SMARTSMT_FILE_REF_TYPE } from './smartsmt';
 import { loadSmtPartsOfCase } from './smartsmt-part-selections';
 import { loadSmtPcbSpecEdits } from './smartsmt-pcb-spec';
-import { smtOrderBlockReason, smtShopLinkOf } from './smartsmt-shop-order';
-import type { SmtOrderCartRef, SmtQuoteForCart } from './smartsmt-shop-order';
+import { loadSmtShopLinks, smtCurrentQuoteOf, smtOrderBlockReason, smtShopLinkOf } from './smartsmt-shop-order';
+import type { SmtOrderCartRef } from './smartsmt-shop-order';
 
 // SmartSMT 의뢰 읽기 — 보관한 의뢰를 주인(회원 아이디)에게만 내준다 (docs/SMARTSMT_INTEGRATION.md §10).
 // 두 곳이 쓴다: SmartSMT 서버가 부르는 읽기 주소(routes/smartsmt-orders.ts)와 고객 화면(routes/smt-orders.ts).
 //
-// 기준은 그 주문의 **마지막 견적**(관리자가 보고 확정하는 견적)이다. 원본 파일과 작업 상태는 그 견적에 없으면
-// 같은 주문의 앞선 견적에서 찾는다 — 가져오기(pull)로 받은 견적에는 파일도 작업 상태도 없다.
+// 기준은 그 주문의 **마지막 견적**(관리자가 보고 확정하는 견적)이다. 주문된 의뢰는 **주문한 견적**이다(§29.10) — 주문된 의뢰에는 새 견적이 붙지
+// 않아 보통 둘이 같지만, 다르면 고객이 결제한 견적서를 보인다. 원본 파일과 작업 상태는 그 견적에 없으면 같은 주문의 앞선 견적에서 찾는다 —
+// 가져오기(pull)로 받은 견적에는 파일도 작업 상태도 없다.
 //
 // 주인 대조는 DB 조건(ownerMbId = owner)으로 한다. 주인이 다른 의뢰는 "없는 의뢰"와 구분해 알려 주지 않는다.
 
@@ -139,6 +140,22 @@ const toRow = (
   };
 };
 
+/**
+ * 마지막 견적 대신 보일 견적 — 주문된 의뢰인데 주문한 견적이 마지막 견적이 아닐 때만(의뢰 행 번호 → 견적 행 번호). 보통은 비어 있고 아무것도 더 읽지
+ * 않는다. 영카트 DB 를 읽지 못하면 마지막 견적으로 보인다.
+ */
+async function orderedQuoteOverrides(orders: readonly (SmtOrderCartRef & { latestQuoteId: bigint | null })[]): Promise<Map<bigint, bigint>> {
+  const out = new Map<bigint, bigint>();
+  const differing = orders.filter((order) => order.ctId !== null && order.orderedQuoteId !== null && order.orderedQuoteId !== order.latestQuoteId);
+  if (differing.length === 0) return out;
+  const links = await loadSmtShopLinks(differing.flatMap((order) => (order.ctId === null ? [] : [order.ctId]))).catch(() => null);
+  for (const order of differing) {
+    const { quoteRowId } = smtCurrentQuoteOf(order, order.ctId === null ? null : links?.get(order.ctId));
+    if (quoteRowId !== null && quoteRowId !== order.latestQuoteId) out.set(order.id, quoteRowId);
+  }
+  return out;
+}
+
 /** 그 회원의 의뢰 목록 — 최근에 받은 것부터. */
 export async function listSmtOrdersOf(
   owner: string,
@@ -149,40 +166,35 @@ export async function listSmtOrdersOf(
   const [rows, total] = await Promise.all([
     prisma.spSmtOrder.findMany({
       where,
-      select: { id: true, orderId: true, title: true, ctId: true, ...ORDER_REQUEST_SELECT, latestQuote: { select: LATEST_SELECT } },
+      select: { id: true, orderId: true, title: true, ctId: true, orderedQuoteId: true, latestQuoteId: true, ...ORDER_REQUEST_SELECT, latestQuote: { select: LATEST_SELECT } },
       orderBy: [{ lastReceivedAt: 'desc' }, { id: 'desc' }],
       skip: (page - 1) * pageSize,
       take: pageSize,
     }),
     prisma.spSmtOrder.count({ where }),
   ]);
+  const overrides = await orderedQuoteOverrides(rows);
+  const ordered = overrides.size === 0 ? [] : await prisma.spSmtQuote.findMany({ where: { id: { in: [...overrides.values()] } }, select: LATEST_SELECT });
   return {
     total,
-    items: rows.flatMap((row) => (row.latestQuote === null ? [] : [toRow(row, row.latestQuote)])),
+    items: rows.flatMap((row) => {
+      const quote = ordered.find((entry) => entry.id === overrides.get(row.id)) ?? row.latestQuote;
+      return quote === null ? [] : [toRow(row, quote)];
+    }),
   };
 }
 
 /**
- * 주문 전환용(docs §13) — 그 회원의 의뢰 한 건과 마지막 견적의 확정 · 통화 · 요약 칸. 없거나 주인이 다르면 null.
- * 주문 금액은 언제나 **마지막 견적의 확정**이다 — 고객이 견적관리에서 보는 금액과 같은 값.
+ * 주문 전환용(docs §13) — 그 회원의 의뢰 한 건의 번호 · 마지막 견적 번호 · 이름. 없거나 주인이 다르면 null.
+ * 주문 금액은 담을 때 의뢰를 잠그고 읽는다(orderSmtOrder) — 언제나 **마지막 견적의 확정**, 고객이 견적관리에서 보는 금액과 같은 값이다.
  */
-export async function loadSmtOrderForCart(
-  owner: string,
-  orderId: string,
-): Promise<{ order: SmtOrderCartRef & { latestQuote: SmtQuoteForCart | null }; title: string } | null> {
+export async function loadSmtOrderForCart(owner: string, orderId: string): Promise<{ id: bigint; latestQuoteId: bigint | null; title: string } | null> {
   const order = await prisma.spSmtOrder.findFirst({
     where: { orderId, ownerMbId: owner },
-    select: {
-      id: true,
-      orderId: true,
-      title: true,
-      ctId: true,
-      orderedQuoteId: true,
-      latestQuote: { select: LATEST_SELECT },
-    },
+    select: { id: true, orderId: true, title: true, latestQuoteId: true, latestQuote: { select: { files: true } } },
   });
   if (order === null) return null;
-  return { order, title: smtOrderTitle(order.title, order.latestQuote?.files ?? null, order.orderId) };
+  return { id: order.id, latestQuoteId: order.latestQuoteId, title: smtOrderTitle(order.title, order.latestQuote?.files ?? null, order.orderId) };
 }
 
 /** 보관한 원본 파일 한 줄 — pathToken 은 응답에 싣지 않는다(파일서버 경유 내려받기에만 쓴다). */
@@ -195,12 +207,12 @@ export interface SmtOrderStoredFile {
 }
 
 /**
- * 그 주문의 원본 파일 — 파일을 실제로 보관하고 있는 가장 최근 견적의 것.
- * 가져오기로 받은 견적에는 파일이 없으므로, 마지막 견적에 없으면 앞선 견적(고객이 보낸 것)에서 찾는다.
+ * 그 견적의 원본 파일 — 그 견적까지 가운데 파일을 실제로 보관하고 있는 가장 최근 견적의 것.
+ * 가져오기로 받은 견적에는 파일이 없으므로, 그 견적에 없으면 앞선 견적(고객이 보낸 것)에서 찾는다.
  */
-async function storedFilesOf(orderRefId: bigint): Promise<SmtOrderStoredFile[]> {
+async function storedFilesOf(orderRefId: bigint, quoteRowId: bigint): Promise<SmtOrderStoredFile[]> {
   const quotes = await prisma.spSmtQuote.findMany({
-    where: { orderRefId },
+    where: { orderRefId, id: { lte: quoteRowId } },
     orderBy: { id: 'desc' },
     take: 50,
     select: { id: true, files: true },
@@ -343,6 +355,8 @@ export function hidePartnerNames(confirmed: JsonObject, received: JsonObject): J
   return confirmed;
 }
 
+const DETAIL_SELECT = { ...LATEST_SELECT, envelope: true, state: true, review: true } satisfies Prisma.SpSmtQuoteSelect;
+
 /** 그 회원의 의뢰 한 건. 없거나 주인이 다르면 null. */
 export async function loadSmtOrderOf(owner: string, orderId: string): Promise<SmtOrderDetail | null> {
   const order = await prisma.spSmtOrder.findFirst({
@@ -352,23 +366,28 @@ export async function loadSmtOrderOf(owner: string, orderId: string): Promise<Sm
       orderId: true,
       title: true,
       ctId: true,
+      orderedQuoteId: true,
+      latestQuoteId: true,
       ...ORDER_REQUEST_SELECT,
-      latestQuote: { select: { ...LATEST_SELECT, envelope: true, state: true, review: true } },
+      latestQuote: { select: DETAIL_SELECT },
     },
   });
-  const latest = order?.latestQuote ?? null;
-  if (order === null || latest === null) return null;
+  if (order === null) return null;
+  const orderedId = (await orderedQuoteOverrides([order])).get(order.id);
+  const ordered = orderedId === undefined ? null : await prisma.spSmtQuote.findUnique({ where: { id: orderedId }, select: DETAIL_SELECT });
+  const latest = ordered ?? order.latestQuote;
+  if (latest === null) return null;
 
   const parsed = parseJson(latest.envelope);
   const envelope: JsonObject = isObject(parsed) ? parsed : {};
   // 확정한 것만 밖에 내보낸다 — 임시 저장(draft)은 담당자가 고치는 중이다.
   const review = latest.review !== null && latest.review.status === 'confirmed' ? latest.review : null;
 
-  // 작업 상태 — 마지막 견적에 없으면 같은 주문에서 가장 최근에 받은 것.
+  // 작업 상태 — 그 견적에 없으면 그 앞에 받은 것 가운데 가장 최근 것.
   let stateText = latest.state;
   if (stateText === null) {
     const earlier = await prisma.spSmtQuote.findFirst({
-      where: { orderRefId: order.id, state: { not: null } },
+      where: { orderRefId: order.id, id: { lte: latest.id }, state: { not: null } },
       orderBy: { id: 'desc' },
       select: { state: true },
     });
@@ -394,7 +413,7 @@ export async function loadSmtOrderOf(owner: string, orderId: string): Promise<Sm
     confirmedAt: review === null ? null : smtConfirmedAtOf(review),
     customerNote: review?.customerNote ?? '',
     state: stateText === null ? null : stateJson === undefined ? stateText : stateJson,
-    files: await storedFilesOf(order.id),
+    files: await storedFilesOf(order.id, latest.id),
   };
 }
 

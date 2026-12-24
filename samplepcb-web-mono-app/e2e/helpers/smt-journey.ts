@@ -198,11 +198,9 @@ async function seedServiceBomQuote(j: SmtJourney): Promise<bigint> {
 
 /**
  * SmartSMT 처럼 견적서를 보낸다(서명한 견본, 수신 주소 `POST /api/smartsmt/quotes`) — 공정 목록 · 사급 부품 줄 수를 여정대로 싣는다.
- * 받으면 시킨 파트의 Case 가 자동으로 생긴다: 그 번호를 여정에 적는다. 다시 부르면 같은 주문의 새 견적이 된다.
- * `edit` 로 견적서를 더 고칠 수 있다(사양 변경 등).
+ * 응답을 그대로 돌려준다 — 받지 않는 것(주문된 의뢰 등)을 볼 때. `edit` 로 견적서를 더 고칠 수 있다(사양 변경 등).
  */
-export async function receiveSmtQuote(j: SmtJourney, edit?: (envelope: any) => void): Promise<void> {
-  const prisma = getPrisma();
+export async function sendSmtQuote(j: SmtJourney, edit?: (envelope: any) => void): Promise<ApiResult> {
   const wantsParts = j.processes.includes('parts');
   if (wantsParts && j.bomFixtureId === 0n) j.bomFixtureId = await seedServiceBomQuote(j);
   j.quoteSeq += 1;
@@ -239,7 +237,15 @@ export async function receiveSmtQuote(j: SmtJourney, edit?: (envelope: any) => v
     },
     body: new Uint8Array(body),
   });
-  expect(sent.status, `견적서 수신: ${await sent.text()}`).toBe(200);
+  return { status: sent.status, json: await sent.json().catch(() => null) };
+}
+
+/**
+ * 견적서를 보내 받게 한다. 받으면 시킨 파트의 Case 가 자동으로 생긴다: 그 번호를 여정에 적는다. 다시 부르면 같은 주문의 새 견적이 된다.
+ */
+export async function receiveSmtQuote(j: SmtJourney, edit?: (envelope: any) => void): Promise<void> {
+  const prisma = getPrisma();
+  ok(await sendSmtQuote(j, edit), '견적서 수신');
   const order = await prisma.spSmtOrder.findUnique({ where: { orderId: j.orderId }, select: { id: true, latestQuoteId: true } });
   if (order === null) throw new Error(`의뢰 ${j.orderId} 가 저장되지 않았습니다`);
   j.orderRowId = order.id as bigint;
@@ -433,27 +439,8 @@ export async function orderSmtInto(j: SmtJourney, host: SmtJourney): Promise<voi
   await getPrisma().$executeRawUnsafe(`UPDATE g5_shop_cart SET od_id = ?, ct_status = '입금' WHERE ct_id = ?`, host.odId, j.smtCtId);
 }
 
-/**
- * 실제 길 — 고객이 견적관리(/shop/quotes)에서 그 SMT 줄을 골라 [바로 주문] → 주문서를 채워 무통장으로 낸다.
- * `page` 는 고객의 진짜 로그인 세션(newPhpSession)이다. 끝나면 '주문'(미입금) 상태의 영카트 주문이 있다.
- * `also` 를 주면 그 의뢰들도 함께 골라 한 주문으로 낸다 — 주문을 지우는 일은 `j` 가 맡는다(`also` 에는 주문자를 적지 않는다).
- */
-export async function orderSmtViaShop(j: SmtJourney, page: any, buyer: string, also: readonly SmtJourney[] = []): Promise<void> {
-  const prisma = getPrisma();
-  await page.goto(`/shop/quotes?_t=${String(Date.now())}`);
-  for (const picked of [j, ...also]) {
-    // 줄은 의뢰 번호(체크 값)로 고른다 — 이름은 겹칠 수 있다(같은 보드를 다시 주문 · 견본을 여러 번 만든다).
-    const row = page.locator('#sp-quotes-rows li[data-type="smt"]').filter({ has: page.locator(`input.sp-smt__check[value="${picked.orderId}"]`) });
-    await row.waitFor();
-    const check = row.locator('input.sp-smt__check');
-    expect(await check.isDisabled(), `확정된 의뢰의 체크(${picked.title})`).toBe(false);
-    await row.locator('label[for^="sp-smt-check-"]').click();
-    expect(await check.isChecked()).toBe(true);
-  }
-  await page.locator('.js-sp-quotes-direct:visible').first().click();
-  await page.waitForURL('**/shop/orderform*', { timeout: 30_000 });
-  await page.locator('#sod_list tbody tr').filter({ hasText: j.title }).first().waitFor({ state: 'visible', timeout: 15_000 });
-
+/** 주문서(/shop/orderform.php)를 채운다 — 무통장, 받는 사람은 주문자와 같게, 약관 동의까지. 내지는 않는다. */
+export async function fillShopOrderForm(page: any, buyer: string): Promise<void> {
   const fill = async (selector: string, value: string): Promise<void> => {
     const input = page.locator(selector).first();
     if ((await input.count()) > 0) await input.fill(value);
@@ -477,6 +464,29 @@ export async function orderSmtViaShop(j: SmtJourney, page: any, buyer: string, a
   if ((await account.count()) > 0 && (await account.first().inputValue().catch(() => '')) === '') await account.first().selectOption({ index: 0 });
   await fill('input[name="od_deposit_name"]', buyer);
   for (const box of await page.locator('input[type=checkbox][name*="agree"]').all()) await box.check().catch(() => undefined);
+}
+
+/**
+ * 실제 길 — 고객이 견적관리(/shop/quotes)에서 그 SMT 줄을 골라 [바로 주문] → 주문서를 채워 무통장으로 낸다.
+ * `page` 는 고객의 진짜 로그인 세션(newPhpSession)이다. 끝나면 '주문'(미입금) 상태의 영카트 주문이 있다.
+ * `also` 를 주면 그 의뢰들도 함께 골라 한 주문으로 낸다 — 주문을 지우는 일은 `j` 가 맡는다(`also` 에는 주문자를 적지 않는다).
+ */
+export async function orderSmtViaShop(j: SmtJourney, page: any, buyer: string, also: readonly SmtJourney[] = []): Promise<void> {
+  const prisma = getPrisma();
+  await page.goto(`/shop/quotes?_t=${String(Date.now())}`);
+  for (const picked of [j, ...also]) {
+    // 줄은 의뢰 번호(체크 값)로 고른다 — 이름은 겹칠 수 있다(같은 보드를 다시 주문 · 견본을 여러 번 만든다).
+    const row = page.locator('#sp-quotes-rows li[data-type="smt"]').filter({ has: page.locator(`input.sp-smt__check[value="${picked.orderId}"]`) });
+    await row.waitFor();
+    const check = row.locator('input.sp-smt__check');
+    expect(await check.isDisabled(), `확정된 의뢰의 체크(${picked.title})`).toBe(false);
+    await row.locator('label[for^="sp-smt-check-"]').click();
+    expect(await check.isChecked()).toBe(true);
+  }
+  await page.locator('.js-sp-quotes-direct:visible').first().click();
+  await page.waitForURL('**/shop/orderform*', { timeout: 30_000 });
+  await page.locator('#sod_list tbody tr').filter({ hasText: j.title }).first().waitFor({ state: 'visible', timeout: 15_000 });
+  await fillShopOrderForm(page, buyer);
   page.once('dialog', (dialog: any) => void dialog.accept());
   await page.getByText(/주문하기|결제하기/).last().click();
 

@@ -13,7 +13,7 @@ import type {
   SmtClaimViewType,
   SmtReworkStage,
 } from '@sp/api-contract';
-import { deleteFromFileServer, uploadToFileServer } from './file-server';
+import { uploadToFileServer } from './file-server';
 import type { UploadTarget } from './file-server';
 import { getOrderInfoByCtId } from './g5-db';
 import { prisma } from './prisma';
@@ -459,16 +459,17 @@ export async function getSmtClaimFileDownload(claimId: bigint, fileId: bigint): 
   return { pathToken: row.pathToken, originFileName: row.originFileName };
 }
 
-/** 의뢰들의 클레임 첨부를 모두 지운다(실파일 먼저 → DB). 의뢰를 지우기 전에 부른다 — sp_file 은 cascade 가 닿지 않는다. */
-export async function deleteSmtClaimFilesOfOrders(orderRowIds: readonly bigint[]): Promise<void> {
-  if (orderRowIds.length === 0) return;
-  const claims = await prisma.spSmtClaim.findMany({ where: { orderRefId: { in: [...orderRowIds] } }, select: { id: true } });
-  if (claims.length === 0) return;
-  const files = await prisma.spFile.findMany({ where: { refType: SMT_CLAIM_FILE_REF, refId: { in: claims.map((claim) => claim.id) } } });
-  for (const file of files) {
-    await deleteFromFileServer(file.pathToken).catch(() => undefined);
-    await prisma.spFile.delete({ where: { id: file.id } });
-  }
+/**
+ * 의뢰의 클레임 첨부 행을 지우고 파일서버에서 지울 것을 준다 — 의뢰를 지우는 트랜잭션 안에서, 의뢰보다 먼저 부른다(sp_file 은 cascade 가 닿지 않는다).
+ * 실파일은 저장된 뒤에 부르는 쪽이 지운다.
+ */
+export async function takeSmtClaimFiles(tx: Prisma.TransactionClient, orderRowId: bigint): Promise<string[]> {
+  const claims = await tx.spSmtClaim.findMany({ where: { orderRefId: orderRowId }, select: { id: true } });
+  if (claims.length === 0) return [];
+  const where = { refType: SMT_CLAIM_FILE_REF, refId: { in: claims.map((claim) => claim.id) } };
+  const files = await tx.spFile.findMany({ where, select: { pathToken: true } });
+  await tx.spFile.deleteMany({ where });
+  return files.map((file) => file.pathToken);
 }
 
 /** 방금 읽은 클레임 한 건 — 라우트가 메일 · 응답에 쓴다. */

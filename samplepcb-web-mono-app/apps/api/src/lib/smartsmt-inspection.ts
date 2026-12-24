@@ -636,14 +636,12 @@ export async function getSmtInspectionPhoto(orderRowId: bigint, kind: SmtInspect
   return file?.refType !== SMT_INSPECTION_FILE_REF || file.refId !== row.id ? null : { pathToken: file.pathToken, originFileName: file.originFileName };
 }
 
-/** 의뢰들의 성적서 사진을 모두 지운다(실파일 먼저 → DB). 의뢰를 지우기 전에 부른다 — sp_file 은 cascade 가 닿지 않는다. */
-export async function deleteSmtInspectionFilesOfOrders(orderRowIds: readonly bigint[]): Promise<void> {
-  if (orderRowIds.length === 0) return;
-  const rows = await prisma.spSmtInspection.findMany({ where: { orderRefId: { in: [...orderRowIds] } }, select: { id: true } });
-  if (rows.length === 0) return;
-  const files = await prisma.spFile.findMany({ where: { refType: SMT_INSPECTION_FILE_REF, refId: { in: rows.map((row) => row.id) } } });
-  for (const file of files) {
-    await deleteFromFileServer(file.pathToken).catch(() => undefined);
-    await prisma.spFile.delete({ where: { id: file.id } });
-  }
+/** 의뢰의 성적서 사진 행을 지우고 파일서버에서 지울 것을 준다 — 부르는 자리와 차례는 클레임 첨부(takeSmtClaimFiles)와 같다. */
+export async function takeSmtInspectionFiles(tx: Prisma.TransactionClient, orderRowId: bigint): Promise<string[]> {
+  const rows = await tx.spSmtInspection.findMany({ where: { orderRefId: orderRowId }, select: { id: true } });
+  if (rows.length === 0) return [];
+  const where = { refType: SMT_INSPECTION_FILE_REF, refId: { in: rows.map((row) => row.id) } };
+  const files = await tx.spFile.findMany({ where, select: { pathToken: true } });
+  await tx.spFile.deleteMany({ where });
+  return files.map((file) => file.pathToken);
 }

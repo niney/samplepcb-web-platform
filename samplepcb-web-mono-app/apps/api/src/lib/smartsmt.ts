@@ -8,7 +8,7 @@ import type { SmartsmtEnvelopeType, SmartsmtInboundReason } from '@sp/api-contra
 import { deleteFromFileServer, uploadToFileServer } from './file-server';
 import type { UploadedFileType } from './file-server';
 import { prisma } from './prisma';
-import { releaseSmtCart, smtReceiveLock } from './smartsmt-shop-order';
+import { changeSmtCart, isSmtOrderedAlready, releaseSmtCart } from './smartsmt-shop-order';
 import { smtSupplyFactsOfText, suppliedPartLinesOfText } from './smartsmt-supplied';
 
 // SmartSMT 견적서 수신 — 읽기·대조·저장 (docs/SMARTSMT_INTEGRATION.md §4).
@@ -344,9 +344,14 @@ async function removeUploaded(uploaded: readonly UploadedFileType[], log: Fastif
   }
 }
 
+/** 새 견적을 저장하려는데 고객이 결제하는 중이면 기다리는 시간(초). */
+const RECEIVE_PAYING_WAIT_SECONDS = 10;
+
 /**
- * 견적서 1건을 저장한다. 순서: 파일서버 → DB(주문 upsert · 견적 · 최신 견적 연결 · 파일 행).
+ * 견적서 1건을 저장한다. 순서: 파일서버 → DB(주문 upsert · 견적 · 최신 견적 연결 · 담아 둔 카트 줄 빼기 · 파일 행).
  * 파일 저장이 실패하면 견적만 반쪽으로 남기지 않는다 — 보내는 쪽이 다시 보내면 된다.
+ * 주문된 의뢰는 새 견적을 받지 않는다(docs §13). 파일을 올리는 데 몇 초가 걸리므로(운영 평균 1.6초) 그사이 결제됐는지를 **저장할 때 의뢰를 잠그고**
+ * 다시 본다(§29.10) — 전에는 결제한 의뢰의 최신 견적이 바뀌어 고객에게 확정 견적서가 사라졌다.
  * 같은 quote_id 가 동시에 두 번 오면 유니크 제약이 한쪽을 막고, 진 쪽은 올린 파일을 되돌린다.
  */
 export async function saveSmartsmtQuote(
@@ -365,10 +370,8 @@ export async function saveSmartsmtQuote(
 ): Promise<SmartsmtSaveResult> {
   const { summary, files, receivedAt } = input;
 
-  // 주문된 의뢰는 새 견적을 받지 않는다 — 주문 금액은 확정본에 묶여 있다(docs §13). 파일을 올리기 전에 가린다.
-  // 카트에만 담긴 의뢰는 받되, 저장한 뒤 그 카트 줄을 뺀다(옛 금액으로 주문되지 않게).
-  const lock = await smtReceiveLock(summary.orderId);
-  if (lock.state === 'ordered') return { saved: false, reason: 'order_locked' };
+  // 이미 주문된 의뢰면 파일을 올리기 전에 가린다. 저장할 때 다시 본다.
+  if (await isSmtOrderedAlready(summary.orderId)) return { saved: false, reason: 'order_locked' };
 
   // 파일서버는 한 요청에 한 파일만 받는다. 하나씩 올려야 중간에 실패했을 때 앞의 것을 되돌릴 수 있다.
   const uploaded: UploadedFileType[] = [];
@@ -387,8 +390,10 @@ export async function saveSmartsmtQuote(
     return { saved: false, reason: 'file_store_failed', message: '동봉 파일을 저장하지 못했습니다' };
   }
 
-  const write = (): Promise<void> =>
-    prisma.$transaction(async (tx) => {
+  // 결제를 처리하고 있으면 끝나기를 기다린다 — 보내는 쪽(SmartSMT)은 다시 보내지 않는다. 그래도 끝나지 않으면 주문된 것으로 본다.
+  const write = () =>
+    changeSmtCart({ orderId: summary.orderId }, async (tx, now): Promise<'saved' | 'order_locked'> => {
+      if (now?.state === 'ordered') return 'order_locked';
       // 주인 · 의뢰 이름은 온 값이 있을 때만 바꾼다(칸이 빠진 견적이 앞의 값을 지우지 않게).
       const owner = {
         ...(summary.ownerMbId === null ? {} : { ownerMbId: summary.ownerMbId }),
@@ -433,15 +438,10 @@ export async function saveSmartsmtQuote(
         select: { id: true },
       });
       // 최신 = 마지막에 받은 견적(SmartSMT 의 최신 판정 기준은 미확인 — 문서 §6-4).
-      await tx.spSmtOrder.update({ where: { id: order.id }, data: { latestQuoteId: quote.id } });
-      // 주문을 취소했거나 장바구니에서 뺀 뒤에 온 새 견적이면 그때 담은 견적의 표시를 지운다(§29.4) — 남아 있으면 그 옛 견적을 지금 견적으로
-      // 읽어, 새 견적의 트랙 금액 · 세트 수를 보지 않는다. 그사이 다시 담았으면(카트 줄이 달라졌다) 건드리지 않는다.
-      if (lock.order !== null && lock.order.orderedQuoteId !== null && lock.state !== 'cart') {
-        await tx.spSmtOrder.updateMany({
-          where: { id: order.id, ctId: lock.order.ctId, orderedQuoteId: lock.order.orderedQuoteId },
-          data: { orderedQuoteId: null },
-        });
-      }
+      // 전에 담았던 견적의 표시는 지운다(§29.4) — 남아 있으면 그 옛 견적을 지금 견적으로 읽어, 새 견적의 트랙 금액 · 세트 수를 보지 않는다.
+      // 카트에만 담긴 의뢰면 그 카트 줄을 함께 뺀다(옛 금액으로 주문되지 않게).
+      if (now !== null) await releaseSmtCart(tx, now);
+      await tx.spSmtOrder.update({ where: { id: order.id }, data: { latestQuoteId: quote.id, orderedQuoteId: null } });
       for (const [index, file] of files.entries()) {
         const stored = uploaded[index];
         if (stored === undefined) continue;
@@ -460,7 +460,8 @@ export async function saveSmartsmtQuote(
           },
         });
       }
-    });
+      return 'saved';
+    }, { waitSeconds: RECEIVE_PAYING_WAIT_SECONDS });
 
   // 유니크 충돌(P2002)은 두 가지다.
   //  · 같은 quote_id 가 동시에 왔다 → 이긴 쪽이 저장했으니 중복으로 답한다.
@@ -468,14 +469,10 @@ export async function saveSmartsmtQuote(
   //    이 견적은 아직 저장되지 않았다. 주문 행이 생겼으니 한 번 더 쓰면 된다(중복으로 답하면 견적을 잃는다).
   for (let attempt = 0; ; attempt += 1) {
     try {
-      await write();
-      if (lock.state === 'cart' && lock.order !== null) {
-        // 견적은 이미 저장됐다 — 카트 줄을 못 빼도 수신을 실패로 돌리지 않는다(주문할 때 서버가 금액을 다시 맞춘다).
-        await releaseSmtCart(lock.order).catch((err: unknown) => {
-          log.warn({ err, orderId: summary.orderId }, 'smartsmt: 새 견적을 받았지만 담아 둔 카트 줄을 빼지 못했습니다');
-        });
-      }
-      return { saved: true };
+      const done = await write();
+      if (!done.paying && done.value === 'saved') return { saved: true };
+      await removeUploaded(uploaded, log);
+      return { saved: false, reason: 'order_locked' };
     } catch (err) {
       const unique = err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
       if (unique && (await smartsmtQuoteExists(summary.quoteId))) {

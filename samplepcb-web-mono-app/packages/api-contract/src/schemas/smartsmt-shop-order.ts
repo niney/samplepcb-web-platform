@@ -34,6 +34,7 @@ export const SMT_ORDER_CURRENCY = 'KRW';
  *  ALREADY_ORDERED      이미 주문된 의뢰
  *  ANCHOR_ITEM_MISSING  결제용 고정 상품이 없음(시드 누락)
  *  CART_INSERT_FAILED   카트 담기 실패
+ *  ORDER_PAYING         그 장바구니의 주문을 영카트가 처리하고 있음(다른 탭에서 결제 중) — SMT_ORDER_PAYING
  */
 export const SMT_ORDER_ERRORS = [
   'NOT_FOUND',
@@ -42,6 +43,7 @@ export const SMT_ORDER_ERRORS = [
   'ALREADY_ORDERED',
   'ANCHOR_ITEM_MISSING',
   'CART_INSERT_FAILED',
+  'ORDER_PAYING',
 ] as const;
 export type SmtOrderError = (typeof SMT_ORDER_ERRORS)[number];
 
@@ -49,6 +51,15 @@ export type SmtOrderError = (typeof SMT_ORDER_ERRORS)[number];
 export const SMT_ORDER_LOCKED = 'ORDER_LOCKED';
 export const SMT_ORDER_LOCKED_MESSAGE =
   '이미 주문된 의뢰입니다 — 견적을 바꾸려면 주문을 먼저 취소해 주세요 (수량 · 사양이 바뀌면 새 의뢰로 받습니다)';
+
+/** 고객이 낸 주문을 영카트가 처리하는 동안(결제 승인 → 주문 저장) — 잠깐 기다렸는데도 끝나지 않으면 바꾸지 않고 이 코드로 답한다(§29.10). */
+export const SMT_ORDER_PAYING = 'ORDER_PAYING';
+export const SMT_ORDER_PAYING_MESSAGE = '고객이 결제를 진행하고 있습니다 — 결제가 완료되거나 취소된 뒤 다시 시도해 주세요';
+
+/** 확정하는 사이 의뢰가 바뀌었다(새 견적 · 진행 건의 가격 · 사양 · 부품) — 바뀌기 전의 값으로 확정하지 않는다(§29.10). */
+export const SMT_REVIEW_CHANGED = 'SMT_REVIEW_CHANGED';
+export const SMT_REVIEW_CHANGED_MESSAGE =
+  '확정하는 사이 의뢰가 바뀌었습니다(새 견적 · 진행 건의 가격 · 사양 · 부품) — 화면을 새로 고쳐 확인한 뒤 다시 확정해 주세요';
 
 // ── 고객 — POST /api/smt/orders/order (본인 의뢰만) ──────────────────────────────────────
 

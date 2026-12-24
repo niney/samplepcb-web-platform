@@ -8,7 +8,7 @@ const { db, orderInfo } = vi.hoisted(() => {
     spSmtQuote: { findUnique: vi.fn() },
     spSmtClaim: { findFirst: vi.fn(), findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn(), count: vi.fn() },
     spSmtClaimEvent: { create: vi.fn() },
-    spFile: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), delete: vi.fn() },
+    spFile: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), delete: vi.fn(), deleteMany: vi.fn() },
   };
   return {
     db: { ...tables, $transaction: vi.fn(async (run: (tx: typeof tables) => Promise<unknown>) => run(tables)) },
@@ -23,7 +23,7 @@ const {
   canMoveSmtRework,
   countAdminSmtClaims,
   createSmtClaim,
-  deleteSmtClaimFilesOfOrders,
+  takeSmtClaimFiles,
   listCustomerSmtClaims,
   moveSmtClaimRework,
   resolveSmtClaimEligibilityReason,
@@ -311,15 +311,17 @@ describe('고객에게 보이는 모양', () => {
 });
 
 describe('의뢰를 지울 때의 사진 정리', () => {
-  it('그 의뢰들의 클레임 사진을 파일서버 · sp_file 에서 지운다 — 클레임이 없으면 아무것도 하지 않는다', async () => {
+  it('그 의뢰의 클레임 사진 행을 지우고 파일서버에서 지울 것을 준다 — 클레임이 없으면 아무것도 하지 않는다', async () => {
+    const tx = db as unknown as Parameters<typeof takeSmtClaimFiles>[0];
     db.spSmtClaim.findMany.mockResolvedValueOnce([]);
-    await deleteSmtClaimFilesOfOrders([7n]);
+    expect(await takeSmtClaimFiles(tx, 7n)).toEqual([]);
     expect(db.spFile.findMany).not.toHaveBeenCalled();
 
     db.spSmtClaim.findMany.mockResolvedValueOnce([{ id: 3n }, { id: 4n }]);
-    db.spFile.findMany.mockResolvedValueOnce([{ id: 21n, pathToken: 'tok-a' }]);
-    await deleteSmtClaimFilesOfOrders([7n]);
-    expect(db.spFile.findMany).toHaveBeenCalledWith({ where: { refType: 'sp_smt_claim', refId: { in: [3n, 4n] } } });
-    expect(db.spFile.delete).toHaveBeenCalledWith({ where: { id: 21n } });
+    db.spFile.findMany.mockResolvedValueOnce([{ pathToken: 'tok-a' }]);
+    expect(await takeSmtClaimFiles(tx, 7n)).toEqual(['tok-a']);
+    const where = { refType: 'sp_smt_claim', refId: { in: [3n, 4n] } };
+    expect(db.spFile.findMany).toHaveBeenCalledWith({ where, select: { pathToken: true } });
+    expect(db.spFile.deleteMany).toHaveBeenCalledWith({ where });
   });
 });

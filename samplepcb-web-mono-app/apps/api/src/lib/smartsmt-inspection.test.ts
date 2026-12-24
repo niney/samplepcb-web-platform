@@ -17,7 +17,7 @@ const { db, assemblyOf, linesOf, headers, recipient, board, upload, removeFile }
   db: {
     spSmtOrder: { findUnique: vi.fn() },
     spSmtInspection: { findMany: vi.fn(), findUnique: vi.fn(), upsert: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
-    spFile: { findMany: vi.fn(), findUnique: vi.fn(), count: vi.fn(), create: vi.fn(), delete: vi.fn() },
+    spFile: { findMany: vi.fn(), findUnique: vi.fn(), count: vi.fn(), create: vi.fn(), delete: vi.fn(), deleteMany: vi.fn() },
     spPcbShipment: { findMany: vi.fn() },
   },
   assemblyOf: vi.fn(),
@@ -54,6 +54,7 @@ const {
   smtPcbaInspectionAuto,
   splitSmtBomInput,
   splitSmtPcbaInput,
+  takeSmtInspectionFiles,
 } = await import('./smartsmt-inspection');
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as FastifyBaseLogger;
@@ -396,5 +397,20 @@ describe('저장 · 발급 · 다시 열기', () => {
     const sheet = { ...bomBody(), sets: 5, rows: old, photos: [] };
     db.spSmtInspection.findMany.mockResolvedValue([row({ kind: 'bom', status: 'issued', docNo: 'BQ-1', snapshot: sheet })]);
     expect((await loadSmtInspections(7n, log))?.bom.sheet.rows[1]).toMatchObject({ partNo: '발급 때의 품번', checkMount: false });
+  });
+
+  it('의뢰를 지울 때 — 성적서 사진 행을 지우고 파일서버에서 지울 것을 준다. 성적서가 없으면 아무것도 하지 않는다', async () => {
+    const tx = db as unknown as Parameters<typeof takeSmtInspectionFiles>[0];
+    db.spSmtInspection.findMany.mockResolvedValue([]);
+    db.spFile.findMany.mockClear();
+    expect(await takeSmtInspectionFiles(tx, 7n)).toEqual([]);
+    expect(db.spFile.findMany).not.toHaveBeenCalled();
+
+    db.spSmtInspection.findMany.mockResolvedValue([{ id: 3n }, { id: 4n }]);
+    db.spFile.findMany.mockResolvedValue([{ pathToken: 'tok-a' }]);
+    expect(await takeSmtInspectionFiles(tx, 7n)).toEqual(['tok-a']);
+    const where = { refType: 'sp_smt_inspection', refId: { in: [3n, 4n] } };
+    expect(db.spFile.findMany).toHaveBeenCalledWith({ where, select: { pathToken: true } });
+    expect(db.spFile.deleteMany).toHaveBeenCalledWith({ where });
   });
 });

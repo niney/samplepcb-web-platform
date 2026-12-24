@@ -3,7 +3,8 @@
 // 방침(2026-07-04 개정, HANDOFF 결정 로그 #11): sp-php 에서 이 프로젝트 업무에 필요한
 // 기능은 sp-vue/sp-node 모노레포로 **점진 마이그레이션**한다 — g5 읽기/쓰기는 "원칙
 // 금지"가 아니라 **규율된 확장** 대상이다. 규율 4가지:
-//   (1) 접근 일원화 — g5 는 이 파일의 함수로만(mysql2). Prisma 는 sp_* 전용.
+//   (1) 접근 일원화 — g5 는 이 파일의 함수로만(mysql2). Prisma 는 sp_* 전용. sp_* 와 **한 번에** 저장해야 할 때만
+//       이 파일의 함수에 Prisma 트랜잭션의 연결(g5ConnOfTx)을 준다 — 문장은 그래도 이 파일에만 둔다(㉓).
 //   (2) 아래 접근 카탈로그를 함수·컬럼 단위로 전수 유지(무엇을 읽고 쓰는지 기록).
 //   (3) 코어 정합성 — 그누보드/영카트가 병행 동작하므로 쓰기 추가 시 코어 부수효과
 //       (회원삭제 8테이블 연쇄·수신동의 agree_log·포인트 g5_point 연동 등)를 확인하고,
@@ -196,11 +197,13 @@
 //   • addOrderRefund — od_refund_price 원자 증가 + od_mod_history append + recomputeOrderMoney(⑭ updateOrderRefund
 //       의 증분판 — 정산 원장 한 건씩 닫을 때). 돈은 보내지 않는다(기록만).
 //   코어 정합성(규율 3): 영카트 부분취소(orderpartcancel)는 미수 음수일 때만 열리므로 감액이 먼저다.
-// ㉓ SmartSMT 의뢰 주문 전환(docs/SMARTSMT_INTEGRATION.md §13) — 앵커 1, 잠금 1:
-//   • withCartRowLock — 카트 줄 하나를 FOR UPDATE 로 잠그고 일한다(§29.9). 확정을 풀거나 진행 건을 바꾸는 동안 결제를 기다리게 하고,
-//       담겨만 있는 줄은 같은 연결에서 지운다(⑥ deleteCartRowIfUnordered + deleteQuoteOption 과 같은 조건).
+// ㉓ SmartSMT 의뢰 주문 전환(docs/SMARTSMT_INTEGRATION.md §13) — 앵커 1, 잠금 2(§29.10):
+//   • lockCartRow·removeLockedCartRow — 카트 줄 하나를 FOR UPDATE 로 잠그고, 담겨만 있으면 지운다(⑥ deleteCartRowIfUnordered 도 이것을 쓴다).
+//       의뢰(sp_smt_order)를 바꾸는 트랜잭션 안에서 부른다(g5ConnOfTx) — 카트와 의뢰가 함께 저장되거나 함께 없던 일이 된다.
+//   • holdCart — 장바구니 하나를 맡는다(DB 이름 잠금, 표를 건드리지 않는다). 영카트가 그 장바구니의 주문을 처리하는 동안 PHP 가 같은 이름을
+//       쥔다(samplepcb-web/extend/sp_order_guard.extend.php).
 //   • SMT_ANCHOR_IT_ID('sp-smt-assy')·getSmtAnchorItem — 확정한 의뢰의 카트행 앵커(⑲ 동형, read-only SELECT).
-//       옵션 행/카트 INSERT·갱신·삭제는 ①②⑥ insertQuoteOption/insertCartRow/updateCartQuoteRow/deleteCartRowIfUnordered 를
+//       옵션 행/카트 INSERT·갱신은 ①②⑥ insertQuoteOption/insertCartRow/updateCartQuoteRow 를
 //       io_id=`smt-{sp_smt_order.id}` 로 재사용한다. 상태는 getCartOrderLinks·getCartOrderAttemptsByIoIds·getOrderHeadersLite 로 읽는다.
 // 초기설치·마이그레이션 one-shot CLI 는 런타임 접근 일원화의 예외다. scripts/seed-initial-data.ts는
 // 자체 mysql2 풀을 즉시 닫고 g5_shop_item INSERT + g5_shop_default의 사업자정보 11컬럼과
@@ -214,25 +217,70 @@
 
 import { createPool } from 'mysql2/promise';
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import type { Prisma } from '@prisma/client';
 import { deliveryCompanyForMethod, isParcelDeliveryMethod } from '@sp/api-contract';
 import type { AdminPcbCaseOrigin, DeliveryMethodType } from '@sp/api-contract';
 import { kstDateStr, kstDateTimeStr } from './kst';
 
 let pool: Pool | null = null;
 
-function getG5Pool(): Pool {
-  if (!pool) {
-    const url = process.env.G5_DATABASE_URL;
-    if (!url) {
-      throw new Error(
-        'G5_DATABASE_URL 이 설정되지 않았습니다. apps/api/.env 에 ' +
-          'mysql://user:pass@localhost:3306/<그누보드DB> 형식으로 추가하세요.',
-      );
-    }
-    pool = createPool({ uri: url.split('?')[0] ?? url, connectionLimit: 4 });
+function createG5Pool(connectionLimit: number): Pool {
+  const url = process.env.G5_DATABASE_URL;
+  if (!url) {
+    throw new Error(
+      'G5_DATABASE_URL 이 설정되지 않았습니다. apps/api/.env 에 ' +
+        'mysql://user:pass@localhost:3306/<그누보드DB> 형식으로 추가하세요.',
+    );
   }
+  return createPool({ uri: url.split('?')[0] ?? url, connectionLimit });
+}
+
+function getG5Pool(): Pool {
+  pool ??= createG5Pool(4);
   return pool;
 }
+
+/**
+ * 문장을 보낼 연결 — 이 모듈의 풀(기본), 풀에서 뽑은 연결, 또는 Prisma 트랜잭션.
+ * g5_* 와 sp_* 는 같은 DB 다(G5_DATABASE_URL 과 DATABASE_URL — 같은 계정). 둘을 한 번에 저장해야 하면 Prisma 트랜잭션의 연결로 보낸다.
+ */
+export interface G5Conn {
+  rows: <T>(sql: string, params: readonly unknown[]) => Promise<T[]>;
+  /** 바뀐 줄 수. */
+  run: (sql: string, params: readonly unknown[]) => Promise<number>;
+  /** 새로 넣은 줄의 번호(AUTO_INCREMENT). */
+  insert: (sql: string, params: readonly unknown[]) => Promise<number>;
+}
+
+const connOf = (client: Pick<Pool | PoolConnection, 'query'>): G5Conn => {
+  const write = async (sql: string, params: readonly unknown[]): Promise<ResultSetHeader> => (await client.query<ResultSetHeader>(sql, [...params]))[0];
+  return {
+    rows: async <T>(sql: string, params: readonly unknown[]) => (await client.query<RowDataPacket[]>(sql, [...params]))[0] as T[],
+    run: async (sql, params) => (await write(sql, params)).affectedRows,
+    insert: async (sql, params) => (await write(sql, params)).insertId,
+  };
+};
+const poolConn = (): G5Conn => connOf(getG5Pool());
+
+/** Prisma 트랜잭션의 연결 — 그 트랜잭션이 되돌아가면 이 문장들도 함께 없던 일이 된다. */
+export const g5ConnOfTx = (tx: Pick<Prisma.TransactionClient, '$queryRawUnsafe' | '$executeRawUnsafe'>): G5Conn => ({
+  rows: (sql, params) => tx.$queryRawUnsafe(sql, ...params),
+  run: (sql, params) => tx.$executeRawUnsafe(sql, ...params),
+  insert: async (sql, params) => {
+    await tx.$executeRawUnsafe(sql, ...params);
+    const [row] = await tx.$queryRawUnsafe<{ id: bigint }[]>('SELECT LAST_INSERT_ID() AS id');
+    return Number(row?.id ?? 0);
+  },
+});
+
+/**
+ * 서로 기다리다 한쪽이 밀려난 오류(교착) — 그 트랜잭션은 저장되지 않았으므로 처음부터 다시 하면 된다.
+ * mysql2 는 errno, Prisma 는 P2034(모델) · P2010 의 meta(직접 쓴 문장)로 알린다.
+ */
+export const isDbDeadlock = (err: unknown): boolean => {
+  const { errno, code, meta } = (err ?? {}) as { errno?: unknown; code?: unknown; meta?: { code?: unknown } };
+  return errno === 1213 || code === 'P2034' || (code === 'P2010' && meta?.code === '1213');
+};
 
 // ── 템플릿 상품 ─────────────────────────────────────────────────────────────
 // category(제품군) → 고정 템플릿 상품 it_id. 상품은 카테고리 앵커일 뿐,
@@ -333,8 +381,8 @@ async function getAnchorItem(itId: string): Promise<TemplateItem | null> {
 //   행 합계 = (ct_price 0 + io_price 견적가) × ct_qty — 영카트 표준 계산식 그대로.
 //   템플릿 상품은 노출 차단(ca_id=10)이라 옵션이 상품 페이지에 보일 일 없음.
 //   행은 견적마다 쌓임 — 만료 견적 정리 배치에서 함께 삭제한다.
-export async function insertQuoteOption(itId: string, quoteId: string, price: number): Promise<void> {
-  await getG5Pool().query(
+export async function insertQuoteOption(itId: string, quoteId: string, price: number, conn: G5Conn = poolConn()): Promise<void> {
+  await conn.run(
     `INSERT INTO g5_shop_item_option
        (io_id, io_type, it_id, io_price, io_stock_qty, io_noti_qty, io_use)
      VALUES (?, 0, ?, ?, 9999999, 0, 1)`,
@@ -342,11 +390,8 @@ export async function insertQuoteOption(itId: string, quoteId: string, price: nu
   );
 }
 
-export async function deleteQuoteOption(itId: string, quoteId: string): Promise<void> {
-  await getG5Pool().query(`DELETE FROM g5_shop_item_option WHERE it_id = ? AND io_id = ?`, [
-    itId,
-    quoteId,
-  ]);
+export async function deleteQuoteOption(itId: string, quoteId: string, conn: G5Conn = poolConn()): Promise<void> {
+  await conn.run(`DELETE FROM g5_shop_item_option WHERE it_id = ? AND io_id = ?`, [itId, quoteId]);
 }
 
 // ── 장바구니 INSERT ─────────────────────────────────────────────────────────
@@ -368,8 +413,9 @@ export interface CartInsert {
   ip: string;
 }
 
-export async function insertCartRow(c: CartInsert): Promise<number> {
-  const [result] = await getG5Pool().query<ResultSetHeader>(
+export async function insertCartRow(c: CartInsert, conn: G5Conn = poolConn()): Promise<number> {
+  // 돌려주는 값 = ct_id
+  return conn.insert(
     `INSERT INTO g5_shop_cart
        (od_id, mb_id, it_id, it_name, it_sc_type, it_sc_method, it_sc_price, it_sc_minimum, it_sc_qty,
         ct_status, ct_price, ct_point, ct_point_use, ct_stock_use, ct_option, ct_qty, ct_notax,
@@ -397,7 +443,6 @@ export async function insertCartRow(c: CartInsert): Promise<number> {
       c.ip.slice(0, 25),
     ],
   );
-  return result.insertId; // = ct_id
 }
 
 // ── 장바구니 견적 행 재견적 동기화 / 제거 (한정 예외 ⑥) ─────────────────────
@@ -411,8 +456,9 @@ export async function updateCartQuoteRow(
   ioId: string,
   price: number,
   option: string,
+  conn: G5Conn = poolConn(),
 ): Promise<void> {
-  await getG5Pool().query(
+  await conn.run(
     `UPDATE g5_shop_cart SET io_id = ?, io_price = ?, ct_option = ? WHERE ct_id = ?`,
     [ioId, price, option, ctId],
   );
@@ -436,19 +482,30 @@ export async function deleteCartRow(ctId: number): Promise<void> {
 // Case 강제삭제 전용 안전 가드 — 영카트의 주문 여부 정본인 ct_status가 여전히 '쇼핑'인
 // 정확한 BOM 행만 물리삭제한다. 쇼핑 cart의 임시 od_id는 과거 주문번호와 충돌할 수 있어
 // 주문 헤더 존재만으로 차단하지 않는다. checkout이 ct_status를 바꾼 뒤에는 0행으로 중단한다.
-// 줄 번호로 바로 지우지 않고 withCartRowLock 으로 잠근 뒤 지운다 — 바로 지우면 같은 순간의 결제와 교착이 나고, 밀려난 쪽이
-// 결제면 고객의 결제가 취소된다(실측, docs/SMARTSMT_INTEGRATION.md §29.9). 이쪽이 밀려나면 다시 한다. 그 줄의 견적 옵션도 함께 지운다.
+// 줄 번호로 바로 지우지 않고 lockCartRow 로 잠근 뒤 지운다 — 바로 지우면 같은 순간의 결제와 교착이 나고, 밀려난 쪽이 결제면 고객의
+// 결제가 취소된다(실측, docs/SMARTSMT_INTEGRATION.md §29.9). 이쪽이 밀려나면 다시 한다. 그 줄의 견적 옵션도 함께 지운다.
 export async function deleteCartRowIfUnordered(
   ctId: number,
   expectedItId: string,
   expectedIoId: string,
 ): Promise<boolean> {
-  const run = () => withCartRowLock(ctId, (cart) => cart.remove(expectedItId, expectedIoId));
-  const again = (err: unknown): Promise<boolean> => {
-    if (!isDbDeadlock(err)) throw err;
-    return run();
-  };
-  return run().catch(again).catch(again);
+  for (let attempt = 1; ; attempt += 1) {
+    const connection = await getG5Pool().getConnection();
+    try {
+      // 이 트랜잭션에만 — 줄이 주문으로 옮겨졌을 때 lockCartRow 가 다시 읽으면 새 값이 보이게.
+      await connection.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+      await connection.beginTransaction();
+      const conn = connOf(connection);
+      const removed = (await lockCartRow(conn, ctId)) !== null && (await removeLockedCartRow(conn, ctId, expectedItId, expectedIoId));
+      await connection.commit();
+      return removed;
+    } catch (err) {
+      await connection.rollback().catch(() => undefined);
+      if (!isDbDeadlock(err) || attempt >= 3) throw err;
+    } finally {
+      connection.release();
+    }
+  }
 }
 
 // 계약 checkout 멱등 청소 — 같은 io_id(=contractKey)의 '쇼핑' 행만 삭제(더블클릭·우회 담기로
@@ -485,81 +542,71 @@ export function cartStateFromStatus(status: string): Exclude<BomCartState, 'none
   return CART_CANCELED_STATUSES.has(status) ? 'canceled' : 'ordered';
 }
 
-/** 잠근 카트 줄 — 상태는 잠근 뒤에 읽은 값이라, 놓을 때까지 바뀌지 않는다. */
+/** 잠근 카트 줄 — 잠근 뒤에 읽은 값이라, 놓을 때까지 바뀌지 않는다. */
 export interface LockedCartRow {
-  state: BomCartState;
-  /** 담겨만 있는(쇼핑) 이 줄과 그 견적 옵션을 지운다 — 잠근 그 연결에서. 상품 · 옵션이 다르거나 이미 주문됐으면 false. */
-  remove: (itId: string, ioId: string) => Promise<boolean>;
-  /** remove 를 되돌린다 — 잠금은 그대로 쥐고 있다. */
-  restore: () => Promise<void>;
+  state: Exclude<BomCartState, 'none'>;
+  /** 카트 줄의 od_id — 담겨 있으면 장바구니 번호, 그 밖에는 주문 번호. */
+  bucket: string;
 }
 
-/** 서로 기다리다 한쪽이 밀려난 오류(교착) — 아무것도 저장되지 않았으므로 처음부터 다시 하면 된다. */
-export const isDbDeadlock = (err: unknown): boolean => (err as { errno?: unknown } | null)?.errno === 1213;
-
 /**
- * 카트 줄 하나를 잠그고 일한다 — 그동안 영카트의 주문(orderformupdate.php 의 카트 UPDATE)은 기다린다. "주문됐는가"를 묻고 그 답에 기대어
- * 다른 것을 고칠 때, 둘 사이에 결제가 끼어들지 않게(docs/SMARTSMT_INTEGRATION.md §29.9). 줄이 없으면(ctId null · 지워짐) 'none'.
+ * 카트 줄 하나를 잠근다 — 그동안 영카트의 주문(orderformupdate.php 의 카트 UPDATE)은 기다린다. 줄이 없으면 null.
  *
  * **영카트와 같은 길로 잠근다** — 그 UPDATE 는 od_id 색인으로 줄을 찾는다(색인 → 줄). 줄 번호로 먼저 잠그면(줄 → 색인) 순서가 엇갈려 지울 때 교착이
- * 나고, 밀려난 쪽이 결제면 고객의 결제가 취소된다. 그래서 줄의 od_id 를 읽고 그 색인으로 잠근다. 그사이 주문되면 od_id 가 바뀌므로 다시 읽는다.
- *
- * work 안에서는 이 모듈의 다른 함수를 부르지 않는다 — 같은 줄을 고치면 자기 잠금을 기다리고, 읽기만 해도 연결(4개)을 모두 쥐면 서로 기다린다.
- * work 가 던지면 지운 것도 되돌린다.
+ * 나고, 밀려난 쪽이 결제면 고객의 결제가 취소된다(§29.9). 그래서 줄의 od_id 를 읽고 그 색인으로 잠근다. 그사이 주문되면 od_id 가 바뀌므로 다시
+ * 읽는다 — 그 값이 보이려면 **READ COMMITTED** 트랜잭션이어야 한다(기본값인 REPEATABLE READ 는 처음 본 값만 준다).
  */
-export async function withCartRowLock<T>(ctId: number | null, work: (cart: LockedCartRow) => Promise<T>): Promise<T> {
-  const nothing: LockedCartRow = { state: 'none', remove: () => Promise.resolve(false), restore: () => Promise.resolve() };
-  if (ctId === null) return work(nothing);
-  const connection = await getG5Pool().getConnection();
+export async function lockCartRow(conn: G5Conn, ctId: number): Promise<LockedCartRow | null> {
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    const [at] = await conn.rows<{ bucket: string }>(`SELECT CAST(od_id AS CHAR) AS bucket FROM g5_shop_cart WHERE ct_id = ?`, [ctId]);
+    if (at === undefined) return null;
+    const rows = await conn.rows<{ ct_id: number | bigint; ct_status: string }>(
+      `SELECT ct_id, ct_status FROM g5_shop_cart FORCE INDEX (od_id) WHERE od_id = ? FOR UPDATE`,
+      [at.bucket],
+    );
+    const row = rows.find((entry) => Number(entry.ct_id) === ctId);
+    if (row !== undefined) return { state: cartStateFromStatus(row.ct_status), bucket: at.bucket };
+  }
+  throw new Error(`카트 줄 ${String(ctId)} 을 잠그지 못했습니다 — 계속 바뀌고 있습니다`);
+}
+
+/** 잠근 카트 줄이 담겨만 있으면(쇼핑) 그 견적 옵션과 함께 지운다. 상품 · 옵션이 다르거나 이미 주문됐으면 그대로 두고 false. */
+export async function removeLockedCartRow(conn: G5Conn, ctId: number, itId: string, ioId: string): Promise<boolean> {
+  const count = await conn.run(`DELETE FROM g5_shop_cart WHERE ct_id = ? AND it_id = ? AND io_id = ? AND ct_status = '쇼핑'`, [ctId, itId, ioId]);
+  if (count === 0) return false;
+  await deleteQuoteOption(itId, ioId, conn);
+  return true;
+}
+
+/** 이름 잠금 전용 풀 — 맡은 채로 다른 g5 함수를 불러도 연결이 모자라 서로 기다리지 않게 따로 둔다. */
+let holdPool: Pool | null = null;
+
+/**
+ * 장바구니 하나를 맡고 일한다(DB 이름 잠금) — 영카트가 그 장바구니의 주문을 처리하는 동안과, 우리가 그 장바구니의 줄을 바꾸는 동안이 겹치지 않게.
+ * 영카트는 장바구니의 금액을 검사한 뒤 결제 승인 · 주문 저장을 거쳐 마지막에 줄을 주문으로 옮긴다(카드면 몇 초). 줄 잠금만으로는 그 사이에 줄이
+ * 빠지는 것을 막지 못한다. PHP 는 처리를 시작할 때 같은 이름을 쥐고, 줄을 옮기면 놓는다(요청이 끝나거나 죽어도 풀린다 —
+ * samplepcb-web/extend/sp_order_guard.extend.php, 이름 규칙을 함께 고칠 것).
+ * waitSeconds 안에 맡지 못하면 일하지 않고 held: false — 결제를 처리하고 있다. 같은 장바구니를 겹쳐 맡지 않는다(자기를 기다린다).
+ */
+export async function holdCart<T>(bucket: string, waitSeconds: number, work: () => Promise<T>): Promise<{ held: true; value: T } | { held: false }> {
+  holdPool ??= createG5Pool(8);
+  const connection = await holdPool.getConnection();
+  const name = `sp-order:${bucket}`;
+  const lock = { stuck: false };
   try {
-    for (let attempt = 1; ; attempt += 1) {
-      // 트랜잭션 밖에서 읽는다 — 안에서 읽으면 다시 읽어도 처음 본 값(REPEATABLE READ)이다.
-      const [found] = await connection.query<RowDataPacket[]>(`SELECT od_id FROM g5_shop_cart WHERE ct_id = ?`, [ctId]);
-      const odId = found[0]?.od_id as string | number | undefined;
-      if (odId === undefined) return await work(nothing);
-      await connection.beginTransaction();
-      let rows: RowDataPacket[];
-      try {
-        [rows] = await connection.query<RowDataPacket[]>(
-          `SELECT ct_id, ct_status FROM g5_shop_cart FORCE INDEX (od_id) WHERE od_id = ? FOR UPDATE`,
-          [odId],
-        );
-      } catch (err) {
-        if (!isDbDeadlock(err) || attempt >= 5) throw err;
-        await connection.rollback(); // 잠그다 밀려났다 — 아직 아무 일도 하지 않았으므로 다시 잠근다.
-        continue;
-      }
-      const status = rows.find((row) => Number(row.ct_id) === ctId)?.ct_status as string | undefined;
-      if (status === undefined) {
-        // 읽고 잠그는 사이 주문됐거나(od_id 가 주문 번호로 바뀐다) 지워졌다.
-        await connection.rollback();
-        if (attempt < 5) continue;
-        throw new Error(`카트 줄 ${String(ctId)} 을 잠그지 못했습니다 — 계속 바뀌고 있습니다`);
-      }
-      const result = await work({
-        state: cartStateFromStatus(status),
-        remove: async (itId, ioId) => {
-          await connection.query('SAVEPOINT cart_row');
-          const [res] = await connection.query<ResultSetHeader>(
-            `DELETE FROM g5_shop_cart WHERE ct_id = ? AND it_id = ? AND io_id = ? AND ct_status = '쇼핑'`,
-            [ctId, itId, ioId],
-          );
-          if (res.affectedRows === 0) return false;
-          await connection.query(`DELETE FROM g5_shop_item_option WHERE it_id = ? AND io_id = ?`, [itId, ioId]);
-          return true;
-        },
-        restore: async () => {
-          await connection.query('ROLLBACK TO SAVEPOINT cart_row');
-        },
+    const [rows] = await connection.query<RowDataPacket[]>('SELECT GET_LOCK(?, ?) AS held', [name, waitSeconds]);
+    if (Number(rows[0]?.held) !== 1) return { held: false };
+    try {
+      return { held: true, value: await work() };
+    } finally {
+      await connection.query('DO RELEASE_LOCK(?)', [name]).catch(() => {
+        lock.stuck = true;
       });
-      await connection.commit();
-      return result;
     }
-  } catch (err) {
-    await connection.rollback().catch(() => undefined);
-    throw err;
   } finally {
-    connection.release();
+    // 놓지 못한 연결을 돌려주면 그 장바구니가 계속 잠겨 있다 — 끊어서 푼다.
+    if (lock.stuck) connection.destroy();
+    else connection.release();
   }
 }
 

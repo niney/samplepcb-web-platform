@@ -15,7 +15,7 @@ import { smtBomSetMismatch } from './smartsmt-parts-lines';
 import { smtSetsOfQuote } from './smartsmt-quote-sets';
 import { SMT_SUPPLY_SELECT, orderedSmtProcesses } from './smartsmt-supplied';
 import type { SmtPartTrack } from './smartsmt-part-gate';
-import { changeUnorderedSmtOrder, smtCurrentQuoteOf, smtShopLinkOf } from './smartsmt-shop-order';
+import { changeSmtCart, releaseSmtCart, smtCurrentQuoteOf, smtShopLinkOf } from './smartsmt-shop-order';
 
 // ── SMT 견적의 금액이 어디서 오는가 (docs/SMARTSMT_INTEGRATION.md §13.8) ──────────────────────────
 // SMT 의뢰의 PCB · 부품은 그 트랙(PCB 견적요청 · 스마트 BOM 견적관리)에서 하던 대로 값을 정한다. SMT 견적서의 그 블록 금액은
@@ -169,20 +169,42 @@ export const draftSmtReview = async (db: Pick<Prisma.TransactionClient, 'spSmtRe
   ).count;
 
 /**
+ * 확정에 쓰는 진행 건들의 지금 모습 — 의뢰의 파트가 가리키는 건과 그 건을 마지막으로 고친 시각. 확정 견적서를 만들기 전과 저장하기 직전의 값이
+ * 다르면 그사이 가격 · 사양 · 부품이 바뀌었거나 진행 건을 다시 만들었다(§29.10). 가격을 고치는 쪽은 "저장 → 보낸 견적 풀기" 차례라, 저장이 먼저면
+ * 여기서 걸리고 나중이면 방금 한 확정이 풀린다 — 옛 값으로 확정된 채 남지 않는다.
+ */
+export async function smtCasesStamp(
+  db: Pick<Prisma.TransactionClient, 'spSmtPart' | 'spOrderSpec' | 'spBomQuote'>,
+  orderRowId: bigint,
+): Promise<string> {
+  const parts = await db.spSmtPart.findMany({ where: { orderRefId: orderRowId }, orderBy: { kind: 'asc' }, select: { kind: true, refId: true } });
+  const ids = (bom: boolean): bigint[] => parts.filter((part) => (part.kind === 'parts') === bom).map((part) => part.refId);
+  const specs = await db.spOrderSpec.findMany({ where: { id: { in: ids(false) } }, select: { id: true, updatedAt: true } });
+  const boms = await db.spBomQuote.findMany({ where: { id: { in: ids(true) } }, select: { id: true, updatedAt: true } });
+  return parts
+    .map(({ kind, refId }) => {
+      const row = (kind === 'parts' ? boms : specs).find((entry) => entry.id === refId);
+      return `${kind}:${String(refId)}:${row === undefined ? '없음' : row.updatedAt.toISOString()}`;
+    })
+    .join('|');
+}
+
+/**
  * 그 의뢰의 보낸 견적(지금 견적의 확정)을 임시 저장으로 되돌린다 — 트랙의 금액이 바뀌어 박아 둔 합계가 낡았을 때.
  * 고객이 담아 둔 카트 줄도 뺀다. 주문된 의뢰는 건드리지 않는다(주문 금액은 이미 정해졌다). 푼 것이 있으면 true.
  */
 export async function unconfirmSmtQuote(orderRowId: bigint, reason: string, log: FastifyBaseLogger): Promise<boolean> {
-  const order = await prisma.spSmtOrder.findUnique({
-    where: { id: orderRowId },
-    select: { id: true, orderId: true, ctId: true, latestQuoteId: true },
+  const done = await changeSmtCart({ id: orderRowId }, async (tx, order) => {
+    const quoteRowId = order?.latestQuoteId ?? null;
+    if (order === null || quoteRowId === null || order.state === 'ordered') return null;
+    if ((await draftSmtReview(tx, quoteRowId)) === 0) return null;
+    await releaseSmtCart(tx, order);
+    return order.orderId;
   });
-  const quoteRowId = order?.latestQuoteId ?? null;
-  if (order === null || quoteRowId === null) return false;
-  // 카트 줄을 잠근 채 푼다(§29.9) — 주문 여부를 본 뒤 결제가 끼어들면 결제한 의뢰의 확정이 풀린다.
-  const done = await changeUnorderedSmtOrder(order, log, () => draftSmtReview(prisma, quoteRowId), (count) => count > 0);
-  if (done.ordered || done.value === 0) return false;
-  log.info({ orderId: order.orderId, reason }, 'smartsmt: 트랙의 금액이 바뀌어 보낸 견적을 임시 저장으로 되돌렸다');
+  // 결제를 처리하고 있다 — 곧 주문된 의뢰가 된다. 주문 금액은 고객이 본 확정이다.
+  if (done.paying) log.warn({ orderRowId: Number(orderRowId), reason }, 'smartsmt: 고객이 결제하는 중이라 보낸 견적을 풀지 않았습니다');
+  if (done.paying || done.value === null) return false;
+  log.info({ orderId: done.value, reason }, 'smartsmt: 트랙의 금액이 바뀌어 보낸 견적을 임시 저장으로 되돌렸다');
   return true;
 }
 

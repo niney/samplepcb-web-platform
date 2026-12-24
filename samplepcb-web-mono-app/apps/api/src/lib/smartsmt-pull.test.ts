@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSampleEnvelope } from './smartsmt-sample';
 import { verifySmartsmtToken } from './smartsmt-token';
 
-const { db, tx, upload, lock, release } = vi.hoisted(() => ({
+const { db, tx, upload, ordered, change, release } = vi.hoisted(() => ({
   tx: {
     spSmtOrder: { upsert: vi.fn(), update: vi.fn() },
     spSmtQuote: { create: vi.fn() },
@@ -11,13 +11,14 @@ const { db, tx, upload, lock, release } = vi.hoisted(() => ({
   },
   db: { spSmtQuote: { findUnique: vi.fn() }, spSmtOrder: { findUnique: vi.fn() }, $transaction: vi.fn() },
   upload: vi.fn(),
-  lock: vi.fn(),
+  ordered: vi.fn(),
+  change: vi.fn(),
   release: vi.fn(),
 }));
 vi.mock('./prisma', () => ({ prisma: db }));
 vi.mock('./file-server', () => ({ uploadToFileServer: upload, deleteFromFileServer: vi.fn() }));
 // 그 주문 번호의 의뢰가 영카트에서 주문됐는지(docs §13) — 카트 조회는 흉내로 바꾼다.
-vi.mock('./smartsmt-shop-order', () => ({ smtReceiveLock: lock, releaseSmtCart: release }));
+vi.mock('./smartsmt-shop-order', () => ({ isSmtOrderedAlready: ordered, changeSmtCart: change, releaseSmtCart: release }));
 
 const { pullSmartsmtQuote, smartsmtBaseUrl } = await import('./smartsmt-pull');
 
@@ -37,6 +38,14 @@ const peer = (status: number, body: string) => {
 };
 const peerError = (reason: string): string => JSON.stringify({ detail: { reason, message: '…' } });
 
+/** 저장할 때 의뢰를 잠그고 보니 이런 상태다 — 처음 보는 주문이면 null. */
+const lockedAs = (order: Record<string, unknown> | null): void => {
+  change.mockImplementation(async (_key: unknown, work: (client: typeof tx, now: unknown) => Promise<unknown>) => ({
+    paying: false,
+    value: (await db.$transaction((client: typeof tx) => work(client, order))) as unknown,
+  }));
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv('SMARTSMT_SHARED_SECRET', SECRET);
@@ -44,7 +53,8 @@ beforeEach(() => {
   vi.stubEnv('SMARTSMT_BASE_URL', `${BASE}/`);
   db.spSmtQuote.findUnique.mockResolvedValue(null);
   db.spSmtOrder.findUnique.mockResolvedValue(null);
-  lock.mockResolvedValue({ state: 'none', order: null });
+  ordered.mockResolvedValue(false);
+  lockedAs(null);
   release.mockResolvedValue(true);
   db.$transaction.mockImplementation((run: (client: typeof tx) => Promise<unknown>) => run(tx));
   tx.spSmtOrder.upsert.mockResolvedValue({ id: 7n });
@@ -114,19 +124,19 @@ describe('SmartSMT 견적서 가져오기 — 저장', () => {
   });
 
   it('이미 주문된 의뢰는 가져오지 않는다 (409 ORDER_LOCKED) — 저장하지 않는다', async () => {
-    lock.mockResolvedValue({ state: 'ordered', order: { id: 7n, ctId: 501, orderedQuoteId: 70n } });
+    ordered.mockResolvedValue(true);
     const { fetchImpl } = peer(200, body);
     expect(await pullSmartsmtQuote(ORDER, log, fetchImpl)).toMatchObject({ ok: false, status: 409, error: 'ORDER_LOCKED' });
-    expect(lock).toHaveBeenCalledWith(ORDER);
+    expect(ordered).toHaveBeenCalledWith(ORDER);
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 
   it('장바구니에만 담긴 의뢰는 가져와 저장하고, 담아 둔 카트 줄을 뺀다', async () => {
     const order = { id: 7n, ctId: 501, orderedQuoteId: 70n };
-    lock.mockResolvedValue({ state: 'cart', order });
+    lockedAs({ ...order, state: 'cart' });
     const { fetchImpl } = peer(200, body);
     expect(await pullSmartsmtQuote(ORDER, log, fetchImpl)).toMatchObject({ ok: true, duplicate: false });
-    expect(release).toHaveBeenCalledExactlyOnceWith(order);
+    expect(release).toHaveBeenCalledExactlyOnceWith(tx, expect.objectContaining(order));
   });
 
   it('다른 주문의 견적서가 오면 저장하지 않는다', async () => {

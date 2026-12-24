@@ -13,9 +13,9 @@ import { loadSmtAssembly, moveSmtAssembly, recordSmtSupplied } from '../lib/smar
 import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
 import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
 import { loadSmtPartsOfCase } from '../lib/smartsmt-part-selections';
-import { createSmtPart, discardSmtParts, loadSmtParts, settleSmtParts, smtPartsHavePo } from '../lib/smartsmt-parts';
+import { createSmtPart, discardSmtCases, loadSmtParts, settleSmtParts, smtPartsHavePo } from '../lib/smartsmt-parts';
 import { loadSmtPcbSpecEdits } from '../lib/smartsmt-pcb-spec';
-import { loadSmtOrderTracks, loadSmtTrackPrices } from '../lib/smartsmt-pricing';
+import { loadSmtOrderTracks, loadSmtTrackPrices, smtCasesStamp } from '../lib/smartsmt-pricing';
 import type * as SmartsmtPricing from '../lib/smartsmt-pricing';
 import { loadSmtPaymentItems } from '../lib/smartsmt-payments';
 import type * as SmartsmtPayments from '../lib/smartsmt-payments';
@@ -36,9 +36,11 @@ import { loadSmtWorkProgress } from '../lib/smartsmt-work-order';
 import { issueSmtInspection, loadSmtInspectionStates, loadSmtInspections, reopenSmtInspection, saveSmtInspection } from '../lib/smartsmt-inspection';
 import type * as SmartsmtQueue from '../lib/smartsmt-queue';
 import type * as SmartsmtPull from '../lib/smartsmt-pull';
-import { changeUnorderedSmtOrder, loadSmtShopOrders, releaseSmtCart, smtShopLinkOf } from '../lib/smartsmt-shop-order';
+import { changeSmtCart, changeSmtReview, loadSmtShopOrders, releaseSmtCart, smtShopLinkOf } from '../lib/smartsmt-shop-order';
 import type * as SmartsmtShopOrder from '../lib/smartsmt-shop-order';
-import type { SmtShopLink } from '../lib/smartsmt-shop-order';
+import type { LockedSmtOrder, SmtShopLink } from '../lib/smartsmt-shop-order';
+import { takeSmtClaimFiles } from '../lib/smartsmt-claim';
+import { takeSmtInspectionFiles } from '../lib/smartsmt-inspection';
 import { adminSmtRoutes } from './admin-smt';
 
 const { db } = vi.hoisted(() => ({
@@ -48,8 +50,7 @@ const { db } = vi.hoisted(() => ({
     spFile: { findMany: vi.fn(), findUnique: vi.fn(), deleteMany: vi.fn() },
     spSmtReceiveLog: { findMany: vi.fn(), count: vi.fn(), groupBy: vi.fn() },
     spSmtReview: { upsert: vi.fn(), deleteMany: vi.fn() },
-    spSmtPart: { count: vi.fn() },
-    $transaction: vi.fn(),
+    spSmtPart: { count: vi.fn(), findMany: vi.fn() },
   },
 }));
 vi.mock('../lib/prisma', () => ({ prisma: db }));
@@ -73,14 +74,15 @@ vi.mock('../lib/smartsmt-shop-order', async (original) => ({
   loadSmtShopOrders: vi.fn(),
   smtShopLinkOf: vi.fn(),
   releaseSmtCart: vi.fn(),
-  changeUnorderedSmtOrder: vi.fn(),
+  changeSmtCart: vi.fn(),
+  changeSmtReview: vi.fn(),
 }));
 vi.mock('../lib/smartsmt-payments', async (original) => ({
   ...(await original<typeof SmartsmtPayments>()),
   loadSmtPaymentItems: vi.fn(),
 }));
 // 이행 파트(docs §13.6) — 만들기 · 요약은 lib/smartsmt-parts.test.ts 가 본다. 여기서는 라우트의 연결만.
-vi.mock('../lib/smartsmt-parts', () => ({ loadSmtParts: vi.fn(), settleSmtParts: vi.fn(), createSmtPart: vi.fn(), smtPartsHavePo: vi.fn(), discardSmtParts: vi.fn() }));
+vi.mock('../lib/smartsmt-parts', () => ({ loadSmtParts: vi.fn(), settleSmtParts: vi.fn(), createSmtPart: vi.fn(), smtPartsHavePo: vi.fn(), discardSmtCases: vi.fn() }));
 // 담당자가 고친 PCB 사양(docs §27.3) — 옮기는 규칙은 lib/smartsmt-pcb-spec.test.ts 가 본다. 여기서는 라우트의 연결만.
 vi.mock('../lib/smartsmt-pcb-spec', async (original) => ({ ...(await original<typeof SmartsmtPcbSpec>()), loadSmtPcbSpecEdits: vi.fn() }));
 // 트랙의 금액(docs §13.8) — 읽기는 lib/smartsmt-pricing.test.ts 가 본다. 블록 맵은 진짜 함수를 쓴다.
@@ -88,11 +90,12 @@ vi.mock('../lib/smartsmt-pricing', async (original) => ({
   ...(await original<typeof SmartsmtPricing>()),
   loadSmtTrackPrices: vi.fn(),
   loadSmtOrderTracks: vi.fn(),
+  smtCasesStamp: vi.fn(),
 }));
 // SMT 조립(docs §13.7) — 전이 규칙은 lib/smartsmt-assembly.test.ts 가 본다. 여기서는 라우트의 연결만.
 vi.mock('../lib/smartsmt-assembly', () => ({ loadSmtAssembly: vi.fn(), moveSmtAssembly: vi.fn(), recordSmtSupplied: vi.fn() }));
 // 클레임 사진 정리(§13.14) — 의뢰를 지울 때 함께 부른다. 정리 자체는 smartsmt-claim 이 지킨다.
-vi.mock('../lib/smartsmt-claim', () => ({ deleteSmtClaimFilesOfOrders: vi.fn() }));
+vi.mock('../lib/smartsmt-claim', () => ({ takeSmtClaimFiles: vi.fn() }));
 // 생산 · 납품 목록 — 줄을 만드는 일은 lib 시험이 본다. 칸 세기(countSmtQueue)는 진짜를 쓴다.
 vi.mock('../lib/smartsmt-queue', async (original) => ({ ...(await original<typeof SmartsmtQueue>()), loadSmtQueueItems: vi.fn() }));
 // 발주·EQ 「전체」(§20) — 묶음을 만드는 일은 lib/smartsmt-po-board.test.ts 가 본다. 거르기 · 세기는 진짜를 쓴다.
@@ -111,7 +114,7 @@ vi.mock('../lib/smartsmt-inspection', () => ({
   addSmtInspectionPhoto: vi.fn(),
   removeSmtInspectionPhoto: vi.fn(),
   getSmtInspectionPhoto: vi.fn(),
-  deleteSmtInspectionFilesOfOrders: vi.fn(),
+  takeSmtInspectionFiles: vi.fn(),
 }));
 // 선적·입고 「전체」(§22) — 같은 방식. 묶음은 lib/smartsmt-logistics-board.test.ts 가 본다.
 vi.mock('../lib/smartsmt-logistics-board', async (original) => ({ ...(await original<typeof SmartsmtLogiBoard>()), loadSmtLogiBoard: vi.fn() }));
@@ -123,7 +126,10 @@ const partsCaseOf = vi.mocked(loadSmtPartsOfCase);
 const settleParts = vi.mocked(settleSmtParts);
 const makePart = vi.mocked(createSmtPart);
 const partsHavePo = vi.mocked(smtPartsHavePo);
-const discardParts = vi.mocked(discardSmtParts);
+const discardCases = vi.mocked(discardSmtCases);
+const casesStamp = vi.mocked(smtCasesStamp);
+const claimFiles = vi.mocked(takeSmtClaimFiles);
+const inspectionFiles = vi.mocked(takeSmtInspectionFiles);
 const pcbSpecEditsOf = vi.mocked(loadSmtPcbSpecEdits);
 const trackPrices = vi.mocked(loadSmtTrackPrices);
 const orderTracks = vi.mocked(loadSmtOrderTracks);
@@ -133,7 +139,21 @@ const recordSupplied = vi.mocked(recordSmtSupplied);
 const shopOrders = vi.mocked(loadSmtShopOrders);
 const shopLink = vi.mocked(smtShopLinkOf);
 const releaseCart = vi.mocked(releaseSmtCart);
-const changeUnordered = vi.mocked(changeUnorderedSmtOrder);
+const changeCart = vi.mocked(changeSmtCart);
+const changeReview = vi.mocked(changeSmtReview);
+/** 잠근 의뢰의 흉내 — 의뢰 7, 담은 적 없음, 마지막 견적 70. */
+const locked = (over: Partial<LockedSmtOrder> = {}): LockedSmtOrder => ({
+  id: 7n, orderId: 'O-1', ctId: null, orderedQuoteId: null, latestQuoteId: 70n, state: 'none', bucket: null, ...over,
+});
+/** 잠그고 바꾸기(docs §29.10)는 lib/smartsmt-shop-order.test.ts 가 본다 — 여기서는 그 의뢰를 잠근 것으로 치고 일만 시킨다. */
+const lockAs = (order: LockedSmtOrder | null): void => {
+  changeCart.mockImplementation(async (_key, work) => ({ paying: false, value: await work(db as unknown as Prisma.TransactionClient, order) }));
+  changeReview.mockImplementation(async (_order, _quote, _log, change) => {
+    if (order === null) return { ok: false, error: 'GONE' };
+    const value = await change(db as unknown as Prisma.TransactionClient, order);
+    return value === null ? { ok: false, error: 'CHANGED' } : { ok: true, value };
+  });
+};
 const paymentItems = vi.mocked(loadSmtPaymentItems);
 const queueItems = vi.mocked(loadSmtQueueItems);
 const badgeCounts = vi.mocked(loadSmtBadgeCounts);
@@ -241,8 +261,8 @@ beforeEach(() => {
   shopOrders.mockResolvedValue(new Map());
   shopLink.mockResolvedValue(null);
   releaseCart.mockResolvedValue(true);
-  // 잠그고 바꾸기(docs §29.9)는 lib/smartsmt-shop-order.test.ts 가 본다 — 기본은 주문되지 않은 의뢰다.
-  changeUnordered.mockImplementation(async (_order, _log, change) => ({ ordered: false, value: await change() }));
+  lockAs(locked());
+  casesStamp.mockResolvedValue('v1');
   paymentItems.mockResolvedValue([]);
   queueItems.mockResolvedValue([]);
   partsOf.mockResolvedValue([]);
@@ -253,8 +273,11 @@ beforeEach(() => {
   trackPrices.mockResolvedValue([]);
   orderTracks.mockResolvedValue(new Map());
   partsHavePo.mockResolvedValue(false);
-  discardParts.mockResolvedValue(undefined);
+  discardCases.mockResolvedValue(undefined);
+  claimFiles.mockResolvedValue([]);
+  inspectionFiles.mockResolvedValue([]);
   db.spSmtPart.count.mockResolvedValue(0);
+  db.spSmtPart.findMany.mockResolvedValue([]);
 });
 afterAll(async () => {
   await app.close();
@@ -1396,7 +1419,7 @@ describe('SmartSMT 관리자 API — 부품 견적(BOM) 만들기(로컬 개발 
 
 describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', () => {
   // 실제로 받은 모양(판 9)의 견본: 줄 STN-01 120,000 · SMT-P03 미정, 블록 PCB 87,000 · 부품 15,360 · 배송 미정, 요율 8 · 10 · 10.
-  const cartRef = (over: Record<string, unknown> = {}) => ({ id: 7n, ctId: null, orderedQuoteId: null, ...over });
+  const cartRef = (over: Record<string, unknown> = {}) => ({ id: 7n, ctId: null, orderedQuoteId: null, latestQuoteId: 70n, ...over });
   const stored = (order: Record<string, unknown> = cartRef()) => ({
     id: 70n,
     quoteId: 'Q-1',
@@ -1707,7 +1730,7 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
     it('주문한 견적의 확정은 고칠 수도 되돌릴 수도 없다 (409 ORDER_LOCKED, 저장하지 않는다)', async () => {
       db.spSmtQuote.findUnique.mockResolvedValue(stored(cartRef({ ctId: 501, orderedQuoteId: 70n })));
       shopLink.mockResolvedValue(cartLink('ordered'));
-      changeUnordered.mockResolvedValue({ ordered: true });
+      changeReview.mockResolvedValue({ ok: false, error: 'ORDERED' });
       const put = await call('PUT', '/smt/quotes/70/review', { body });
       expect(put.statusCode).toBe(409);
       expect(put.json()).toMatchObject({ error: 'ORDER_LOCKED' });
@@ -1718,13 +1741,60 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
       expect(db.spSmtReview.deleteMany).not.toHaveBeenCalled();
     });
 
-    it('담겨 있던 의뢰가 견적서를 만드는 사이에 결제됐으면 저장하지 않는다 — 잠근 뒤의 상태로 본다(§29.9)', async () => {
+    it('담겨 있던 의뢰가 견적서를 만드는 사이에 결제됐으면 저장하지 않는다 — 잠근 뒤의 상태로 본다(§29.10)', async () => {
       db.spSmtQuote.findUnique.mockResolvedValue(stored(cartRef({ ctId: 501, orderedQuoteId: 70n })));
       shopLink.mockResolvedValue(cartLink('cart'));
-      changeUnordered.mockResolvedValue({ ordered: true });
+      changeReview.mockResolvedValue({ ok: false, error: 'ORDERED' });
       const put = await call('PUT', '/smt/quotes/70/review', { body });
       expect([put.statusCode, put.json<{ error: string }>().error]).toEqual([409, 'ORDER_LOCKED']);
       expect(db.spSmtReview.upsert).not.toHaveBeenCalled();
+    });
+
+    it('고객이 결제하는 중이면 확정 · 임시 저장 · 되돌리기 모두 409 ORDER_PAYING — 다시 시도하라고 알린다(§29.10)', async () => {
+      changeReview.mockResolvedValue({ ok: false, error: 'PAYING' });
+      const refused = [
+        await call('PUT', '/smt/quotes/70/review', { body }),
+        await call('PUT', '/smt/quotes/70/review', { body: { ...body, confirm: false } }),
+        await call('DELETE', '/smt/quotes/70/review'),
+      ];
+      for (const res of refused) {
+        expect(res.statusCode).toBe(409);
+        expect(res.json()).toMatchObject({ error: 'ORDER_PAYING', message: expect.stringContaining('결제') as unknown });
+      }
+      expect(db.spSmtReview.upsert).not.toHaveBeenCalled();
+      expect(db.spSmtReview.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('견적서를 만드는 사이 새 견적이 왔거나 진행 건이 바뀌었으면 확정하지 않는다 (409 SMT_REVIEW_CHANGED) — 임시 저장은 된다(§29.10)', async () => {
+      lockAs(locked({ latestQuoteId: 71n }));
+      const newQuote = await call('PUT', '/smt/quotes/70/review', { body });
+      expect([newQuote.statusCode, newQuote.json<{ error: string }>().error]).toEqual([409, 'SMT_REVIEW_CHANGED']);
+
+      lockAs(locked());
+      casesStamp.mockResolvedValueOnce('v1').mockResolvedValueOnce('v2');
+      const newPrice = await call('PUT', '/smt/quotes/70/review', { body });
+      expect([newPrice.statusCode, newPrice.json<{ error: string }>().error]).toEqual([409, 'SMT_REVIEW_CHANGED']);
+      expect(db.spSmtReview.upsert).not.toHaveBeenCalled();
+
+      casesStamp.mockClear();
+      expect((await call('PUT', '/smt/quotes/70/review', { body: { ...body, confirm: false } })).statusCode).toBe(200);
+      expect(casesStamp, '임시 저장은 견주지 않는다').not.toHaveBeenCalled();
+    });
+
+    it('진행 건의 모습은 그 값을 읽기 전에 적어 둔다 — 읽는 사이의 변경도 걸린다', async () => {
+      expect((await call('PUT', '/smt/quotes/70/review', { body })).statusCode).toBe(200);
+      const order = (fn: { mock: { invocationCallOrder: number[] } }, index = 0): number => fn.mock.invocationCallOrder[index] ?? -1;
+      expect(casesStamp).toHaveBeenCalledTimes(2);
+      expect(order(casesStamp)).toBeLessThan(order(trackPrices));
+      expect(order(trackPrices)).toBeLessThan(order(casesStamp, 1));
+      expect(order(casesStamp, 1)).toBeLessThan(order(db.spSmtReview.upsert));
+    });
+
+    it('저장하는 사이 의뢰가 지워졌으면 404, 되돌리기는 빈 확정으로 답한다', async () => {
+      lockAs(null);
+      expect((await call('PUT', '/smt/quotes/70/review', { body })).statusCode).toBe(404);
+      const del = await call('DELETE', '/smt/quotes/70/review');
+      expect([del.statusCode, del.json<Body>().data.review]).toEqual([200, null]);
     });
 
     it('담은 견적 번호가 비어 있는 주문된 의뢰도 잠근다', async () => {
@@ -1733,11 +1803,11 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
       expect((await call('PUT', '/smt/quotes/70/review', { body })).statusCode).toBe(409);
     });
 
-    it('주문된 의뢰라도 주문한 견적이 아니면(이력의 옛 견적) 고칠 수 있다 — 카트를 건드리지 않는다', async () => {
-      db.spSmtQuote.findUnique.mockResolvedValue(stored(cartRef({ ctId: 501, orderedQuoteId: 99n })));
+    it('주문된 의뢰라도 주문한 견적이 아니면(이력의 옛 견적) 고칠 수 있다 — 의뢰가 바뀌었는지도 견주지 않는다', async () => {
+      db.spSmtQuote.findUnique.mockResolvedValue(stored(cartRef({ ctId: 501, orderedQuoteId: 99n, latestQuoteId: 99n })));
       shopLink.mockResolvedValue(cartLink('ordered'));
+      lockAs(locked({ ctId: 501, orderedQuoteId: 99n, latestQuoteId: 100n, state: 'ordered' }));
       expect((await call('PUT', '/smt/quotes/70/review', { body })).statusCode).toBe(200);
-      expect(changeUnordered).not.toHaveBeenCalled();
     });
 
     // 담은 표시는 장바구니에서 빼거나 주문을 취소해도 남는다 — 그 뒤에 온 견적이 지금 견적이다(§29.4).
@@ -1752,16 +1822,15 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
       expect(db.spSmtReview.upsert).not.toHaveBeenCalled();
     });
 
-    it('장바구니에만 담긴 견적은 고치고 되돌릴 수 있다 — 카트 줄을 잠근 채 저장하고 그 줄을 뺀다', async () => {
-      const order = cartRef({ ctId: 501, orderedQuoteId: 70n });
-      db.spSmtQuote.findUnique.mockResolvedValue(stored(order));
+    it('장바구니에만 담긴 견적은 고치고 되돌릴 수 있다 — 의뢰를 잠근 채 저장한다(담은 줄은 그 안에서 뺀다)', async () => {
+      db.spSmtQuote.findUnique.mockResolvedValue(stored(cartRef({ ctId: 501, orderedQuoteId: 70n })));
       shopLink.mockResolvedValue(cartLink('cart'));
       expect((await call('PUT', '/smt/quotes/70/review', { body })).statusCode).toBe(200);
       expect(db.spSmtReview.upsert).toHaveBeenCalledTimes(1);
-      expect(changeUnordered).toHaveBeenCalledExactlyOnceWith(order, expect.anything(), expect.any(Function));
+      expect(changeReview).toHaveBeenCalledExactlyOnceWith(7n, 70n, expect.anything(), expect.any(Function));
       // 되돌리기도 같다.
       expect((await call('DELETE', '/smt/quotes/70/review')).statusCode).toBe(200);
-      expect(changeUnordered).toHaveBeenCalledTimes(2);
+      expect(changeReview).toHaveBeenCalledTimes(2);
       expect(db.spSmtReview.deleteMany).toHaveBeenCalledTimes(1);
     });
 
@@ -1784,26 +1853,15 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
 });
 
 describe('SmartSMT 관리자 API — 주문 삭제(하드)', () => {
-  // 주문 7: 견적 70(확정) · 71, 동봉 파일 2개. 삭제는 파일 행 → 견적 → 주문 순이고, 파일서버는 DB 커밋 뒤에 지운다.
-  const order = (over: Record<string, unknown> = {}) => ({
-    id: 7n,
-    orderId: 'O-1',
-    ctId: null,
-    quotes: [
-      { id: 70n, review: { status: 'confirmed' } },
-      { id: 71n, review: null },
-    ],
-    ...over,
-  });
+  // 주문 7: 견적 70(확정) · 71, 동봉 파일 2개. 삭제는 파일 행 → 견적 → 주문 순이고, 파일서버와 파트의 진행 건은 DB 커밋 뒤에 지운다.
   const remove = (ids: number[]) => call('POST', '/smt/orders/delete', { body: { ids } });
 
   beforeEach(() => {
-    db.spSmtOrder.findUnique.mockResolvedValue(order());
+    db.spSmtQuote.findMany.mockResolvedValue([{ id: 70n, review: { status: 'confirmed' } }, { id: 71n, review: null }]);
     db.spFile.findMany.mockResolvedValue([{ pathToken: 'tok-a' }, { pathToken: 'tok-b' }]);
     db.spFile.deleteMany.mockResolvedValue({ count: 2 });
     db.spSmtQuote.deleteMany.mockResolvedValue({ count: 2 });
     db.spSmtOrder.deleteMany.mockResolvedValue({ count: 1 });
-    db.$transaction.mockImplementation((ops: Promise<unknown>[]) => Promise.all(ops));
     removeStored.mockResolvedValue(undefined);
   });
 
@@ -1840,8 +1898,27 @@ describe('SmartSMT 관리자 API — 주문 삭제(하드)', () => {
     expect(removeStored).toHaveBeenCalledWith('tok-b');
   });
 
+  it('DB 삭제가 되돌아가면 파일도 진행 건도 지우지 않는다 — 반쪽 의뢰가 남지 않게(§29.10)', async () => {
+    db.spSmtPart.findMany.mockResolvedValue([{ kind: 'pcb', refId: 900n }]);
+    changeCart.mockImplementation(async (_key, work) => {
+      await work(db as unknown as Prisma.TransactionClient, locked());
+      throw new Error('commit 실패');
+    });
+    expect((await remove([7])).statusCode).toBe(500);
+    expect(removeStored).not.toHaveBeenCalled();
+    expect(discardCases).not.toHaveBeenCalled();
+  });
+
+  it('클레임 · 성적서의 사진도 함께 거둔다', async () => {
+    claimFiles.mockResolvedValue(['tok-claim']);
+    inspectionFiles.mockResolvedValue(['tok-sheet']);
+    await remove([7]);
+    expect(claimFiles).toHaveBeenCalledWith(db, 7n);
+    expect(removeStored.mock.calls.map(([token]) => token)).toEqual(['tok-claim', 'tok-sheet', 'tok-a', 'tok-b']);
+  });
+
   it('삭제 금지 주문은 건너뛰고 아무것도 지우지 않는다', async () => {
-    db.spSmtOrder.findUnique.mockResolvedValue(order({ orderId: '8f02810503a5' }));
+    lockAs(locked({ orderId: '8f02810503a5' }));
     const res = await remove([7]);
     expect(res.statusCode).toBe(200);
     expect(res.json<Body>().data).toMatchObject({
@@ -1850,59 +1927,68 @@ describe('SmartSMT 관리자 API — 주문 삭제(하드)', () => {
       deletedIds: [],
       skipped: [{ id: 7, orderId: '8f02810503a5', reason: 'protected' }],
     });
-    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(db.spFile.deleteMany).not.toHaveBeenCalled();
     expect(db.spSmtOrder.deleteMany).not.toHaveBeenCalled();
     expect(removeStored).not.toHaveBeenCalled();
   });
 
   it('영카트에서 주문된 의뢰는 건너뛰고 아무것도 지우지 않는다 (docs §13)', async () => {
-    db.spSmtOrder.findUnique.mockResolvedValue(order({ ctId: 501 }));
-    shopLink.mockResolvedValue(cartLink('ordered'));
+    lockAs(locked({ ctId: 501, orderedQuoteId: 70n, state: 'ordered' }));
     const res = await remove([7]);
     expect(res.statusCode).toBe(200);
     expect(res.json<Body>().data).toMatchObject({ deletedCount: 0, retainedCount: 1, skipped: [{ id: 7, orderId: 'O-1', reason: 'ordered' }] });
-    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(db.spSmtOrder.deleteMany).not.toHaveBeenCalled();
     expect(releaseCart).not.toHaveBeenCalled();
     expect(removeStored).not.toHaveBeenCalled();
   });
 
-  it('장바구니에만 담긴 의뢰는 카트 줄을 빼고 지운다 — 빼는 사이 주문됐으면 건너뛴다', async () => {
-    db.spSmtOrder.findUnique.mockResolvedValue(order({ ctId: 501 }));
-    shopLink.mockResolvedValue(cartLink('cart'));
-    expect((await remove([7])).json<Body>().data).toMatchObject({ deletedCount: 1, skipped: [] });
-    expect(releaseCart).toHaveBeenCalledTimes(1);
+  it('고객이 결제하는 중이면 건너뛴다 — 곧 주문된 의뢰다(§29.10)', async () => {
+    changeCart.mockResolvedValue({ paying: true });
+    const res = await remove([7]);
+    expect(res.json<Body>().data).toMatchObject({ deletedCount: 0, retainedCount: 1, skipped: [{ id: 7, orderId: null, reason: 'ordered' }] });
+    expect(removeStored).not.toHaveBeenCalled();
+  });
 
-    releaseCart.mockResolvedValue(false);
-    db.spSmtOrder.deleteMany.mockClear();
-    expect((await remove([7])).json<Body>().data).toMatchObject({ deletedCount: 0, skipped: [{ id: 7, orderId: 'O-1', reason: 'ordered' }] });
-    expect(db.spSmtOrder.deleteMany).not.toHaveBeenCalled();
+  it('장바구니에만 담긴 의뢰는 카트 줄을 빼고 지운다 — 같은 트랜잭션에서, 의뢰보다 먼저', async () => {
+    const carted = locked({ ctId: 501, orderedQuoteId: 70n, state: 'cart', bucket: '2026120512345678' });
+    lockAs(carted);
+    expect((await remove([7])).json<Body>().data).toMatchObject({ deletedCount: 1, skipped: [] });
+    expect(releaseCart).toHaveBeenCalledExactlyOnceWith(db, carted);
+    expect(releaseCart.mock.invocationCallOrder[0] ?? -1).toBeLessThan(db.spSmtOrder.deleteMany.mock.invocationCallOrder[0] ?? -1);
   });
 
   it('주문이 취소된 의뢰는 지울 수 있다', async () => {
-    db.spSmtOrder.findUnique.mockResolvedValue(order({ ctId: 501 }));
-    shopLink.mockResolvedValue(cartLink('canceled'));
+    lockAs(locked({ ctId: 501, orderedQuoteId: 70n, state: 'canceled' }));
     expect((await remove([7])).json<Body>().data).toMatchObject({ deletedCount: 1, skipped: [] });
-    expect(releaseCart).not.toHaveBeenCalled();
   });
 
   it('파트의 Case 에 발주가 있는 의뢰는 건너뛴다 — 발주서가 상위 주문을 잃지 않게 (docs §13.6)', async () => {
+    const parts = [{ kind: 'pcb', refId: 900n }];
+    db.spSmtPart.findMany.mockResolvedValue(parts);
     partsHavePo.mockResolvedValue(true);
     const res = await remove([7]);
     expect(res.json<Body>().data).toMatchObject({ deletedCount: 0, skipped: [{ id: 7, orderId: 'O-1', reason: 'in_fulfillment' }] });
-    expect(partsHavePo).toHaveBeenCalledWith(7n);
-    expect(discardParts).not.toHaveBeenCalled();
-    expect(db.$transaction).not.toHaveBeenCalled();
-    expect(shopLink).not.toHaveBeenCalled();
+    expect(partsHavePo).toHaveBeenCalledWith(parts);
+    expect(discardCases).not.toHaveBeenCalled();
+    expect(db.spSmtOrder.deleteMany).not.toHaveBeenCalled();
+    expect(releaseCart).not.toHaveBeenCalled();
   });
 
-  it('발주가 없는 파트는 의뢰와 함께 지운다 — 파트는 견적서를 받을 때 생긴다 (docs §13.8)', async () => {
+  it('발주가 없는 파트의 진행 건은 의뢰를 지운 뒤에 지운다 — 파트는 견적서를 받을 때 생긴다 (docs §13.8)', async () => {
+    const parts = [{ kind: 'pcb', refId: 900n }, { kind: 'parts', refId: 901n }];
+    db.spSmtPart.findMany.mockResolvedValue(parts);
     const res = await remove([7]);
     expect(res.json<Body>().data).toMatchObject({ deletedCount: 1, skipped: [] });
-    expect(discardParts).toHaveBeenCalledWith(7n, expect.anything());
+    expect(discardCases).toHaveBeenCalledExactlyOnceWith(parts, expect.anything());
+    expect(db.spSmtOrder.deleteMany.mock.invocationCallOrder[0] ?? -1).toBeLessThan(discardCases.mock.invocationCallOrder[0] ?? -1);
   });
 
   it('이미 없는 주문은 건너뛰고 나머지는 지운다 — 전체를 되돌리지 않는다', async () => {
-    db.spSmtOrder.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(order({ id: 8n, orderId: 'O-2' }));
+    const tx = db as unknown as Prisma.TransactionClient;
+    changeCart.mockImplementation(async (key, work) => ({
+      paying: false,
+      value: await work(tx, 'id' in key && key.id === 8n ? locked({ id: 8n, orderId: 'O-2' }) : null),
+    }));
     const res = await remove([9, 8]);
     expect(res.statusCode).toBe(200);
     expect(res.json<Body>().data).toMatchObject({
@@ -1919,7 +2005,7 @@ describe('SmartSMT 관리자 API — 주문 삭제(하드)', () => {
   it('같은 번호를 여러 번 보내도 한 번만 처리한다', async () => {
     const res = await remove([7, 7, 7]);
     expect(res.json<Body>().data).toMatchObject({ requestedCount: 1, deletedCount: 1 });
-    expect(db.spSmtOrder.findUnique).toHaveBeenCalledTimes(1);
+    expect(changeCart).toHaveBeenCalledTimes(1);
   });
 
   it('파일서버 삭제가 실패해도 DB 삭제는 그대로 성공한다', async () => {
@@ -1942,6 +2028,6 @@ describe('SmartSMT 관리자 API — 주문 삭제(하드)', () => {
     expect((await remove(Array.from({ length: 101 }, (_, i) => i + 1))).statusCode).toBe(400);
     expect((await call('POST', '/smt/orders/delete', { body: { ids: ['x'] } })).statusCode).toBe(400);
     expect((await call('POST', '/smt/orders/delete', { body: {} })).statusCode).toBe(400);
-    expect(db.spSmtOrder.findUnique).not.toHaveBeenCalled();
+    expect(changeCart).not.toHaveBeenCalled();
   });
 });

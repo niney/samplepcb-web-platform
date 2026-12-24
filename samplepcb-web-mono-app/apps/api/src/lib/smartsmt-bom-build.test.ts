@@ -17,7 +17,7 @@ const { db, source, loadParts, createPart, download, engine } = vi.hoisted(() =>
 }));
 vi.mock('./prisma', () => ({ prisma: db }));
 vi.mock('./file-server', () => ({ downloadFromFileServer: download, uploadToFileServer: vi.fn(), deleteFromFileServer: vi.fn() }));
-vi.mock('./smartsmt-shop-order', () => ({ smtReceiveLock: vi.fn(), releaseSmtCart: vi.fn() }));
+vi.mock('./smartsmt-shop-order', () => ({ isSmtOrderedAlready: vi.fn(), changeSmtCart: vi.fn(), releaseSmtCart: vi.fn() }));
 vi.mock('./smartsmt-parts', () => ({ loadSmtParts: loadParts, createSmtPart: createPart }));
 vi.mock('./smartsmt-replay', () => ({ smartsmtReplaySource: source }));
 vi.mock('./engine-client', () => ({ engineFetch: engine }));

@@ -4,7 +4,7 @@ import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import auth from '../plugins/auth';
 import { downloadFromFileServer } from '../lib/file-server';
-import { selectCartRows } from '../lib/g5-db';
+import { holdCart, selectCartRows } from '../lib/g5-db';
 import type * as G5Db from '../lib/g5-db';
 import { listSmtOrdersOf, loadSmtOrderForCart, loadSmtOrderOf, requestSmtOrder } from '../lib/smartsmt-orders';
 import type * as SmartsmtOrders from '../lib/smartsmt-orders';
@@ -20,7 +20,7 @@ import { smtOrderRoutes } from './smt-orders';
 // 의뢰 읽기 주소 — SmartSMT 서버용(/api/smartsmt/orders…)과 고객용(/api/smt/orders). 조회 · 카트는 흉내로 바꾼다.
 vi.mock('../lib/prisma', () => ({ prisma: {} }));
 vi.mock('../lib/file-server', () => ({ downloadFromFileServer: vi.fn(), uploadToFileServer: vi.fn(), deleteFromFileServer: vi.fn() }));
-vi.mock('../lib/g5-db', async (original) => ({ ...(await original<typeof G5Db>()), selectCartRows: vi.fn() }));
+vi.mock('../lib/g5-db', async (original) => ({ ...(await original<typeof G5Db>()), selectCartRows: vi.fn(), holdCart: vi.fn() }));
 vi.mock('../lib/smartsmt-orders', async (original) => ({
   ...(await original<typeof SmartsmtOrders>()),
   listSmtOrdersOf: vi.fn(),
@@ -44,6 +44,7 @@ const shopLinks = vi.mocked(loadSmtShopLinks);
 const placeOrder = vi.mocked(orderSmtOrder);
 const matchesTracks = vi.mocked(smtQuoteMatchesTracks);
 const selectRows = vi.mocked(selectCartRows);
+const hold = vi.mocked(holdCart);
 const download = vi.mocked(downloadFromFileServer);
 const SECRET = 'orders-test-secret-0123456789abcdefghijklmnopqrstu';
 const JWT_SECRET = 'orders-test-jwt-secret-0123456789abcdefghijklmnop';
@@ -98,6 +99,8 @@ beforeEach(() => {
   requestOrder.mockResolvedValue({ ok: false, error: 'NOT_FOUND' });
   shopLinks.mockResolvedValue(new Map());
   selectRows.mockResolvedValue(undefined);
+  // 장바구니 맡기(§29.10)는 lib/g5-db-cart-lock.test.ts 가 본다 — 기본은 바로 맡는다.
+  hold.mockImplementation(async (_cart, _wait, work) => ({ held: true, value: await work() }));
 });
 afterAll(async () => {
   await app.close();
@@ -511,10 +514,7 @@ describe('고객 본인의 SMT 의뢰 주문 — POST /api/smt/orders/order', ()
   const member = (mbId: string, cartId: string | null = CART) => ({
     authorization: `Bearer ${app.jwt.sign({ mbId, mbNick: mbId, level: 2, isAdmin: false, ...(cartId === null ? {} : { cartId }) }, { expiresIn: '10m' })}`,
   });
-  const forCart = (id: bigint) => ({
-    order: { id, ctId: null, orderedQuoteId: null, latestQuote: null },
-    title: `의뢰 ${String(id)}`,
-  });
+  const forCart = (id: bigint, latestQuoteId: bigint | null = null) => ({ id, latestQuoteId, title: `의뢰 ${String(id)}` });
   const order = (orderIds: unknown, headers: Record<string, string> = member('hong123')) =>
     app.inject({ method: 'POST', url: '/api/smt/orders/order', headers, payload: { orderIds } });
 
@@ -530,13 +530,13 @@ describe('고객 본인의 SMT 의뢰 주문 — POST /api/smt/orders/order', ()
 
   it('토큰의 회원 의뢰만 담는다 — 담긴 줄을 한 번에 고르고 주문서 주소를 준다', async () => {
     loadForCart.mockImplementation((_owner, orderId) => Promise.resolve(orderId === 'o1' ? forCart(1n) : orderId === 'o2' ? forCart(2n) : null));
-    placeOrder.mockImplementation((target) => Promise.resolve({ ok: true, ctId: Number(target.id) + 100 }));
+    placeOrder.mockImplementation((id) => Promise.resolve({ ok: true, ctId: Number(id) + 100 }));
     // 같은 주문 번호를 두 번 넘겨도 한 번만 담는다.
     const res = await order(['o1', 'o2', 'o1']);
     expect(res.statusCode).toBe(200);
     expect(loadForCart.mock.calls.map((call) => call.slice(0, 2))).toEqual([['hong123', 'o1'], ['hong123', 'o2']]);
     expect(placeOrder).toHaveBeenCalledTimes(2);
-    expect(placeOrder.mock.calls[0]?.[1]).toMatchObject({ title: '의뢰 1', mbId: 'hong123', cartId: CART });
+    expect(placeOrder.mock.calls[0]?.slice(0, 2)).toEqual([1n, expect.objectContaining({ title: '의뢰 1', mbId: 'hong123', cartId: CART })]);
     expect(selectRows).toHaveBeenCalledWith(CART, [101, 102]);
     expect(res.json()).toEqual({
       result: true,
@@ -545,10 +545,7 @@ describe('고객 본인의 SMT 의뢰 주문 — POST /api/smt/orders/order', ()
   });
 
   it('보낸 견적의 PCB · 부품 금액이 그 트랙의 확정가와 달라졌으면 담지 않는다 — 확정 전으로 알린다(§13.8)', async () => {
-    const quote = { id: 70n, currency: 'KRW', quantity: 5, processes: null, review: null };
-    loadForCart.mockImplementation((_owner, orderId) =>
-      Promise.resolve({ order: { id: orderId === 'same' ? 1n : 2n, ctId: null, orderedQuoteId: null, latestQuote: quote }, title: orderId }),
-    );
+    loadForCart.mockImplementation((_owner, orderId) => Promise.resolve(forCart(orderId === 'same' ? 1n : 2n, 70n)));
     matchesTracks.mockImplementation((orderRowId) => Promise.resolve(orderRowId === 1n));
     placeOrder.mockResolvedValue({ ok: true, ctId: 101 });
     const res = await order(['same', 'drifted']);
@@ -560,8 +557,8 @@ describe('고객 본인의 SMT 의뢰 주문 — POST /api/smt/orders/order', ()
 
   it('못 담은 의뢰는 failed 로 알리고 담긴 것만 진행한다', async () => {
     loadForCart.mockImplementation((_owner, orderId) => Promise.resolve(orderId === 'missing' ? null : forCart(orderId === 'ok' ? 1n : 2n)));
-    placeOrder.mockImplementation((target) =>
-      Promise.resolve(target.id === 1n ? { ok: true, ctId: 101 } : { ok: false, error: 'ALREADY_ORDERED' }),
+    placeOrder.mockImplementation((id) =>
+      Promise.resolve(id === 1n ? { ok: true, ctId: 101 } : { ok: false, error: 'ALREADY_ORDERED' }),
     );
     const res = await order(['ok', 'ordered', 'missing']);
     expect(res.statusCode).toBe(200);
@@ -573,6 +570,29 @@ describe('고객 본인의 SMT 의뢰 주문 — POST /api/smt/orders/order', ()
         { orderId: 'missing', error: 'NOT_FOUND' },
       ],
     });
+  });
+
+  it('그 장바구니를 맡은 채 담고 고른다 — 다른 탭에서 결제를 처리하고 있으면 409 ORDER_PAYING, 아무것도 담지 않는다(§29.10)', async () => {
+    const steps: string[] = [];
+    loadForCart.mockResolvedValue(forCart(1n));
+    placeOrder.mockImplementation(() => { steps.push('담기'); return Promise.resolve({ ok: true, ctId: 101 }); });
+    selectRows.mockImplementation(() => { steps.push('고르기'); return Promise.resolve(undefined); });
+    hold.mockImplementation(async (_cart, _wait, work) => {
+      steps.push('맡기');
+      const value = await work();
+      steps.push('놓기');
+      return { held: true, value };
+    });
+    expect((await order(['o1'])).statusCode).toBe(200);
+    expect(steps).toEqual(['맡기', '담기', '고르기', '놓기']);
+    expect(hold.mock.calls[0]?.slice(0, 2)).toEqual([CART, 3]);
+
+    steps.length = 0;
+    hold.mockResolvedValue({ held: false });
+    const paying = await order(['o1']);
+    expect(paying.statusCode).toBe(409);
+    expect(paying.json()).toEqual({ result: false, error: 'ORDER_PAYING' });
+    expect(steps).toEqual([]);
   });
 
   it('하나도 못 담으면 409 — 주문서로 보내지 않는다', async () => {

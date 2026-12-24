@@ -182,7 +182,8 @@ foreach (array(
         NO_CART_ID: '세션이 만료되었습니다. 새로고침 후 다시 시도해 주세요.',
         // SMT 의뢰 주문(§13)
         NOT_KRW: '원화 견적만 주문할 수 있습니다. 담당자에게 문의해 주세요.',
-        ANCHOR_ITEM_MISSING: '상품 설정 오류입니다. 관리자에게 문의해 주세요.'
+        ANCHOR_ITEM_MISSING: '상품 설정 오류입니다. 관리자에게 문의해 주세요.',
+        ORDER_PAYING: '지금 결제를 처리하고 있습니다. 잠시 뒤 주문내역을 확인해 주세요.'
     };
 
     function fmtNum(n) { return n.toLocaleString('ko-KR'); }

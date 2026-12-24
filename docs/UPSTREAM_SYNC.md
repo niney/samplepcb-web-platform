@@ -57,7 +57,19 @@ git add <파일> && git commit
 git reset --hard ORIG_HEAD
 ```
 
-## 5. 새 클론에서 1회 셋업
+## 5. 올린 뒤 확인할 것 — 코어의 훅에 기대는 파일
+
+`samplepcb-web/extend/sp_order_guard.extend.php`(주문의 품목 · 금액 검사, `docs/SMARTSMT_INTEGRATION.md` §29.10)는 코어의 훅 `sql_query_after` 로 `shop/orderformupdate.php` 의 "카트 줄을 주문으로 옮기는 문장"을 알아본다. 코어가 그 문장을 바꾸면 **조용히 걸리지 않는다**(주문은 그대로 된다). 올린 뒤 `cd samplepcb-web-mono-app/e2e && PORTAL_E2E=1 NODE_OPTIONS=--use-system-ca npx vitest run smt-checkout` 가 통과하는지 본다.
+
+## 6. 카드 결제를 켜기 전에 — 5.6.54 이상으로 올린다
+
+지금 판(5.6.31)의 `shop/cancel_pg.inc.php` 는 첫 줄이 `if (!defined('G5_IS_SHOP')) exit;` 인데 그 상수를 정의하는 곳이 없다. 그래서 **승인된 결제의 자동 취소가 한 번도 불리지 않는다** — 포인트 부족 · 금액 불일치 · 주문 저장 실패로 접히는 주문의 카드 승인이 그대로 남는다(2026-12-25 실측). 원본은 5.6.54 에서 고쳤고, 그 뒤 승인된 거래번호와 같을 때만 취소하는 보안 수정(KVE-2026-3784)이 더 있다. 운영은 무통장만 켜져 있어(`de_card_use=0`) 지금은 해가 없다.
+
+1. §2 대로 그누보드를 올린다(2026-12-25 원본은 5.6.68).
+2. KCP 시험 결제(`de_card_test=1`)로 ① 승인된 주문 ② 승인 뒤 접힌 주문의 자동 취소를 PG 상점관리자에서 확인한다.
+3. 그다음에 `de_card_use` 를 켠다.
+
+## 7. 새 클론에서 1회 셋업
 
 ```bash
 git remote add gnuboard https://github.com/gnuboard/gnuboard5.git

@@ -10,9 +10,9 @@ import type { SmartsmtSampleFile } from '../lib/smartsmt-sample';
 import { SMARTSMT_PEER, SMARTSMT_SELF, signSmartsmtToken } from '../lib/smartsmt-token';
 import { smartsmtInboundRoutes } from './smartsmt-inbound';
 
-const { db, tx, upload, remove, lock, release } = vi.hoisted(() => {
+const { db, tx, upload, remove, ordered, change, release } = vi.hoisted(() => {
   const txMock = {
-    spSmtOrder: { upsert: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+    spSmtOrder: { upsert: vi.fn(), update: vi.fn() },
     spSmtQuote: { create: vi.fn() },
     spFile: { create: vi.fn() },
   };
@@ -25,18 +25,27 @@ const { db, tx, upload, remove, lock, release } = vi.hoisted(() => {
     },
     upload: vi.fn(),
     remove: vi.fn(),
-    lock: vi.fn(),
+    ordered: vi.fn(),
+    change: vi.fn(),
     release: vi.fn(),
   };
 });
 vi.mock('../lib/prisma', () => ({ prisma: db }));
 vi.mock('../lib/file-server', () => ({ uploadToFileServer: upload, deleteFromFileServer: remove }));
-// 그 주문 번호의 의뢰가 영카트에서 주문됐는지(docs §13) — 카트 조회는 흉내로 바꾼다.
-vi.mock('../lib/smartsmt-shop-order', () => ({ smtReceiveLock: lock, releaseSmtCart: release }));
+// 그 주문 번호의 의뢰가 영카트에서 주문됐는지(docs §13) · 의뢰 잠그기(§29.10) — lib/smartsmt-shop-order.test.ts 가 본다. 여기서는 흉내다.
+vi.mock('../lib/smartsmt-shop-order', () => ({ isSmtOrderedAlready: ordered, changeSmtCart: change, releaseSmtCart: release }));
 
 const SECRET = 'route-test-secret-0123456789abcdefghijklmnopqrstuv';
 const JWT_SECRET = 'route-test-jwt-secret-0123456789abcdefghijklmnop';
 const app = Fastify();
+/** 저장할 때 의뢰를 잠그고 보니 이런 상태다 — 처음 보는 주문이면 null. */
+const lockedAs = (order: Record<string, unknown> | null): void => {
+  change.mockImplementation(async (_key: unknown, work: (client: typeof tx, now: unknown) => Promise<unknown>) => ({
+    paying: false,
+    value: (await db.$transaction((client: typeof tx) => work(client, order))) as unknown,
+  }));
+};
+const CARTED = { id: 7n, orderId: '123456789abc', ctId: 501, orderedQuoteId: 70n, latestQuoteId: 70n, bucket: null };
 
 beforeAll(async () => {
   app.setValidatorCompiler(validatorCompiler);
@@ -52,7 +61,8 @@ beforeEach(() => {
   vi.stubEnv('JWT_SECRET', JWT_SECRET);
   resetSmartsmtReceiveLogLimit();
   db.spSmtQuote.findUnique.mockResolvedValue(null);
-  lock.mockResolvedValue({ state: 'none', order: null });
+  ordered.mockResolvedValue(false);
+  lockedAs(null);
   release.mockResolvedValue(true);
   db.spSmtReceiveLog.create.mockResolvedValue({});
   db.$transaction.mockImplementation((run: (client: typeof tx) => Promise<unknown>) => run(tx));
@@ -179,7 +189,8 @@ describe('SmartSMT 견적서 수신 — 저장', () => {
     expect(stored.header.labor_charge).toBeDefined();
     expect((quote.files as { check: string }[]).map((file) => file.check)).toEqual(['match', 'match', 'match']);
 
-    expect(tx.spSmtOrder.update).toHaveBeenCalledWith({ where: { id: 7n }, data: { latestQuoteId: 70n } });
+    // 취소한 주문의 표시도 함께 지운다 — 새 견적이 지금 견적이다.
+    expect(tx.spSmtOrder.update).toHaveBeenCalledWith({ where: { id: 7n }, data: { latestQuoteId: 70n, orderedQuoteId: null } });
     expect(tx.spFile.create.mock.calls.map((call) => (call[0] as { data: { slot: string; fileType: string; refId: bigint; refType: string } }).data))
       .toMatchObject([
         { slot: 'gerber_archive', fileType: 'gerber', refId: 70n, refType: 'sp_smt_quote' },
@@ -364,65 +375,68 @@ describe('SmartSMT 견적서 수신 — 거절', () => {
   });
 
   it('이미 주문된 의뢰의 새 견적은 받지 않는다 (409 ORDER_LOCKED) — 파일을 올리지 않고 기록만 남긴다', async () => {
-    lock.mockResolvedValue({ state: 'ordered', order: { id: 7n, ctId: 501, orderedQuoteId: 70n } });
+    ordered.mockResolvedValue(true);
     const res = await send();
     expect(res.statusCode).toBe(409);
     expect(reasonOf(res)).toBe('ORDER_LOCKED');
-    expect(lock).toHaveBeenCalledWith('123456789abc');
+    expect(ordered).toHaveBeenCalledWith('123456789abc');
     expect(upload).not.toHaveBeenCalled();
-    expect(db.$transaction).not.toHaveBeenCalled();
-    expect(release).not.toHaveBeenCalled();
+    expect(change).not.toHaveBeenCalled();
     expect(lastLog()).toMatchObject({ result: 'rejected', reason: 'ORDER_LOCKED', httpStatus: 409, orderId: '123456789abc' });
   });
 
+  it('파일을 올리는 사이 결제됐으면 받지 않는다 — 결제한 견적이 최신 견적으로 남고, 올린 파일은 되돌린다(§29.10)', async () => {
+    lockedAs({ ...CARTED, state: 'ordered' });
+    const res = await send();
+    expect(res.statusCode).toBe(409);
+    expect(reasonOf(res)).toBe('ORDER_LOCKED');
+    expect(upload).toHaveBeenCalledTimes(3);
+    expect(remove).toHaveBeenCalledTimes(3);
+    expect(tx.spSmtOrder.upsert).not.toHaveBeenCalled();
+    expect(tx.spSmtQuote.create).not.toHaveBeenCalled();
+  });
+
+  it('저장하려는데 고객이 결제하는 중이면 10초까지 기다린다 — 그래도 끝나지 않으면 주문된 것으로 본다', async () => {
+    change.mockResolvedValue({ paying: true });
+    const res = await send();
+    expect(res.statusCode).toBe(409);
+    expect(reasonOf(res)).toBe('ORDER_LOCKED');
+    expect(change).toHaveBeenCalledWith({ orderId: '123456789abc' }, expect.any(Function), { waitSeconds: 10 });
+    expect(remove).toHaveBeenCalledTimes(3);
+  });
+
   it('주문된 의뢰라도 이미 받은 quote_id 는 duplicate 로 답한다 (같은 견적을 다시 보낸 것)', async () => {
-    lock.mockResolvedValue({ state: 'ordered', order: { id: 7n, ctId: 501, orderedQuoteId: 70n } });
+    ordered.mockResolvedValue(true);
     db.spSmtQuote.findUnique.mockResolvedValue({ id: 70n });
     const res = await send();
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ data: { duplicate: true } });
   });
 
-  it('장바구니에만 담긴 의뢰의 새 견적은 받고, 담아 둔 카트 줄을 뺀다 (옛 금액으로 주문되지 않게)', async () => {
-    const order = { id: 7n, ctId: 501, orderedQuoteId: 70n };
-    lock.mockResolvedValue({ state: 'cart', order });
-    const res = await send();
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ data: { duplicate: false } });
-    expect(tx.spSmtQuote.create).toHaveBeenCalledTimes(1);
-    expect(release).toHaveBeenCalledExactlyOnceWith(order);
+  it('이미 있는 의뢰의 새 견적 — 담아 둔 카트 줄을 같은 트랜잭션에서 빼고, 전에 담았던 견적의 표시를 지운다', async () => {
+    // 담김 · 주문 취소 · 장바구니에서 뺌 — 카트 줄을 실제로 뺄지는 releaseSmtCart 가 상태로 가른다.
+    for (const state of ['cart', 'canceled', 'none']) {
+      release.mockClear();
+      tx.spSmtOrder.update.mockClear();
+      lockedAs({ ...CARTED, state });
+      expect((await send()).statusCode).toBe(200);
+      expect(release).toHaveBeenCalledExactlyOnceWith(tx, expect.objectContaining({ state, ctId: 501 }));
+      expect(tx.spSmtOrder.update).toHaveBeenCalledExactlyOnceWith({ where: { id: 7n }, data: { latestQuoteId: 70n, orderedQuoteId: null } });
+    }
   });
 
-  it('카트 줄을 빼지 못해도 받은 견적은 받은 것이다 (200)', async () => {
-    lock.mockResolvedValue({ state: 'cart', order: { id: 7n, ctId: 501, orderedQuoteId: 70n } });
+  it('카트 줄을 빼지 못하면 견적도 저장하지 않는다 — 옛 금액의 줄이 남은 채 새 견적만 받지 않게', async () => {
+    lockedAs({ ...CARTED, state: 'cart' });
     release.mockRejectedValue(new Error('g5 down'));
     const res = await send();
-    expect(res.statusCode).toBe(200);
-    expect(lastLog()).toMatchObject({ result: 'accepted' });
+    expect(res.statusCode).toBe(500);
+    expect(remove).toHaveBeenCalledTimes(3);
+    expect(lastLog()).toMatchObject({ result: 'failed', httpStatus: 500 });
   });
 
-  it('주문이 취소된 의뢰 · 장바구니에서 뺀 의뢰는 그대로 받는다 — 카트를 건드리지 않고, 그때 담은 견적의 표시만 지운다(§29.4)', async () => {
-    for (const state of ['canceled', 'none']) {
-      vi.clearAllMocks();
-      db.spSmtQuote.findUnique.mockResolvedValue(null);
-      db.spSmtReceiveLog.create.mockResolvedValue({});
-      lock.mockResolvedValue({ state, order: { id: 7n, ctId: 501, orderedQuoteId: 70n } });
-      expect((await send()).statusCode).toBe(200);
-      expect(release).not.toHaveBeenCalled();
-      // 그사이 다시 담았으면(카트 줄이 달라졌으면) 지우지 않는다.
-      const cleared = tx.spSmtOrder.updateMany.mock.calls.map(([args]) => args as { where: Record<string, unknown>; data: unknown });
-      expect(cleared).toHaveLength(1);
-      expect(cleared[0]).toMatchObject({ where: { ctId: 501, orderedQuoteId: 70n }, data: { orderedQuoteId: null } });
-    }
-    // 담은 적이 없는 의뢰 · 처음 보는 주문은 지울 것이 없다.
-    for (const order of [{ id: 7n, ctId: null, orderedQuoteId: null }, null]) {
-      vi.clearAllMocks();
-      db.spSmtQuote.findUnique.mockResolvedValue(null);
-      db.spSmtReceiveLog.create.mockResolvedValue({});
-      lock.mockResolvedValue({ state: 'none', order });
-      expect((await send()).statusCode).toBe(200);
-      expect(tx.spSmtOrder.updateMany).not.toHaveBeenCalled();
-    }
+  it('처음 보는 주문은 뺄 카트 줄이 없다', async () => {
+    expect((await send()).statusCode).toBe(200);
+    expect(release).not.toHaveBeenCalled();
   });
 
   it('파일이 한도를 넘으면 413 TOO_LARGE', async () => {

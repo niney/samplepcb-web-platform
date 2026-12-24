@@ -45,6 +45,10 @@ import {
   SMT_SUPPLIED_ERROR_LABELS,
   SMT_ORDER_LOCKED,
   SMT_ORDER_LOCKED_MESSAGE,
+  SMT_ORDER_PAYING,
+  SMT_ORDER_PAYING_MESSAGE,
+  SMT_REVIEW_CHANGED,
+  SMT_REVIEW_CHANGED_MESSAGE,
   SMT_PART_BLOCK_LABELS,
   SMT_PART_KIND_LABELS,
   SMT_INSPECTION_ERROR_LABELS,
@@ -89,7 +93,7 @@ import { loadSmtPartsOfCase, smtPartLineRefs } from '../lib/smartsmt-part-select
 import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
 import { smtSetsOfQuote } from '../lib/smartsmt-quote-sets';
 import { confirmedPcbSpecEdits, loadSmtPcbSpecEdits } from '../lib/smartsmt-pcb-spec';
-import { loadSmtOrderTracks, loadSmtTrackPrices, smtTrackAmountsOf, smtTrackLineAmountsOf } from '../lib/smartsmt-pricing';
+import { loadSmtOrderTracks, loadSmtTrackPrices, smtCasesStamp, smtTrackAmountsOf, smtTrackLineAmountsOf } from '../lib/smartsmt-pricing';
 import { SMT_PAYMENT_TAB_FILTERS, countSmtPayments, loadSmtPaymentItems } from '../lib/smartsmt-payments';
 import { pullSmartsmtQuote, smartsmtBaseUrl, smartsmtTimeoutMs } from '../lib/smartsmt-pull';
 import { fillSmartsmtPulledQuote } from '../lib/smartsmt-replay';
@@ -109,7 +113,7 @@ import {
 } from '../lib/smartsmt-supplied';
 import type { SmtOrderRequestRef } from '../lib/smartsmt-orders';
 import { loadSmtBadgeCounts } from '../lib/smartsmt-badges';
-import { changeUnorderedSmtOrder, isSmtOrderedQuote, loadSmtShopOrders, smtCurrentQuoteOf, smtShopLinkOf } from '../lib/smartsmt-shop-order';
+import { changeSmtReview, isSmtOrderedQuote, loadSmtShopOrders, smtCurrentQuoteOf, smtShopLinkOf } from '../lib/smartsmt-shop-order';
 import type { SmtOrderCartRef } from '../lib/smartsmt-shop-order';
 import { smartsmtSecret } from '../lib/smartsmt-token';
 import {
@@ -258,18 +262,12 @@ const ORDER_CART_SELECT = { id: true, ctId: true, orderedQuoteId: true } satisfi
 const isOrderedQuoteNow = async (quote: { id: bigint; order: SmtOrderCartRef }): Promise<boolean> =>
   quote.order.ctId !== null && isSmtOrderedQuote(quote.order, quote.id) && (await smtShopLinkOf(quote.order))?.state === 'ordered';
 
-/**
- * 그 견적의 확정을 바꾸고, 담아 둔 카트 줄이 있으면 뺀다 — 카트 줄을 잠근 채 한다(§29.9). 위에서 주문 여부를 본 뒤 견적서를 만드는 사이에 결제됐으면
- * 아무것도 바꾸지 않고 ordered. 주문한 견적이 아니면(이력의 옛 견적) 카트를 보지 않는다.
- */
-async function changeCartedReview<T>(
-  quote: { id: bigint; order: SmtOrderCartRef },
-  log: FastifyBaseLogger,
-  change: () => Promise<T>,
-): Promise<{ ordered: true } | { ordered: false; value: T }> {
-  if (quote.order.ctId === null || !isSmtOrderedQuote(quote.order, quote.id)) return { ordered: false, value: await change() };
-  return changeUnorderedSmtOrder(quote.order, log, change);
-}
+/** 확정을 바꾸지 못한 까닭의 응답 — 이미 주문됐다 · 고객이 결제하는 중이다 · 확정하는 사이 의뢰가 바뀌었다(§29.10). */
+const REVIEW_REFUSALS = {
+  ORDERED: { error: SMT_ORDER_LOCKED, message: SMT_ORDER_LOCKED_MESSAGE },
+  PAYING: { error: SMT_ORDER_PAYING, message: SMT_ORDER_PAYING_MESSAGE },
+  CHANGED: { error: SMT_REVIEW_CHANGED, message: SMT_REVIEW_CHANGED_MESSAGE },
+} as const;
 
 // 견적관리의 탭 조건 — SMT 메뉴 배지와 같이 쓴다(lib/smartsmt-order-tabs.ts).
 const TAB_WHERE = SMT_ORDER_TAB_WHERE;
@@ -921,6 +919,8 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       if (received.lines.length === 0 && received.blocks.length === 0) {
         return reply.conflict('이 견적서에는 고칠 항목이 없습니다');
       }
+      // 진행 건의 지금 모습 — 아래에서 읽은 값으로 확정 견적서를 만드는 사이 바뀌었는지 저장 직전에 견준다(§29.10). 읽기 전에 적어 둔다.
+      const casesBefore = request.body.confirm ? await smtCasesStamp(prisma, quote.order.id) : null;
       // PCB · 부품 블록은 그 트랙의 확정가다(§13.8) — 화면이 보낸 값이 아니라 트랙에서 읽은 값을 쓴다. 의뢰의 지금 견적에만 해당한다.
       // 메탈마스크 줄(STN-01)도 같다(§19). 다만 확정된 값이 있을 때만이다 — 없으면 화면이 보낸 값 · SmartSMT 금액으로 보낼 수 있다.
       const isCurrentQuote = smtCurrentQuoteOf(quote.order, await smtShopLinkOf(quote.order)).quoteRowId === quote.id;
@@ -1008,15 +1008,22 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         if (gap !== null && note === '') return reply.status(409).send({ error: 'PARTS_GAP_NOTE_REQUIRED', message: smartsmtPartsGapText(gap) });
         confirmedEnvelope = JSON.stringify(built.confirmed);
       }
-      // 고객이 장바구니에 담아 둔 견적이면 그 카트 줄을 뺀다 — 옛 금액(또는 확정이 풀린 견적)으로 주문되지 않게.
-      const saved = await changeCartedReview(quote, request.log, () =>
-        prisma.spSmtReview.upsert({
+      // 의뢰를 잠그고 저장한다(§29.10) — 견적서를 만드는 사이에 결제됐으면 바꾸지 않고, 고객이 장바구니에 담아 뒀으면 그 카트 줄을 뺀다(옛 금액이나
+      // 확정이 풀린 견적으로 주문되지 않게). 확정은 그사이 의뢰가 바뀌지 않았을 때만 한다 — 바뀌기 전의 값으로 확정된 채 남지 않게.
+      const saved = await changeSmtReview(quote.order.id, quote.id, request.log, async (tx, order) => {
+        if (casesBefore !== null && isCurrentQuote) {
+          const changed = order.latestQuoteId !== quote.order.latestQuoteId || (await smtCasesStamp(tx, quote.order.id)) !== casesBefore;
+          if (changed) return null;
+        }
+        return tx.spSmtReview.upsert({
           where: { quoteRefId: quote.id },
           create: { quoteRefId: quote.id, ...data, confirmedEnvelope },
           update: { ...data, confirmedEnvelope },
-        }),
-      );
-      if (saved.ordered) return reply.status(409).send({ error: SMT_ORDER_LOCKED, message: SMT_ORDER_LOCKED_MESSAGE });
+        });
+      });
+      if (!saved.ok) {
+        return saved.error === 'GONE' ? reply.notFound('견적을 찾을 수 없습니다') : reply.status(409).send(REVIEW_REFUSALS[saved.error]);
+      }
       request.log.info(
         { quoteId: quote.quoteId, status: data.status, total: totals.total, by: request.user.mbId },
         'smartsmt: 견적 확정 저장',
@@ -1036,9 +1043,9 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       });
       // 없는 견적은 되돌릴 것도 없다 — 전과 같이 빈 확정으로 답한다.
       if (quote === null) return { result: true as const, data: { review: null } };
-      const removed = await changeCartedReview(quote, request.log, () => prisma.spSmtReview.deleteMany({ where: { quoteRefId: quote.id } }));
-      if (removed.ordered) return reply.status(409).send({ error: SMT_ORDER_LOCKED, message: SMT_ORDER_LOCKED_MESSAGE });
-      if (removed.value.count > 0) {
+      const removed = await changeSmtReview(quote.order.id, quote.id, request.log, (tx) => tx.spSmtReview.deleteMany({ where: { quoteRefId: quote.id } }));
+      if (!removed.ok && removed.error !== 'GONE') return reply.status(409).send(REVIEW_REFUSALS[removed.error]);
+      if (removed.ok && removed.value.count > 0) {
         request.log.info({ quoteRowId: Number(request.params.id), by: request.user.mbId }, 'smartsmt: 견적 확정 되돌림');
       }
       return { result: true as const, data: { review: null } };

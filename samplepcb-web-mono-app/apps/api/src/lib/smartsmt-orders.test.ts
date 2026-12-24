@@ -7,7 +7,7 @@ import type * as SmartsmtShopOrder from './smartsmt-shop-order';
 const { db } = vi.hoisted(() => ({
   db: {
     spSmtOrder: { findMany: vi.fn(), count: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
-    spSmtQuote: { findMany: vi.fn(), findFirst: vi.fn() },
+    spSmtQuote: { findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn() },
     spFile: { findMany: vi.fn() },
     spSmtPart: { findFirst: vi.fn() },
     spBomQuoteItem: { findMany: vi.fn() },
@@ -15,11 +15,11 @@ const { db } = vi.hoisted(() => ({
     spOrderSpec: { findUnique: vi.fn() },
   },
 }));
-const { shopLink } = vi.hoisted(() => ({ shopLink: vi.fn() }));
+const { shopLink, shopLinks } = vi.hoisted(() => ({ shopLink: vi.fn(), shopLinks: vi.fn() }));
 vi.mock('./prisma', () => ({ prisma: db }));
 vi.mock('./file-server', () => ({ uploadToFileServer: vi.fn(), deleteFromFileServer: vi.fn() }));
 // 주문 상태는 카트 줄에서 읽는다 — 흉내로 바꾼다(판정은 smartsmt-shop-order.test.ts 가 본다).
-vi.mock('./smartsmt-shop-order', async (original) => ({ ...(await original<typeof SmartsmtShopOrder>()), smtShopLinkOf: shopLink }));
+vi.mock('./smartsmt-shop-order', async (original) => ({ ...(await original<typeof SmartsmtShopOrder>()), smtShopLinkOf: shopLink, loadSmtShopLinks: shopLinks }));
 
 const { freezeSmtConfirmedEnvelope, liveSmtOrderRequest, listSmtOrdersOf, loadSmtOrderForCart, loadSmtOrderOf, requestSmtOrder, smtOrderTitle } =
   await import('./smartsmt-orders');
@@ -58,6 +58,7 @@ beforeEach(() => {
   db.spSmtOrder.findFirst.mockResolvedValue(null);
   db.spSmtQuote.findMany.mockResolvedValue([]);
   db.spSmtQuote.findFirst.mockResolvedValue(null);
+  db.spSmtQuote.findUnique.mockResolvedValue(null);
   db.spFile.findMany.mockResolvedValue([]);
   db.spSmtPart.findFirst.mockResolvedValue(null);
   db.spBomQuoteItem.findMany.mockResolvedValue([]);
@@ -65,6 +66,7 @@ beforeEach(() => {
   db.spOrderSpec.findUnique.mockResolvedValue(null);
   db.spSmtOrder.update.mockResolvedValue({});
   shopLink.mockResolvedValue(null);
+  shopLinks.mockResolvedValue(new Map());
 });
 
 describe('SMT 의뢰 이름', () => {
@@ -117,21 +119,67 @@ describe('SMT 의뢰 목록 — 그 회원 것만', () => {
   });
 });
 
-describe('SMT 의뢰 — 주문 전환용 조회 (docs §13)', () => {
-  it('그 회원의 의뢰만 찾는다 — 마지막 견적의 확정 · 통화 · 요약 칸과 의뢰 이름을 준다', async () => {
-    const row = { id: 7n, orderId: 'o1', title: null, ctId: null, orderedQuoteId: null, latestQuote: latest({ quantity: 6 }) };
-    db.spSmtOrder.findFirst.mockResolvedValue(row);
-    const found = await loadSmtOrderForCart('hong123', 'o1');
-    expect(found).toEqual({ order: row, title: 'MULTI_MAIN_REV0' });
-    const call = db.spSmtOrder.findFirst.mock.calls[0]?.[0] as { where: unknown; select: { latestQuote: { select: Record<string, unknown> } } };
-    expect(call.where).toEqual({ orderId: 'o1', ownerMbId: 'hong123' });
-    expect(call.select).toMatchObject({ id: true, ctId: true, orderedQuoteId: true });
-    // 견적서 본문은 읽지 않는다 — 금액은 확정(review)에서, 요약은 뽑아 둔 열에서.
-    expect(call.select.latestQuote.select).toMatchObject({ currency: true, quantity: true, processes: true, review: { select: { status: true, total: true } } });
-    expect(call.select.latestQuote.select).not.toHaveProperty('envelope');
+describe('SMT 의뢰 — 주문된 의뢰는 주문한 견적을 보인다 (docs §29.10)', () => {
+  const confirmed = (total: number) => ({ ...confirmedReview, total: new Prisma.Decimal(total) });
+  const kept = latest({ id: 70n, quoteId: 'Q-PAID', envelope: JSON.stringify(buildSampleEnvelope({ review: true })), state: null, review: confirmed(314116) });
+  const newer = latest({ id: 71n, quoteId: 'Q-NEW', envelope: '{}', state: null, review: null });
+  /** 주문한 견적(70)과 마지막 견적(71)이 다른 의뢰. */
+  const differing = { id: 7n, orderId: 'o1', title: 'A', ctId: 501, orderedQuoteId: 70n, latestQuoteId: 71n, latestQuote: newer };
+  const link = (state: string) => new Map([[501, { state, ctId: 501, ctStatus: state, bucket: 'b', odId: null }]]);
+
+  it('목록 — 마지막 견적이 다르면 고객이 결제한 견적의 확정과 금액을 준다', async () => {
+    db.spSmtOrder.findMany.mockResolvedValue([differing]);
+    db.spSmtQuote.findMany.mockResolvedValue([kept]);
+    shopLinks.mockResolvedValue(link('ordered'));
+    const { items } = await listSmtOrdersOf('hong123', 1, 20);
+    expect(items[0]).toMatchObject({ quoteId: 'Q-PAID', confirmed: true, confirmedTotal: 314116 });
+    expect(shopLinks).toHaveBeenCalledWith([501]);
+    expect(db.spSmtQuote.findMany.mock.calls[0]?.[0]).toMatchObject({ where: { id: { in: [70n] } } });
   });
 
-  it('없거나 남의 의뢰면 null', async () => {
+  it('한 건 — 견적서 · 확정 견적서 · 원본 파일 모두 주문한 견적까지의 것이다', async () => {
+    db.spSmtOrder.findFirst.mockResolvedValue(differing);
+    db.spSmtQuote.findUnique.mockResolvedValue(kept);
+    shopLinks.mockResolvedValue(link('ordered'));
+    const detail = await loadSmtOrderOf('hong123', 'o1');
+    expect(detail?.row).toMatchObject({ quoteId: 'Q-PAID', confirmed: true });
+    expect(detail?.confirmedEnvelope).toMatchObject({ review_status: 'CONFIRMED' });
+    expect(db.spSmtQuote.findUnique.mock.calls[0]?.[0]).toMatchObject({ where: { id: 70n } });
+    expect(db.spSmtQuote.findFirst.mock.calls[0]?.[0]).toMatchObject({ where: { orderRefId: 7n, id: { lte: 70n } } });
+    expect(db.spSmtQuote.findMany.mock.calls[0]?.[0]).toMatchObject({ where: { orderRefId: 7n, id: { lte: 70n } } });
+  });
+
+  it('담기만 했거나 취소한 의뢰 · 카트를 읽지 못한 때는 마지막 견적이다', async () => {
+    db.spSmtOrder.findMany.mockResolvedValue([differing]);
+    for (const links of [link('cart'), link('canceled'), new Map()]) {
+      shopLinks.mockResolvedValue(links);
+      expect((await listSmtOrdersOf('hong123', 1, 20)).items[0]).toMatchObject({ quoteId: 'Q-NEW', confirmed: false });
+    }
+    shopLinks.mockRejectedValue(new Error('g5 down'));
+    expect((await listSmtOrdersOf('hong123', 1, 20)).items[0]?.quoteId).toBe('Q-NEW');
+  });
+
+  it('둘이 같으면(보통) 카트도 견적도 더 읽지 않는다', async () => {
+    db.spSmtOrder.findMany.mockResolvedValue([{ ...differing, latestQuoteId: 70n, latestQuote: kept }]);
+    expect((await listSmtOrdersOf('hong123', 1, 20)).items[0]?.quoteId).toBe('Q-PAID');
+    expect(shopLinks).not.toHaveBeenCalled();
+    expect(db.spSmtQuote.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('SMT 의뢰 — 주문 전환용 조회 (docs §13)', () => {
+  it('그 회원의 의뢰만 찾는다 — 의뢰 번호 · 마지막 견적 번호 · 이름만 준다(금액은 담을 때 잠그고 읽는다, §29.10)', async () => {
+    db.spSmtOrder.findFirst.mockResolvedValue({ id: 7n, orderId: 'o1', title: null, latestQuoteId: 70n, latestQuote: { files: checks } });
+    expect(await loadSmtOrderForCart('hong123', 'o1')).toEqual({ id: 7n, latestQuoteId: 70n, title: 'MULTI_MAIN_REV0' });
+    const call = db.spSmtOrder.findFirst.mock.calls[0]?.[0] as { where: unknown; select: { latestQuote: unknown } };
+    expect(call.where).toEqual({ orderId: 'o1', ownerMbId: 'hong123' });
+    expect(call.select.latestQuote).toEqual({ select: { files: true } });
+  });
+
+  it('견적이 없는 의뢰 — 이름은 주문 번호다. 없거나 남의 의뢰면 null', async () => {
+    db.spSmtOrder.findFirst.mockResolvedValue({ id: 7n, orderId: 'o1', title: null, latestQuoteId: null, latestQuote: null });
+    expect(await loadSmtOrderForCart('hong123', 'o1')).toEqual({ id: 7n, latestQuoteId: null, title: 'o1' });
+    db.spSmtOrder.findFirst.mockResolvedValue(null);
     expect(await loadSmtOrderForCart('someone-else', 'o1')).toBeNull();
   });
 });
@@ -141,6 +189,9 @@ describe('SMT 의뢰 한 건', () => {
     id: 7n,
     orderId: 'o1',
     title: null,
+    ctId: null,
+    orderedQuoteId: null,
+    latestQuoteId: 70n,
     latestQuote: latest({ envelope: JSON.stringify(buildSampleEnvelope({ review: true })), state: null, ...over }),
   });
 
@@ -197,7 +248,7 @@ describe('SMT 의뢰 한 건', () => {
     db.spSmtOrder.findFirst.mockResolvedValue(order());
     db.spSmtQuote.findFirst.mockResolvedValue({ state: '[1,2,3]' });
     expect((await loadSmtOrderOf('hong123', 'o1'))?.state).toEqual([1, 2, 3]);
-    expect(db.spSmtQuote.findFirst.mock.calls[0]?.[0]).toMatchObject({ where: { orderRefId: 7n, state: { not: null } }, orderBy: { id: 'desc' } });
+    expect(db.spSmtQuote.findFirst.mock.calls[0]?.[0]).toMatchObject({ where: { orderRefId: 7n, id: { lte: 70n }, state: { not: null } }, orderBy: { id: 'desc' } });
 
     db.spSmtQuote.findFirst.mockResolvedValue({ state: 'not json' });
     expect((await loadSmtOrderOf('hong123', 'o1'))?.state).toBe('not json');
@@ -254,7 +305,7 @@ describe('SMT 의뢰 — 바꾼 부품을 확정 견적서에 싣기 (§14.2)', 
       sourceRow: { referenceDesignators: refs },
       ...changed[index],
     }));
-  const order = () => ({ id: 7n, orderId: 'o1', title: null, latestQuote: latest({ envelope: v15(), state: null, review: confirmedReview }) });
+  const order = () => ({ id: 7n, orderId: 'o1', title: null, ctId: null, orderedQuoteId: null, latestQuoteId: 70n, latestQuote: latest({ envelope: v15(), state: null, review: confirmedReview }) });
   const editsOf = async (): Promise<string[]> => {
     const detail = await loadSmtOrderOf('hong123', 'o1');
     return ((detail?.confirmedEnvelope as { staff_edits?: { path: string }[] } | null)?.staff_edits ?? []).map((edit) => edit.path);

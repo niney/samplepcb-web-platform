@@ -3,14 +3,12 @@ import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as Materials from './smartsmt-materials';
 import type * as BomQuote from './bom-quote';
-import type * as G5Db from './g5-db';
 import type * as SmartsmtShopOrder from './smartsmt-shop-order';
 
 // SMT 의뢰의 이행 파트 — 만들기와 요약(docs §13.6). DB · 파일서버 · 카트는 흉내다.
-const { db, tx, files, shopLink, lockCart, materials, draftReview, reevaluate } = vi.hoisted(() => {
+const { db, tx, files, shopLink, lockOrder, materials, draftReview, reevaluate } = vi.hoisted(() => {
   const updateParts = vi.fn();
   const txMock = {
-    $queryRaw: vi.fn(),
     spSmtPart: { updateMany: updateParts },
     spQuote: { create: vi.fn() },
     spOrderSpec: { create: vi.fn() },
@@ -28,7 +26,7 @@ const { db, tx, files, shopLink, lockCart, materials, draftReview, reevaluate } 
     db: {
       spSmtOrder: { findUnique: vi.fn() },
       spSmtQuote: { findUnique: vi.fn(), findMany: vi.fn() },
-      spSmtPart: { create: vi.fn(), deleteMany: vi.fn(), update: vi.fn(), updateMany: updateParts },
+      spSmtPart: { create: vi.fn(), count: vi.fn(), deleteMany: vi.fn(), update: vi.fn(), updateMany: updateParts },
       spBomQuoteItem: { findMany: vi.fn() },
       spSmtSupplied: { findFirst: vi.fn() },
       spFile: { findFirst: vi.fn(), findMany: vi.fn(), deleteMany: vi.fn() },
@@ -44,16 +42,15 @@ const { db, tx, files, shopLink, lockCart, materials, draftReview, reevaluate } 
     files: { download: vi.fn(), upload: vi.fn(), remove: vi.fn() },
     shopLink: vi.fn(),
     materials: { spec: vi.fn(), bom: vi.fn() },
-    lockCart: vi.fn(),
+    lockOrder: vi.fn(),
     draftReview: vi.fn(),
     reevaluate: vi.fn(),
   };
 });
 vi.mock('./prisma', () => ({ prisma: db }));
 vi.mock('./file-server', () => ({ downloadFromFileServer: files.download, uploadToFileServer: files.upload, deleteFromFileServer: files.remove }));
-vi.mock('./smartsmt-shop-order', async (original) => ({ smtCurrentQuoteOf: (await original<typeof SmartsmtShopOrder>()).smtCurrentQuoteOf, smtShopLinkOf: shopLink }));
-// 카트 줄 잠그기(docs §29.9)는 lib/g5-db-cart-lock.test.ts 가 본다 — 여기서는 잠근 뒤의 상태로 움직이는지만.
-vi.mock('./g5-db', async (original) => ({ ...(await original<typeof G5Db>()), withCartRowLock: lockCart }));
+// 의뢰 잠그기(docs §29.10)는 lib/smartsmt-shop-order.test.ts 가 본다 — 여기서는 잠근 뒤의 값으로 움직이는지만.
+vi.mock('./smartsmt-shop-order', async (original) => ({ smtCurrentQuoteOf: (await original<typeof SmartsmtShopOrder>()).smtCurrentQuoteOf, smtShopLinkOf: shopLink, withSmtOrder: lockOrder }));
 // 보낸 견적 풀기(docs §13.8)는 lib/smartsmt-pricing.test.ts 가 본다 — 여기서는 불렀는지만.
 vi.mock('./smartsmt-pricing', () => ({ draftSmtReview: draftReview }));
 // 후보를 다시 판정하는 것(docs §29.8)은 lib/bom-quote-reprice.test.ts 가 본다 — 여기서는 어느 행을 맡겼는지만.
@@ -153,6 +150,15 @@ describe('견적서 → PCB 프로젝트 사양', () => {
 
 const order = (over: Record<string, unknown> = {}) => ({ id: 7n, orderId: 'O-1', title: 'MAIN', ctId: 501, orderedQuoteId: 70n, latestQuoteId: 70n, parts: [], ...over });
 const PAID = { state: 'ordered', ctId: 501, ctStatus: '입금', bucket: 'OD', odId: 'OD' };
+type LockedWork = (client: typeof tx, now: unknown) => unknown;
+/** 잠그고 보니 이런 의뢰다 — 처음 읽은 값에 over 를 덮는다. null 이면 지워진 의뢰. */
+const lockedAs =
+  (over: Record<string, unknown> | null) =>
+  async (_key: unknown, work: LockedWork): Promise<unknown> => {
+    const first = await (db.spSmtOrder.findUnique as () => Promise<Record<string, unknown>>)();
+    const link = await (shopLink as () => Promise<{ state: string } | null>)();
+    return work(tx, over === null ? null : { ...first, state: link?.state ?? 'none', ...over });
+  };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -168,15 +174,11 @@ beforeEach(() => {
   db.spPcbPo.count.mockResolvedValue(0);
   db.spSmtPart.update.mockResolvedValue({});
   reevaluate.mockResolvedValue({ needed: 0, updated: 0, errorCodes: [] });
-  // 잠근 뒤의 상태 — 기본은 그때 물은 상태 그대로다.
-  lockCart.mockImplementation(async (_ctId: unknown, work: (cart: unknown) => unknown) => work({ state: ((await (shopLink as () => Promise<{ state: string } | null>)())?.state) ?? 'none' }));
-  draftReview.mockResolvedValue(1);
-  db.spSmtPart.updateMany.mockResolvedValue({ count: 1 });
   // 옮기기 직전에 잠그고 읽는 의뢰의 지금 값 — 기본은 처음 읽은 그대로다.
-  tx.$queryRaw.mockImplementation(async () => {
-    const { ctId, orderedQuoteId, latestQuoteId } = (await (db.spSmtOrder.findUnique as () => Promise<Record<string, unknown> | null>)()) ?? {};
-    return [{ ctId, orderedQuoteId, latestQuoteId }];
-  });
+  lockOrder.mockImplementation((_key: unknown, work: LockedWork) => lockedAs({})(_key, work));
+  draftReview.mockResolvedValue(1);
+  db.spSmtPart.count.mockResolvedValue(0);
+  db.spSmtPart.updateMany.mockResolvedValue({ count: 1 });
   db.spBomQuoteItem.findMany.mockResolvedValue([]);
   db.spSmtSupplied.findFirst.mockResolvedValue(null);
   db.spBomRfq.count.mockResolvedValue(0);
@@ -784,10 +786,10 @@ describe('새 견적과 파트', () => {
     expect(db.spSmtPart.updateMany).not.toHaveBeenCalled();
 
     // 카트가 없던 의뢰를 그사이 새로 담았다 · 새 견적이 왔다 · 의뢰가 지워졌다(§29.7) — 처음 읽은 값이 아니라 지금 값으로 본다.
-    for (const now of [[{ ctId: 10, orderedQuoteId: 71n, latestQuoteId: 71n }], [{ ctId: 501, orderedQuoteId: null, latestQuoteId: 72n }], []]) {
+    for (const now of [{ ctId: 10, orderedQuoteId: 71n, latestQuoteId: 71n }, { ctId: 501, orderedQuoteId: null, latestQuoteId: 72n }, null]) {
       recreatable();
       db.spOrderSpec.deleteMany.mockClear();
-      tx.$queryRaw.mockResolvedValueOnce(now);
+      lockOrder.mockImplementationOnce(lockedAs(now));
       tx.spOrderSpec.create.mockResolvedValueOnce({ id: 30003n });
       expect(await createSmtPart(7n, 'pcb', 'admin', log, { recreate: true })).toEqual({ ok: false, error: 'CHANGED' });
       expect(deletedSpecs()).toEqual([30003n]);
@@ -803,16 +805,16 @@ describe('새 견적과 파트', () => {
     expect(draftReview).not.toHaveBeenCalled();
   });
 
-  it('다시 만들기 — 주문 여부는 카트 줄을 잠근 뒤의 값으로 본다. 결제가 겹치지 않는다(§29.9)', async () => {
+  it('다시 만들기 — 주문 여부는 의뢰를 잠근 뒤의 값으로 본다. 결제가 겹치지 않는다(§29.9)', async () => {
     recreatable();
     // 처음 물었을 때는 담겨 있지 않았고, 잠그고 보니 주문됐다 · 담겨 있다.
     for (const [state, error] of [['ordered', 'IN_PROGRESS'], ['cart', 'IN_CART']] as const) {
       db.spOrderSpec.deleteMany.mockClear();
-      lockCart.mockImplementationOnce((_ctId: unknown, work: (cart: unknown) => unknown) => work({ state }));
+      lockOrder.mockImplementationOnce(lockedAs({ state }));
       expect(await createSmtPart(7n, 'pcb', 'admin', log, { recreate: true })).toEqual({ ok: false, error });
       expect(deletedSpecs()).toEqual([30000n]); // 새로 만든 것만 지운다
     }
-    expect(lockCart).toHaveBeenCalledWith(501, expect.any(Function));
+    expect(lockOrder).toHaveBeenCalledWith({ id: 7n }, expect.any(Function));
     expect(db.spSmtPart.updateMany).not.toHaveBeenCalled();
     expect(draftReview).not.toHaveBeenCalled();
   });
@@ -833,11 +835,20 @@ describe('새 견적과 파트', () => {
     draftReview.mockRejectedValueOnce(new Error('lock wait timeout'));
     // 끊어진 연결이 남아 지우는 첫 질의도 실패한다 — 한 번 더 해서 지운다.
     db.$transaction.mockImplementationOnce((run: (client: typeof tx) => unknown) => run(tx)); // 만들기
-    db.$transaction.mockImplementationOnce((run: (client: typeof tx) => unknown) => run(tx)); // 옮기기
     db.$transaction.mockRejectedValueOnce(new Error('Server has closed the connection')); // 지우기
     await expect(createSmtPart(7n, 'pcb', 'admin', log, { recreate: true })).rejects.toThrow('lock wait timeout');
     expect(deletedSpecs()).toEqual([30000n, 30000n]);
     expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  it('다시 만들기 — 저장은 됐는데 응답만 잃었으면 이어진 새 Case 를 지우지 않는다(§29.10)', async () => {
+    recreatable();
+    lockOrder.mockRejectedValueOnce(new Error('connection lost'));
+    db.spSmtPart.count.mockResolvedValue(1); // 파트가 이미 새 Case 를 가리킨다
+    await expect(createSmtPart(7n, 'pcb', 'admin', log, { recreate: true })).rejects.toThrow('connection lost');
+    expect(db.spSmtPart.count).toHaveBeenCalledWith({ where: { kind: 'pcb', refId: 30000n } });
+    expect(deletedSpecs()).toEqual([]);
+    expect(log.warn).toHaveBeenCalledTimes(1);
   });
 
   it('다시 만들기 — 화면에서 본 진행 건 · 견적이 지금 것이 아니면 멈춘다. 지금 견적에 맞는 Case 도 다시 만들지 않는다(§29.9)', async () => {

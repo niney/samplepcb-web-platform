@@ -8,11 +8,11 @@ import {
 } from '@sp/api-contract';
 import type { SmtOrderBatchFailedType, SmtShopOrderState } from '@sp/api-contract';
 import { clientIp } from '../lib/client-ip';
-import { selectCartRows } from '../lib/g5-db';
+import { holdCart, selectCartRows } from '../lib/g5-db';
 import { smartsmtOpenUrl, smartsmtViewLinks } from '../lib/smartsmt-open';
 import { listSmtOrdersOf, loadSmtOrderForCart } from '../lib/smartsmt-orders';
 import { smtQuoteMatchesTracks } from '../lib/smartsmt-pricing';
-import { loadSmtShopLinks, orderSmtOrder, smtOrderformUrl } from '../lib/smartsmt-shop-order';
+import { SMT_PAYING_WAIT_SECONDS, loadSmtShopLinks, orderSmtOrder, smtOrderformUrl } from '../lib/smartsmt-shop-order';
 import type { SmtShopLink } from '../lib/smartsmt-shop-order';
 
 // ── /api/smt/orders — 고객 본인의 SMT 의뢰 (docs/SMARTSMT_INTEGRATION.md §10 · §13) ───────────────
@@ -69,6 +69,7 @@ export const smtOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
 
   // 주문 — 확정된 의뢰를 카트에 담고 주문서로 보낸다(부품 BOM 배치 주문과 같은 모양). 의뢰 하나 = 카트 1행.
   // 못 담은 의뢰는 failed 로 알리고 담긴 것만 진행한다. 전부 실패면 409. ct_select 는 담긴 줄 전체를 한 번에 고른다.
+  // 그 장바구니를 맡고 한다(§29.10) — 다른 탭에서 결제를 처리하는 중에 줄을 더하거나 고르면 그 주문에 섞인다.
   fastify.post(
     '/smt/orders/order',
     { schema: { body: SmtOrderBatchBody, response: { 200: SmtOrderBatchResponse, 409: SmtOrderBatchError } } },
@@ -79,28 +80,25 @@ export const smtOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       }
       const failed: SmtOrderBatchFailedType[] = [];
       const ctIds: number[] = [];
-      for (const orderId of new Set(request.body.orderIds)) {
-        const found = await loadSmtOrderForCart(request.user.mbId, orderId);
-        if (found === null) {
-          failed.push({ orderId, error: 'NOT_FOUND' });
-          continue;
+      const placed = await holdCart(cartId, SMT_PAYING_WAIT_SECONDS, async () => {
+        for (const orderId of new Set(request.body.orderIds)) {
+          const found = await loadSmtOrderForCart(request.user.mbId, orderId);
+          if (found === null) {
+            failed.push({ orderId, error: 'NOT_FOUND' });
+            continue;
+          }
+          // 보낸 견적에 박힌 PCB · 부품 금액이 지금 그 트랙의 확정가와 같은가(§13.8) — 다르면 확정 전으로 본다(담당자가 다시 보낸다).
+          if (found.latestQuoteId !== null && !(await smtQuoteMatchesTracks(found.id, found.latestQuoteId))) {
+            failed.push({ orderId, error: 'NOT_CONFIRMED' });
+            continue;
+          }
+          const result = await orderSmtOrder(found.id, { title: found.title, mbId: request.user.mbId, cartId, ip: clientIp(request) }, request.log);
+          if (result.ok) ctIds.push(result.ctId);
+          else failed.push({ orderId, error: result.error });
         }
-        // 보낸 견적에 박힌 PCB · 부품 금액이 지금 그 트랙의 확정가와 같은가(§13.8) — 다르면 확정 전으로 본다(담당자가 다시 보낸다).
-        if (found.order.latestQuote !== null && !(await smtQuoteMatchesTracks(found.order.id, found.order.latestQuote.id))) {
-          failed.push({ orderId, error: 'NOT_CONFIRMED' });
-          continue;
-        }
-        const result = await orderSmtOrder(
-          found.order,
-          { title: found.title, mbId: request.user.mbId, cartId, ip: clientIp(request) },
-          request.log,
-        );
-        if (!result.ok) {
-          failed.push({ orderId, error: result.error });
-          continue;
-        }
-        ctIds.push(result.ctId);
-      }
+        if (ctIds.length > 0) await selectCartRows(cartId, ctIds);
+      });
+      if (!placed.held) return reply.status(409).send({ result: false as const, error: 'ORDER_PAYING' });
       if (ctIds.length === 0) {
         return reply.status(409).send({
           result: false as const,
@@ -108,7 +106,6 @@ export const smtOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
           ...(failed.length > 0 ? { failed } : {}),
         });
       }
-      await selectCartRows(cartId, ctIds);
       request.log.info({ by: request.user.mbId, ctIds, failed: failed.length }, 'smt: 의뢰 주문 담기');
       return {
         result: true as const,
