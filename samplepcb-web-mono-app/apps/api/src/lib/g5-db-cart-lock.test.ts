@@ -16,7 +16,7 @@ vi.mock('mysql2/promise', () => ({
   },
 }));
 process.env.G5_DATABASE_URL = 'mysql://test';
-const { deleteCartRowIfUnordered, g5ConnOfTx, holdCart, isDbDeadlock, lockCartRow } = await import('./g5-db');
+const { deleteCartRowIfUnordered, g5ConnOfTx, holdCarts, isDbDeadlock, lockCartRow } = await import('./g5-db');
 
 let status: string | null = '쇼핑';
 /** 줄의 od_id — 앞에서부터 하나씩 읽힌다(주문되면 주문 번호로 바뀐다). 마지막 값은 그대로 남는다. */
@@ -139,12 +139,12 @@ describe('담아 둔 줄 빼기(deleteCartRowIfUnordered)', () => {
   });
 });
 
-describe('장바구니 맡기(holdCart)', () => {
-  /** 이름 잠금 흉내 — held: 1 잡음 · 0 기다리다 못 잡음. release: 놓기의 결과. */
-  const lock = (held: number | null, release: () => Promise<unknown> = () => Promise.resolve([[]])): void => {
+describe('장바구니 맡기(holdCarts)', () => {
+  /** 이름 잠금 흉내 — held(이름): 1 잡음 · 0 기다리다 못 잡음. release: 놓기의 결과. */
+  const lock = (held: (name: string) => number | null, release: () => Promise<unknown> = () => Promise.resolve([[]])): void => {
     connection.query.mockImplementation((text: string, values: unknown[]) => {
       sql.push(`${text.includes('GET_LOCK') ? '맡기' : '놓기'} ${values.map(String).join(' ')}`);
-      return text.includes('GET_LOCK') ? Promise.resolve([[{ held }]]) : release();
+      return text.includes('GET_LOCK') ? Promise.resolve([[{ held: held(String(values[0])) }]]) : release();
     });
   };
   const work = (): Promise<string> => {
@@ -153,31 +153,69 @@ describe('장바구니 맡기(holdCart)', () => {
   };
 
   it('PHP 와 같은 이름을 쥐고 일한 뒤 놓는다 — 다른 g5 함수와 다른 풀을 쓴다', async () => {
-    lock(1);
-    expect(await holdCart('2026122512345678', 3, work)).toEqual({ held: true, value: '됨' });
+    lock(() => 1);
+    expect(await holdCarts(['2026122512345678'], 3, work)).toEqual({ held: true, value: '됨' });
     expect(sql).toEqual(['맡기 sp-order:2026122512345678 3', '일', '놓기 sp-order:2026122512345678']);
     expect(connection.release).toHaveBeenCalledTimes(1);
     expect(connection.destroy).not.toHaveBeenCalled();
     expect(pools).toContain(8);
   });
 
+  it('여러 장바구니는 연결 하나에서 번호순으로 맡는다 — 겹쳐도 서로 기다리지 않게(§29.11). 같은 것은 한 번만', async () => {
+    lock(() => 1);
+    expect(await holdCarts(['20261', '20260', '20261'], 3, work)).toEqual({ held: true, value: '됨' });
+    expect(sql).toEqual(['맡기 sp-order:20260 3', '맡기 sp-order:20261 3', '일', '놓기 sp-order:20260', '놓기 sp-order:20261']);
+    expect(getConnection).toHaveBeenCalledTimes(1);
+    // 하나라도 못 맡으면 맡은 것을 놓고 일하지 않는다.
+    lock((name) => (name.endsWith('20261') ? 0 : 1));
+    sql.length = 0;
+    expect(await holdCarts(['20261', '20260'], 3, work)).toEqual({ held: false });
+    expect(sql).toEqual(['맡기 sp-order:20260 3', '맡기 sp-order:20261 3', '놓기 sp-order:20260']);
+    expect(connection.release).toHaveBeenCalledTimes(2);
+  });
+
   it('기다려도 맡지 못하면 일하지 않는다 · 일하다 실패해도 놓는다', async () => {
     for (const held of [0, null]) {
-      lock(held);
+      lock(() => held);
       sql.length = 0;
-      expect(await holdCart('1', 3, work)).toEqual({ held: false });
+      expect(await holdCarts(['1'], 3, work)).toEqual({ held: false });
       expect(sql).toEqual(['맡기 sp-order:1 3']);
     }
-    lock(1);
+    lock(() => 1);
     sql.length = 0;
-    await expect(holdCart('1', 3, () => Promise.reject(new Error('boom')))).rejects.toThrow('boom');
+    await expect(holdCarts(['1'], 3, () => Promise.reject(new Error('boom')))).rejects.toThrow('boom');
     expect(sql).toEqual(['맡기 sp-order:1 3', '놓기 sp-order:1']);
     expect(connection.release).toHaveBeenCalledTimes(3);
   });
 
+  it('연결을 얻는 것도 그 시간까지만 기다린다 — 늦게 온 연결은 쓰지 않고 돌려준다(§29.11)', async () => {
+    vi.useFakeTimers();
+    try {
+      lock(() => 1);
+      const box: { give: (value: typeof connection) => void } = { give: () => undefined };
+      getConnection.mockReturnValueOnce(new Promise((resolve) => { box.give = resolve; }));
+      const waiting = holdCarts(['1'], 3, work);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(await waiting).toEqual({ held: false });
+      expect(sql).toEqual([]);
+      box.give(connection);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(connection.release).toHaveBeenCalledTimes(1);
+
+      // 연결을 기다린 만큼 이름을 기다리는 시간이 준다.
+      getConnection.mockReturnValueOnce(new Promise((resolve) => { setTimeout(() => { resolve(connection); }, 2_000); }));
+      const late = holdCarts(['1'], 3, work);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await late).toEqual({ held: true, value: '됨' });
+      expect(sql[0]).toBe('맡기 sp-order:1 1');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('놓지 못한 연결은 돌려주지 않고 끊는다 — 그 장바구니가 계속 잠겨 있지 않게', async () => {
-    lock(1, () => Promise.reject(new Error('closed')));
-    expect(await holdCart('1', 3, work)).toEqual({ held: true, value: '됨' });
+    lock(() => 1, () => Promise.reject(new Error('closed')));
+    expect(await holdCarts(['1'], 3, work)).toEqual({ held: true, value: '됨' });
     expect(connection.destroy).toHaveBeenCalledTimes(1);
     expect(connection.release).not.toHaveBeenCalled();
   });

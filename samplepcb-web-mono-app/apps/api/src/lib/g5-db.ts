@@ -200,7 +200,7 @@
 // ㉓ SmartSMT 의뢰 주문 전환(docs/SMARTSMT_INTEGRATION.md §13) — 앵커 1, 잠금 2(§29.10):
 //   • lockCartRow·removeLockedCartRow — 카트 줄 하나를 FOR UPDATE 로 잠그고, 담겨만 있으면 지운다(⑥ deleteCartRowIfUnordered 도 이것을 쓴다).
 //       의뢰(sp_smt_order)를 바꾸는 트랜잭션 안에서 부른다(g5ConnOfTx) — 카트와 의뢰가 함께 저장되거나 함께 없던 일이 된다.
-//   • holdCart — 장바구니 하나를 맡는다(DB 이름 잠금, 표를 건드리지 않는다). 영카트가 그 장바구니의 주문을 처리하는 동안 PHP 가 같은 이름을
+//   • holdCarts — 장바구니를 맡는다(DB 이름 잠금, 표를 건드리지 않는다). 영카트가 그 장바구니의 주문을 처리하는 동안 PHP 가 같은 이름을
 //       쥔다(samplepcb-web/extend/sp_order_guard.extend.php).
 //   • SMT_ANCHOR_IT_ID('sp-smt-assy')·getSmtAnchorItem — 확정한 의뢰의 카트행 앵커(⑲ 동형, read-only SELECT).
 //       옵션 행/카트 INSERT·갱신은 ①②⑥ insertQuoteOption/insertCartRow/updateCartQuoteRow 를
@@ -581,29 +581,61 @@ export async function removeLockedCartRow(conn: G5Conn, ctId: number, itId: stri
 /** 이름 잠금 전용 풀 — 맡은 채로 다른 g5 함수를 불러도 연결이 모자라 서로 기다리지 않게 따로 둔다. */
 let holdPool: Pool | null = null;
 
+/** 풀에서 연결을 얻는다 — seconds 안에 얻지 못하면 null(늦게 온 연결은 바로 돌려준다). mysql2 의 풀은 기다리는 시간을 제한하지 않는다. */
+async function connectionWithin(from: Pool, seconds: number): Promise<PoolConnection | null> {
+  const pending = from.getConnection();
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(null);
+    }, seconds * 1000);
+  });
+  const connection = await Promise.race([pending, late]).finally(() => {
+    clearTimeout(timer);
+  });
+  if (connection === null) {
+    void pending.then(
+      (unused) => {
+        unused.release();
+      },
+      () => undefined,
+    );
+  }
+  return connection;
+}
+
 /**
- * 장바구니 하나를 맡고 일한다(DB 이름 잠금) — 영카트가 그 장바구니의 주문을 처리하는 동안과, 우리가 그 장바구니의 줄을 바꾸는 동안이 겹치지 않게.
+ * 장바구니를 맡고 일한다(DB 이름 잠금) — 영카트가 그 장바구니의 주문을 처리하는 동안과, 우리가 그 장바구니의 줄을 바꾸는 동안이 겹치지 않게.
  * 영카트는 장바구니의 금액을 검사한 뒤 결제 승인 · 주문 저장을 거쳐 마지막에 줄을 주문으로 옮긴다(카드면 몇 초). 줄 잠금만으로는 그 사이에 줄이
  * 빠지는 것을 막지 못한다. PHP 는 처리를 시작할 때 같은 이름을 쥐고, 줄을 옮기면 놓는다(요청이 끝나거나 죽어도 풀린다 —
  * samplepcb-web/extend/sp_order_guard.extend.php, 이름 규칙을 함께 고칠 것).
- * waitSeconds 안에 맡지 못하면 일하지 않고 held: false — 결제를 처리하고 있다. 같은 장바구니를 겹쳐 맡지 않는다(자기를 기다린다).
+ * 연결을 얻는 것까지 합쳐 waitSeconds 쯤 기다려도 다 맡지 못하면 일하지 않고 held: false — 결제를 처리하고 있다.
+ *
+ * **필요한 장바구니를 한 번에 준다. work 안에서 또 부르지 않는다**(§29.11) — 하나를 쥔 채 다른 연결을 기다리면, 그런 일이 풀의 연결 수만큼 몰렸을 때
+ * 서로 기다리며 멈추고 저절로 풀리지 않는다(8건으로 재현). 연결 하나에서 번호순으로 잡으므로 여럿이 겹쳐도 서로 기다리지 않는다.
  */
-export async function holdCart<T>(bucket: string, waitSeconds: number, work: () => Promise<T>): Promise<{ held: true; value: T } | { held: false }> {
+export async function holdCarts<T>(buckets: readonly string[], waitSeconds: number, work: () => Promise<T>): Promise<{ held: true; value: T } | { held: false }> {
+  const until = Date.now() + waitSeconds * 1000;
   holdPool ??= createG5Pool(8);
-  const connection = await holdPool.getConnection();
-  const name = `sp-order:${bucket}`;
+  const connection = await connectionWithin(holdPool, waitSeconds);
+  if (connection === null) return { held: false };
+  const taken: string[] = [];
   const lock = { stuck: false };
   try {
-    const [rows] = await connection.query<RowDataPacket[]>('SELECT GET_LOCK(?, ?) AS held', [name, waitSeconds]);
-    if (Number(rows[0]?.held) !== 1) return { held: false };
-    try {
-      return { held: true, value: await work() };
-    } finally {
+    for (const bucket of [...new Set(buckets)].sort()) {
+      const name = `sp-order:${bucket}`;
+      const left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+      const [rows] = await connection.query<RowDataPacket[]>('SELECT GET_LOCK(?, ?) AS held', [name, left]);
+      if (Number(rows[0]?.held) !== 1) return { held: false };
+      taken.push(name);
+    }
+    return { held: true, value: await work() };
+  } finally {
+    for (const name of taken) {
       await connection.query('DO RELEASE_LOCK(?)', [name]).catch(() => {
         lock.stuck = true;
       });
     }
-  } finally {
     // 놓지 못한 연결을 돌려주면 그 장바구니가 계속 잠겨 있다 — 끊어서 푼다.
     if (lock.stuck) connection.destroy();
     else connection.release();

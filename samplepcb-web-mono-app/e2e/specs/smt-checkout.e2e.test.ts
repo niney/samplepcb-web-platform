@@ -1,4 +1,4 @@
-// SMT 의뢰의 결제와 겹치는 일 (docs/SMARTSMT_INTEGRATION.md §29.10)
+// SMT 의뢰의 결제와 겹치는 일 (docs/SMARTSMT_INTEGRATION.md §29.10 · §29.11)
 //
 // 영카트의 주문 처리(orderformupdate.php)는 장바구니 금액을 검사한 뒤 결제 승인 · 주문 저장을 거쳐 마지막에 카트 줄을 주문으로 옮긴다.
 // 그 사이에 확정 · 견적 · 장바구니가 바뀌면 금액과 품목이 어긋난 주문이 생긴다. 진짜 주문서를 내고 그 순간에 세워 둔 채 겹쳐 본다.
@@ -11,6 +11,8 @@
 //   ⑤ 저장하다 연결이 끊기면 — 확정 · 카트 줄 · 진행 건 · 견적이 모두 바꾸기 전 그대로다(반쪽 없음)
 //   ⑥ 주문된 의뢰는 고객 화면과 SmartSMT 에 **주문한 견적**을 보인다 — 마지막 견적이 달라도
 //   ⑦ 결제를 처리하는 중이라 거절된 까닭이 화면에 보인다 — 담당자의 [임시 저장], 고객의 [주문하기]. 고친 글은 남아 다시 누르면 저장된다
+//   ⑧ 주문서에 보인 것만 주문된다 — 다른 창에서 다른 견적을 고른 뒤 먼저 연 주문서를 내면, 금액이 같아도 멈추고 알린다(SMT · PCB)
+//   ⑨ 다른 장바구니에 담겨 있던 의뢰를 옮겨 담는 주문이 한꺼번에 몰려도 모두 끝난다
 //
 // ⚠ 혼자 돌릴 것 — 주문 저장을 세워 두려고 g5_shop_order 의 새 주문 자리를 잠근다(그동안 다른 시험의 주문도 멈춘다).
 // 주문 번호는 SIM-E2E-<실행 꼬리>- 로 시작한다. 정리(afterAll)는 실패해도 돌고, 이 실행이 만든 것만 지운다.
@@ -26,6 +28,7 @@ import {
   cleanupSmtJourney,
   closeBrowser,
   confirmSmtReview,
+  createOrderSpec,
   deleteOrderHard,
   disconnectPrisma,
   fillShopOrderForm,
@@ -39,6 +42,7 @@ import {
   requireCustomerCreds,
   saveSmtReview,
   sendSmtQuote,
+  signJwt,
   smtPartRefs,
   type ApiResult,
   type PhpLoginResult,
@@ -230,8 +234,11 @@ describe.skipIf(!RUN)('SMT 의뢰의 결제와 겹치는 일', () => {
       }
       expect((await unconfirm(a)).status).toBe(200);
       expect(await cartLine(a), '확정을 풀면 담긴 줄도 빠진다').toBeNull();
-      await Promise.all([page.waitForURL(/orderformupdate|cart\.php/), submit()]);
-      await expect.poll(stopReason, { message: `${card ? '카드' : '무통장'} · ${String(picked.length)}건` }).toMatch(picked.length === 1 ? /장바구니가 비어/ : /Error/);
+      await submit();
+      await arriveAt('/shop/cart.php');
+      const by = `${card ? '카드' : '무통장'} · ${String(picked.length)}건`;
+      expect(await stopReason(), by).toMatch(picked.length === 1 ? /장바구니가 비어/ : /주문서에 보인 품목과 지금 고른 품목이 달라/);
+      expect(dialogs.join('\n'), by).toContain(picked.length === 1 ? '장바구니가 비어 있습니다' : '주문서를 연 뒤 주문할 상품이 바뀌어');
       expect(await orders()).toEqual([]);
       if (picked.length > 1) expect(await cartLine(b)).toMatchObject({ status: '쇼핑', price: totalOf(b) });
     }
@@ -448,6 +455,133 @@ describe.skipIf(!RUN)('SMT 의뢰의 결제와 겹치는 일', () => {
       expect(await cartLine(a)).toBeNull();
     } finally {
       await admin.close();
+    }
+  });
+
+  test('⑧ 주문서에 보인 것만 주문된다 — 금액이 같은 다른 견적으로 바뀌었으면 멈추고 알린다', async () => {
+    const { page } = customer;
+    const other = await page.context().newPage(); // 고객이 연 다른 탭
+    other.on('dialog', (dialog) => void dialog.accept());
+    /** 고객이 [주문하기]를 누른다 — 화면의 검사(재고 · 장바구니)를 그대로 거친다. */
+    const press = async (path: string): Promise<void> => {
+      await page.locator('input[value="주문하기"]').first().click();
+      await arriveAt(path);
+    };
+    const openForm = async (tab: typeof page): Promise<string> => {
+      await tab.goto(`/shop/orderform.php?_t=${String(Date.now())}`);
+      await tab.locator('#sod_list').waitFor();
+      return (await tab.locator('#sod_list').innerText()).replace(/\s+/g, ' ');
+    };
+    const ordered = async (): Promise<string[]> =>
+      (await rows(`SELECT c.it_name FROM g5_shop_order o JOIN g5_shop_cart c ON c.od_id = o.od_id WHERE o.od_name = ?`, BUYER)).map((row) => String(row.it_name));
+    const expectStopped = async (): Promise<void> => {
+      expect(dialogs.join('\n')).toContain('주문서를 연 뒤 주문할 상품이 바뀌어 주문하지 않았습니다');
+      expect(await stopReason()).toContain('주문서에 보인 품목과 지금 고른 품목이 달라');
+      expect(await orders()).toEqual([]);
+      dialogs.length = 0;
+    };
+    const specs: { id: bigint; projectName: string }[] = [];
+    try {
+      // ㉮ SMT — 이 탭에 a 의 주문서, 다른 탭에서 금액이 같은 b 의 주문서.
+      await reset();
+      totals.set(b.orderId, await confirmSmtReview(b, { blockAmounts: { SHIPPING: 92_000 } })); // a 의 PCB(87,000원)만큼 더해 같은 금액으로
+      expect(totalOf(b)).toBe(totalOf(a));
+      await toForm([a]);
+      expect(await page.locator('#sod_list').innerText()).toContain(a.title);
+      expect((await place([b])).status).toBe(200);
+      expect(await openForm(other)).toContain(b.title);
+      await press('/shop/cart.php');
+      await expectStopped();
+
+      // 장바구니에서 다시 고르면 보인 대로 주문된다.
+      await toForm([a]);
+      await press('orderinquiryview');
+      expect(await ordered()).toEqual([expect.stringContaining(a.title)]);
+      expect(await cartLine(b)).toMatchObject({ status: '쇼핑' });
+
+      // ㉯ 처리하는 사이에 바뀌어도 — 다른 상품의 [바로 주문]은 이 장바구니를 맡지 않고 고르는 표시를 옮긴다. 금액이 같아도 접는다.
+      await reset();
+      totals.set(b.orderId, await confirmSmtReview(b, { blockAmounts: { SHIPPING: 92_000 } }));
+      expect((await place([b])).status).toBe(200);
+      const bucket = await toForm([a]);
+      await whileProcessing(async () => {
+        await run(`UPDATE g5_shop_cart SET ct_select = IF(io_id = ?, '1', '0') WHERE od_id = ?`, `smt-${String(b.orderRowId)}`, bucket);
+      });
+      await arriveAt('/shop/cart.php');
+      expect(dialogs.join('\n')).toContain('장바구니가 바뀌어 주문을 마치지 못했습니다');
+      expect(await orders()).toEqual([]);
+      for (const j of [a, b]) expect(await cartLine(j)).toMatchObject({ bucket, status: '쇼핑' });
+
+      // ㉰ PCB 견적도 같다 — 고르는 표시를 모든 상품이 같이 쓴다.
+      await reset();
+      for (const name of ['가', '나']) {
+        const spec = (await createOrderSpec({ mbId: a.owner, ctId: 0, projectName: `E2E-PCB-${name}-${RUN_TAG}`, category: 'standard' })) as { id: bigint; projectName: string };
+        await getPrisma().spOrderSpec.update({ where: { id: spec.id }, data: { ctId: null, finalPrice: 20_000 } });
+        specs.push(spec);
+        await sleep(5); // 견적 번호가 시각이다
+      }
+      const pick = async (index: number): Promise<number> => (await api(await memberToken(), 'POST', '/api/pcb-projects/order', { ids: [Number(specs[index]?.id)] })).status;
+      expect(await pick(0)).toBe(200);
+      expect(await openForm(page)).toContain(specs[0]?.projectName);
+      await fillShopOrderForm(page, BUYER);
+      expect(await pick(1)).toBe(200);
+      await press('/shop/cart.php');
+      await expectStopped();
+      expect(await pick(0)).toBe(200);
+      await openForm(page);
+      await fillShopOrderForm(page, BUYER);
+      await press('orderinquiryview');
+      expect(await ordered()).toEqual([expect.stringContaining(specs[0]?.projectName ?? '-')]);
+    } finally {
+      await other.close();
+      for (const { odId } of await orders()) await deleteOrderHard(odId);
+      const made = (await getPrisma().spOrderSpec.findMany({ where: { id: { in: specs.map((spec) => spec.id) } }, select: { ctId: true } })) as { ctId: number | null }[];
+      for (const { ctId } of made) {
+        const [line] = ctId === null ? [] : await rows(`SELECT it_id, io_id FROM g5_shop_cart WHERE ct_id = ?`, ctId);
+        if (line === undefined) continue;
+        await run(`DELETE FROM g5_shop_cart WHERE ct_id = ?`, ctId);
+        await run(`DELETE FROM g5_shop_item_option WHERE it_id = ? AND io_id = ?`, line.it_id, line.io_id);
+      }
+      await getPrisma().spOrderSpec.deleteMany({ where: { id: { in: specs.map((spec) => spec.id) } } });
+    }
+  });
+
+  test('⑨ 다른 장바구니의 의뢰를 옮겨 담는 주문이 한꺼번에 몰려도 모두 끝난다', async () => {
+    // 이름 잠금의 연결은 8개다 — 주문마다 둘씩 쥐면 8건에서 서로 기다리며 멈춘다(저절로 풀리지 않아 API 를 다시 켜야 했다).
+    const many = 20;
+    const prefix = `${a.prefix}MOVE-`;
+    const at = new Date();
+    const review0 = { total: 1_000, lineAmounts: {}, blockAmounts: {}, partLines: {}, directCost: 0, indirectCost: 0, profit: 0, supplyPrice: 0, vat: 0, totals: {}, updatedBy: 'e2e' };
+    const cart = (kind: number, index: number): string => `2026${String(kind)}${String(at.getTime()).slice(-9)}${String(index).padStart(2, '0')}`;
+    const orderIds = Array.from({ length: many }, (_, index) => `${prefix}${String(index)}`);
+    const placeInto = (kind: number) => (orderId: string, index: number): Promise<ApiResult> =>
+      api(signJwt({ mbId: a.owner, cartId: cart(kind, index) }), 'POST', '/api/smt/orders/order', { orderIds: [orderId] });
+    try {
+      for (const orderId of orderIds) {
+        const order = (await getPrisma().spSmtOrder.create({ data: { orderId, ownerMbId: a.owner, firstReceivedAt: at, lastReceivedAt: at }, select: { id: true } })) as { id: bigint };
+        const quote = (await getPrisma().spSmtQuote.create({
+          data: { orderRefId: order.id, orderId, quoteId: `Q-${orderId}`, envelopeVersion: '19', envelope: '{}', currency: 'KRW', source: 'push', receivedAt: at },
+          select: { id: true },
+        })) as { id: bigint };
+        await getPrisma().spSmtOrder.update({ where: { id: order.id }, data: { latestQuoteId: quote.id } });
+        await getPrisma().spSmtReview.create({ data: { quoteRefId: quote.id, status: 'confirmed', confirmedAt: at, confirmedEnvelope: '{}', ...review0 } });
+      }
+      // 옛 장바구니(다른 로그인)에 담아 둔 의뢰들을 저마다 지금 장바구니로 한꺼번에 옮긴다.
+      for (const placed of await Promise.all(orderIds.map(placeInto(0)))) expect(placed.status, JSON.stringify(placed.json)).toBe(200);
+      const from = Date.now();
+      const moved = await Promise.race([Promise.all(orderIds.map(placeInto(1))), sleep(20_000).then(() => null)]);
+      expect(moved, '서로 기다리다 멈췄다').not.toBeNull();
+      expect(moved?.map((res) => res.status)).toEqual(orderIds.map(() => 200));
+      expect(Date.now() - from).toBeLessThan(10_000);
+      const buckets = (await rows(`SELECT CAST(c.od_id AS CHAR) AS bucket FROM g5_shop_cart c JOIN sp_smt_order o ON o.ctId = c.ct_id WHERE o.orderId LIKE ? ORDER BY o.id`, `${prefix}%`)).map((row) => String(row.bucket));
+      expect(buckets).toEqual(orderIds.map((_, index) => cart(1, index)));
+    } finally {
+      const made = (await getPrisma().spSmtOrder.findMany({ where: { orderId: { startsWith: prefix } }, select: { id: true } })) as { id: bigint }[];
+      for (const { id } of made) {
+        await run(`DELETE FROM g5_shop_cart WHERE it_id = ? AND io_id = ?`, SMT_ANCHOR_ITEM, `smt-${String(id)}`);
+        await run(`DELETE FROM g5_shop_item_option WHERE it_id = ? AND io_id = ?`, SMT_ANCHOR_ITEM, `smt-${String(id)}`);
+      }
+      await getPrisma().spSmtOrder.deleteMany({ where: { orderId: { startsWith: prefix } } });
     }
   });
 });

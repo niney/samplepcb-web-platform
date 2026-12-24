@@ -10,7 +10,7 @@ import {
   getCartOrderLinks,
   getOrderHeadersLite,
   getSmtAnchorItem,
-  holdCart,
+  holdCarts,
   insertCartRow,
   insertQuoteOption,
   isDbDeadlock,
@@ -35,7 +35,7 @@ import { prisma } from './prisma';
 //
 // 결제 · 담기 · 확정 · 새 견적 · 삭제가 겹쳐도 어긋나지 않게(§29.10) — 의뢰의 견적 · 확정 · 카트 줄을 바꾸는 일은 모두 아래 둘 중 하나로 한다:
 //   · withSmtOrder   의뢰 행 → 카트 줄 **차례로** 잠그고, 지금 값을 보고, 바꾼다. 한 트랜잭션이라 중간에 실패하면 모두 없던 일이 된다.
-//   · changeSmtCart  카트 줄을 빼거나 고칠 수 있는 일 — 영카트가 그 장바구니의 주문을 처리하고 있으면 잠깐 기다린다(holdCart).
+//   · changeSmtCart  카트 줄을 빼거나 고칠 수 있는 일 — 영카트가 그 장바구니의 주문을 처리하고 있으면 잠깐 기다린다(holdCarts).
 // 차례가 섞이면(카트 줄 먼저) 서로 기다리다 한쪽이 밀려난다(실측 600회에 68번) — 잠그는 곳을 새로 만들지 말고 이 둘을 쓴다.
 
 /** 영카트 주문서 주소(같은 도메인 상대경로) — 담은 뒤 화면이 이리로 간다. */
@@ -175,35 +175,45 @@ export async function withSmtOrder<T>(key: SmtOrderKey, work: (tx: Prisma.Transa
 /** 결제 처리를 기다리는 시간(초) — 무통장은 0.1초, 카드 승인은 몇 초다. 넘으면 바꾸지 않고 paying 으로 답한다. */
 export const SMT_PAYING_WAIT_SECONDS = 3;
 
-/** 맡지 않은 장바구니에 담겨 있다 — 맡고 다시 한다. */
+/** 맡지 않은 장바구니에 담겨 있다 — 읽고 잠그는 사이 옮겨졌다. */
 class CartMovedError extends Error {}
 
+/** 의뢰들이 지금 담겨 있는 장바구니 — 담겨만 있는 것(주문된 것은 뺀다). 여러 의뢰를 한꺼번에 담기 전에 맡을 것을 고를 때 쓴다. */
+export async function loadSmtCarts(owner: string, orderIds: readonly string[]): Promise<string[]> {
+  const orders = await prisma.spSmtOrder.findMany({ where: { orderId: { in: [...orderIds] }, ownerMbId: owner, ctId: { not: null } }, select: { ctId: true } });
+  const links = await loadSmtShopLinks(orders.flatMap(({ ctId }) => (ctId === null ? [] : [ctId])));
+  return [...links.values()].flatMap((link) => (link.state === 'cart' ? [link.bucket] : []));
+}
+
 /**
- * withSmtOrder 와 같되, 담긴 카트 줄을 빼거나 고칠 수 있는 일에 쓴다 — 그 장바구니를 맡고 한다(holdCart). 영카트가 그 장바구니의 주문을 처리하고
+ * withSmtOrder 와 같되, 담긴 카트 줄을 빼거나 고칠 수 있는 일에 쓴다 — 그 장바구니를 맡고 한다(holdCarts). 영카트가 그 장바구니의 주문을 처리하고
  * 있으면 끝나기를 waitSeconds 까지 기다린다. 그 안에 끝나면 결과(주문됨 · 실패)를 보고 일하고, 끝나지 않으면 아무것도 하지 않고 paying.
- * heldCart — 부르는 쪽이 이미 맡은 장바구니(여러 의뢰를 한 장바구니에 담을 때).
+ * heldCarts — 부르는 쪽이 이미 맡은 장바구니들. 주면 여기서는 맡지 않는다: 겹쳐 맡으면 몰렸을 때 연결이 모자라 서로 기다린다(§29.11). 의뢰가 그
+ * 밖의 장바구니로 옮겨졌으면(방금 다른 로그인에서 담았다) paying — 잠시 뒤 다시 하면 된다.
  */
 export async function changeSmtCart<T>(
   key: SmtOrderKey,
   work: (tx: Prisma.TransactionClient, order: LockedSmtOrder | null) => Promise<T>,
-  options: { waitSeconds?: number; heldCart?: string } = {},
+  options: { waitSeconds?: number; heldCarts?: readonly string[] } = {},
 ): Promise<{ paying: true } | { paying: false; value: T }> {
+  const { heldCarts, waitSeconds = SMT_PAYING_WAIT_SECONDS } = options;
   for (let attempt = 1; ; attempt += 1) {
-    const seen = await prisma.spSmtOrder.findUnique({ where: key, select: { ctId: true } });
+    const seen = heldCarts === undefined ? await prisma.spSmtOrder.findUnique({ where: key, select: { ctId: true } }) : null;
     const link = seen === null ? null : await smtShopLinkOf(seen);
-    const bucket = link?.state === 'cart' && link.bucket !== options.heldCart ? link.bucket : null;
+    const carts = heldCarts ?? (link?.state === 'cart' ? [link.bucket] : []);
     const run = (): Promise<T> =>
       withSmtOrder(key, (tx, order) => {
-        // 읽고 잠그는 사이 다른 장바구니에 담겼다 — 그 장바구니를 맡고 다시 한다.
-        if (order?.bucket != null && order.bucket !== bucket && order.bucket !== options.heldCart) throw new CartMovedError();
+        if (order?.bucket != null && !carts.includes(order.bucket)) throw new CartMovedError();
         return work(tx, order);
       });
     try {
-      if (bucket === null) return { paying: false, value: await run() };
-      const held = await holdCart(bucket, options.waitSeconds ?? SMT_PAYING_WAIT_SECONDS, run);
+      if (heldCarts !== undefined || carts.length === 0) return { paying: false, value: await run() };
+      const held = await holdCarts(carts, waitSeconds, run);
       return held.held ? { paying: false, value: held.value } : { paying: true };
     } catch (err) {
-      if (!(err instanceof CartMovedError) || attempt >= 5) throw err;
+      if (!(err instanceof CartMovedError)) throw err;
+      if (heldCarts !== undefined) return { paying: true };
+      if (attempt >= 5) throw err; // 그 장바구니를 맡고 다시 한다
     }
   }
 }
@@ -288,7 +298,8 @@ export type SmtOrderResult = { ok: true; ctId: number } | { ok: false; error: Sm
 
 /**
  * 확정한 의뢰를 카트에 담는다(주문서로 가기 직전). ct_select 는 호출자 몫이다 — 여러 건을 한 번에 고른다.
- * 부르는 쪽이 그 장바구니를 맡고(holdCart) 부른다 — 다른 탭에서 그 장바구니를 결제하는 중에 줄을 더하거나 고르면 그 주문에 섞인다.
+ * 부르는 쪽이 장바구니를 맡고(holdCarts) 부른다 — 다른 탭에서 그 장바구니를 결제하는 중에 줄을 더하거나 고르면 그 주문에 섞인다.
+ * heldCarts = 맡은 장바구니들: 담을 장바구니(cartId)와, 의뢰가 지금 담겨 있는 다른 장바구니(loadSmtCarts).
  *  · 금액은 의뢰를 잠근 뒤에 읽은 **지금 확정**이다 — 담는 사이 담당자가 다른 금액으로 다시 확정하거나 풀었으면 그 값을 따른다(§29.10).
  *  · 이미 주문된 의뢰는 거절한다.
  *  · 같은 장바구니에 담겨 있으면 금액 · 요약을 지금 확정으로 맞추고 그 줄을 다시 쓴다.
@@ -297,7 +308,7 @@ export type SmtOrderResult = { ok: true; ctId: number } | { ok: false; error: Sm
  */
 export async function orderSmtOrder(
   orderRowId: bigint,
-  input: { title: string; mbId: string; cartId: string; ip: string },
+  input: { title: string; mbId: string; cartId: string; ip: string; heldCarts: readonly string[] },
   log: FastifyBaseLogger,
 ): Promise<SmtOrderResult> {
   const item = await getSmtAnchorItem();
@@ -336,7 +347,7 @@ export async function orderSmtOrder(
         await tx.spSmtOrder.update({ where: { id: order.id }, data: { ctId, orderedQuoteId: quote.id, assemblyStatus: null } });
         return { ok: true, ctId };
       },
-      { heldCart: input.cartId },
+      { heldCarts: input.heldCarts },
     );
     return done.paying ? { ok: false, error: 'ORDER_PAYING' } : done.value;
   } catch (err) {

@@ -59,7 +59,7 @@ git reset --hard ORIG_HEAD
 
 ## 5. 올린 뒤 확인할 것 — 코어의 훅에 기대는 파일
 
-`samplepcb-web/extend/sp_order_guard.extend.php`(주문의 품목 · 금액 검사, `docs/SMARTSMT_INTEGRATION.md` §29.10)는 코어의 훅 `sql_query_after` 로 `shop/orderformupdate.php` 의 "카트 줄을 주문으로 옮기는 문장"을 알아본다. 코어가 그 문장을 바꾸면 **조용히 걸리지 않는다**(주문은 그대로 된다). 올린 뒤 `cd samplepcb-web-mono-app/e2e && PORTAL_E2E=1 NODE_OPTIONS=--use-system-ca npx vitest run smt-checkout` 가 통과하는지 본다.
+`samplepcb-web/extend/sp_order_guard.extend.php`(주문의 품목 · 금액 검사, `docs/SMARTSMT_INTEGRATION.md` §29.10 · §29.11)는 코어의 훅 `sql_query_after` 로 `shop/orderformupdate.php` 의 "카트 줄을 주문으로 옮기는 문장"을 알아보고, `common_header` · `tail_sub` 훅으로 주문서(`form id="forderform"`)에 숨은 칸을 싣는다. 코어가 이것들을 바꾸면 **조용히 걸리지 않는다**(주문은 그대로 된다). 올린 뒤 `cd samplepcb-web-mono-app/e2e && PORTAL_E2E=1 NODE_OPTIONS=--use-system-ca npx vitest run smt-checkout` 가 통과하는지 본다.
 
 ## 6. 카드 결제를 켜기 전에 — 5.6.54 이상으로 올린다
 

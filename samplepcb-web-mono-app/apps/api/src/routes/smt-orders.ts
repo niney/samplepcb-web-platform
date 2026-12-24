@@ -8,11 +8,11 @@ import {
 } from '@sp/api-contract';
 import type { SmtOrderBatchFailedType, SmtShopOrderState } from '@sp/api-contract';
 import { clientIp } from '../lib/client-ip';
-import { holdCart, selectCartRows } from '../lib/g5-db';
+import { holdCarts, selectCartRows } from '../lib/g5-db';
 import { smartsmtOpenUrl, smartsmtViewLinks } from '../lib/smartsmt-open';
 import { listSmtOrdersOf, loadSmtOrderForCart } from '../lib/smartsmt-orders';
 import { smtQuoteMatchesTracks } from '../lib/smartsmt-pricing';
-import { SMT_PAYING_WAIT_SECONDS, loadSmtShopLinks, orderSmtOrder, smtOrderformUrl } from '../lib/smartsmt-shop-order';
+import { SMT_PAYING_WAIT_SECONDS, loadSmtCarts, loadSmtShopLinks, orderSmtOrder, smtOrderformUrl } from '../lib/smartsmt-shop-order';
 import type { SmtShopLink } from '../lib/smartsmt-shop-order';
 
 // ── /api/smt/orders — 고객 본인의 SMT 의뢰 (docs/SMARTSMT_INTEGRATION.md §10 · §13) ───────────────
@@ -69,7 +69,8 @@ export const smtOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
 
   // 주문 — 확정된 의뢰를 카트에 담고 주문서로 보낸다(부품 BOM 배치 주문과 같은 모양). 의뢰 하나 = 카트 1행.
   // 못 담은 의뢰는 failed 로 알리고 담긴 것만 진행한다. 전부 실패면 409. ct_select 는 담긴 줄 전체를 한 번에 고른다.
-  // 그 장바구니를 맡고 한다(§29.10) — 다른 탭에서 결제를 처리하는 중에 줄을 더하거나 고르면 그 주문에 섞인다.
+  // 그 장바구니를 맡고 한다(§29.10) — 다른 탭에서 결제를 처리하는 중에 줄을 더하거나 고르면 그 주문에 섞인다. 의뢰가 다른 장바구니(다른 로그인)에
+  // 담겨 있으면 그것까지 **한 번에** 맡는다(§29.11).
   fastify.post(
     '/smt/orders/order',
     { schema: { body: SmtOrderBatchBody, response: { 200: SmtOrderBatchResponse, 409: SmtOrderBatchError } } },
@@ -80,8 +81,10 @@ export const smtOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       }
       const failed: SmtOrderBatchFailedType[] = [];
       const ctIds: number[] = [];
-      const placed = await holdCart(cartId, SMT_PAYING_WAIT_SECONDS, async () => {
-        for (const orderId of new Set(request.body.orderIds)) {
+      const orderIds = [...new Set(request.body.orderIds)];
+      const heldCarts = [cartId, ...(await loadSmtCarts(request.user.mbId, orderIds))];
+      const placed = await holdCarts(heldCarts, SMT_PAYING_WAIT_SECONDS, async () => {
+        for (const orderId of orderIds) {
           const found = await loadSmtOrderForCart(request.user.mbId, orderId);
           if (found === null) {
             failed.push({ orderId, error: 'NOT_FOUND' });
@@ -92,7 +95,7 @@ export const smtOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
             failed.push({ orderId, error: 'NOT_CONFIRMED' });
             continue;
           }
-          const result = await orderSmtOrder(found.id, { title: found.title, mbId: request.user.mbId, cartId, ip: clientIp(request) }, request.log);
+          const result = await orderSmtOrder(found.id, { title: found.title, mbId: request.user.mbId, cartId, ip: clientIp(request), heldCarts }, request.log);
           if (result.ok) ctIds.push(result.ctId);
           else failed.push({ orderId, error: result.error });
         }

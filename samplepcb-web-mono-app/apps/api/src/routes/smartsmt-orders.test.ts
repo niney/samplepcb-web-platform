@@ -4,12 +4,12 @@ import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import auth from '../plugins/auth';
 import { downloadFromFileServer } from '../lib/file-server';
-import { holdCart, selectCartRows } from '../lib/g5-db';
+import { holdCarts, selectCartRows } from '../lib/g5-db';
 import type * as G5Db from '../lib/g5-db';
 import { listSmtOrdersOf, loadSmtOrderForCart, loadSmtOrderOf, requestSmtOrder } from '../lib/smartsmt-orders';
 import type * as SmartsmtOrders from '../lib/smartsmt-orders';
 import type { SmtOrderDetail, SmtOrderRow } from '../lib/smartsmt-orders';
-import { loadSmtShopLinks, orderSmtOrder } from '../lib/smartsmt-shop-order';
+import { loadSmtCarts, loadSmtShopLinks, orderSmtOrder } from '../lib/smartsmt-shop-order';
 import type * as SmartsmtShopOrder from '../lib/smartsmt-shop-order';
 import { smtQuoteMatchesTracks } from '../lib/smartsmt-pricing';
 import type { SmtShopLink } from '../lib/smartsmt-shop-order';
@@ -20,7 +20,7 @@ import { smtOrderRoutes } from './smt-orders';
 // 의뢰 읽기 주소 — SmartSMT 서버용(/api/smartsmt/orders…)과 고객용(/api/smt/orders). 조회 · 카트는 흉내로 바꾼다.
 vi.mock('../lib/prisma', () => ({ prisma: {} }));
 vi.mock('../lib/file-server', () => ({ downloadFromFileServer: vi.fn(), uploadToFileServer: vi.fn(), deleteFromFileServer: vi.fn() }));
-vi.mock('../lib/g5-db', async (original) => ({ ...(await original<typeof G5Db>()), selectCartRows: vi.fn(), holdCart: vi.fn() }));
+vi.mock('../lib/g5-db', async (original) => ({ ...(await original<typeof G5Db>()), selectCartRows: vi.fn(), holdCarts: vi.fn() }));
 vi.mock('../lib/smartsmt-orders', async (original) => ({
   ...(await original<typeof SmartsmtOrders>()),
   listSmtOrdersOf: vi.fn(),
@@ -33,6 +33,7 @@ vi.mock('../lib/smartsmt-pricing', () => ({ smtQuoteMatchesTracks: vi.fn() }));
 vi.mock('../lib/smartsmt-shop-order', async (original) => ({
   ...(await original<typeof SmartsmtShopOrder>()),
   loadSmtShopLinks: vi.fn(),
+  loadSmtCarts: vi.fn(),
   orderSmtOrder: vi.fn(),
 }));
 
@@ -44,7 +45,8 @@ const shopLinks = vi.mocked(loadSmtShopLinks);
 const placeOrder = vi.mocked(orderSmtOrder);
 const matchesTracks = vi.mocked(smtQuoteMatchesTracks);
 const selectRows = vi.mocked(selectCartRows);
-const hold = vi.mocked(holdCart);
+const hold = vi.mocked(holdCarts);
+const cartsOf = vi.mocked(loadSmtCarts);
 const download = vi.mocked(downloadFromFileServer);
 const SECRET = 'orders-test-secret-0123456789abcdefghijklmnopqrstu';
 const JWT_SECRET = 'orders-test-jwt-secret-0123456789abcdefghijklmnop';
@@ -100,7 +102,8 @@ beforeEach(() => {
   shopLinks.mockResolvedValue(new Map());
   selectRows.mockResolvedValue(undefined);
   // 장바구니 맡기(§29.10)는 lib/g5-db-cart-lock.test.ts 가 본다 — 기본은 바로 맡는다.
-  hold.mockImplementation(async (_cart, _wait, work) => ({ held: true, value: await work() }));
+  hold.mockImplementation(async (_carts, _wait, work) => ({ held: true, value: await work() }));
+  cartsOf.mockResolvedValue([]);
 });
 afterAll(async () => {
   await app.close();
@@ -577,7 +580,7 @@ describe('고객 본인의 SMT 의뢰 주문 — POST /api/smt/orders/order', ()
     loadForCart.mockResolvedValue(forCart(1n));
     placeOrder.mockImplementation(() => { steps.push('담기'); return Promise.resolve({ ok: true, ctId: 101 }); });
     selectRows.mockImplementation(() => { steps.push('고르기'); return Promise.resolve(undefined); });
-    hold.mockImplementation(async (_cart, _wait, work) => {
+    hold.mockImplementation(async (_carts, _wait, work) => {
       steps.push('맡기');
       const value = await work();
       steps.push('놓기');
@@ -585,7 +588,15 @@ describe('고객 본인의 SMT 의뢰 주문 — POST /api/smt/orders/order', ()
     });
     expect((await order(['o1'])).statusCode).toBe(200);
     expect(steps).toEqual(['맡기', '담기', '고르기', '놓기']);
-    expect(hold.mock.calls[0]?.slice(0, 2)).toEqual([CART, 3]);
+    expect(hold.mock.calls[0]?.slice(0, 2)).toEqual([[CART], 3]);
+
+    // 다른 장바구니(다른 로그인)에 담겨 있는 의뢰가 있으면 그것까지 한 번에 맡는다 — 겹쳐 맡으면 몰렸을 때 멈춘다(§29.11).
+    cartsOf.mockResolvedValue(['2026120100000009']);
+    expect((await order(['o1', 'o1'])).statusCode).toBe(200);
+    expect(cartsOf).toHaveBeenLastCalledWith('hong123', ['o1']);
+    expect(hold.mock.calls[1]?.[0]).toEqual([CART, '2026120100000009']);
+    expect(hold).toHaveBeenCalledTimes(2);
+    expect(placeOrder.mock.calls.at(-1)?.[1]).toMatchObject({ cartId: CART, heldCarts: [CART, '2026120100000009'] });
 
     steps.length = 0;
     hold.mockResolvedValue({ held: false });

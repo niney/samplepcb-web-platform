@@ -6,7 +6,7 @@ import type * as G5Db from './g5-db';
 
 // SmartSMT 의뢰의 주문 전환(docs §13) — 영카트(g5) 접근은 흉내로 바꾸고, 상태 판정(cartStateFromStatus 등)은 진짜를 쓴다.
 const { db, tx, g5, held } = vi.hoisted(() => ({
-  db: { spSmtOrder: { findUnique: vi.fn() }, $transaction: vi.fn() },
+  db: { spSmtOrder: { findUnique: vi.fn(), findMany: vi.fn() }, $transaction: vi.fn() },
   tx: { $queryRaw: vi.fn(), spSmtOrder: { update: vi.fn() }, spSmtQuote: { findUnique: vi.fn() } },
   g5: {
     getCartOrderLinks: vi.fn(),
@@ -18,7 +18,7 @@ const { db, tx, g5, held } = vi.hoisted(() => ({
     deleteQuoteOption: vi.fn(),
     lockCartRow: vi.fn(),
     removeLockedCartRow: vi.fn(),
-    holdCart: vi.fn(),
+    holdCarts: vi.fn(),
     g5ConnOfTx: vi.fn(),
   },
   /** 맡았던 장바구니들. */
@@ -32,6 +32,7 @@ const {
   changeSmtReview,
   isSmtOrderedAlready,
   isSmtOrderedQuote,
+  loadSmtCarts,
   loadSmtShopLinks,
   loadSmtShopOrders,
   orderSmtOrder,
@@ -64,7 +65,7 @@ let row: { id: bigint; orderId: string; ctId: number | null; orderedQuoteId: big
 const setOrder = (over: Partial<NonNullable<typeof row>> = {}): void => {
   row = { id: 7n, orderId: 'O-1', ctId: null, orderedQuoteId: null, latestQuoteId: 70n, ...over };
 };
-const input = { title: 'MULTI_MAIN_REV0', mbId: 'hong123', cartId: CART, ip: '203.0.113.7' };
+const input = { title: 'MULTI_MAIN_REV0', mbId: 'hong123', cartId: CART, ip: '203.0.113.7', heldCarts: [CART] };
 /** 카트 줄 흉내 — 줄 번호 → { od_id, ct_status }. */
 const cartRows = (rows: Record<number, { odId: string; ctStatus: string }>): void => {
   g5.getCartOrderLinks.mockImplementation((ctIds: number[]) =>
@@ -97,8 +98,8 @@ beforeEach(() => {
   g5.removeLockedCartRow.mockResolvedValue(true);
   g5.deleteQuoteOption.mockResolvedValue(undefined);
   g5.g5ConnOfTx.mockReturnValue(CONN);
-  g5.holdCart.mockImplementation(async (bucket: string, _wait: number, work: () => Promise<unknown>) => {
-    held.push(bucket);
+  g5.holdCarts.mockImplementation(async (buckets: string[], _wait: number, work: () => Promise<unknown>) => {
+    held.push(...buckets);
     return { held: true, value: await work() };
   });
   db.spSmtOrder.findUnique.mockImplementation(() => Promise.resolve(row));
@@ -284,23 +285,25 @@ describe('SMT 주문 — 카트에 담기', () => {
     expect(held).toEqual([]);
   });
 
-  it('다른 장바구니에 담겨 있으면 그 장바구니도 맡고, 그 줄을 빼고 지금 장바구니에 새로 담는다', async () => {
+  it('다른 장바구니에 담겨 있으면 그 줄을 빼고 지금 장바구니에 새로 담는다 — 두 장바구니 모두 부르는 쪽이 맡고 있다', async () => {
     cartRows({ 501: { odId: '2026120100000009', ctStatus: '쇼핑' } });
     setOrder({ ctId: 501, orderedQuoteId: 70n });
     g5.insertCartRow.mockResolvedValue(777);
-    expect(await orderSmtOrder(7n, input, log)).toEqual({ ok: true, ctId: 777 });
-    expect(held).toEqual(['2026120100000009']);
+    expect(await orderSmtOrder(7n, { ...input, heldCarts: [CART, '2026120100000009'] }, log)).toEqual({ ok: true, ctId: 777 });
     expect(g5.removeLockedCartRow).toHaveBeenCalledWith(CONN, 501, 'sp-smt-assy', 'smt-7');
     expect(g5.updateCartQuoteRow).not.toHaveBeenCalled();
     expect(tx.spSmtOrder.update).toHaveBeenCalledWith({ where: { id: 7n }, data: { ctId: 777, orderedQuoteId: 70n, assemblyStatus: null } });
+    // 여기서 더 맡지 않는다 — 하나를 쥔 채 또 맡으면 몰렸을 때 서로 기다리다 멈춘다(§29.11).
+    expect(held).toEqual([]);
   });
 
-  it('그 장바구니의 주문을 처리하고 있으면 담지 않는다 — ORDER_PAYING', async () => {
+  it('맡지 않은 장바구니로 그사이 옮겨졌으면 담지 않는다 — ORDER_PAYING, 카트를 건드리지 않는다', async () => {
     cartRows({ 501: { odId: '2026120100000009', ctStatus: '쇼핑' } });
     setOrder({ ctId: 501, orderedQuoteId: 70n });
-    g5.holdCart.mockResolvedValue({ held: false });
     expect(await orderSmtOrder(7n, input, log)).toEqual({ ok: false, error: 'ORDER_PAYING' });
-    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(g5.removeLockedCartRow).not.toHaveBeenCalled();
+    expect(g5.insertCartRow).not.toHaveBeenCalled();
+    expect(held).toEqual([]);
   });
 
   it.each([
@@ -367,11 +370,11 @@ describe('의뢰를 잠그고 바꾸기 (§29.10)', () => {
     cartRows({ 501: { odId: CART, ctStatus: '쇼핑' } });
     setOrder({ ctId: 501 });
     expect(await changeSmtCart({ id: 7n }, work)).toEqual({ paying: false, value: '됨' });
-    expect(g5.holdCart).toHaveBeenLastCalledWith(CART, 3, expect.any(Function));
-    g5.holdCart.mockResolvedValueOnce({ held: false });
+    expect(g5.holdCarts).toHaveBeenLastCalledWith([CART], 3, expect.any(Function));
+    g5.holdCarts.mockResolvedValueOnce({ held: false });
     work.mockClear();
     expect(await changeSmtCart({ id: 7n }, work, { waitSeconds: 10 })).toEqual({ paying: true });
-    expect(g5.holdCart).toHaveBeenLastCalledWith(CART, 10, expect.any(Function));
+    expect(g5.holdCarts).toHaveBeenLastCalledWith([CART], 10, expect.any(Function));
     expect(work).not.toHaveBeenCalled();
   });
 
@@ -383,6 +386,13 @@ describe('의뢰를 잠그고 바꾸기 (§29.10)', () => {
     expect(await changeSmtCart({ id: 7n }, work)).toEqual({ paying: false, value: 'cart' });
     expect(work).toHaveBeenCalledTimes(1);
     expect(held).toEqual([CART]);
+  });
+
+  it('의뢰들이 지금 담겨 있는 장바구니 — 그 회원의 것 가운데 담겨만 있는 것(한꺼번에 담기 전에 맡을 것)', async () => {
+    db.spSmtOrder.findMany.mockResolvedValue([{ ctId: 501 }, { ctId: 502 }, { ctId: 503 }]);
+    cartRows({ 501: { odId: '2026120100000009', ctStatus: '쇼핑' }, 502: { odId: OD, ctStatus: '주문' } });
+    expect(await loadSmtCarts('hong123', ['O-1', 'O-2', 'O-3'])).toEqual(['2026120100000009']);
+    expect(db.spSmtOrder.findMany).toHaveBeenCalledWith({ where: { orderId: { in: ['O-1', 'O-2', 'O-3'] }, ownerMbId: 'hong123', ctId: { not: null } }, select: { ctId: true } });
   });
 });
 
@@ -437,7 +447,7 @@ describe('견적의 확정 바꾸기 (§29.10)', () => {
     change.mockResolvedValue(null);
     expect(await changeSmtReview(7n, 70n, log, change)).toEqual({ ok: false, error: 'CHANGED' });
     expect(g5.removeLockedCartRow).not.toHaveBeenCalled();
-    g5.holdCart.mockResolvedValueOnce({ held: false });
+    g5.holdCarts.mockResolvedValueOnce({ held: false });
     expect(await changeSmtReview(7n, 70n, log, change)).toEqual({ ok: false, error: 'PAYING' });
     row = null;
     expect(await changeSmtReview(7n, 70n, log, change)).toEqual({ ok: false, error: 'GONE' });
