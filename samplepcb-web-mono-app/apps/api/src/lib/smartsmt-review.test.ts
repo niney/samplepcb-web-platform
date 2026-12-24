@@ -411,12 +411,12 @@ describe('SmartSMT 견적서에 확정 금액 채우기', () => {
       for (const broken of [null, 'x', { quote: { lines: 3 } }]) expect(smartsmtAddonDefault(broken, 'QA-03')).toBeNull();
     });
 
-    it('금액으로 켜고 끈 줄은 확정 견적서의 식도 바뀐다 — 다른 줄의 식은 그대로', () => {
+    it('금액을 고친 줄은 확정 견적서의 식 · 단가도 그 금액에 맞는다 — 고치지 않은 줄은 그대로', () => {
       interface Line { code: string; amount: number; formula: string; count: number | null; unit_price: number | null }
       const original = withRates();
       const filled = applySmartsmtReview(original, {
         ...review,
-        lineAmounts: { 'SMT-P03': 0, 'SMT-P04': 0, 'SMT-P06': 10000, 'QA-03': 15000, 'QA-01': 0, 'POST-02': 7000, 'POST-05': 9000, 'JIG-01': 250000 },
+        lineAmounts: { 'SMT-P03': 0, 'SMT-P04': 0, 'SMT-P06': 10000, 'QA-03': 15000, 'QA-01': 0, 'POST-02': 7000, 'POST-05': 9000, 'JIG-01': 180000 },
       }) as unknown as { quote: { lines: Line[] } };
       const line = (code: string): Line => {
         const found = filled.quote.lines.find((entry) => entry.code === code);
@@ -425,13 +425,57 @@ describe('SmartSMT 견적서에 확정 금액 채우기', () => {
       };
       expect(line('QA-03')).toMatchObject({ amount: 15000, formula: '1회/EA × 3,000원 × 5 EA' }); // 켬 — SmartSMT 와 같은 금액
       expect(line('QA-01')).toMatchObject({ amount: 0, formula: '선택 안 함' }); // 끔
-      expect(line('POST-02')).toMatchObject({ amount: 7000, formula: '담당자 확정 금액' }); // 켬 — 기본 금액(5,000)과 다르다
+      expect(line('POST-02')).toMatchObject({ amount: 7000, formula: '담당자 확정 금액', unit_price: null }); // 켬 — 기본 금액(5,000)과 다르다
       expect(line('POST-05')).toMatchObject({ amount: 9000, formula: '담당자 확정 금액' }); // 요율이 없는 줄
-      expect(line('JIG-01')).toMatchObject({ amount: 250000, formula: '1SET × 250,000원 × 1회', count: 1, unit_price: 250000 });
-      // 추가 작업이 아닌 줄 · 금액만 고친 줄은 식을 건드리지 않는다.
-      expect(line('SMT-P06').formula).toBe('');
-      expect(line('SMT-P03').formula).toBe('');
+      expect(line('JIG-01')).toMatchObject({ amount: 180000, formula: '1SET × 180,000원 × 1회', count: 1, unit_price: 180000 }); // 요율은 250,000
+      // 추가 작업이 아닌 줄도 — 전에는 받은 식이 남았다(§30).
+      for (const code of ['SMT-P06', 'SMT-P03']) expect(line(code)).toMatchObject({ formula: '담당자 확정 금액', unit_price: null });
+      const before = (original as unknown as { quote: { lines: Line[] } }).quote.lines;
+      const edited = new Set(['SMT-P03', 'SMT-P04', 'SMT-P06', 'QA-03', 'QA-01', 'POST-02', 'POST-05', 'JIG-01']);
+      const kept = before.filter((entry) => !edited.has(entry.code));
+      expect(kept.length).toBeGreaterThan(5);
+      for (const entry of kept) expect(line(entry.code)).toEqual({ ...entry, status: '' });
       expect(original).toEqual(withRates());
+    });
+
+    // 받은 줄의 모양은 12-24 서버 견적의 것이다(149건).
+    it('고친 견적 줄의 단가 · 식 — 세트 · 1회 줄은 나눠서 다시 적고, 그 밖에는 단가를 비운다. 관리자 반영본도 같다(§30)', () => {
+      const line = (code: string, more: Record<string, unknown>): Record<string, unknown> => ({
+        code, item: code, group: 'X', basis: 'FIXED', count: 1, count_unit: 'LOT', unit_price: null, amount: null, status: '', per_pcba_amount: null, breakdown: [], supply: '', ...more,
+      });
+      const mask = { basis: 'PER_SET', count: 2, count_unit: 'SET', unit_price: 120_000, amount: 240_000, formula: '120,000원 × 2 SET', supply: 'TURNKEY' };
+      const chip = { basis: 'PER_POINT', count: 18, count_unit: '점', amount: 7830, per_pcba_amount: 1566, formula: '(0603 18점 × 87원) × 5 EA', breakdown: [{ size: '0603', count: 18, unit_price: 87, amount: 7830 }] };
+      const envelope = { header: { rates: {} }, quote: { quantity: 5, lines: [
+        line('STN-01', mask),
+        line('SMT-P01', { unit_price: 40_000, amount: 40_000, formula: '1LOT × 40,000원 × 1회' }),
+        line('SMT-P02', { unit_price: 50_000, amount: 50_000, formula: '1LOT × 50,000원 × 1회' }),
+        line('SMT-P06', { basis: 'PER_REEL', count: 10, count_unit: '릴', unit_price: 5000, amount: 50_000, formula: '10릴 × 5,000원 × 1회' }),
+        line('SMT-P03', { basis: 'PER_SLOT', count: null, formula: '피더 슬롯 수 미입력', status: 'UNKNOWN_INPUT' }),
+        line('SMT-M01S', chip),
+        line('SMT-MIN', { amount: 12_000, formula: 'MAX(0, 최소 50,000원 − 실장 38,000원)' }),
+      ] } };
+      const at = (lineAmounts: Record<string, number>): Map<unknown, Record<string, unknown>> => {
+        const edits = { lineAmounts, blockAmounts: {}, partLines: {} };
+        const linesOf = (value: Record<string, unknown>) => (value as unknown as { quote: { lines: Record<string, unknown>[] } }).quote.lines;
+        const sent = linesOf(applySmartsmtReview(envelope, { ...edits, customerNote: '', reviewedAt: '2026-12-24T00:00:00.000Z' }));
+        const shown = linesOf(applySmartsmtDraft(envelope, { input: readSmartsmtSheetInput(envelope), edits, tracked: ['STN-01'] }));
+        for (const [index, entry] of sent.entries()) {
+          for (const key of ['formula', 'unit_price', 'per_pcba_amount', 'breakdown', 'count']) expect(shown[index]?.[key], `${String(entry.code)} ${key}`).toEqual(entry[key]);
+        }
+        return new Map(sent.map((entry) => [entry.code, entry]));
+      };
+
+      const sent = at({ 'STN-01': 198_000, 'SMT-P01': 46_000, 'SMT-P02': 0, 'SMT-P06': 60_000, 'SMT-P03': 35_000, 'SMT-M01S': 10_000, 'SMT-MIN': 10_000 });
+      expect(sent.get('STN-01')).toMatchObject({ amount: 198_000, unit_price: 99_000, count: 2, formula: '99,000원 × 2 SET' });
+      expect(sent.get('SMT-P01')).toMatchObject({ unit_price: 46_000, formula: '1LOT × 46,000원 × 1회' });
+      for (const code of ['SMT-P02', 'SMT-P06', 'SMT-P03', 'SMT-MIN']) expect(sent.get(code), code).toMatchObject({ unit_price: null, formula: '담당자 확정 금액' });
+      expect(sent.get('SMT-M01S')).toMatchObject({ amount: 10_000, unit_price: null, per_pcba_amount: 2000, breakdown: [], formula: '담당자 확정 금액' });
+
+      // 두 장으로 나누어떨어지지 않으면 단가를 만들지 않는다. 받은 금액을 그대로 넣은 것은 고친 것이 아니다.
+      const odd = at({ 'STN-01': 198_001, 'SMT-P01': 40_000, 'SMT-P03': 0 });
+      expect(odd.get('STN-01')).toMatchObject({ amount: 198_001, unit_price: null, formula: '담당자 확정 금액' });
+      expect(odd.get('SMT-P01')).toMatchObject({ unit_price: 40_000, formula: '1LOT × 40,000원 × 1회' });
+      expect(odd.get('SMT-M01S')).toMatchObject(chip);
     });
 
     it('금액 없이 켜져 온 줄(세척 — 요율 미정)에 금액을 넣으면 식이 바뀐다', () => {

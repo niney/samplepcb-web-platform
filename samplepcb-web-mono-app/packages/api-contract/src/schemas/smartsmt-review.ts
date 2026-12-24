@@ -378,6 +378,7 @@ const NITROGEN_LINE = 'SMT-M03';
 const FIXTURE_LINE = 'JIG-01';
 
 const wonText = (value: number): string => value.toLocaleString('ko-KR');
+const fixtureFormula = (unit: number): string => `1SET × ${wonText(unit)}원 × 1회`;
 
 export interface SmartsmtAddonDefault {
   amount: number;
@@ -397,7 +398,7 @@ export function smartsmtAddonDefault(envelope: unknown, code: string): SmartsmtA
 
   if (code === FIXTURE_LINE) {
     const unit = asAmount(rates['tooling.fixture_unit_price']) ?? asAmount(line.unit_price);
-    return unit === null || unit <= 0 ? null : { amount: Math.round(unit), formula: `1SET × ${wonText(unit)}원 × 1회` };
+    return unit === null || unit <= 0 ? null : { amount: Math.round(unit), formula: fixtureFormula(unit) };
   }
   const sets = smartsmtQuoteSets(root);
   if (sets === null) return null;
@@ -422,19 +423,56 @@ export function smartsmtAddonDefault(envelope: unknown, code: string): SmartsmtA
   };
 }
 
-/** 확정 견적서에서, 담당자가 금액으로 켜거나 끈 추가 작업 줄의 식 · 수량을 금액에 맞춘다(끈 줄에 "선택 안 함"이 남지 않게). */
-function applyAddonChoice(line: Json, amount: number, fallback: SmartsmtAddonDefault | null, sets: number | null): void {
-  const perPcba = typeof line.per_pcba_amount === 'number';
-  if (amount === 0) {
-    line.formula = SMARTSMT_LINE_OFF_FORMULA;
-    if (perPcba) line.per_pcba_amount = 0;
-    return;
-  }
-  line.formula = fallback !== null && fallback.amount === amount ? fallback.formula : SMARTSMT_EDITED_FORMULA;
+/** 담당자가 추가 작업 줄에 넣은 금액의 식 — 0 이면 끈 줄, 지그는 1 SET 이라 그 금액이 단가다, SmartSMT 의 금액과 같으면 그 식. 화면과 확정 견적서가 함께 쓴다. */
+export function smartsmtAddonFormula(code: string, amount: number, fallback: SmartsmtAddonDefault | null): string {
+  if (amount === 0) return SMARTSMT_LINE_OFF_FORMULA;
+  if (code === FIXTURE_LINE) return fixtureFormula(amount);
+  return fallback !== null && fallback.amount === amount ? fallback.formula : SMARTSMT_EDITED_FORMULA;
+}
+
+/** 담당자가 금액을 고친 추가 작업 줄의 식 · 단가 · 수량을 금액에 맞춘다(켠 줄에 "선택 안 함"이 남지 않게). */
+function applyAddonChoice(line: Json, code: string, amount: number, fallback: SmartsmtAddonDefault | null): void {
+  line.formula = smartsmtAddonFormula(code, amount, fallback);
+  if (amount === 0) return;
   // 지그는 안 만들 때 0 SET 으로 온다 — 켜면 1 SET.
   if (asAmount(line.count) === 0) line.count = 1;
-  if (line.code === FIXTURE_LINE && asAmount(line.unit_price) === null) line.unit_price = amount;
-  if (perPcba && sets !== null) line.per_pcba_amount = Math.round((amount / sets) * 100) / 100;
+  if (code === FIXTURE_LINE) line.unit_price = amount;
+  else if (line.formula === SMARTSMT_EDITED_FORMULA) line.unit_price = null;
+}
+
+/** 세트 · 1회로 세는 줄의 basis — 금액이 수량 × 단가 그대로라, 고친 금액을 수량으로 나눠 단가를 다시 말할 수 있다. */
+const WHOLE_BASES: ReadonlySet<unknown> = new Set(['PER_SET', 'FIXED']);
+
+/**
+ * 담당자가 금액을 고친 견적 줄의 단가 · 식을 그 금액에 맞춘다(§30) — 고객이 보는 줄에서 "120,000원 × 1 SET"과 127,000원이 어긋나지 않게.
+ *   · 추가 작업 · 검사 줄   켠 금액의 식(applyAddonChoice)
+ *   · 세트 · 1회로 세는 줄  수량으로 나누어떨어지면 그 단가로 — 받은 식에서 단가 글자만 바꾼다("99,000원 × 2 SET")
+ *   · 그 밖의 줄            식은 "담당자 확정 금액", 단가는 비운다 — 점 · 핀 단가를 억지로 만들지 않는다. "미입력" 같은 받은 글도 지워진다
+ * PCBA 당 금액은 다시 나누고, 크기별 내역(breakdown)은 합이 금액과 달라져 비운다. 금액 칸은 부르는 쪽이 적는다.
+ * 확정 견적서(applySmartsmtReview)와 관리자 반영본(applySmartsmtDraft)이 함께 쓴다 — 담당자가 보는 것과 고객이 보는 것이 같다.
+ */
+function explainEditedLine(line: Json, amount: number, envelope: unknown, sets: number | null): void {
+  const received = asAmount(line.amount);
+  if (typeof line.code === 'string' && SMARTSMT_ADDON_LINE_CODES.includes(line.code)) {
+    applyAddonChoice(line, line.code, amount, smartsmtAddonDefault(envelope, line.code));
+  } else {
+    const unit = asAmount(line.unit_price);
+    const count = asAmount(line.count);
+    const told = unit === null ? '' : `${wonText(unit)}원`;
+    const pieces = told === '' || typeof line.formula !== 'string' ? [] : line.formula.split(told);
+    if (
+      WHOLE_BASES.has(line.basis) && unit !== null && count !== null && count > 0 && received === unit * count &&
+      amount > 0 && amount % count === 0 && pieces.length === 2
+    ) {
+      line.unit_price = amount / count;
+      line.formula = pieces.join(`${wonText(amount / count)}원`);
+    } else {
+      line.unit_price = null;
+      line.formula = SMARTSMT_EDITED_FORMULA;
+    }
+  }
+  if (typeof line.per_pcba_amount === 'number' && sets !== null) line.per_pcba_amount = Math.round((amount / sets) * 100) / 100;
+  if (Array.isArray(line.breakdown) && line.breakdown.length > 0) line.breakdown = [];
 }
 
 // ── 확정 금액을 견적서에 채우기 ───────────────────────────────────────────────────────────
@@ -685,7 +723,7 @@ const optionalText = (value: unknown): string | null => (textOf(value) === '' ? 
  *
  * 바뀌는 칸:
  *   quote.lines[].amount · status("")                          줄 금액(고친 값, 없으면 받은 값)
- *   quote.lines[] 가운데 담당자가 켜거나 끈 추가 작업 줄        formula(켠 줄은 식 · 끈 줄은 "선택 안 함") · per_pcba_amount, 지그는 count 1 · unit_price
+ *   quote.lines[] 가운데 담당자가 금액을 고친 줄                formula · unit_price · per_pcba_amount · breakdown 을 그 금액에 맞춘다(explainEditedLine, §30)
  *   quote.subtotals[].amount · known_amount · unknown_count(0)  묶음별 합
  *   quote.integrated.blocks[] (이 주문에서 사는 것)             amount, reason=null, request_status=DONE, valuation=CONFIRMED, completeness=COMPLETE
  *                                                              display_only_unit_price(금액이 바뀌었을 때 — 금액 ÷ 수량)
@@ -702,7 +740,7 @@ const optionalText = (value: unknown): string | null => (textOf(value) === '' ? 
  * 그 밖의 칸(header · estimated_* · 경고 · 가격 없는 부품 줄 …)은 받은 값 그대로다.
  *
  * staff_edits 에는 **받은 값과 달라진, 직접 고친 칸**만 싣는다: PCB 사양 · 줄 금액 · 블록 금액(트랙의 확정가로 채운 PCB · 부품 블록 포함) ·
- * 부품 줄의 수량 · 단가 · 바꾼 부품. 거기서 따라 바뀐 값(소계 · 합계 · 부품 줄 금액)은 싣지 않는다.
+ * 부품 줄의 수량 · 단가 · 바꾼 부품. 거기서 따라 바뀐 값(소계 · 합계 · 부품 줄 금액 · 견적 줄의 단가와 식)은 싣지 않는다.
  * 받은 견적서의 부품이 다른 세트 수로 계산돼 왔으면(qty_mismatch) 줄의 수량 · 단가도 세트 수를 따라 바뀐 값이라 싣지 않는다.
  * 바꾼 부품은 네 칸(품번 · 제조사 · 판매처 · 판매처 번호)의 경로를 **함께** 싣는다 — SmartSMT 는 네 칸이 다 적힌 줄만 작업 화면에 얹는다(§27.1).
  * 그래서 판매처가 그대로인 교체도 판매처 칸이 실린다.
@@ -734,13 +772,10 @@ export function applySmartsmtReview(envelope: unknown, review: SmartsmtReviewToA
       const received = asAmount(entry.amount);
       const lineEdit = review.lineAmounts[entry.code];
       const amount = lineEdit ?? received ?? 0;
-      // 추가 작업 줄을 금액으로 켜거나 껐으면(0 ↔ 금액), 또는 금액 없이 켜져 온 줄(세척 — 요율 미정)에 금액을 넣었으면 식도 맞춘다.
-      // 기본 금액은 받은 견적서(바꾸기 전)로 낸다.
-      const switched = lineEdit !== undefined && (received === null || (lineEdit === 0) !== (received === 0));
-      if (switched && SMARTSMT_ADDON_LINE_CODES.includes(entry.code)) {
-        applyAddonChoice(entry, lineEdit, smartsmtAddonDefault(envelope, entry.code), sets);
+      if (lineEdit !== undefined && lineEdit !== received) {
+        explainEditedLine(entry, lineEdit, envelope, sets);
+        edited(`quote.lines[code=${entry.code}].amount`);
       }
-      if (lineEdit !== undefined && lineEdit !== received) edited(`quote.lines[code=${entry.code}].amount`);
       entry.amount = amount;
       entry.status = '';
       amountOf.set(entry.code, amount);
@@ -923,13 +958,7 @@ export function applySmartsmtDraft(envelope: unknown, draft: SmartsmtDraftToAppl
     const byTrack = tracked.has(entry.code);
     if (edited !== undefined && (edited !== received || byTrack)) {
       const status = typeof entry.status === 'string' ? entry.status : '';
-      const switched = received === null || (edited === 0) !== (received === 0);
-      // 식 — 추가 작업 줄을 켜고 끈 것은 그 식으로, 그 밖에 고친 줄은 견적서의 식이 금액을 설명하지 않는다.
-      if (switched && SMARTSMT_ADDON_LINE_CODES.includes(entry.code)) {
-        applyAddonChoice(entry, edited, smartsmtAddonDefault(envelope, entry.code), sets);
-      } else if (edited !== received) {
-        entry.formula = SMARTSMT_EDITED_FORMULA;
-      }
+      if (edited !== received) explainEditedLine(entry, edited, envelope, sets);
       entry[SMARTSMT_SOURCE_KEY] = { amount: received, status, from: byTrack ? 'track' : 'edit' } satisfies SmartsmtSourceValue;
       entry.amount = edited;
       if (received === null) entry.status = '';

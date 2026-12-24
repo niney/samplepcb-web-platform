@@ -1,4 +1,4 @@
-import { SMARTSMT_ADDON_LINE_CODES, SMARTSMT_EDITED_FORMULA, SMARTSMT_LINE_OFF_FORMULA, smartsmtAddonDefault } from '@sp/api-contract';
+import { SMARTSMT_ADDON_LINE_CODES, SMARTSMT_EDITED_FORMULA, SMARTSMT_LINE_OFF_FORMULA, smartsmtAddonDefault, smartsmtAddonFormula } from '@sp/api-contract';
 import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
 
 // 견적 상세의 「추가 작업 · 검사」 카드 — smteyes Order 화면의 같은 카드("작업 선택 및 상세내역" 체크 10개)를 견적서에서 읽는다
@@ -91,8 +91,6 @@ const ITEMS: readonly { key: string; label: string; kind: SmtAddonKind; codes: r
 
 // 금액이 SMT 조립 묶음에 드는 줄.
 const ELSEWHERE: ReadonlySet<string> = new Set(['SMT-M03', 'JIG-01']);
-/** 담당자가 금액을 넣었는데 기본 금액과 다를 때의 식 — 확정 견적서(계약 applySmartsmtReview)와 같은 글. */
-const EDITED_FORMULA = SMARTSMT_EDITED_FORMULA;
 
 const receivedStateOf = (line: Readonly<Record<string, unknown>>, nitrogen: boolean): SmtAddonState => {
   if (line.code === 'SMT-M03') return nitrogen ? 'selected' : 'off';
@@ -100,6 +98,8 @@ const receivedStateOf = (line: Readonly<Record<string, unknown>>, nitrogen: bool
   if (line.code === 'JIG-01') return (asNumber(line.amount) ?? 0) > 0 ? 'selected' : 'off';
   const formula = asText(line.formula) ?? '';
   if (formula === SMARTSMT_LINE_OFF_FORMULA) return 'off';
+  // 반영본에서 담당자가 금액을 넣은 줄 — 단가가 비어 있다(§30).
+  if (formula === SMARTSMT_EDITED_FORMULA) return (asNumber(line.amount) ?? 0) > 0 ? 'selected' : 'off';
   // 요율이 없는 줄(세척) — 켜면 금액이 비고(UNKNOWN_RATE), 끄면 0원에 설명만 온다.
   if (asNumber(line.unit_price) === null && !formula.includes('×')) {
     return asNumber(line.amount) === null || line.status === 'UNKNOWN_RATE' ? 'selected' : 'off';
@@ -145,7 +145,7 @@ export function readSmtAddons(
     const on = edit > 0;
     return {
       ...base,
-      formula: !on ? SMARTSMT_LINE_OFF_FORMULA : fallback?.amount === edit ? fallback.formula : EDITED_FORMULA,
+      formula: smartsmtAddonFormula(code, edit, fallback),
       state: on ? 'selected' : 'off',
       amount: edit,
       edited: true,

@@ -90,6 +90,12 @@ describe.skipIf(!RUN)('SMT 의뢰의 메탈마스크 — PCB 와 같은 프로�
   /** 지금 견적의 메탈마스크 줄에 박힌 값 · 확정 상태. */
   const reviewOf = async (): Promise<{ status: string; lineAmounts: Record<string, number>; totals: { total: number } } | null> =>
     (await data<{ review: any }>(`/api/admin/smt/quotes/${String(j.quoteRowId)}`)).review;
+  /** 고객에게 가는 확정 견적서의 메탈마스크 줄. */
+  const sentMaskLine = async (): Promise<unknown> => {
+    const row = (await getPrisma().spSmtReview.findUnique({ where: { quoteRefId: j.quoteRowId }, select: { confirmedEnvelope: true } })) as { confirmedEnvelope: unknown };
+    const envelope = (typeof row.confirmedEnvelope === 'string' ? JSON.parse(row.confirmedEnvelope) : row.confirmedEnvelope) as { quote: { lines: { code: string }[] } };
+    return envelope.quote.lines.find((line) => line.code === 'STN-01');
+  };
   const text = async (session: E2eSession, selector = 'main'): Promise<string> => (await session.page.locator(selector).first().innerText()).replace(/\s+/g, ' ');
 
   beforeAll(async () => {
@@ -146,6 +152,8 @@ describe.skipIf(!RUN)('SMT 의뢰의 메탈마스크 — PCB 와 같은 프로�
     // 화면이 다른 값을 보내도 등록한 공급가가 선다.
     expect((await saveSmtReview(j, true, { lineAmounts: { 'STN-01': 1 } })).status).toBe(200);
     expect(await reviewOf()).toMatchObject({ status: 'confirmed', lineAmounts: { 'STN-01': MASK_SUPPLY }, totals: { total: TOTAL_AFTER } });
+    // 고객 견적서의 단가 · 식도 등록한 공급가다 — 받은 120,000원이 남지 않는다(§30).
+    expect(await sentMaskLine()).toMatchObject({ amount: MASK_SUPPLY, unit_price: MASK_SUPPLY, count: 1, formula: '100,000원 × 1 SET' });
   });
 
   step('M04 화면 — 메탈마스크 메뉴에서 Case 를 열어 공급가를 고치면 SMT 견적서 표의 줄이 그 값으로 잠긴다', async () => {
@@ -190,6 +198,8 @@ describe.skipIf(!RUN)('SMT 의뢰의 메탈마스크 — PCB 와 같은 프로�
     await gotoApp(page, `/admin/smt/quotes/${String(j.quoteRowId)}`);
     await page.getByTestId('smt-track-stencil').waitFor();
     expect((await page.getByTestId('smt-track-stencil').innerText()).replace(/\s+/g, ' ')).toContain('90,000원 (공급가');
+    // 관리자 카드의 식도 고객 견적서와 같은 규칙이다(§30).
+    expect((await page.getByTestId('smt-stencil').innerText()).replace(/\s+/g, ' ')).toContain('90,000원 × 1 SET');
     await page.getByTestId('smt-panel-sheet').click();
     await page.getByTestId('smt-track-amount-STN-01').waitFor();
     expect((await page.getByTestId('smt-track-amount-STN-01').innerText()).trim()).toBe('90,000원');
