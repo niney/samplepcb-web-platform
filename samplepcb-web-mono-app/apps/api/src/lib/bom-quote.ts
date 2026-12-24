@@ -3879,6 +3879,154 @@ export function patchNeedsCandidateReprice(
 }
 
 /**
+ * 순수 — 저장 후보를 지금 수량으로 다시 판정해야 하는 행이면 엔진에 보낼 한 줄. 지금 판정이 그대로 맞으면 'current',
+ * 엔진에 물을 재료(componentId · 원본 후보)가 없으면 'unavailable'.
+ */
+function reevaluationOf(
+  item: Pick<BomQuoteItemInputType, 'sourceRow' | 'matchEvidence' | 'selectedOffer'> & { id: string },
+  rowCandidates: StoredCandidateType[],
+  needed: number,
+  usdKrwRate: number | null,
+  procurementMode: BomQuoteProcurementModeType,
+): PendingBatchReevaluation | 'current' | 'unavailable' {
+  const quantityConfirmed = item.sourceRow?.quantityConfirmed === true
+    && rowCandidates.some((candidate) =>
+      candidate.procurementDisposition === 'quantity_confirmation_required'
+      || candidate.quantityResolution === 'missing');
+  if (
+    !quantityConfirmed
+    && !needsEngineProcurementReevaluation(
+      rowCandidates,
+      needed,
+      usdKrwRate,
+      procurementMode,
+    )
+  ) return 'current';
+  const componentId = item.matchEvidence?.componentId
+    ?? (typeof item.sourceRow?.componentId === 'string' ? item.sourceRow.componentId : null);
+  const engineCandidates = collectUniqueEngineCandidates(rowCandidates);
+  if (componentId === null || engineCandidates.length === 0) return 'unavailable';
+  return {
+    itemId: item.id,
+    componentId,
+    needed,
+    requestedOfferKey: item.selectedOffer?.pinned === true ? item.selectedOffer.offerKey : null,
+    identityFallback: item.matchEvidence?.identityFallback ?? false,
+    engineCandidates,
+    procurementDisposition: quantityConfirmed
+      ? 'eligible'
+      : rowCandidates[0]?.procurementDisposition ?? 'eligible',
+    quantityResolution: quantityConfirmed
+      ? 'verified'
+      : rowCandidates[0]?.quantityResolution ?? 'verified',
+    dispositionReasonCodes: quantityConfirmed
+      ? (rowCandidates[0]?.dispositionReasonCodes ?? []).filter(
+          (code) => code !== 'quantity_missing',
+        )
+      : rowCandidates[0]?.dispositionReasonCodes ?? [],
+  };
+}
+
+/** 저장 후보 행 → 견적 행 번호별 후보(기술 순위 순서 그대로). 읽지 못하는 후보는 뺀다. */
+function storedCandidatesByItem(
+  rows: readonly Pick<QuoteCandidateRow, 'quoteItemId' | 'payload'>[],
+): Map<string, StoredCandidateType[]> {
+  const candidates = new Map<string, StoredCandidateType[]>();
+  for (const row of rows) {
+    const parsed = StoredCandidate.safeParse(row.payload);
+    if (!parsed.success) continue;
+    const itemId = String(row.quoteItemId);
+    const current = candidates.get(itemId) ?? [];
+    current.push(parsed.data);
+    candidates.set(itemId, current);
+  }
+  return candidates;
+}
+
+/**
+ * 저장 후보만 지금 필요 수량으로 다시 판정한다 — 행의 선정 · 주문 수량 · 가격은 건드리지 않는다(SMT 부품 진행 건의 복제,
+ * docs/SMARTSMT_INTEGRATION.md §29.8). 후보의 판정은 그것을 받은 수량에서만 쓸 수 있어서(storedEngineDecisionPick), 수량이 바뀐 행은
+ * 후보 서랍에서 고를 수 있는 것이 없다. 공급사에 다시 묻지 않는다 — 저장된 시세로 엔진이 계산만 한다.
+ * 엔진이 답하지 못한 행은 옛 판정 그대로 둔다. 다시 판정이 필요했던 행 수와 고친 행 수를 준다.
+ */
+export async function reevaluateQuoteCandidates(
+  quoteId: bigint,
+  rowIndexes: readonly number[],
+): Promise<{ needed: number; updated: number; errorCodes: string[] }> {
+  const none = { needed: 0, updated: 0, errorCodes: [] };
+  if (rowIndexes.length === 0) return none;
+  const quote = await prisma.spBomQuote.findUnique({
+    where: { id: quoteId },
+    include: { items: { where: { rowIdx: { in: [...rowIndexes] } }, orderBy: { rowIdx: 'asc' } } },
+  });
+  if (quote === null || quote.items.length === 0) return none;
+  const candidates = storedCandidatesByItem(await prisma.spBomQuoteCandidate.findMany({
+    where: { quoteId, quoteItemId: { in: quote.items.map((item) => item.id) } },
+    orderBy: [{ quoteItemId: 'asc' }, { technicalRank: 'asc' }],
+    select: { quoteItemId: true, payload: true },
+  }));
+  const usdKrwRate = quote.usdKrwRateUsed === null ? null : Number(quote.usdKrwRateUsed);
+  const rateSnapshot = BomQuoteExchangeRateSnapshot.safeParse(quote.exchangeRateSnapshot);
+  const procurementMode = quote.procurementMode as BomQuoteProcurementModeType;
+  const pending: PendingBatchReevaluation[] = [];
+  const evidenceOf = new Map<string, BomQuoteMatchEvidenceType | null>();
+  let unavailable = 0;
+  for (const row of quote.items) {
+    const item = toItemDto(row);
+    const rowCandidates = candidates.get(item.id);
+    if (rowCandidates === undefined) continue;
+    const asked = reevaluationOf(item, rowCandidates, neededQty(item.bomQty, quote.setQty, quote.spareQty), usdKrwRate, procurementMode);
+    if (asked === 'current') continue;
+    if (asked === 'unavailable') {
+      unavailable += 1;
+      continue;
+    }
+    pending.push(asked);
+    evidenceOf.set(item.id, item.matchEvidence);
+  }
+  if (pending.length === 0) return { ...none, needed: unavailable };
+  const outcome = await batchReevaluateStoredProcurement(pending, usdKrwRate, rateSnapshot.success ? rateSnapshot.data : null, procurementMode);
+  const done = pending.flatMap((entry) => {
+    const decision = outcome.succeeded.get(entry.itemId);
+    return decision === undefined ? [] : [{ entry, snapshots: decision.snapshots }];
+  });
+  if (done.length > 0) {
+    await prisma.$transaction(async (tx) => {
+      await tx.spBomQuoteCandidate.deleteMany({ where: { quoteId, quoteItemId: { in: done.map(({ entry }) => BigInt(entry.itemId)) } } });
+      const rows = done.flatMap(({ entry, snapshots }) => snapshots.map((candidate) => candidateRowData(quoteId, BigInt(entry.itemId), candidate)));
+      for (let offset = 0; offset < rows.length; offset += CANDIDATE_INSERT_BATCH_SIZE) {
+        await tx.spBomQuoteCandidate.createMany({ data: rows.slice(offset, offset + CANDIDATE_INSERT_BATCH_SIZE) });
+      }
+      for (const { entry, snapshots } of done) {
+        const recommendation = recommendStoredCandidate(snapshots, entry.needed, procurementMode);
+        const recommendedCandidateKey = recommendation?.candidate.candidateKey ?? null;
+        const evidence = evidenceOf.get(entry.itemId) ?? null;
+        await tx.spBomQuoteItem.update({
+          where: { id: BigInt(entry.itemId) },
+          data: {
+            recommendedCandidateKey,
+            ...(evidence === null
+              ? {}
+              : {
+                  matchEvidence: {
+                    ...evidence,
+                    selectionApplicationState: recommendation?.applicationState ?? 'not_selected',
+                    confirmationRequired: recommendation?.confirmationRequired ?? false,
+                    recommendedCandidateKey,
+                    recommendationType: recommendation?.recommendationType ?? 'none',
+                    // 앞 수량으로 견준 절감액 · 필요 수량이다 — 지금 수량의 값이 아니라 지운다.
+                    priceEvidence: null,
+                  } as unknown as Prisma.InputJsonValue,
+                }),
+          },
+        });
+      }
+    }, { maxWait: 10_000, timeout: 60_000 });
+  }
+  return { needed: pending.length + unavailable, updated: done.length, errorCodes: [...outcome.errorCodes] };
+}
+
+/**
  * 수량·환율 변경 시 저장 후보를 sp-engine에서 재평가해 클라이언트 단가 변조를 차단한다.
  * 엔진이 부분/전체로 죽어 있어도(청크 실패·타임아웃·컴포넌트별 오류) 예외를 던지지 않는다 —
  * 실패한 행만 degradeStaleRow로 축퇴시키고 나머지 행 저장은 항상 진행한다(PATCH는 항상 200).
@@ -3901,15 +4049,7 @@ export async function repriceCandidateSelections(
     where: { quoteId, quoteItemId: { in: candidateItemIds } },
     orderBy: [{ quoteItemId: 'asc' }, { technicalRank: 'asc' }],
   });
-  const candidates = new Map<string, StoredCandidateType[]>();
-  for (const row of rows) {
-    const parsed = StoredCandidate.safeParse(row.payload);
-    if (!parsed.success) continue;
-    const itemId = String(row.quoteItemId);
-    const current = candidates.get(itemId) ?? [];
-    current.push(parsed.data);
-    candidates.set(itemId, current);
-  }
+  const candidates = storedCandidatesByItem(rows);
 
   // 1단계 — 재평가가 필요한 행만 모은다. componentId가 없어 애초에 배치에 실을 수 없으면
   // 엔진 호출 없이 바로 축퇴 대상으로 표시한다.
@@ -3920,47 +4060,17 @@ export async function repriceCandidateSelections(
     if (item.id === undefined) continue;
     const rowCandidates = candidates.get(item.id);
     if (rowCandidates === undefined) continue;
-    const needed = neededQty(item.bomQty, setQty, spareQty);
-    const quantityConfirmed = item.sourceRow?.quantityConfirmed === true
-      && rowCandidates.some((candidate) =>
-        candidate.procurementDisposition === 'quantity_confirmation_required'
-        || candidate.quantityResolution === 'missing');
-    if (
-      !quantityConfirmed
-      && !needsEngineProcurementReevaluation(
-        rowCandidates,
-        needed,
-        usdKrwRate,
-        procurementMode,
-      )
-    ) continue;
+    const asked = reevaluationOf(
+      { ...item, id: item.id },
+      rowCandidates,
+      neededQty(item.bomQty, setQty, spareQty),
+      usdKrwRate,
+      procurementMode,
+    );
+    if (asked === 'current') continue;
     itemsNeedingReevaluation.add(item.id);
-    const componentId = item.matchEvidence?.componentId
-      ?? (typeof item.sourceRow?.componentId === 'string' ? item.sourceRow.componentId : null);
-    const engineCandidates = collectUniqueEngineCandidates(rowCandidates);
-    if (componentId === null || engineCandidates.length === 0) {
-      degradedItemIds.add(item.id);
-      continue;
-    }
-    pending.push({
-      itemId: item.id,
-      componentId,
-      needed,
-      requestedOfferKey: item.selectedOffer?.pinned === true ? item.selectedOffer.offerKey : null,
-      identityFallback: item.matchEvidence?.identityFallback ?? false,
-      engineCandidates,
-      procurementDisposition: quantityConfirmed
-        ? 'eligible'
-        : rowCandidates[0]?.procurementDisposition ?? 'eligible',
-      quantityResolution: quantityConfirmed
-        ? 'verified'
-        : rowCandidates[0]?.quantityResolution ?? 'verified',
-      dispositionReasonCodes: quantityConfirmed
-        ? (rowCandidates[0]?.dispositionReasonCodes ?? []).filter(
-            (code) => code !== 'quantity_missing',
-          )
-        : rowCandidates[0]?.dispositionReasonCodes ?? [],
-    });
+    if (asked === 'unavailable') degradedItemIds.add(item.id);
+    else pending.push(asked);
   }
 
   // 2단계 — 50개 컴포넌트 청크로 벌크 재평가(실패는 예외 없이 degradedItemIds 로만 표시).
@@ -6843,6 +6953,21 @@ export interface QuoteSelectionEventInput {
 // 보내면 MariaDB max_allowed_packet을 넘겨 연결이 끊길 수 있어 작은 배치로 나눈다.
 const CANDIDATE_INSERT_BATCH_SIZE = 20;
 
+/** 후보 스냅샷 하나 → 저장할 행. */
+const candidateRowData = (quoteId: bigint, quoteItemId: bigint, candidate: StoredCandidateType): Prisma.SpBomQuoteCandidateCreateManyInput => ({
+  quoteId,
+  quoteItemId,
+  candidateKey: candidate.candidateKey,
+  technicalRank: candidate.technicalRank,
+  status: candidate.status,
+  selectionMode: candidate.selectionMode,
+  safety: candidate.safety,
+  autoEligible: candidate.autoEligible,
+  mpn: candidate.mpn,
+  manufacturerName: candidate.manufacturerName,
+  payload: candidate as Prisma.InputJsonValue,
+});
+
 /** 계산 라인과 견적 합계·보강 상태를 한 트랜잭션으로 영속화한다. */
 export async function persistQuoteComputed<T extends BomQuoteItemInputType>(
   quoteId: bigint,
@@ -6876,21 +7001,13 @@ export async function persistQuoteComputed<T extends BomQuoteItemInputType>(
         }
       }
       if (extra.candidateSnapshots.length > 0) {
-        const candidateRows = extra.candidateSnapshots.map(({ rowIdx, candidate }) => ({
+        const candidateRows = extra.candidateSnapshots.map(({ rowIdx, candidate }) => candidateRowData(
           quoteId,
-          quoteItemId: quoteItemIdByRowIdx.get(rowIdx) ?? (() => {
+          quoteItemIdByRowIdx.get(rowIdx) ?? (() => {
             throw new Error(`BOM quote candidate row ${String(rowIdx)} has no persisted item`);
           })(),
-          candidateKey: candidate.candidateKey,
-          technicalRank: candidate.technicalRank,
-          status: candidate.status,
-          selectionMode: candidate.selectionMode,
-          safety: candidate.safety,
-          autoEligible: candidate.autoEligible,
-          mpn: candidate.mpn,
-          manufacturerName: candidate.manufacturerName,
-          payload: candidate as Prisma.InputJsonValue,
-        }));
+          candidate,
+        ));
         for (let offset = 0; offset < candidateRows.length; offset += CANDIDATE_INSERT_BATCH_SIZE) {
           await tx.spBomQuoteCandidate.createMany({
             data: candidateRows.slice(offset, offset + CANDIDATE_INSERT_BATCH_SIZE),

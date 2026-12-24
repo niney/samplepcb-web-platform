@@ -3,8 +3,8 @@ import type { FastifyBaseLogger } from 'fastify';
 import { Prisma } from '@prisma/client';
 import { SMT_PART_KINDS, SMT_PART_KIND_LABELS, clampPcbProjectName, readSmartsmtPcbSpec, smartsmtPartsQtyMismatch, smartsmtQuoteSets } from '@sp/api-contract';
 import type { AdminSmtPartType, SmtPartBlockReason, SmtPartKind } from '@sp/api-contract';
-import { computeTotals } from '@sp/utils';
-import { filterActiveQuoteItems } from './bom-quote';
+import { computeTotals, neededQty } from '@sp/utils';
+import { filterActiveQuoteItems, reevaluateQuoteCandidates } from './bom-quote';
 import { deleteFromFileServer, downloadFromFileServer, uploadToFileServer } from './file-server';
 import { prisma } from './prisma';
 import { isServiceMbId } from './service-actor';
@@ -705,7 +705,7 @@ async function copyBomCandidates(
 const decimalOrNull = (value: Prisma.Decimal | null | undefined): number | null => (value === null || value === undefined ? null : Number(value));
 
 /** 부품 — 견적서가 가리키는 BOM 견적을 복제한다(견적 줄 · 그 줄의 후보 · 시트 · 활성 분석). 만든 견적 번호를 준다. */
-async function cloneBomPart(order: PartsOrder, source: PartSource): Promise<bigint | null> {
+async function cloneBomPart(order: PartsOrder, source: PartSource, log: FastifyBaseLogger): Promise<bigint | null> {
   if (source.bomQuoteId === null) return null;
   const original = await prisma.spBomQuote.findUnique({
     where: { id: source.bomQuoteId },
@@ -735,8 +735,9 @@ async function cloneBomPart(order: PartsOrder, source: PartSource): Promise<bigi
   const totals = adjusted === 0
     ? { itemsTotal: original.itemsTotal, finalTotal: original.finalTotal, uncostedCount: original.uncostedCount }
     : computeTotals(states.map((state) => ({ included: state.included, lineTotalKrw: state.lineTotalKrw })), original.shippingFee, original.managementFee);
+  const setQty = sets === null ? original.setQty : Math.max(1, sets - original.spareQty);
   const now = new Date();
-  return prisma.$transaction(async (tx) => {
+  const refId = await prisma.$transaction(async (tx) => {
     const quote = await tx.spBomQuote.create({
       data: {
         mbId: SMT_BOM_OWNER_MB_ID,
@@ -748,7 +749,7 @@ async function cloneBomPart(order: PartsOrder, source: PartSource): Promise<bigi
         fileName: original.fileName,
         buildStatus: 'ready',
         procurementMode: original.procurementMode,
-        setQty: sets === null ? original.setQty : Math.max(1, sets - original.spareQty),
+        setQty,
         spareQty: original.spareQty,
         itemsTotal: totals.itemsTotal,
         shippingFee: original.shippingFee,
@@ -807,6 +808,22 @@ async function cloneBomPart(order: PartsOrder, source: PartSource): Promise<bigi
     return quote.id;
     // 후보 payload 가 크다(견적 하나에 수 MB) — 기본 제한 시간(5초)으로는 모자랄 수 있다.
   }, { maxWait: 10_000, timeout: 60_000 });
+  // 필요 수량이 원본과 달라진 행의 후보는 원본의 수량으로 판정한 것이라 고를 수 없다 — 지금 수량으로 다시 판정한다(§29.8).
+  const resized = rows.flatMap((row, index) =>
+    neededQty(states[index]?.bomQty ?? row.bomQty, setQty, original.spareQty) === neededQty(row.bomQty, original.setQty, original.spareQty) ? [] : [row.rowIdx],
+  );
+  await refreshClonedCandidates(refId, resized, log);
+  return refId;
+}
+
+/** 복제한 후보를 진행 건의 수량으로 다시 판정한다. 엔진이 꺼져 있어도 진행 건은 만든다 — 후보는 [공급사 비교]에서 다시 조회할 수 있다. */
+async function refreshClonedCandidates(refId: bigint, rowIndexes: readonly number[], log: FastifyBaseLogger): Promise<void> {
+  try {
+    const { needed, updated, errorCodes } = await reevaluateQuoteCandidates(refId, rowIndexes);
+    if (updated < needed) log.warn({ refId: Number(refId), needed, updated, errorCodes }, 'smartsmt: 부품 후보 일부를 진행 건의 수량으로 다시 판정하지 못했습니다');
+  } catch (err) {
+    log.warn({ err, refId: Number(refId) }, 'smartsmt: 부품 후보를 진행 건의 수량으로 다시 판정하지 못했습니다');
+  }
 }
 
 /** 만든 Case 를 되돌린다(파트 줄을 잇지 못했을 때) — 방금 만든 것만 지운다. */
@@ -942,7 +959,7 @@ export async function createSmtPart(
     await prisma.spSmtPart.deleteMany({ where: { orderRefId: order.id, kind } });
   }
 
-  const refId = kind === 'parts' ? await cloneBomPart(order, source) : await createSpecPart(order, kind, source, log);
+  const refId = kind === 'parts' ? await cloneBomPart(order, source, log) : await createSpecPart(order, kind, source, log);
   if (refId === null) return { ok: false, error: kind === 'parts' ? 'NO_BOM_QUOTE' : 'FILE_COPY_FAILED' };
 
   const made = { kind, refId, quoteRowId: source.quoteRowId, actor };

@@ -7,12 +7,14 @@ import type { BomQuoteItemInputType } from '@sp/api-contract';
 // 두므로, DB·엔진 호출이 필요한 이 스위트는 별도 파일로 분리한다(vi.mock은 파일 전체에 호이스트).
 
 const prismaMocks = vi.hoisted(() => ({
+  quoteFindUnique: vi.fn(),
   candidateFindMany: vi.fn(),
   transaction: vi.fn(),
 }));
 
 vi.mock('./prisma', () => ({
   prisma: {
+    spBomQuote: { findUnique: prismaMocks.quoteFindUnique },
     spBomQuoteCandidate: { findMany: prismaMocks.candidateFindMany },
     $transaction: prismaMocks.transaction,
   },
@@ -24,6 +26,7 @@ import { engineFetch } from './engine-client';
 import {
   patchNeedsCandidateReprice,
   persistQuoteComputed,
+  reevaluateQuoteCandidates,
   repriceCandidateSelections,
   selectEngineMatch,
 } from './bom-quote';
@@ -344,6 +347,86 @@ describe('patchNeedsCandidateReprice', () => {
     expect(patchNeedsCandidateReprice({ setQty: 2 })).toBe(true);
     expect(patchNeedsCandidateReprice({ spareQty: 1 })).toBe(true);
     expect(patchNeedsCandidateReprice({ procurementMode: 'mass' })).toBe(true);
+  });
+});
+
+// ── reevaluateQuoteCandidates ────────────────────────────────────────────────
+
+describe('reevaluateQuoteCandidates — 후보만 지금 수량으로(SMT 부품 진행 건의 복제, §29.8)', () => {
+  const store = () => {
+    const tx = {
+      spBomQuoteCandidate: { deleteMany: vi.fn().mockResolvedValue({}), createMany: vi.fn().mockResolvedValue({}) },
+      spBomQuoteItem: { update: vi.fn().mockResolvedValue({}) },
+    };
+    transactionMock.mockImplementation((run: (client: typeof tx) => unknown) => run(tx));
+    return tx;
+  };
+  /** 6세트로 판정한 후보를 가진 행이 든 견적 — 세트 수만 바꿔 본다. */
+  const quoteOf = (setQty: number, rows: (BomQuoteItemInputType & { id: string })[]) => {
+    prismaMocks.quoteFindUnique.mockResolvedValue({
+      id: 9n, setQty, spareQty: 0, usdKrwRateUsed: null, exchangeRateSnapshot: null, procurementMode: 'sample',
+      items: rows.map((row) => ({
+        ...row, id: BigInt(row.id), quoteId: 9n, partId: null, selectedRfqItemId: null, lineTotalKrw: null, fulfillment: 'normal', fulfillmentOn: null,
+        analysisComponentId: null, searchRequirements: null, createdAt: new Date(0), updatedAt: new Date(0),
+      })),
+    });
+  };
+  const engineAnswers = (...components: unknown[]) =>
+    engineFetchMock.mockResolvedValue(jsonResponse({
+      contract_version: 'supplier-procurement-reevaluation-batch-v1',
+      components,
+    }));
+
+  it('수량이 바뀐 행의 후보를 엔진에 다시 묻고 갈아 끼운다 — 고른 부품 · 가격은 그대로', async () => {
+    const six = buildDecision('component-1', 'MPN-1', 'digikey', 10, 1, 6);
+    quoteOf(101, [autoSelectedItem('1', 0, 'component-1', six, 1)]);
+    mockStoredCandidates([{ id: '1', candidate: firstSnapshot(six) }]);
+    engineAnswers({ component_id: 'component-1', status: 'ok', ...decisionPayloadFor('MPN-1', 'digikey', 10, 1, 101) });
+    const tx = store();
+
+    expect(await reevaluateQuoteCandidates(9n, [0])).toEqual({ needed: 1, updated: 1, errorCodes: [] });
+    expect(requestBody(engineFetchMock.mock.calls[0]?.[1]).components).toMatchObject([{ component_id: 'component-1', required_quantity: 101 }]);
+    expect(tx.spBomQuoteCandidate.deleteMany).toHaveBeenCalledWith({ where: { quoteId: 9n, quoteItemId: { in: [1n] } } });
+    const made = (tx.spBomQuoteCandidate.createMany.mock.calls[0]?.[0] as { data: { candidateKey: string; payload: { procurementDecision: { required_quantity: number } } }[] }).data;
+    expect(made).toHaveLength(1);
+    expect(made[0]?.candidateKey).toBe(six.candidateKey);
+    expect(made[0]?.payload.procurementDecision.required_quantity).toBe(101);
+    // 행에는 추천과 근거만 적는다 — 선정 · 주문 수량 · 구매 조건 칸은 보내지 않는다.
+    const { where, data } = tx.spBomQuoteItem.update.mock.calls[0]?.[0] as { where: unknown; data: Record<string, unknown> };
+    expect(where).toEqual({ id: 1n });
+    expect(Object.keys(data).sort()).toEqual(['matchEvidence', 'recommendedCandidateKey']);
+    expect(data.matchEvidence).toMatchObject({ selectedMpn: 'MPN-1', recommendedCandidateKey: six.candidateKey, selectionApplicationState: 'automatic_selected', priceEvidence: null });
+  });
+
+  it('판정이 지금 수량과 같으면 엔진에 묻지 않는다 · 볼 행이 없으면 DB 도 읽지 않는다', async () => {
+    const six = buildDecision('component-1', 'MPN-1', 'digikey', 10, 1, 6);
+    quoteOf(6, [autoSelectedItem('1', 0, 'component-1', six, 1)]);
+    mockStoredCandidates([{ id: '1', candidate: firstSnapshot(six) }]);
+    expect(await reevaluateQuoteCandidates(9n, [0])).toEqual({ needed: 0, updated: 0, errorCodes: [] });
+    prismaMocks.quoteFindUnique.mockClear();
+    expect(await reevaluateQuoteCandidates(9n, [])).toEqual({ needed: 0, updated: 0, errorCodes: [] });
+    expect(prismaMocks.quoteFindUnique).not.toHaveBeenCalled();
+    expect(engineFetchMock).not.toHaveBeenCalled();
+    expect(transactionMock).not.toHaveBeenCalled();
+  });
+
+  it('엔진이 답하지 못한 행은 옛 후보를 그대로 둔다 — 답한 행만 바꾼다', async () => {
+    const one = buildDecision('component-1', 'MPN-1', 'digikey', 10, 1, 6);
+    const two = buildDecision('component-2', 'MPN-2', 'mouser', 20, 1, 6);
+    quoteOf(101, [autoSelectedItem('1', 0, 'component-1', one, 1), autoSelectedItem('2', 1, 'component-2', two, 1)]);
+    mockStoredCandidates([{ id: '1', candidate: firstSnapshot(one) }, { id: '2', candidate: firstSnapshot(two) }]);
+    engineAnswers(
+      { component_id: 'component-1', status: 'error', error_code: 'boom' },
+      { component_id: 'component-2', status: 'ok', ...decisionPayloadFor('MPN-2', 'mouser', 20, 1, 101) },
+    );
+    const tx = store();
+    expect(await reevaluateQuoteCandidates(9n, [0, 1])).toEqual({ needed: 2, updated: 1, errorCodes: ['boom'] });
+    expect(tx.spBomQuoteCandidate.deleteMany).toHaveBeenCalledWith({ where: { quoteId: 9n, quoteItemId: { in: [2n] } } });
+
+    transactionMock.mockClear();
+    engineFetchMock.mockRejectedValue(new Error('ECONNREFUSED'));
+    expect(await reevaluateQuoteCandidates(9n, [0, 1])).toEqual({ needed: 2, updated: 0, errorCodes: ['batch-request-failed'] });
+    expect(transactionMock).not.toHaveBeenCalled();
   });
 });
 

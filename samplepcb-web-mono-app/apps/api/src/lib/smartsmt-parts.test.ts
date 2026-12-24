@@ -2,10 +2,11 @@ import type { FastifyBaseLogger } from 'fastify';
 import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as Materials from './smartsmt-materials';
+import type * as BomQuote from './bom-quote';
 import type * as SmartsmtShopOrder from './smartsmt-shop-order';
 
 // SMT 의뢰의 이행 파트 — 만들기와 요약(docs §13.6). DB · 파일서버 · 카트는 흉내다.
-const { db, tx, files, shopLink, materials, unconfirm } = vi.hoisted(() => {
+const { db, tx, files, shopLink, materials, unconfirm, reevaluate } = vi.hoisted(() => {
   const updateParts = vi.fn();
   const txMock = {
     $queryRaw: vi.fn(),
@@ -43,6 +44,7 @@ const { db, tx, files, shopLink, materials, unconfirm } = vi.hoisted(() => {
     shopLink: vi.fn(),
     materials: { spec: vi.fn(), bom: vi.fn() },
     unconfirm: vi.fn(),
+    reevaluate: vi.fn(),
   };
 });
 vi.mock('./prisma', () => ({ prisma: db }));
@@ -50,6 +52,8 @@ vi.mock('./file-server', () => ({ downloadFromFileServer: files.download, upload
 vi.mock('./smartsmt-shop-order', async (original) => ({ smtCurrentQuoteOf: (await original<typeof SmartsmtShopOrder>()).smtCurrentQuoteOf, smtShopLinkOf: shopLink }));
 // 보낸 견적 풀기(docs §13.8)는 lib/smartsmt-pricing.test.ts 가 본다 — 여기서는 불렀는지만.
 vi.mock('./smartsmt-pricing', () => ({ unconfirmSmtQuote: unconfirm }));
+// 후보를 다시 판정하는 것(docs §29.8)은 lib/bom-quote-reprice.test.ts 가 본다 — 여기서는 어느 행을 맡겼는지만.
+vi.mock('./bom-quote', async (original) => ({ ...(await original<typeof BomQuote>()), reevaluateQuoteCandidates: reevaluate }));
 // 자재 입고 판정(docs §13.7)은 lib/smartsmt-materials.test.ts 가 본다 — 시킨 파트 읽기만 진짜를 쓴다.
 vi.mock('./smartsmt-materials', async (original) => ({
   ...(await original<typeof Materials>()),
@@ -159,6 +163,7 @@ beforeEach(() => {
   db.spPcbPo.findMany.mockResolvedValue([]);
   db.spPcbPo.count.mockResolvedValue(0);
   db.spSmtPart.update.mockResolvedValue({});
+  reevaluate.mockResolvedValue({ needed: 0, updated: 0, errorCodes: [] });
   db.spSmtPart.updateMany.mockResolvedValue({ count: 1 });
   // 옮기기 직전에 잠그고 읽는 의뢰의 지금 값 — 기본은 처음 읽은 그대로다.
   tx.$queryRaw.mockImplementation(async () => {
@@ -539,6 +544,8 @@ describe('이행 파트 만들기', () => {
     // 산 줄만 센다 — 600 + 1800 + 600. 운송료는 원본 그대로.
     expect(quote).toMatchObject({ itemsTotal: 3000, finalTotal: 6000, shippingFee: 3000, uncostedCount: 0 });
     expect(quote.adminMemo).toContain('4행을 고쳤습니다');
+    // 한 세트 수량이 바뀐 두 행의 후보만 지금 수량으로 다시 판정한다(§29.8).
+    expect(reevaluate).toHaveBeenCalledWith(1800n, [2, 3]);
   });
 
   it('부품 — 견적서의 부품 줄이 다른 세트 수로 왔으면(QTY_MISMATCH) 견적의 세트 수로 다시 센다(§29)', async () => {
@@ -582,6 +589,11 @@ describe('이행 파트 만들기', () => {
     expect(quote).toMatchObject({ setQty: 101, spareQty: 0, itemsTotal: 16_160, finalTotal: 16_160 });
     expect(quote.adminMemo).toContain('101세트로 다시 셌습니다');
     expect((tx.spBomQuoteItem.createMany.mock.calls[0]?.[0] as { data: unknown[] }).data).toMatchObject([{ bomQty: 2, orderQty: 202, lineTotalKrw: 16_160 }]);
+    // 후보는 6세트로 판정한 것이다 — 101세트로 다시 판정한다(§29.8). 엔진이 답하지 않아도 진행 건은 만든다.
+    expect(reevaluate).toHaveBeenCalledWith(1800n, [0]);
+    reevaluate.mockRejectedValueOnce(new Error('engine down'));
+    expect(await createSmtPart(7n, 'parts', 'admin', log)).toMatchObject({ ok: true });
+    expect(log.warn).toHaveBeenCalled();
   });
 
   it('고객이 보내는 메탈마스크 · 줄이 모두 고객 제공인 부품은 시킨 것이 아니다 — 만들지 않는다(§25)', async () => {
