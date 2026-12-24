@@ -286,8 +286,16 @@ export const AdminSmtTrackPrice = z.object({
   amount: z.number().nullable(),
   /** 트랙에 적힌 확정가 그대로 — PCB · 메탈마스크는 부가세 포함, 부품은 부가세 별도. */
   trackPrice: z.number().nullable(),
+  /**
+   * 부품 진행 건의 세트 수가 견적의 세트 수와 다르다(§29) — 그 확정가는 다른 수량의 값이라 쓰지 않는다(state 는 pending). 맞으면 null.
+   */
+  setMismatch: z.object({ caseSets: z.number(), quoteSets: z.number() }).nullable().default(null),
 });
 export type AdminSmtTrackPriceType = z.infer<typeof AdminSmtTrackPrice>;
+
+/** 세트 수가 어긋난 부품 진행 건의 안내 — 확정 단추를 막는 까닭으로 서버와 화면이 같은 글을 쓴다. */
+export const smtSetMismatchText = (mismatch: { caseSets: number; quoteSets: number }): string =>
+  `부품 진행 건은 ${String(mismatch.caseSets)}세트 기준인데 견적은 ${String(mismatch.quoteSets)}세트입니다 — 부품을 [다시 만들기]로 맞춘 뒤 BOM 을 확정해 주세요`;
 
 // ── 관리자 — SMT 생산 (docs §13.7 · §23) ──────────────────────────────────────────────────
 // SMT 생산(조립)은 samplepcb 가 직접 한다 — 협력 트랙이 없어 단계를 의뢰(sp_smt_order.assemblyStatus)에 직접 적는다.

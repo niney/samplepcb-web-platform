@@ -53,6 +53,8 @@ import {
   SmartsmtSheetTotals,
   applySmartsmtTrackAmounts,
   computeSmartsmtSheet,
+  smartsmtPartsQtyMismatch,
+  smtSetMismatchText,
   pickSmartsmtSheetEdits,
   readSmartsmtPartLineEdits,
   readSmartsmtSheetInput,
@@ -339,7 +341,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       const [members, shopOrders, tracks, supply] = await Promise.all([
         existingMemberIds(rows.map((row) => row.ownerMbId), request.log),
         shopOrdersOf(rows, request.log),
-        loadSmtOrderTracks(rows.flatMap((row) => (row.latestQuote === null ? [] : [{ id: row.id, processes: orderedSmtProcesses(row.latestQuote) }]))),
+        loadSmtOrderTracks(rows.flatMap((row) => (row.latestQuote === null ? [] : [{ id: row.id, processes: orderedSmtProcesses(row.latestQuote), sets: row.orderedQuoteId === null ? row.latestQuote.quantity : null }]))),
         Promise.all(
           rows.map(async ({ latestQuote }) =>
             latestQuote === null
@@ -901,6 +903,19 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         smtTrackLineAmountsOf(trackPrices),
       );
       const totals = computeSmartsmtSheet(input, edits);
+      if (request.body.confirm) {
+        // 부품이 다른 세트 수로 계산돼 있으면 확정하지 않는다(§29) — 진행 건이 이어졌으면 그 진행 건의 세트 수를, 아니면 견적서의 표시를 본다.
+        const parts = trackPrices.find((price) => price.kind === 'parts' && price.state !== 'unlinked');
+        const mismatch = parts === undefined && edits.blockAmounts.PARTS === undefined ? smartsmtPartsQtyMismatch(envelope) : null;
+        if (parts?.setMismatch || mismatch !== null) {
+          return reply.status(409).send({
+            error: 'SMT_SET_MISMATCH',
+            message: parts?.setMismatch
+              ? smtSetMismatchText(parts.setMismatch)
+              : `견적서의 부품 금액이 ${String(mismatch?.source ?? '?')}세트 기준입니다(견적은 ${String(mismatch?.assembled ?? '?')}세트) — 부품의 확정 금액을 직접 넣거나 고객에게 견적을 다시 요청해 주세요`,
+          });
+        }
+      }
       if (request.body.confirm && !totals.complete) {
         // 트랙이 아직 값을 정하지 않은 블록은 어디서 정하는지 알린다.
         const waiting = trackPrices.filter((price) => price.state === 'pending' && price.block !== null && totals.unknownBlocks.includes(price.block));

@@ -61,12 +61,12 @@ beforeEach(() => {
 describe('트랙의 금액', () => {
   it('확정 전 — 이어졌지만 금액이 없다. 메탈마스크는 블록이 아니라 견적 줄이다(§19)', async () => {
     expect(await loadSmtTrackPrices(7n)).toEqual([
-      { kind: 'pcb', block: 'PCB', line: null, refId: 21, state: 'pending', amount: null, trackPrice: null },
-      { kind: 'stencil', block: null, line: 'STN-01', refId: 22, state: 'pending', amount: null, trackPrice: null },
-      { kind: 'parts', block: 'PARTS', line: null, refId: 88, state: 'pending', amount: null, trackPrice: null },
+      { kind: 'pcb', block: 'PCB', line: null, refId: 21, state: 'pending', amount: null, trackPrice: null, setMismatch: null },
+      { kind: 'stencil', block: null, line: 'STN-01', refId: 22, state: 'pending', amount: null, trackPrice: null, setMismatch: null },
+      { kind: 'parts', block: 'PARTS', line: null, refId: 88, state: 'pending', amount: null, trackPrice: null, setMismatch: null },
     ]);
     // 시킨 파트는 지금 견적(주문한 견적, 없으면 마지막 견적)의 공정으로 본다.
-    expect(db.spSmtQuote.findUnique).toHaveBeenCalledWith({ where: { id: 71n }, select: { processes: true, metalMaskSupply: true, partsCustomerAll: true } });
+    expect(db.spSmtQuote.findUnique).toHaveBeenCalledWith({ where: { id: 71n }, select: { processes: true, metalMaskSupply: true, partsCustomerAll: true, quantity: true } });
   });
 
   it('고객이 보내는 메탈마스크 · 부품은 트랙 금액이 없다 — 견적서 금액 그대로(§25)', async () => {
@@ -79,9 +79,9 @@ describe('트랙의 금액', () => {
     db.spBomQuote.findUnique.mockResolvedValue({ status: 'answered', confirmedTotal: 15_360 });
     const prices = await loadSmtTrackPrices(7n);
     expect(prices).toEqual([
-      { kind: 'pcb', block: 'PCB', line: null, refId: 21, state: 'confirmed', amount: 88_000, trackPrice: 96_800 },
-      { kind: 'stencil', block: null, line: 'STN-01', refId: 22, state: 'confirmed', amount: 88_000, trackPrice: 96_800 },
-      { kind: 'parts', block: 'PARTS', line: null, refId: 88, state: 'confirmed', amount: 15_360, trackPrice: 15_360 },
+      { kind: 'pcb', block: 'PCB', line: null, refId: 21, state: 'confirmed', amount: 88_000, trackPrice: 96_800, setMismatch: null },
+      { kind: 'stencil', block: null, line: 'STN-01', refId: 22, state: 'confirmed', amount: 88_000, trackPrice: 96_800, setMismatch: null },
+      { kind: 'parts', block: 'PARTS', line: null, refId: 88, state: 'confirmed', amount: 15_360, trackPrice: 15_360, setMismatch: null },
     ]);
     expect(smtTrackAmountsOf(prices)).toEqual({ PCB: 88_000, PARTS: 15_360 });
     expect(smtTrackLineAmountsOf(prices)).toEqual({ 'STN-01': 88_000 });
@@ -91,6 +91,19 @@ describe('트랙의 금액', () => {
     const prices = await loadSmtTrackPrices(7n);
     expect(smtTrackAmountsOf(prices)).toEqual({ PCB: null, PARTS: null });
     expect(smtTrackLineAmountsOf(prices)).toEqual({});
+  });
+
+  it('부품 진행 건의 세트 수가 견적과 다르면 확정가가 있어도 쓰지 않는다 — 주문된 의뢰는 묻지 않는다(§29)', async () => {
+    db.spSmtQuote.findUnique.mockResolvedValue({ processes: ['parts', 'smt'], quantity: 101 });
+    db.spBomQuote.findUnique.mockResolvedValue({ status: 'answered', confirmedTotal: 405_536, setQty: 6, spareQty: 0 });
+    expect(await loadSmtTrackPrices(7n)).toEqual([
+      { kind: 'parts', block: 'PARTS', line: null, refId: 88, state: 'pending', amount: null, trackPrice: null, setMismatch: { caseSets: 6, quoteSets: 101 } },
+    ]);
+    db.spBomQuote.findUnique.mockResolvedValue({ status: 'answered', confirmedTotal: 2_278_542, setQty: 100, spareQty: 1 });
+    expect((await loadSmtTrackPrices(7n))[0]).toMatchObject({ state: 'confirmed', amount: 2_278_542, setMismatch: null });
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ orderedQuoteId: 70n }));
+    db.spBomQuote.findUnique.mockResolvedValue({ status: 'answered', confirmedTotal: 405_536, setQty: 6, spareQty: 0 });
+    expect((await loadSmtTrackPrices(7n))[0]).toMatchObject({ state: 'confirmed', amount: 405_536, setMismatch: null });
   });
 
   it('검토 중에 적어 둔 확정 합계는 초안이다 — 회신 확정(answered) 전에는 쓰지 않는다', async () => {
@@ -130,18 +143,18 @@ describe('목록의 트랙 진행(견적관리, §15)', () => {
     db.spPcbRfq.findMany.mockResolvedValue([]);
   });
   const stepsOf = async (processes: string[] | null = ALL): Promise<unknown> =>
-    (await loadSmtOrderTracks([{ id: 7n, processes }])).get(7n);
+    (await loadSmtOrderTracks([{ id: 7n, processes, sets: 6 }])).get(7n);
 
   it('확정 전은 첫 일이 시작됐는가로 가른다 — PCB 는 협력사 견적요청, 부품은 검토 시작', async () => {
     db.spSmtPart.findMany.mockResolvedValue([part(7n, 'pcb', 21n), part(7n, 'parts', 88n)]);
     db.spOrderSpec.findMany.mockResolvedValue([{ id: 21n, status: 'active', quoteStatus: 'rfq', finalPrice: null }]);
-    db.spBomQuote.findMany.mockResolvedValue([{ id: 88n, status: 'requested', confirmedTotal: null }]);
+    db.spBomQuote.findMany.mockResolvedValue([{ id: 88n, status: 'requested', confirmedTotal: null, setQty: 6, spareQty: 0 }]);
     expect(await stepsOf()).toEqual([
       { kind: 'pcb', step: 'waiting', refId: 21 },
       { kind: 'parts', step: 'waiting', refId: 88 },
     ]);
     db.spPcbRfq.findMany.mockResolvedValue([{ specId: 21n }]);
-    db.spBomQuote.findMany.mockResolvedValue([{ id: 88n, status: 'reviewing', confirmedTotal: 15_360 }]);
+    db.spBomQuote.findMany.mockResolvedValue([{ id: 88n, status: 'reviewing', confirmedTotal: 15_360, setQty: 6, spareQty: 0 }]);
     expect(await stepsOf()).toEqual([
       { kind: 'pcb', step: 'working', refId: 21 },
       { kind: 'parts', step: 'working', refId: 88 },
@@ -151,7 +164,7 @@ describe('목록의 트랙 진행(견적관리, §15)', () => {
   it('확정은 상세의 금액과 같은 판정이다', async () => {
     db.spSmtPart.findMany.mockResolvedValue([part(7n, 'pcb', 21n), part(7n, 'parts', 88n)]);
     db.spOrderSpec.findMany.mockResolvedValue([{ id: 21n, status: 'active', quoteStatus: 'quoted', finalPrice: 96_800 }]);
-    db.spBomQuote.findMany.mockResolvedValue([{ id: 88n, status: 'answered', confirmedTotal: 15_360 }]);
+    db.spBomQuote.findMany.mockResolvedValue([{ id: 88n, status: 'answered', confirmedTotal: 15_360, setQty: 6, spareQty: 0 }]);
     expect(await stepsOf()).toEqual([
       { kind: 'pcb', step: 'confirmed', refId: 21 },
       { kind: 'parts', step: 'confirmed', refId: 88 },
@@ -186,7 +199,7 @@ describe('목록의 트랙 진행(견적관리, §15)', () => {
       { id: 21n, status: 'active', quoteStatus: 'rfq', finalPrice: null },
       { id: 22n, status: 'active', quoteStatus: 'quoted', finalPrice: 1_100 },
     ]);
-    const tracks = await loadSmtOrderTracks([{ id: 7n, processes: ['pcb', 'smt'] }, { id: 8n, processes: ['pcb', 'smt'] }]);
+    const tracks = await loadSmtOrderTracks([{ id: 7n, processes: ['pcb', 'smt'], sets: 6 }, { id: 8n, processes: ['pcb', 'smt'], sets: 6 }]);
     expect(tracks.get(7n)).toEqual([{ kind: 'pcb', step: 'waiting', refId: 21 }]);
     expect(tracks.get(8n)).toEqual([{ kind: 'pcb', step: 'confirmed', refId: 22 }]);
     expect(db.spOrderSpec.findMany).toHaveBeenCalledTimes(1);

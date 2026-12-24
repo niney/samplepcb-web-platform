@@ -387,8 +387,8 @@ describe('SmartSMT 관리자 API — 견적관리 목록', () => {
     });
     expect(items[1]).toMatchObject({ title: 'board_v2', dueOn: null, tracks: [] });
     expect(orderTracks).toHaveBeenCalledWith([
-      { id: 7n, processes: ['pcb', 'parts', 'smt'] },
-      { id: 8n, processes: ['pcb', 'parts', 'stencil', 'smt'] },
+      { id: 7n, processes: ['pcb', 'parts', 'smt'], sets: 20 },
+      { id: 8n, processes: ['pcb', 'parts', 'stencil', 'smt'], sets: 20 },
     ]);
   });
 
@@ -1420,6 +1420,7 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
       state: amount === null ? ('pending' as const) : ('confirmed' as const),
       amount,
       trackPrice: amount,
+      setMismatch: null,
     });
     beforeEach(() => {
       // 이 견적이 의뢰의 지금 견적이다.
@@ -1450,6 +1451,18 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
       expect((draft.json<Body>().data.review as { totals: { unknownBlocks: string[] } }).totals.unknownBlocks).toEqual(['PCB']);
     });
 
+    it('부품 진행 건의 세트 수가 견적과 다르면 확정하지 않는다 — 까닭을 말한다(409, §29). 임시 저장은 된다', async () => {
+      const setMismatch = { caseSets: 6, quoteSets: 101 };
+      trackPrices.mockResolvedValue([track('pcb', 90000), { ...track('parts', null), setMismatch }]);
+      const body = { lineAmounts: { 'SMT-P03': 30000 }, blockAmounts: { SHIPPING: 0, PARTS: 1 } };
+      const refused = await call('PUT', '/smt/quotes/70/review', { body: { ...body, confirm: true } });
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json<{ error: string }>().error).toBe('SMT_SET_MISMATCH');
+      expect(refused.json<{ message: string }>().message).toMatch(/6세트.*101세트/);
+      expect(db.spSmtReview.upsert).not.toHaveBeenCalled();
+      expect((await call('PUT', '/smt/quotes/70/review', { body })).statusCode).toBe(200);
+    });
+
     it('메탈마스크는 확정 전이어도 보낼 수 있다 — 확정되면 그 줄(STN-01)에 그 값을 쓴다(§19)', async () => {
       const mask = (amount: number | null) => ({
         kind: 'stencil' as const,
@@ -1459,6 +1472,7 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
         state: amount === null ? ('pending' as const) : ('confirmed' as const),
         amount,
         trackPrice: amount === null ? null : Math.round(amount * 1.1),
+        setMismatch: null,
       });
       const body = { lineAmounts: { 'SMT-P03': 30000 }, blockAmounts: { SHIPPING: 0 }, confirm: true };
       trackPrices.mockResolvedValue([track('pcb', 90000), mask(null), track('parts', 20000)]);

@@ -1,6 +1,6 @@
-import { BomQuoteSelectedOffer } from '@sp/api-contract';
+import { BomQuoteSelectedOffer, smartsmtLineNcRefs, smartsmtNcOverrides } from '@sp/api-contract';
 import type { BomQuoteSelectedOfferType } from '@sp/api-contract';
-import { pickBreak, stampOrderQty, toKrw } from '@sp/utils';
+import { neededQty, pickBreak, stampOrderQty, toKrw } from '@sp/utils';
 
 // ── 부품 Case 의 줄을 견적서의 부품 줄에 맞춘다 (docs/SMARTSMT_INTEGRATION.md §25) ───────────────────────────
 // 부품 Case 는 SmartSMT 가 만든 BOM 견적(서비스 계정의 초안)의 복제본이다. 고객이 smteyes 에서 줄마다 고친 것 —
@@ -11,6 +11,8 @@ import { pickBreak, stampOrderQty, toKrw } from '@sp/utils';
 //   · 미실장(mount NC) · 수량 0 → 사지 않는다(included false)
 //   · 그 밖에는 주문 수량 = 견적서 줄의 수량(그 줄이 이미 세트 · 예비 · 여유분을 셌다) — 구매 조건의 MOQ · 배수로 올리고 금액을 다시 센다
 //   · 한 세트 수량(bomQty) = 고객이 고친 수량(user_edits.parts_qty_overrides — 원본 행 번호가 키), 없으면 NC 로 뺀 자리만큼 줄인다
+//   · 견적서의 부품 줄이 **다른 세트 수**로 계산돼 왔으면(QTY_MISMATCH, §29) 줄의 수량을 믿지 않는다 — 한 세트 수량 × 견적의 세트 수로 센다.
+//     고른 구매 조건의 재고가 그 수량에 모자라면 가격을 비운다 — BOM 엔진이 수량을 늘릴 때와 같다. 담당자가 다른 후보를 고른다.
 // 견적서에 없는 행(줄 수가 어긋난 견적)은 손대지 않는다. 원래 빼 둔 행(included false)은 다시 넣지 않는다.
 
 type JsonRecord = Record<string, unknown>;
@@ -25,14 +27,14 @@ export interface SmtEnvelopePartLine {
   supply: string | null;
   mount: string | null;
   qty: number | null;
+  /** 이 줄에서 싣지 않는 자리 — 줄이 통째로 미실장이면 전부(계약 smartsmtLineNcRefs). */
+  ncRefs: string[];
 }
 
 /** 견적서에서 고객이 고친 것(user_edits) — 행을 맞추는 데 쓰는 것만. */
 export interface SmtEnvelopeLineEdits {
   /** 원본 BOM 행 번호(문자) → 한 세트 수량. */
   qtyOverrides: ReadonlyMap<string, number>;
-  /** 미실장으로 바꾼 자리(REF). */
-  ncRefs: ReadonlySet<string>;
 }
 
 /** 순수 — 견적서의 PARTS 줄(row_idx 로). 블록 · 줄이 없으면 빈 지도. 같은 row_idx 가 둘이면 앞의 것. */
@@ -40,6 +42,7 @@ export function smtEnvelopePartLines(envelope: unknown): Map<number, SmtEnvelope
   const blocks: unknown = asRecord(asRecord(asRecord(envelope).quote).integrated).blocks;
   const block = asRecord((Array.isArray(blocks) ? blocks : []).find((entry) => asRecord(entry).block === 'PARTS'));
   const lines: unknown = asRecord(block.detail).lines;
+  const overrides = smartsmtNcOverrides(envelope);
   const out = new Map<number, SmtEnvelopePartLine>();
   for (const entry of Array.isArray(lines) ? lines : []) {
     const line = asRecord(entry);
@@ -50,12 +53,13 @@ export function smtEnvelopePartLines(envelope: unknown): Map<number, SmtEnvelope
       supply: typeof line.supply === 'string' ? line.supply : null,
       mount: typeof line.mount === 'string' ? line.mount : null,
       qty: asCount(line.qty),
+      ncRefs: smartsmtLineNcRefs(line, overrides),
     });
   }
   return out;
 }
 
-/** 순수 — 견적서의 user_edits 에서 수량 · NC 를 고친 것. */
+/** 순수 — 견적서의 user_edits 에서 수량을 고친 것. */
 export function smtEnvelopeLineEdits(envelope: unknown): SmtEnvelopeLineEdits {
   const edits = asRecord(asRecord(asRecord(envelope).header).user_edits);
   const qtyOverrides = new Map<string, number>();
@@ -63,8 +67,7 @@ export function smtEnvelopeLineEdits(envelope: unknown): SmtEnvelopeLineEdits {
     const qty = asCount(value);
     if (qty !== null && Number.isInteger(qty)) qtyOverrides.set(key, qty);
   }
-  const ncRefs = new Set(Object.entries(asRecord(edits.nc_overrides)).flatMap(([ref, value]) => (value === true ? [ref] : [])));
-  return { qtyOverrides, ncRefs };
+  return { qtyOverrides };
 }
 
 /** 복제할 원본 행 — 맞추는 데 쓰는 칸만. */
@@ -95,12 +98,25 @@ export interface SmtCloneRowState {
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
-/** 순수 — 원본 행 하나를 견적서의 줄에 맞춘다. */
+/** 순수 — 부품 진행 건의 세트 수가 견적의 세트 수와 다른가(§29). 견적의 세트 수를 모르면 묻지 않는다. 맞으면 null. */
+export const smtBomSetMismatch = (
+  bom: { setQty: number; spareQty: number },
+  quoteSets: number | null,
+): { caseSets: number; quoteSets: number } | null => {
+  const caseSets = bom.setQty + bom.spareQty;
+  return quoteSets === null || quoteSets < 1 || caseSets === quoteSets ? null : { caseSets, quoteSets };
+};
+
+/**
+ * 순수 — 원본 행 하나를 견적서의 줄에 맞춘다.
+ * resizeTo — 견적서의 부품 줄이 다른 세트 수로 계산돼 왔을 때 맞출 세트 수(예비 포함). 줄의 수량 대신 한 세트 수량 × 이 값으로 센다.
+ */
 export function smtCloneRowState(
   row: SmtCloneRowInput,
   line: SmtEnvelopePartLine | undefined,
   edits: SmtEnvelopeLineEdits,
   usdKrwRate: number | null,
+  resizeTo: number | null = null,
 ): SmtCloneRowState {
   const same: SmtCloneRowState = {
     changed: false,
@@ -111,23 +127,27 @@ export function smtCloneRowState(
     selectedOffer: row.selectedOffer,
     lineTotalKrw: row.lineTotalKrw,
   };
-  if (line === undefined || !row.included) return same;
-  if (line.supply === 'CUSTOMER') return { ...same, changed: true, included: false, fulfillment: 'customer_supply' };
-  if (line.mount === 'NC' || line.qty === 0) return { ...same, changed: true, included: false };
+  if (!row.included || (line === undefined && resizeTo === null)) return same;
+  if (line?.supply === 'CUSTOMER') return { ...same, changed: true, included: false, fulfillment: 'customer_supply' };
+  if (line?.mount === 'NC' || line?.qty === 0) return { ...same, changed: true, included: false };
 
   const refs = textList(asRecord(row.sourceRow).referenceDesignators);
   const override = edits.qtyOverrides.get(String(row.id));
-  const ncCount = refs.filter((ref) => edits.ncRefs.has(ref)).length;
+  const ncCount = refs.filter((ref) => line?.ncRefs.includes(ref)).length;
   const bomQty = override ?? (ncCount > 0 && refs.length === row.bomQty ? Math.max(0, row.bomQty - ncCount) : row.bomQty);
-  if (line.qty === null) return bomQty === row.bomQty ? same : { ...same, changed: true, bomQty };
+  const wanted = resizeTo === null ? (line?.qty ?? null) : neededQty(bomQty, resizeTo, 0);
+  if (wanted === null) return bomQty === row.bomQty ? same : { ...same, changed: true, bomQty };
 
   // 옛 구매 조건에는 offerKey 가 없다(lib/bom-quote.ts legacyCompatibleOffer 와 같이 채워 읽는다). 저장은 원본 칸을 그대로 두고 값만 바꾼다.
   const stored = asRecord(row.selectedOffer);
   const parsed = BomQuoteSelectedOffer.safeParse({ offerKey: null, ...stored });
   const offer: BomQuoteSelectedOfferType | null = parsed.success ? parsed.data : null;
-  const orderQty = Math.max(1, offer === null ? Math.round(line.qty) : stampOrderQty(Math.round(line.qty), offer.moq, offer.orderMultiple));
+  const orderQty = Math.max(1, offer === null ? Math.round(wanted) : stampOrderQty(Math.round(wanted), offer.moq, offer.orderMultiple));
   if (orderQty === row.orderQty) return bomQty === row.bomQty ? same : { ...same, changed: true, bomQty };
   if (offer === null) return { ...same, changed: true, bomQty, orderQty };
+  if (resizeTo !== null && offer.stock !== null && offer.stock < orderQty) {
+    return { ...same, changed: true, bomQty, orderQty, selectedOffer: null, lineTotalKrw: null };
+  }
   // 바뀐 수량의 가격 구간으로 단가를 다시 찍는다(lib/bom-quote.ts recalcItems 와 같은 산수).
   const step = pickBreak(offer.priceBreaks, orderQty);
   const unitPrice = step === null ? offer.unitPrice : step.price;

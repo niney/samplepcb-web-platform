@@ -1,10 +1,11 @@
-import { SMARTSMT_PARTS_BLOCK } from '@sp/api-contract';
+import { SMARTSMT_PARTS_BLOCK, smartsmtLineNcRefs, smartsmtNcOverrides } from '@sp/api-contract';
 import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
 
 // 견적 상세의 「NC」 카드 — smteyes Order 화면의 NC 카드(미실장 · 구매 · 실장비 제외)와 같은 것을 견적서에서 읽는다
 // (docs/SMARTSMT_INTEGRATION.md §12.5).
 //
-// 줄은 PARTS 블록 detail.lines 의 mount=NC(판 11 부터). 그 앞 견적서(판 9)에는 부품 줄이 없어
+// 줄은 PARTS 블록 detail.lines 의 mount=NC(판 11 부터)와, 실장하는 줄에서 일부 자리만 미실장인 것(판 19 는 줄의 nc_refs, 그 앞은
+// 고객이 바꾼 nc_overrides — 계약 smartsmtLineNcRefs, §29). 그 앞 견적서(판 9)에는 부품 줄이 없어
 // input_warnings 의 PART_NC_NOT_BOUGHT 묶음(item_id · ref)으로 REF 만 보인다(품번은 모른다).
 // smteyes 표는 REF · PART(품번 + 제조사) 두 칸이다 — 제조사는 spec 의 ' / ' 앞(smteyes 와 같은 규칙: 'Walsin … / 0.1 µF …').
 // 관리자에게는 두 가지를 더 보인다: 공급처 견적이 있어 부품비에서 뺀 금액(PART_NC_PRICED_BY_SUPPLIER.was_krw),
@@ -19,6 +20,8 @@ export interface SmtNcRow {
   spec: string;
   /** 공급처 견적이 있어 부품비에서 뺀 금액(원). 없으면 null. */
   removedKrw: number | null;
+  /** 같은 줄에서 실장하는 나머지 자리 수 — 줄이 통째로 미실장이면 0. */
+  mountedRefs: number;
 }
 
 export interface SmtNcView {
@@ -81,13 +84,17 @@ export function readSmtNc(envelope: Readonly<Record<string, unknown>>): SmtNcVie
   const priced = new Map(
     warningItems(warnings, 'PART_NC_PRICED_BY_SUPPLIER').map((item) => [refsKey(item.refs), item.wasKrw]),
   );
-  const fromLines = lines.filter((line) => line.mount === 'NC');
+  const overrides = smartsmtNcOverrides(envelope);
+  const fromLines = lines.flatMap((line) => {
+    const refs = smartsmtLineNcRefs(line, overrides);
+    return line.mount === 'NC' || refs.length > 0 ? [{ line, refs }] : [];
+  });
   const rows: SmtNcRow[] =
     fromLines.length > 0
-      ? fromLines.map((line) => {
-          const refs = refsOf(line.refs);
+      ? fromLines.map(({ line, refs }) => {
           const spec = asText(line.spec) ?? '';
-          return { refs, name: asText(line.name) ?? '', maker: makerOf(spec), spec, removedKrw: priced.get(refsKey(refs)) ?? null };
+          const mountedRefs = refsOf(line.refs).length - refs.length;
+          return { refs, name: asText(line.name) ?? '', maker: makerOf(spec), spec, removedKrw: priced.get(refsKey(refs)) ?? null, mountedRefs };
         })
       : warningItems(warnings, 'PART_NC_NOT_BOUGHT').map((item) => ({
           refs: item.refs,
@@ -95,6 +102,7 @@ export function readSmtNc(envelope: Readonly<Record<string, unknown>>): SmtNcVie
           maker: null,
           spec: '',
           removedKrw: priced.get(refsKey(item.refs)) ?? null,
+          mountedRefs: 0,
         }));
   if (rows.length === 0) return null;
 

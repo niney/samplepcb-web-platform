@@ -2,6 +2,7 @@ import { SMT_PART_KINDS } from '@sp/api-contract';
 import type { AdminPcbCaseOrigin, AdminSmtParentType, AdminSmtTagType, SmtPartKind } from '@sp/api-contract';
 import { getCartOrderLinks, getOrderHeadersLite, getOrderInfoByCtId, isPaidOrderLineStatus } from './g5-db';
 import { prisma } from './prisma';
+import { smtBomSetMismatch } from './smartsmt-parts-lines';
 
 // SMT 의뢰의 이행 파트가 보는 "주문" (docs/SMARTSMT_INTEGRATION.md §13.6).
 //
@@ -114,6 +115,16 @@ export async function loadSmtParent(track: SmtPartTrack, refId: bigint): Promise
     ownerMbId: order.ownerMbId,
     ownerName: order.ownerName,
   };
+}
+
+/** 그 BOM 견적이 SMT 의뢰의 부품 진행 건이고 세트 수가 견적과 다르면 두 값(§29). 파트가 아니거나 주문된 의뢰 · 맞는 진행 건은 null. */
+export async function loadSmtSetMismatch(bom: { id: bigint; setQty: number; spareQty: number }): Promise<{ caseSets: number; quoteSets: number } | null> {
+  const part = await prisma.spSmtPart.findFirst({
+    where: { kind: { in: [...KINDS.bom] }, refId: bom.id },
+    select: { order: { select: { orderedQuoteId: true, latestQuote: { select: { quantity: true } } } } },
+  });
+  if (part?.order.orderedQuoteId !== null) return null;
+  return smtBomSetMismatch(bom, part.order.latestQuote?.quantity ?? null);
 }
 
 /**

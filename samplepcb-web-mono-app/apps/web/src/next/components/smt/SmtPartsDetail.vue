@@ -55,6 +55,7 @@ const splitText = computed(() => {
   const split = props.parts.split;
   if (split === null) return null;
   const parts = [`구매 ${String(split.buy.lines)}종 · ${String(split.buy.refs)}개`];
+  if (split.buyNcRefs > 0) parts.push(`구매하는 줄의 미실장 자리 ${String(split.buyNcRefs)}개`);
   if (split.nc.lines > 0) parts.push(`NC ${String(split.nc.lines)}종 · ${String(split.nc.refs)}개(구매 안 함)`);
   if (split.excluded.lines > 0) parts.push(`검색 제외 ${String(split.excluded.lines)}줄(EXCLUDED — 사지 않음)`);
   return `머리의 ${String(props.parts.total.lines)}종 · ${String(props.parts.total.refs)}개 = ${parts.join(' + ')} — REF 수는 PCBA 한 장분.`;

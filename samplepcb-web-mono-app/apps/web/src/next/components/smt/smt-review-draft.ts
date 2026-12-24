@@ -8,6 +8,8 @@ import {
   computeSmartsmtSheet,
   readSmartsmtSheetInput,
   smartsmtLabel,
+  smartsmtPartsQtyMismatch,
+  smtSetMismatchText,
   type AdminSmtReviewType,
   type AdminSmtTrackPriceType,
   type SmartsmtPartLineEdit,
@@ -187,6 +189,16 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
   );
   /** 트랙의 값을 끼운 계산 재료 — 서버가 저장할 때 하는 것과 같다. */
   const applied = computed(() => applySmartsmtTrackAmounts(input.value, edits.value, trackAmounts.value, trackLineAmounts.value));
+  /** 부품이 다른 세트 수로 계산돼 있다(§29) — 확정을 막는 까닭. 진행 건이 이어졌으면 그 진행 건의 세트 수를, 아니면 견적서의 표시를 본다(서버와 같은 판정). */
+  const setMismatchText = computed(() => {
+    if (locked.value) return '';
+    const track = tracks.value.find((row) => row.kind === 'parts' && row.state !== 'unlinked');
+    if (track !== undefined) return track.setMismatch === null ? '' : smtSetMismatchText(track.setMismatch);
+    const mismatch = edits.value.blockAmounts[SMARTSMT_PARTS_BLOCK] === undefined ? smartsmtPartsQtyMismatch(envelope.value) : null;
+    return mismatch === null
+      ? ''
+      : `견적서의 부품 금액이 ${String(mismatch.source ?? '?')}세트 기준입니다(견적은 ${String(mismatch.assembled ?? '?')}세트) — 부품의 확정 금액을 직접 넣거나 고객에게 견적을 다시 요청해 주세요`;
+  });
   /** 그 블록은 트랙이 정하는가 — 입력칸을 잠근다. */
   const isTrackedBlock = (name: string): boolean => name in trackAmounts.value;
   /** 그 견적 줄에 트랙의 확정가가 들어갔는가 — 입력칸을 잠근다. */
@@ -252,6 +264,7 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
       !locked.value &&
       !busy.value &&
       invalidCount.value === 0 &&
+      setMismatchText.value === '' &&
       totals.value.complete &&
       (dirty.value || review.value?.status !== 'confirmed'),
   );
@@ -341,6 +354,7 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
     trackLineAmounts,
     isTrackedLine,
     dirty,
+    setMismatchText,
     emptyItems,
     status,
     saving,

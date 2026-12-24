@@ -51,6 +51,7 @@ const markedText = (): string =>
         <TableRow v-for="(row, index) in nc.rows" :key="index">
           <TableCell>
             <span class="block max-w-64 truncate tabular-nums" :title="row.refs.join(', ')">{{ smtRefsHeadline(row.refs) }}</span>
+            <span v-if="row.mountedRefs > 0" class="text-muted-foreground block text-xs" data-testid="smt-nc-partial">같은 줄의 나머지 {{ row.mountedRefs }}자리는 실장</span>
           </TableCell>
           <TableCell>
             <span class="block font-medium">{{ row.name === '' ? '—' : row.name }}</span>

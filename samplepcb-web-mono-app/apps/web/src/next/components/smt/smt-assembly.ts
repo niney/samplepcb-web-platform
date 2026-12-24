@@ -1,4 +1,4 @@
-import { SMARTSMT_PARTS_BLOCK } from '@sp/api-contract';
+import { SMARTSMT_PARTS_BLOCK, smartsmtLineNcRefs, smartsmtNcOverrides } from '@sp/api-contract';
 import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
 import { smtSourceNote, type SmtSourceNote } from './smt-source';
 
@@ -216,7 +216,9 @@ export function readSmtAssembly(envelope: Readonly<Record<string, unknown>>): Sm
     );
   }
   const points = asNumber(asRecord(asRecord(quote.part_counts).groups).total);
-  const mountedRefs = mounted.reduce((sum, line) => sum + refsOf(line.refs).length, 0);
+  // 실장하는 줄에서 일부 자리만 미실장인 것은 점수에 들지 않는다(§29).
+  const overrides = smartsmtNcOverrides(envelope);
+  const mountedRefs = mounted.reduce((sum, line) => sum + refsOf(line.refs).length - smartsmtLineNcRefs(line, overrides).length, 0);
   if (points !== null && thtRefs > 0 && points === mountedRefs) {
     warnings.push(
       `실장 점수 ${String(points)}점에 수삽 부품 ${String(thtRefs)}개가 들어 있습니다(SMT ${String(points - thtRefs)}점) — 샘플 최소작업비보다 크면 수삽비와 겹칩니다.`,

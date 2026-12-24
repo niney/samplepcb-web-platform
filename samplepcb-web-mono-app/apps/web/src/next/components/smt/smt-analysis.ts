@@ -3,7 +3,9 @@ import {
   SMARTSMT_LOAD_FAILED_LABELS,
   SMARTSMT_PART_MATCH_LABELS,
   readSmartsmtSource,
+  smartsmtEnvelopeVersion,
   smartsmtLabel,
+  unreadSmartsmtDnpMarks,
 } from '@sp/api-contract';
 import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
 import { smtAmount } from './smt-format';
@@ -89,6 +91,7 @@ const CHECK_GROUP: Readonly<Record<string, SmtCheckGroup['key']>> = {
   qty_ref_mismatch: 'BOM',
   bom_section_unknown: 'BOM',
   bom_dnp_marked: 'BOM',
+  bom_dnp_unread: 'BOM',
   bom_placement_mark: 'BOM',
   placement_mark_not_applied: 'BOM',
   kind_says_not_part: 'BOM',
@@ -295,7 +298,9 @@ export function readSmtAnalysis(envelope: Readonly<Record<string, unknown>>): Sm
   const checks = isRecord(quote.checks) ? quote.checks : null;
   const checkWarns = { PCB: 0, BOM: 0, SMT: 0 };
   if (checks !== null) {
-    for (const [key, value] of Object.entries(checks)) {
+    // DNP 칸의 글 가운데 미실장으로 읽지 못한 것(X · 1 …)은 실장 · 구매로 온다 — 어느 줄인지는 견적서에 없어 담당자가 BOM 을 봐야 한다(§29).
+    const unreadDnp = unreadSmartsmtDnpMarks(texts(checks.bom_dnp_marked), smartsmtEnvelopeVersion(envelope));
+    for (const [key, value] of [...Object.entries(checks), ['bom_dnp_unread', unreadDnp] as const]) {
       if (key === 'load_failed') continue;
       const item = checkItem(key, value);
       if (item === null) continue;

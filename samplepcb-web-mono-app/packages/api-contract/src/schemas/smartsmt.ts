@@ -656,7 +656,9 @@ export const SMARTSMT_CHECK_LABELS: Readonly<Record<string, { label: string; inf
   dup_ref_bom_inline: { label: 'BOM 한 줄 안에서 같은 REF 반복' },
   qty_ref_mismatch: { label: 'BOM 수량과 REF 수가 다름' },
   bom_section_unknown: { label: 'BOM 의 모르는 구획' },
-  bom_dnp_marked: { label: 'DNP 칸에 적힌 글(그 줄은 부품으로 셈)', info: true },
+  bom_dnp_marked: { label: 'DNP 칸에 적힌 글', info: true },
+  // 우리가 가른 것(§29) — bom_dnp_marked 가운데 SmartSMT 가 미실장으로 읽지 못한 글. 견적서의 칸 이름은 아니다.
+  bom_dnp_unread: { label: '미실장으로 읽지 못한 DNP 칸의 글 — 그 줄은 실장으로 셈' },
   bom_placement_mark: { label: 'BOM 에서 찾은 실장 제외 표기', info: true },
   gerber_layer_roles_suspect: { label: '거버 층 역할 오류(구리층 없음 · 솔더마스크나 실크 없음 · 역할 미정 구리 2층 이하)' },
   gerber_drill_coords_missing: { label: '드릴 좌표 파일이 없음' },

@@ -43,6 +43,7 @@ export * from './schemas/admin-mail';
 export * from './schemas/admin-delete-audit';
 export * from './schemas/file-preview';
 export * from './schemas/smartsmt';
+export * from './schemas/smartsmt-part-lines';
 export * from './schemas/smartsmt-review';
 export * from './schemas/smartsmt-orders';
 export * from './schemas/smartsmt-shop-order';

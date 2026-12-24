@@ -3,6 +3,8 @@ import {
   type AdminSmtPartsBomRowType,
   type AdminSmtPartsBomType,
   type SmartsmtPartsBomState,
+  smartsmtLineNcRefs,
+  smartsmtNcOverrides,
 } from '@sp/api-contract';
 import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
 import { smtSourceNote, type SmtSourceNote } from './smt-source';
@@ -31,7 +33,7 @@ export interface SmtPartsCardView {
   /** 'C1, C2 외 140종' — 첫 줄의 REF + 나머지 줄 수. 줄이 없으면 null. */
   headline: string | null;
   /** 실제로 사는 줄(NC · 제외 줄을 뺀 것) · NC 줄 · 제외 줄(PCB 행 등). 부품 줄이 없으면 null. */
-  split: { buy: SmtPartsCount; nc: SmtPartsCount; excluded: SmtPartsCount } | null;
+  split: { buy: SmtPartsCount; /** 사는 줄에서 싣지 않는 자리(§29) — buy.refs 에는 들지 않는다. */ buyNcRefs: number; nc: SmtPartsCount; excluded: SmtPartsCount } | null;
   /** 가격이 없는 실장 줄 — 부품 금액에 들어 있지 않다. names 는 앞 몇 개. */
   unpriced: { lines: number; refs: number; names: string[] };
   /** 실장 줄의 부품 검색 결과(MATCHED · REVIEW · UNMATCHED · NOSTOCK …) 건수 — 줄이 없으면 빈 목록. */
@@ -84,6 +86,9 @@ export function readSmtPartsCard(envelope: Readonly<Record<string, unknown>>): S
   const nc = lines.filter((line) => line.mount === 'NC');
   const excluded = lines.filter((line) => line.mount !== 'NC' && line.match === 'EXCLUDED');
   const buy = lines.filter((line) => line.mount !== 'NC' && line.match !== 'EXCLUDED');
+  // 사는 줄에서 일부 자리만 미실장인 것(§29) — 줄은 사지만 그 자리는 싣지 않는다.
+  const overrides = smartsmtNcOverrides(envelope);
+  const buyNcRefs = buy.reduce((sum, line) => sum + smartsmtLineNcRefs(line, overrides).length, 0);
   const unpricedLines = buy.filter((line) => asNumber(line.amount) === null);
 
   const matchCounts = new Map<string, number>();
@@ -113,7 +118,10 @@ export function readSmtPartsCard(envelope: Readonly<Record<string, unknown>>): S
         : lineCount > 1
           ? `${firstRefs.join(', ')} 외 ${String(lineCount - 1)}종`
           : firstRefs.join(', '),
-    split: lines.length === 0 ? null : { buy: countOf(buy), nc: countOf(nc), excluded: countOf(excluded) },
+    split:
+      lines.length === 0
+        ? null
+        : { buy: { lines: buy.length, refs: countOf(buy).refs - buyNcRefs }, buyNcRefs, nc: countOf(nc), excluded: countOf(excluded) },
     unpriced:
       lines.length > 0
         ? {

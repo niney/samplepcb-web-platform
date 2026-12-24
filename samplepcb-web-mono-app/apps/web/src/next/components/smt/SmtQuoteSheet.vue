@@ -142,6 +142,7 @@ const hasRows = computed(() => props.draft.allRows.length > 0);
     <template #notice>
       <NoticeBand v-if="draft.error !== ''" tone="destructive" role="alert">{{ draft.error }}</NoticeBand>
       <NoticeBand v-else-if="draft.notice !== ''" tone="info" role="status">{{ draft.notice }}</NoticeBand>
+      <NoticeBand v-if="draft.setMismatchText !== ''" tone="warning" data-testid="smt-sheet-set-mismatch">{{ draft.setMismatchText }}.</NoticeBand>
       <NoticeBand v-if="draft.emptyItems.length > 0" tone="warning" data-testid="smt-sheet-empty">
         금액이 비어 있는 항목 {{ draft.emptyItems.length }}건 — {{ draft.emptyItems.join(', ') }}. 모두 채워야 확정할 수 있습니다(받지 않으면 0).
       </NoticeBand>

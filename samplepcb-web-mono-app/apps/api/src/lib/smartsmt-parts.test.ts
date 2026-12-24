@@ -529,6 +529,49 @@ describe('이행 파트 만들기', () => {
     expect(quote.adminMemo).toContain('4행을 고쳤습니다');
   });
 
+  it('부품 — 견적서의 부품 줄이 다른 세트 수로 왔으면(QTY_MISMATCH) 견적의 세트 수로 다시 센다(§29)', async () => {
+    const offer = {
+      supplier: 'unikeyic', supplierSku: 'S', packaging: null, breakQty: 1, unitPrice: 100, currency: 'KRW', unitPriceKrw: 100, moq: 1,
+      orderMultiple: null, stock: 1000, priceBreaks: [{ qty: 1, price: 100 }, { qty: 100, price: 80 }], fetchedAt: '2026-12-24T00:00:00Z', pinned: false,
+    };
+    db.spSmtQuote.findUnique.mockResolvedValue({
+      processes: ['pcb', 'parts', 'stencil', 'smt'], metalMaskSupply: 'TURNKEY', partsCustomerAll: false, quantity: 101, files: null,
+      envelope: JSON.stringify({
+        ...envelope(),
+        quote: {
+          integrated: {
+            blocks: [{
+              block: 'PARTS', quote_ref: '1747', included: true, source_qty: 6, reason: 'QTY_MISMATCH',
+              detail: { qty_mismatch: { assembled_qty: 101, source_qty: 6 }, lines: [{ row_idx: 0, refs: ['U16', 'U20'], qty: 12, supply: 'TURNKEY', mount: 'SMT', nc_refs: [] }] },
+            }],
+          },
+        },
+      }),
+    });
+    db.spBomQuote.findUnique.mockImplementation(({ include }: { include?: unknown }) =>
+      Promise.resolve(
+        include === undefined
+          ? { id: 1747n, mbId: 'apibot' }
+          : {
+              id: 1747n, mbId: 'apibot', sourceKind: 'upload', fileName: 'bom.xlsx', procurementMode: 'mass', setQty: 6, spareQty: 0, itemsTotal: 1200,
+              shippingFee: 0, managementFee: 0, finalTotal: 1200, usdKrwRateUsed: null, exchangeRateSnapshot: null, partnerFxRates: null, uncostedCount: 0,
+              items: [{
+                id: 1n, quoteId: 1747n, analysisComponentId: null, rowIdx: 0, included: true, mpn: 'SN74', sourceSheetIndex: null, bomQty: 2, orderQty: 12,
+                matchStatus: 'auto', matchEvidence: null, searchRequirements: null, selectedOffer: offer, lineTotalKrw: new Prisma.Decimal(1200),
+                fulfillment: 'normal', fulfillmentOn: null, sourceRow: { referenceDesignators: ['U16', 'U20'] },
+              }],
+              sheets: [],
+            },
+      ),
+    );
+    expect(await createSmtPart(7n, 'parts', 'admin', log)).toMatchObject({ ok: true });
+    const quote = (tx.spBomQuote.create.mock.calls[0]?.[0] as { data: Record<string, unknown> }).data;
+    // 202개 × 80원(100개 구간).
+    expect(quote).toMatchObject({ setQty: 101, spareQty: 0, itemsTotal: 16_160, finalTotal: 16_160 });
+    expect(quote.adminMemo).toContain('101세트로 다시 셌습니다');
+    expect((tx.spBomQuoteItem.createMany.mock.calls[0]?.[0] as { data: unknown[] }).data).toMatchObject([{ bomQty: 2, orderQty: 202, lineTotalKrw: 16_160 }]);
+  });
+
   it('고객이 보내는 메탈마스크 · 줄이 모두 고객 제공인 부품은 시킨 것이 아니다 — 만들지 않는다(§25)', async () => {
     db.spSmtQuote.findUnique.mockResolvedValue({
       processes: ['pcb', 'parts', 'stencil', 'smt'], metalMaskSupply: 'CUSTOMER', partsCustomerAll: true, quantity: 6, files: null, envelope: JSON.stringify(envelope()),
@@ -603,7 +646,7 @@ const behind = (kinds: ('pcb' | 'stencil' | 'parts')[] = ['pcb', 'parts']) =>
   });
 const liveCases = (): void => {
   db.spBomQuote.findUnique.mockImplementation(({ where }: { where: { id: bigint } }) =>
-    Promise.resolve(where.id === 1800n ? { status: 'requested' } : { id: 1747n, mbId: 'apibot' }),
+    Promise.resolve(where.id === 1800n ? { status: 'requested', setQty: 6, spareQty: 0 } : { id: 1747n, mbId: 'apibot' }),
   );
 };
 
@@ -636,6 +679,23 @@ describe('새 견적과 파트', () => {
     // 가져온 견적에는 파일이 없다 — 해시를 견주지 않는다.
     db.spSmtQuote.findUnique.mockResolvedValue(quoteRow({ sha: null }));
     expect((await loadSmtParts(7n)).some((part) => part.stale)).toBe(false);
+  });
+
+  it('부품 줄이 같아도 진행 건의 세트 수가 견적과 다르면 달라진 것이다 — 주문된 의뢰는 묻지 않는다(§29)', async () => {
+    db.spSmtOrder.findUnique.mockResolvedValue(behind(['parts']));
+    // 견적은 101세트인데 부품 줄은 6세트로 계산돼 왔다 — 줄만 견주면 같다.
+    db.spSmtQuote.findUnique.mockResolvedValue({ ...quoteRow(), quantity: 101 });
+    db.spSmtQuote.findMany.mockImplementation(({ select }: { select: Record<string, unknown> }) =>
+      Promise.resolve(select.envelope === true ? [{ id: 70n, ...quoteRow() }] : [{ id: 71n }, { id: 70n }]),
+    );
+    liveCases();
+    const stale = async () => (await loadSmtParts(7n)).filter((part) => part.stale).map((part) => part.kind);
+    expect(await stale()).toEqual(['parts']);
+    // 이미 이 견적으로 이어 둔 진행 건도 알린다(고치기 전에 만들어진 것).
+    db.spSmtOrder.findUnique.mockResolvedValue({ ...behind(['parts']), parts: [{ id: 1n, kind: 'parts', refId: 1800n, quoteRefId: 71n }] });
+    expect(await stale()).toEqual(['parts']);
+    db.spSmtOrder.findUnique.mockResolvedValue({ ...behind(['parts']), orderedQuoteId: 71n });
+    expect(await stale()).toEqual([]);
   });
 
   it('다시 만들기 — 옛 Case 를 지우고 지금 견적으로 만든다', async () => {

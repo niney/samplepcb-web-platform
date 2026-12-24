@@ -82,6 +82,17 @@ describe('견적서 읽기', () => {
     expect(readSmtWorkSheet(envelope, 6).parts.map((row) => [row.refs, row.ncRefs])).toEqual([[['U16', 'U20'], ['U20']], [['C1'], []]]);
   });
 
+  it('판 19 — 줄의 nc_refs 를 따른다. 고객이 바꾼 기록이 없어도, 비어 있어도 그 값이 최종이다(§29)', () => {
+    const sheetOf = (nc_refs: unknown, nc_overrides: Record<string, boolean> = {}) =>
+      readSmtWorkSheet(
+        { header: { user_edits: { nc_overrides } }, quote: { integrated: { blocks: [{ block: 'PARTS', detail: { lines: [{ refs: ['U16', 'U20'], mount: 'SMT', nc_refs }] } }] } } },
+        6,
+      ).parts[0]?.ncRefs;
+    expect(sheetOf(['U20'])).toEqual(['U20']);
+    expect(sheetOf([], { U20: true })).toEqual([]);
+    expect(sheetOf(['ZZ9'])).toEqual([]);
+  });
+
   it('모르는 모양 — 비우고, 작업수량은 견적의 수량으로 읽는다', () => {
     expect(readSmtWorkSheet(null, 20)).toEqual({ sets: 20, sides: null, maskSets: null, parts: [] });
     expect(readSmtWorkSheet({ header: { assembly_sides: 'TOP' }, quote: { integrated: { blocks: 'x' } } }, null)).toEqual({ sets: null, sides: null, maskSets: null, parts: [] });

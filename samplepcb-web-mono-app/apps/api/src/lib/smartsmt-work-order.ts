@@ -1,17 +1,16 @@
-import { smtWorkNeedsNote } from '@sp/api-contract';
+import { smartsmtLineNcRefs, smartsmtNcOverrides, smtWorkNeedsNote } from '@sp/api-contract';
 import type { AdminSmtSuppliedType, AdminSmtWorkLineType, AdminSmtWorkNcLineType, AdminSmtWorkProgressType, SmtWorkLineState } from '@sp/api-contract';
 import { filterActiveQuoteItems } from './bom-quote';
 import { prisma } from './prisma';
 import { requestedSmtKinds } from './smartsmt-materials';
-import { smtEnvelopeLineEdits } from './smartsmt-parts-lines';
 import { SMT_SUPPLY_SELECT, isSmtAssembled, loadSmtSupplied, orderedSmtProcesses } from './smartsmt-supplied';
 
 // ── SMT 작업지시서 — 줄 만들기와 확인 세기 (docs/SMARTSMT_INTEGRATION.md §23.6) ──────────────────────────
 // 무엇을 몇 개 실장하는가는 주문한 견적서의 부품 줄(PARTS 블록 detail.lines)이 정한다. 그 줄을 부품 Case(BOM 견적의 복제본)의 행에 잇고,
 // 그 행의 발주 품목에서 구매수량 · 구매처 · 단가를 읽는다 — SmartSMT 는 이 값을 모른다(양식 0.1 의 「없음」 칸).
 //   · 미실장(NC) 줄은 챙길 자재가 없어 확인하지 않는다 — 어느 자리를 비우는지 알리려고 따로 싣는다. BOM 의 빈 줄(이름도 REF 도 없다)은 뺀다.
-//   · 고객이 자리 하나만 미실장으로 바꾼 것(user_edits.nc_overrides)은 줄의 refs · mount 에 드러나지 않는다 — 그 자리를 빼고 소요를 세고,
-//     뺀 자리는 미실장 줄로 따로 적는다. 줄의 qty 로는 세지 않는다(최소 주문 수량이 섞여 있다).
+//   · 한 줄에서 일부 자리만 미실장인 것은 줄의 refs · mount 에 드러나지 않는다(판 19 는 nc_refs, 그 앞은 user_edits.nc_overrides — §29) —
+//     그 자리를 빼고 소요를 세고, 뺀 자리는 미실장 줄로 따로 적는다. 줄의 qty 로는 세지 않는다(최소 주문 수량이 섞여 있다).
 //   · 구매에서 뺐는데(EXCLUDED) 미실장으로 오지 않은 줄은 「실장 여부 확인」을 붙인다(checkMount) — BOM 의 NC · DNP 표시가 이렇게 온다.
 //     정말 끼우는 부품(소켓 · 나사)도 섞여 있어 세는 수에서 빼지 않는다.
 //   · 양식에는 부품만 있지만 PCB · 메탈마스크도 함께 확인한다 — 조립에 똑같이 필요하다.
@@ -31,7 +30,7 @@ const firstText = (...texts: readonly string[]): string => texts.find((text) => 
 export interface SmtSheetPart {
   /** BOM 의 자리 전부 — 부품 Case 의 행과 잇는 데 쓴다. 실장하는 자리는 ncRefs 를 뺀 것이다. */
   refs: string[];
-  /** 그 가운데 고객이 미실장으로 바꾼 자리(user_edits.nc_overrides). */
+  /** 그 가운데 싣지 않는 자리(계약 smartsmtLineNcRefs) — 줄이 통째로 미실장이면 전부. */
   ncRefs: string[];
   name: string;
   mpn: string;
@@ -60,7 +59,7 @@ export function readSmtWorkSheet(envelope: unknown, quantity: number | null): Sm
   const block = asRecord((Array.isArray(blocks) ? blocks : []).find((entry) => asRecord(entry).block === 'PARTS'));
   const lines = asRecord(block.detail).lines;
   const sides = header.assembly_sides;
-  const { ncRefs } = smtEnvelopeLineEdits(envelope);
+  const overrides = smartsmtNcOverrides(envelope);
   return {
     sets: asNumber(asRecord(header.quantities).total_set_qty) ?? quantity,
     sides: sides === 'SINGLE' || sides === 'DOUBLE' ? sides : null,
@@ -70,7 +69,7 @@ export function readSmtWorkSheet(envelope: unknown, quantity: number | null): Sm
       const refs = textList(line.refs);
       return {
         refs,
-        ncRefs: refs.filter((ref) => ncRefs.has(ref)),
+        ncRefs: smartsmtLineNcRefs(line, overrides),
         name: asText(line.name),
         mpn: asText(line.mpn),
         mount: asText(line.mount),

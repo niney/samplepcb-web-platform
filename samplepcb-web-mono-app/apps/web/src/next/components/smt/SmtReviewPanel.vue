@@ -39,6 +39,8 @@ const trackRows = computed(() =>
         ? track.kind === 'pcb'
           ? `${money(track.amount ?? 0)} (확정가 ${money(track.trackPrice ?? 0)}, 부가세 포함)`
           : money(track.amount ?? 0)
+        : track.setMismatch !== null
+          ? `${String(track.setMismatch.caseSets)}세트 기준의 진행 건입니다(견적은 ${String(track.setMismatch.quoteSets)}세트) — 다시 만들어 맞춰 주세요`
         : track.state === 'pending'
           ? `확정 전 — ${track.kind === 'pcb' ? 'PCB 진행 건' : '스마트 BOM 진행 건'}에서 가격을 확정해 주세요`
           : '이어진 진행 건 없음 — 견적서 표에서 직접 넣습니다',
@@ -71,6 +73,7 @@ const stateText = computed(() => smtDraftStateText(props.draft));
       </NoticeBand>
       <NoticeBand v-if="draft.error !== ''" tone="destructive" role="alert">{{ draft.error }}</NoticeBand>
       <NoticeBand v-else-if="draft.notice !== ''" tone="info" role="status" data-testid="smt-panel-notice">{{ draft.notice }}</NoticeBand>
+      <NoticeBand v-if="draft.setMismatchText !== ''" tone="warning" data-testid="smt-panel-set-mismatch">{{ draft.setMismatchText }}.</NoticeBand>
       <NoticeBand v-if="draft.emptyItems.length > 0" tone="warning" data-testid="smt-panel-empty">
         금액이 비어 있는 항목 {{ draft.emptyItems.length }}건 — {{ draft.emptyItems.join(', ') }}. 모두 채워야 확정할 수 있습니다.
       </NoticeBand>

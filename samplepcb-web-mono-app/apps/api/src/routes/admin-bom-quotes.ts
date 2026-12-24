@@ -22,6 +22,7 @@ import {
   BomQuoteItemCandidatesResponse,
   BomQuotePrintResponse,
   BomQuoteStatus,
+  smtSetMismatchText,
 } from '@sp/api-contract';
 import type {
   AdminBomQuoteCountsType,
@@ -84,7 +85,7 @@ import {
 } from '../lib/bom-admin-review';
 import { isBomQuoteAdminEditable } from '@sp/utils';
 import { isServiceMbId } from '../lib/service-actor';
-import { SMT_BOM_OWNER_MB_ID, loadSmtParentCtIds, loadSmtTags } from '../lib/smartsmt-part-gate';
+import { SMT_BOM_OWNER_MB_ID, loadSmtParentCtIds, loadSmtSetMismatch, loadSmtTags } from '../lib/smartsmt-part-gate';
 import { unconfirmSmtQuoteOfPart } from '../lib/smartsmt-pricing';
 
 // ── /api/admin/bom-quotes — 고객 BOM 견적요청 검토 (requireAdmin) ─────────────
@@ -821,6 +822,12 @@ export const adminBomQuoteRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
           '검토 시작 후 품목 확인을 마쳐야 고객 회신을 확정할 수 있습니다.',
         ),
       });
+    }
+
+    // SMT 의뢰의 부품 진행 건 — 세트 수가 견적과 다르면 확정해도 쓰이지 않는 금액이다(docs/SMARTSMT_INTEGRATION.md §29).
+    const setMismatch = await loadSmtSetMismatch(quote);
+    if (setMismatch !== null) {
+      return reply.status(409).send({ error: 'SMT_SET_MISMATCH', message: smtSetMismatchText(setMismatch) });
     }
 
     const activeRows = filterActiveQuoteItems(quote.items, quote.sheets);

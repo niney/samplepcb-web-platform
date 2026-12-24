@@ -11,6 +11,7 @@ import type {
 import { splitVatIncluded } from '@sp/utils';
 import { prisma } from './prisma';
 import { requestedSmtKinds } from './smartsmt-materials';
+import { smtBomSetMismatch } from './smartsmt-parts-lines';
 import { SMT_SUPPLY_SELECT, orderedSmtProcesses } from './smartsmt-supplied';
 import type { SmtPartTrack } from './smartsmt-part-gate';
 import { releaseSmtCart, smtShopLinkOf } from './smartsmt-shop-order';
@@ -23,6 +24,7 @@ import { releaseSmtCart, smtShopLinkOf } from './smartsmt-shop-order';
 //   · 메탈마스크(§19)  ← 메탈마스크 Case 의 확정가(finalPrice)의 공급가. 블록이 아니라 견적 줄(STN-01 — 직접공정비라 간접비 · 이윤이 붙는다)이고,
 //     **확정됐을 때만** 그 줄에 넣는다. 확정 전이면 SmartSMT 금액 그대로 견적을 보낼 수 있다.
 // 조립비 · 배송은 SMT 담당자가 견적서 표에서 확인한다(트랙이 정하지 않는다).
+// 부품 진행 건의 세트 수가 견적과 다르면(고객이 수량을 바꾼 직후의 견적서, §29) 그 확정가는 다른 수량의 값이다 — 확정 전으로 본다.
 // 파트가 이어지지 않은 블록(제조 파일 없음 · BOM 견적 없음 · 옛 의뢰)은 트랙이 정하지 않는다 — 전처럼 직접 넣는다.
 //
 // 저장하지 않고 읽는다. 다만 고객에게 보낸 견적(확정)은 금액을 박아 두므로, 그 뒤에 트랙의 값이 바뀌면 보낸 견적을 푼다
@@ -37,22 +39,31 @@ const TARGET_OF: Readonly<Record<SmtPartKind, { block: string | null; line: stri
   parts: { block: 'PARTS', line: null },
 };
 
-type TrackValue = Pick<AdminSmtTrackPriceType, 'state' | 'amount' | 'trackPrice'>;
-const UNLINKED: TrackValue = { state: 'unlinked', amount: null, trackPrice: null };
-const PENDING: TrackValue = { state: 'pending', amount: null, trackPrice: null };
+type TrackValue = Pick<AdminSmtTrackPriceType, 'state' | 'amount' | 'trackPrice' | 'setMismatch'>;
+const UNLINKED: TrackValue = { state: 'unlinked', amount: null, trackPrice: null, setMismatch: null };
+const PENDING: TrackValue = { state: 'pending', amount: null, trackPrice: null, setMismatch: null };
 
 /** 순수 — PCB · 메탈마스크 Case 의 확정가. 상세의 금액과 목록의 진행(§15)이 같은 판정을 쓴다. */
 const pcbTrackValue = (spec: { status: string; quoteStatus: string; finalPrice: number | null } | null | undefined): TrackValue => {
   if (spec?.status !== 'active') return UNLINKED;
   if (spec.quoteStatus !== 'quoted' || spec.finalPrice === null) return PENDING;
   // PCB 트랙의 확정가는 부가세 포함이다 — 견적서의 블록 · 줄은 공급가(부가세 별도)다.
-  return { state: 'confirmed', amount: splitVatIncluded(spec.finalPrice).supply, trackPrice: spec.finalPrice };
+  return { state: 'confirmed', amount: splitVatIncluded(spec.finalPrice).supply, trackPrice: spec.finalPrice, setMismatch: null };
 };
-/** 순수 — BOM 견적의 확정 합계. 고객 회신을 확정한 뒤(answered)의 값만 쓴다 — 검토 중에 적어 둔 값은 초안이다. */
-const bomTrackValue = (bom: { status: string; confirmedTotal: number | null } | null | undefined): TrackValue => {
+const BOM_TRACK_SELECT = { status: true, confirmedTotal: true, setQty: true, spareQty: true } as const;
+/**
+ * 순수 — BOM 견적의 확정 합계. 고객 회신을 확정한 뒤(answered)의 값만 쓴다 — 검토 중에 적어 둔 값은 초안이다.
+ * quoteSets — 견적의 세트 수. 다른 세트 수로 만든 진행 건의 값은 쓰지 않는다(§29). 이미 주문된 의뢰는 null 로 부른다(주문 금액은 정해졌다).
+ */
+const bomTrackValue = (
+  bom: { status: string; confirmedTotal: number | null; setQty: number; spareQty: number } | null | undefined,
+  quoteSets: number | null,
+): TrackValue => {
   if (bom === null || bom === undefined || bom.status === 'canceled') return UNLINKED;
+  const setMismatch = smtBomSetMismatch(bom, quoteSets);
+  if (setMismatch !== null) return { ...PENDING, setMismatch };
   if (bom.status !== 'answered' || bom.confirmedTotal === null) return PENDING;
-  return { state: 'confirmed', amount: bom.confirmedTotal, trackPrice: bom.confirmedTotal };
+  return { state: 'confirmed', amount: bom.confirmedTotal, trackPrice: bom.confirmedTotal, setMismatch: null };
 };
 
 /** 그 의뢰의 지금 견적(주문한 견적, 없으면 마지막 견적)이 시킨 파트의 트랙 금액. */
@@ -63,7 +74,8 @@ export async function loadSmtTrackPrices(orderRowId: bigint): Promise<AdminSmtTr
   });
   if (order === null) return [];
   const quoteRowId = order.orderedQuoteId ?? order.latestQuoteId;
-  const quote = quoteRowId === null ? null : await prisma.spSmtQuote.findUnique({ where: { id: quoteRowId }, select: SMT_SUPPLY_SELECT });
+  const quote = quoteRowId === null ? null : await prisma.spSmtQuote.findUnique({ where: { id: quoteRowId }, select: { ...SMT_SUPPLY_SELECT, quantity: true } });
+  const quoteSets = order.orderedQuoteId === null ? (quote?.quantity ?? null) : null;
   const out: AdminSmtTrackPriceType[] = [];
   for (const kind of requestedSmtKinds(orderedSmtProcesses(quote))) {
     const part = order.parts.find((row) => row.kind === kind);
@@ -72,7 +84,7 @@ export async function loadSmtTrackPrices(orderRowId: bigint): Promise<AdminSmtTr
         ? UNLINKED
         : kind !== 'parts'
           ? pcbTrackValue(await prisma.spOrderSpec.findUnique({ where: { id: part.refId }, select: { status: true, quoteStatus: true, finalPrice: true } }))
-          : bomTrackValue(await prisma.spBomQuote.findUnique({ where: { id: part.refId }, select: { status: true, confirmedTotal: true } }));
+          : bomTrackValue(await prisma.spBomQuote.findUnique({ where: { id: part.refId }, select: BOM_TRACK_SELECT }), quoteSets);
     out.push({ kind, ...TARGET_OF[kind], refId: part === undefined || value.state === 'unlinked' ? null : Number(part.refId), ...value });
   }
   return out;
@@ -84,7 +96,7 @@ export async function loadSmtTrackPrices(orderRowId: bigint): Promise<AdminSmtTr
  * PCB · 메탈마스크 = 협력사 견적요청이 나갔는가(PCB 견적요청의 「요청 대기」와 같은 조건), 부품 = 검토를 시작했는가(BOM 견적관리의 「검토 대기」).
  */
 export async function loadSmtOrderTracks(
-  orders: readonly { id: bigint; processes: Prisma.JsonValue | null }[],
+  orders: readonly { id: bigint; processes: Prisma.JsonValue | null; sets: number | null }[],
 ): Promise<Map<bigint, AdminSmtOrderTrackType[]>> {
   if (orders.length === 0) return new Map();
   const parts = await prisma.spSmtPart.findMany({
@@ -96,12 +108,12 @@ export async function loadSmtOrderTracks(
   const [specs, asked, boms] = await Promise.all([
     prisma.spOrderSpec.findMany({ where: { id: { in: specIds } }, select: { id: true, status: true, quoteStatus: true, finalPrice: true } }),
     prisma.spPcbRfq.findMany({ where: { specId: { in: specIds } }, distinct: ['specId'], select: { specId: true } }),
-    prisma.spBomQuote.findMany({ where: { id: { in: bomIds } }, select: { id: true, status: true, confirmedTotal: true } }),
+    prisma.spBomQuote.findMany({ where: { id: { in: bomIds } }, select: { id: true, ...BOM_TRACK_SELECT } }),
   ]);
-  const trackOf = (kind: SmtPartKind, refId: bigint | undefined): AdminSmtOrderTrackType => {
+  const trackOf = (kind: SmtPartKind, refId: bigint | undefined, sets: number | null): AdminSmtOrderTrackType => {
     const spec = kind !== 'parts' ? specs.find((row) => row.id === refId) : undefined;
     const bom = kind === 'parts' ? boms.find((row) => row.id === refId) : undefined;
-    const { state } = kind !== 'parts' ? pcbTrackValue(spec) : bomTrackValue(bom);
+    const { state } = kind !== 'parts' ? pcbTrackValue(spec) : bomTrackValue(bom, sets);
     if (refId === undefined || state === 'unlinked') return { kind, step: 'unlinked', refId: null };
     if (state === 'confirmed') return { kind, step: 'confirmed', refId: Number(refId) };
     const started = kind !== 'parts' ? asked.some((row) => row.specId === refId) : bom?.status !== 'draft' && bom?.status !== 'requested';
@@ -111,7 +123,7 @@ export async function loadSmtOrderTracks(
     orders.map((order) => [
       order.id,
       requestedSmtKinds(order.processes)
-        .map((kind) => trackOf(kind, parts.find((part) => part.orderRefId === order.id && part.kind === kind)?.refId)),
+        .map((kind) => trackOf(kind, parts.find((part) => part.orderRefId === order.id && part.kind === kind)?.refId, order.sets)),
     ]),
   );
 }

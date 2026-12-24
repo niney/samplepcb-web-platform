@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { smtCloneRowState, smtEnvelopeLineEdits, smtEnvelopePartLines } from './smartsmt-parts-lines';
+import { smtBomSetMismatch, smtCloneRowState, smtEnvelopeLineEdits, smtEnvelopePartLines } from './smartsmt-parts-lines';
 import type { SmtCloneRowInput, SmtEnvelopeLineEdits } from './smartsmt-parts-lines';
 
 // 부품 Case 의 줄을 견적서의 부품 줄에 맞춘다(docs/SMARTSMT_INTEGRATION.md §25). 12-18 옵션 시험(q55 · q56 · q80)의 모양을 줄였다.
@@ -69,18 +69,18 @@ const row = (patch: Partial<SmtCloneRowInput> = {}): SmtCloneRowInput => ({
 
 const lines = smtEnvelopePartLines(envelope);
 const edits = smtEnvelopeLineEdits(envelope);
-const noEdits: SmtEnvelopeLineEdits = { qtyOverrides: new Map(), ncRefs: new Set() };
+const noEdits: SmtEnvelopeLineEdits = { qtyOverrides: new Map() };
 
 describe('견적서의 부품 줄 읽기', () => {
   it('row_idx 로 줄을 찾는다 — 번호가 아닌 줄은 건너뛴다', () => {
     expect([...lines.keys()]).toEqual([0, 3, 4, 110, 126]);
-    expect(lines.get(3)).toEqual({ rowIdx: 3, supply: 'CUSTOMER', mount: 'SMT', qty: 22 });
+    expect(lines.get(3)).toEqual({ rowIdx: 3, supply: 'CUSTOMER', mount: 'SMT', qty: 22, ncRefs: [] });
     expect(smtEnvelopePartLines({}).size).toBe(0);
   });
 
   it('고객이 고친 수량 · NC — 숫자가 아닌 수량 · false 인 NC 는 버린다', () => {
     expect([...edits.qtyOverrides]).toEqual([['112985', 2]]);
-    expect([...edits.ncRefs]).toEqual(['U20']);
+    expect(lines.get(110)?.ncRefs).toEqual(['U20']);
   });
 });
 
@@ -113,6 +113,49 @@ describe('원본 행을 견적서의 줄에 맞추기', () => {
       null,
     );
     expect(state).toMatchObject({ changed: true, included: true, bomQty: 1, orderQty: 22, lineTotalKrw: 2200 });
+  });
+
+  it('판 19 — 줄의 nc_refs 가 최종 값이다. 비어 있으면 고객이 바꾼 기록(nc_overrides)도 보지 않는다(§29)', () => {
+    const v19 = (nc_refs: unknown) =>
+      smtEnvelopePartLines({
+        header: { user_edits: { nc_overrides: { U20: true } } },
+        quote: { integrated: { blocks: [{ block: 'PARTS', detail: { lines: [{ row_idx: 110, refs: ['U16', 'U20'], qty: 22, supply: 'TURNKEY', mount: 'SMT', nc_refs }] } }] } },
+      }).get(110);
+    expect(v19(['U16'])?.ncRefs).toEqual(['U16']);
+    expect(v19([])?.ncRefs).toEqual([]);
+    expect(v19(undefined)?.ncRefs, '판 18 까지는 칸이 없다').toEqual(['U20']);
+    const state = smtCloneRowState(
+      row({ id: 9n, rowIdx: 110, bomQty: 2, orderQty: 44, lineTotalKrw: 4400, sourceRow: { referenceDesignators: ['U16', 'U20'] } }),
+      v19(['U16']),
+      noEdits,
+      null,
+    );
+    expect(state).toMatchObject({ bomQty: 1, orderQty: 22 });
+  });
+
+  it('부품 줄이 다른 세트 수로 왔으면(§29) 한 세트 수량 × 견적의 세트 수로 다시 센다 — 고친 수량 · NC 는 그대로 지킨다', () => {
+    // 6세트로 계산돼 온 줄(12개)을 101세트로 — U16 · U20.
+    const u16 = row({ id: 9n, rowIdx: 110, bomQty: 2, orderQty: 12, lineTotalKrw: 1200, sourceRow: { referenceDesignators: ['U16', 'U99'] } });
+    expect(smtCloneRowState(u16, lines.get(110), noEdits, null, 101)).toMatchObject({ included: true, bomQty: 2, orderQty: 202, lineTotalKrw: 10_100 });
+    expect(smtCloneRowState(row(), lines.get(4), edits, null, 101)).toMatchObject({ bomQty: 2, orderQty: 202 });
+    // 사지 않는 줄은 그대로 사지 않는다. 견적서에 없는 줄도 세트 수는 맞춘다.
+    expect(smtCloneRowState(row({ rowIdx: 126 }), lines.get(126), noEdits, null, 101)).toMatchObject({ included: false });
+    expect(smtCloneRowState(row({ rowIdx: 3 }), lines.get(3), noEdits, null, 101)).toMatchObject({ included: false, fulfillment: 'customer_supply' });
+    expect(smtCloneRowState(row({ bomQty: 1, orderQty: 6 }), undefined, noEdits, null, 101)).toMatchObject({ changed: true, orderQty: 101 });
+    expect(smtCloneRowState(row({ bomQty: 1, orderQty: 6 }), undefined, noEdits, null).changed).toBe(false);
+  });
+
+  it('다시 센 수량을 감당할 재고가 없으면 가격을 비운다 — 담당자가 다른 후보를 고른다(§29)', () => {
+    const short = row({ bomQty: 1, orderQty: 6, selectedOffer: { ...offer, stock: 100 } });
+    expect(smtCloneRowState(short, lines.get(0), noEdits, null, 101)).toMatchObject({ included: true, orderQty: 101, selectedOffer: null, lineTotalKrw: null });
+    // 세트 수가 맞는 견적서에서는 재고를 묻지 않는다 — 견적서가 낸 값 그대로다.
+    expect(smtCloneRowState({ ...short, selectedOffer: { ...offer, stock: 10 } }, lines.get(0), noEdits, null)).toMatchObject({ orderQty: 50, lineTotalKrw: 2500 });
+  });
+
+  it('진행 건의 세트 수 견주기 — 예비를 더해 견적과 견준다. 견적의 세트 수를 모르면 묻지 않는다', () => {
+    expect(smtBomSetMismatch({ setQty: 6, spareQty: 0 }, 101)).toEqual({ caseSets: 6, quoteSets: 101 });
+    expect(smtBomSetMismatch({ setQty: 100, spareQty: 1 }, 101)).toBeNull();
+    expect(smtBomSetMismatch({ setQty: 6, spareQty: 0 }, null)).toBeNull();
   });
 
   it('MOQ · 배수로 올린다 — 견적서 수량보다 적게 사지 않는다', () => {

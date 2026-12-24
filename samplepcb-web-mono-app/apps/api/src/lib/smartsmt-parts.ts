@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
 import { Prisma } from '@prisma/client';
-import { SMT_PART_KINDS, SMT_PART_KIND_LABELS, clampPcbProjectName, readSmartsmtPcbSpec } from '@sp/api-contract';
+import { SMT_PART_KINDS, SMT_PART_KIND_LABELS, clampPcbProjectName, readSmartsmtPcbSpec, smartsmtPartsQtyMismatch } from '@sp/api-contract';
 import type { AdminSmtPartType, SmtPartBlockReason, SmtPartKind } from '@sp/api-contract';
 import { computeTotals } from '@sp/utils';
 import { filterActiveQuoteItems } from './bom-quote';
@@ -13,7 +13,7 @@ import { bomMaterial, requestedSmtKinds, specMaterial } from './smartsmt-materia
 import { SMT_BOM_OWNER_MB_ID } from './smartsmt-part-gate';
 import { smtOrderTitle } from './smartsmt-orders';
 import { readSmtPartsRef } from './smartsmt-parts-bom';
-import { smtCloneRowState, smtEnvelopeLineEdits, smtEnvelopePartLines } from './smartsmt-parts-lines';
+import { smtBomSetMismatch, smtCloneRowState, smtEnvelopeLineEdits, smtEnvelopePartLines } from './smartsmt-parts-lines';
 import { unconfirmSmtQuote } from './smartsmt-pricing';
 import { smtShopLinkOf } from './smartsmt-shop-order';
 import { SMT_SUPPLY_SELECT, isSmtStencilSettled, orderedSmtProcesses } from './smartsmt-supplied';
@@ -29,6 +29,7 @@ import { SMT_SUPPLY_SELECT, isSmtStencilSettled, orderedSmtProcesses } from './s
 //   · 부품 → 견적서가 가리키는 BOM 견적(서비스 계정의 초안)의 **복제본**. 원본은 smteyes 가 계속 고칠 수 있어 그대로 둔다.
 //     복제본은 견적 줄과 그 줄의 후보(다른 공급 조건)를 가진다 — 분석 · 원본 파일은 옮기지 않는다. 후보가 있어야 그 Case 에서
 //     관리자가 다른 후보로 바꿀 수 있다(§13.12). 줄은 견적서의 부품 줄(고객 제공 · NC · 수량)에 맞춘다(§25, smartsmt-parts-lines.ts).
+//     세트 수는 견적의 세트 수다 — 부품 줄이 다른 세트 수로 계산돼 왔으면(§29) 줄의 수량 대신 견적의 세트 수로 다시 센다.
 //     부품 줄이 모두 고객 제공이면 시킨 것이 아니다 — 만들지 않고 사급으로 받는다.
 // 그 Case 는 **자기 카트 줄이 없고**(ctId null) 고객에게 보이지 않는다(스펙은 mbId null, BOM 은 내부 소유자).
 // 결제 · 취소는 상위 SMT 주문으로 읽는다(lib/smartsmt-part-gate.ts). 판매가는 SMT 확정 견적서 하나다 — 여기서는 원가만 다룬다.
@@ -341,14 +342,23 @@ function partContentOf(kind: SmtPartKind, quote: PartQuoteRow): PartContent {
 const sameContent = (a: PartContent, b: PartContent): boolean =>
   a.body === b.body && (a.sha === null || b.sha === null || a.sha === b.sha);
 
+/** 부품 진행 건의 세트 수가 견적과 다른가(§29) — 부품 줄이 같아도 세트 수만 바뀌어 올 수 있어, 진행 건의 값을 직접 견준다. 주문된 의뢰는 묻지 않는다. */
+async function hasSetMismatch(order: PartsOrder, source: PartSource, live: ReadonlyMap<SmtPartKind, { refId: bigint }>): Promise<boolean> {
+  const part = live.get('parts');
+  if (part === undefined || order.orderedQuoteId !== null || !source.requested.has('parts')) return false;
+  const bom = await prisma.spBomQuote.findUnique({ where: { id: part.refId }, select: { setQty: true, spareQty: true } });
+  return bom !== null && smtBomSetMismatch(bom, source.quantity) !== null;
+}
+
 /** 살아 있는 파트 가운데 지금 견적과 내용이 달라진 것 — 그 파트를 만든 견적과 견준다. */
 async function stalePartKinds(
   order: PartsOrder,
   source: PartSource,
-  live: ReadonlyMap<SmtPartKind, unknown>,
+  live: ReadonlyMap<SmtPartKind, { refId: bigint }>,
 ): Promise<Set<SmtPartKind>> {
   const out = new Set<SmtPartKind>();
   if (source.quoteRowId === null || source.quote === null) return out;
+  if (await hasSetMismatch(order, source, live)) out.add('parts');
   const behind = order.parts.filter(
     (part) => part.quoteRefId !== null && part.quoteRefId !== source.quoteRowId && SMT_PART_KINDS.some((kind) => kind === part.kind && live.has(kind)),
   );
@@ -691,12 +701,16 @@ async function cloneBomPart(order: PartsOrder, source: PartSource): Promise<bigi
   const lines = smtEnvelopePartLines(source.envelope);
   const edits = smtEnvelopeLineEdits(source.envelope);
   const usdKrwRate = decimalOrNull(original.usdKrwRateUsed);
+  // 세트 수는 견적의 것이다. 고객이 수량을 바꾼 직후의 견적서는 부품 줄이 바꾸기 전 세트 수로 와서(§29) 줄의 수량을 쓰지 않고 다시 센다.
+  const sets = source.quantity !== null && source.quantity >= 1 ? source.quantity : null;
+  const resizeTo = smartsmtPartsQtyMismatch(source.envelope) === null ? null : sets;
   const states = rows.map((row) =>
     smtCloneRowState(
       { ...row, lineTotalKrw: decimalOrNull(row.lineTotalKrw) },
       lines.get(row.rowIdx),
       edits,
       usdKrwRate,
+      resizeTo,
     ),
   );
   const adjusted = states.filter((state) => state.changed).length;
@@ -717,7 +731,7 @@ async function cloneBomPart(order: PartsOrder, source: PartSource): Promise<bigi
         fileName: original.fileName,
         buildStatus: 'ready',
         procurementMode: original.procurementMode,
-        setQty: original.setQty,
+        setQty: sets === null ? original.setQty : Math.max(1, sets - original.spareQty),
         spareQty: original.spareQty,
         itemsTotal: totals.itemsTotal,
         shippingFee: original.shippingFee,
@@ -729,7 +743,7 @@ async function cloneBomPart(order: PartsOrder, source: PartSource): Promise<bigi
         uncostedCount: totals.uncostedCount,
         adminMemo: `${provenance(order, 'parts')} 원본 BOM 견적 #${String(original.id)}(SmartSMT 가 만든 초안)의 복제본 — 줄 · 후보 · 분석을 옮겼습니다.${
           adjusted === 0 ? '' : ` 견적서의 부품 줄(고객 제공 · 미실장 · 수량)에 맞춰 ${String(adjusted)}행을 고쳤습니다.`
-        }`,
+        }${resizeTo === null ? '' : ` 견적서의 부품 금액이 다른 세트 수로 계산돼 와서 ${String(resizeTo)}세트로 다시 셌습니다 — 재고가 모자란 부품은 가격을 비웠습니다.`}`,
         requestedAt: now,
       },
       select: { id: true },

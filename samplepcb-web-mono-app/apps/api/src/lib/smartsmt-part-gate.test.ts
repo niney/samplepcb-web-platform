@@ -6,7 +6,7 @@ const { db, orderInfo, cartLinks } = vi.hoisted(() => ({ db: { spSmtPart: { find
 vi.mock('./prisma', () => ({ prisma: db }));
 vi.mock('./g5-db', async (original) => ({ ...(await original<typeof G5Db>()), getOrderInfoByCtId: orderInfo, getCartOrderLinks: cartLinks }));
 
-const { loadSmtPaidParts, loadSmtPaidRefIds, loadSmtParent, loadSmtPartRefsOfOwner, loadSmtTags, matchesBundleOrigin, matchesOrigin, orderGateCtId, smtParentCtId, smtPartOwnerMbId, smtPartRefOf } =
+const { loadSmtPaidParts, loadSmtPaidRefIds, loadSmtParent, loadSmtPartRefsOfOwner, loadSmtSetMismatch, loadSmtTags, matchesBundleOrigin, matchesOrigin, orderGateCtId, smtParentCtId, smtPartOwnerMbId, smtPartRefOf } =
   await import('./smartsmt-part-gate');
 
 const part = (ctId: number | null, over: Record<string, unknown> = {}) => ({
@@ -50,6 +50,22 @@ describe('이행 파트의 주문 게이트', () => {
     expect(db.spSmtPart.findFirst).not.toHaveBeenCalled();
     db.spSmtPart.findFirst.mockResolvedValue(part(501));
     expect(await orderGateCtId('bom', null, 1n)).toBe(501);
+  });
+});
+
+describe('부품 진행 건의 세트 수 (§29)', () => {
+  const bom = { id: 1800n, setQty: 6, spareQty: 0 };
+  const linked = (orderedQuoteId: bigint | null, quantity: number | null) => ({ order: { orderedQuoteId, latestQuote: { quantity } } });
+  it('지금 견적의 세트 수와 견준다 — 파트가 아니거나 주문된 의뢰는 묻지 않는다', async () => {
+    expect(await loadSmtSetMismatch(bom)).toBeNull();
+    db.spSmtPart.findFirst.mockResolvedValue(linked(null, 101));
+    expect(await loadSmtSetMismatch(bom)).toEqual({ caseSets: 6, quoteSets: 101 });
+    expect((db.spSmtPart.findFirst.mock.calls.at(-1)?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['parts'] }, refId: 1800n });
+    expect(await loadSmtSetMismatch({ ...bom, setQty: 100, spareQty: 1 })).toBeNull();
+    db.spSmtPart.findFirst.mockResolvedValue(linked(71n, 101));
+    expect(await loadSmtSetMismatch(bom)).toBeNull();
+    db.spSmtPart.findFirst.mockResolvedValue(linked(null, null));
+    expect(await loadSmtSetMismatch(bom)).toBeNull();
   });
 });
 
