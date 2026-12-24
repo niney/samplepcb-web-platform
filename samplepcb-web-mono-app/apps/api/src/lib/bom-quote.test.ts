@@ -2770,6 +2770,65 @@ describe('BOM 엔진 후보 결정 투영', () => {
     });
   });
 
+  /** 고를 것이 없다는 엔진 판정 — 검색 과정(trace)만 보는 시험이 쓴다. */
+  const NO_RECOMMENDATION = {
+    procurement_policy_version: 'supplier-procurement-decision-v1',
+    selection_application_policy_version: 'supplier-selection-application-v3',
+    status: 'no_recommendation',
+    selection_application_state: 'not_selected',
+    confirmation_required: false,
+    required_quantity: 1,
+    target_currency: 'KRW',
+    currency_rate_snapshot_id: 'fixture-snapshot',
+    currency_rate_as_of: '2026-07-21T00:00:00+09:00',
+    currency_rate_source: 'pytest',
+    technical_preselection_identity_key: null,
+    technical_preselection_evidence_key: null,
+    application_candidate_identity_key: null,
+    application_candidate_evidence_key: null,
+    technical_fallback_used: false,
+    price_optimization_used: false,
+    automatic_offer_key: null,
+    review_offer_key: null,
+    recommendation_reason_codes: [],
+  };
+
+  it('BOM 의 값이 어긋난 부품을 값마다 찾은 과정(input_conflict_branch)도 저장한다 — 전에는 통째로 버렸다', async () => {
+    const items = buildItemsFromEngineResult(ENGINE_RESULT, [1]);
+    const componentId = items[0]?.sourceRow?.componentId;
+    if (typeof componentId !== 'string') throw new Error('견본에 부품 번호가 없습니다');
+    const warn = vi.fn();
+    const attempt = (sequence: number, query: string, branch: string) => ({
+      sequence, stage: 'input_conflict_branch', input_branch_id: branch, supplier: 'digikey', strategy: 'parametric_full', query,
+      source: 'live_api', outcome: 'empty', result_count: 0, api_calls: 1, http_attempt_count: 1, elapsed_ms: 10, fallback_reason: null, error_type: null,
+    });
+    const result = await applyEngineSupplierResult(
+      items,
+      {
+        supplier_search_schema_version: '1.5',
+        procurement_decision_contract_status: 'current',
+        search: {
+          search_schema_version: '1.5',
+          components: [{
+            component_id: componentId, status: 'input_conflict', candidates: [], procurement_decision: NO_RECOMMENDATION,
+            search_trace: {
+              version: 'supplier-search-trace-v1', primary_query: '10k 0603', fallback_query: null, fallback_used: false,
+              attempts: [attempt(1, '10k 0603', 'value:1'), attempt(2, '1k 0603', 'value:2')],
+            },
+          }],
+        },
+      },
+      1,
+      0,
+      null,
+      { warn },
+    );
+    expect(result.searchTraceSnapshots.map(({ trace }) => trace.attempts.map(({ stage, query }) => [stage, query]))).toEqual([
+      [['input_conflict_branch', '10k 0603'], ['input_conflict_branch', '1k 0603']],
+    ]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('알 수 없는 trace enum은 견적 판정을 막지 않고 trace만 경고 후 생략한다', async () => {
     const items = buildItemsFromEngineResult(ENGINE_RESULT, [1]);
     const componentId = items[0]?.sourceRow?.componentId;
@@ -2809,27 +2868,7 @@ describe('BOM 엔진 후보 결정 투영', () => {
                 error_type: null,
               }],
             },
-            procurement_decision: {
-              procurement_policy_version: 'supplier-procurement-decision-v1',
-              selection_application_policy_version: 'supplier-selection-application-v3',
-              status: 'no_recommendation',
-              selection_application_state: 'not_selected',
-              confirmation_required: false,
-              required_quantity: 1,
-              target_currency: 'KRW',
-              currency_rate_snapshot_id: 'fixture-snapshot',
-              currency_rate_as_of: '2026-07-21T00:00:00+09:00',
-              currency_rate_source: 'pytest',
-              technical_preselection_identity_key: null,
-              technical_preselection_evidence_key: null,
-              application_candidate_identity_key: null,
-              application_candidate_evidence_key: null,
-              technical_fallback_used: false,
-              price_optimization_used: false,
-              automatic_offer_key: null,
-              review_offer_key: null,
-              recommendation_reason_codes: [],
-            },
+            procurement_decision: NO_RECOMMENDATION,
             candidates: [],
           }],
         },

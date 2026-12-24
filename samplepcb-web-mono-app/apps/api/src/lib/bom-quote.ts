@@ -7,6 +7,7 @@ import {
   ADMIN_BOM_LIVE_SUPPLIERS,
   BomQuoteDecisionReason,
   BomQuoteExchangeRateSnapshot,
+  BomQuoteSearchTraceStage,
   BomQuoteMatchEvidence,
   BomQuoteRequirementAssessment,
   BomQuoteSearchRequirements,
@@ -449,7 +450,7 @@ const EngineSupplierQuery = z
 
 const EngineSupplierSearchTraceAttempt = z.object({
   sequence: z.number().int().min(1),
-  stage: z.enum(['primary', 'identity_fallback', 'stock_alternative']),
+  stage: BomQuoteSearchTraceStage,
   supplier: z.string(),
   strategy: z.string(),
   query: z.string(),

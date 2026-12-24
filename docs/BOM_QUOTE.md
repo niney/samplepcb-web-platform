@@ -147,6 +147,9 @@ build 직후 서버(`routes/bom-quotes.ts autoEnrichQuote`)가 판단·실행하
   BOM 셀의 긴 품번도 검색 자체는 바꾸지 않고 trace 표기만 500자로 제한한다. trace 조립·파싱 실패는
   검색 배치나 견적 판정 실패로 승격하지 않으며, sp-node는 componentId와 계약 경로를 경고한 뒤 해당
   trace만 생략한다. 조달 결정 계약의 엄격 검증은 이 관측 데이터 축퇴와 무관하게 그대로 유지한다.
+  검색 단계(`stage`)는 `primary`·`identity_fallback`·`stock_alternative`에 더해, BOM의 칸끼리 값이 어긋난
+  부품을 값마다 따로 찾은 `input_conflict_branch`(화면 「어긋난 값별 검색」)가 있다(2026-12-24부터 받는다 — 그 전
+  실행은 이 부품의 trace가 생략돼 있다). 엔진이 값을 늘리면 계약 `BomQuoteSearchTraceStage`와 화면 말도 늘린다.
 - **부품 유형별 자체 카탈로그 우선 조회 provenance(2026-07-26)**: R/C는 SamplePCB 스펙
   카탈로그를, connector는 exact MPN 자체 커넥터 카탈로그를 외부 공급사 검색 전에 조회한다.
   공급사명이 아니라 sp-engine의 부품 유형 판정을 기준으로 하며, 로컬 후보가 엔진의

@@ -89,6 +89,7 @@ export const ko = {
       primary: '최초 검색',
       identity_fallback: '스펙 재검색',
       stock_alternative: 'MPN 계열 탐색',
+      input_conflict_branch: '어긋난 값별 검색',
     },
     strategy: {
       identity: '품번 검색',

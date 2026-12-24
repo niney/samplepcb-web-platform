@@ -88,6 +88,7 @@ export const en = {
       primary: 'Initial search',
       identity_fallback: 'Spec fallback',
       stock_alternative: 'MPN family search',
+      input_conflict_branch: 'Search per conflicting value',
     },
     strategy: {
       identity: 'Part number',

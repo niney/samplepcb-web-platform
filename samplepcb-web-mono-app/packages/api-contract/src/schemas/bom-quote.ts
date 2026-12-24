@@ -146,9 +146,16 @@ export const BomQuoteSupplierSearchLimitReason = z.enum([
 export type BomQuoteSupplierSearchLimitReasonType = z.infer<
   typeof BomQuoteSupplierSearchLimitReason
 >;
+/**
+ * 공급사 검색의 단계 — 엔진의 값 그대로(parts-engine models.py ComponentSearchTraceAttempt.stage). 엔진이 값을 늘리면 여기와 화면 말
+ * (bomSearchTrace.stage)도 늘려야 한다 — 모르는 값이 하나라도 있으면 그 부품의 검색 과정을 통째로 저장하지 않는다.
+ * input_conflict_branch — BOM 의 칸끼리 값이 어긋난 부품을 값마다 따로 찾은 것.
+ */
+export const BomQuoteSearchTraceStage = z.enum(['primary', 'identity_fallback', 'stock_alternative', 'input_conflict_branch']);
+
 export const BomQuoteSearchTraceAttempt = z.object({
   sequence: z.number().int().min(1),
-  stage: z.enum(['primary', 'identity_fallback', 'stock_alternative']),
+  stage: BomQuoteSearchTraceStage,
   supplier: z.string(),
   strategy: z.string(),
   query: z.string(),
