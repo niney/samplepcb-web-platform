@@ -15,12 +15,14 @@ const { db, g5 } = vi.hoisted(() => ({
     updateCartQuoteRow: vi.fn(),
     deleteCartRowIfUnordered: vi.fn(),
     deleteQuoteOption: vi.fn(),
+    withCartRowLock: vi.fn(),
   },
 }));
 vi.mock('./prisma', () => ({ prisma: db }));
 vi.mock('./g5-db', async (original) => ({ ...(await original<typeof G5Db>()), ...g5 }));
 
 const {
+  changeUnorderedSmtOrder,
   isSmtOrderedQuote,
   loadSmtShopLinks,
   loadSmtShopOrders,
@@ -280,10 +282,9 @@ describe('SMT 주문 — 카트에 담기', () => {
 });
 
 describe('SMT 주문 — 담아 둔 카트 줄 빼기', () => {
-  it("아직 주문 전('쇼핑')인 줄만 뺀다 — 옵션 행을 치우고 의뢰의 줄 번호를 비운다", async () => {
+  it("아직 주문 전('쇼핑')인 줄만 뺀다(옵션 행도 함께 지워진다) — 의뢰의 줄 번호를 비운다", async () => {
     expect(await releaseSmtCart({ id: 7n, ctId: 501 })).toBe(true);
     expect(g5.deleteCartRowIfUnordered).toHaveBeenCalledWith(501, 'sp-smt-assy', 'smt-7');
-    expect(g5.deleteQuoteOption).toHaveBeenCalledWith('sp-smt-assy', 'smt-7');
     // 그사이 다른 줄로 바뀌었으면 지우지 않게 줄 번호까지 조건에 건다.
     expect(db.spSmtOrder.updateMany).toHaveBeenCalledWith({ where: { id: 7n, ctId: 501 }, data: { ctId: null, orderedQuoteId: null } });
   });
@@ -298,6 +299,62 @@ describe('SMT 주문 — 담아 둔 카트 줄 빼기', () => {
   it('담은 적이 없으면 영카트를 부르지 않는다', async () => {
     expect(await releaseSmtCart({ id: 7n, ctId: null })).toBe(false);
     expect(g5.deleteCartRowIfUnordered).not.toHaveBeenCalled();
+  });
+});
+
+describe('주문되지 않은 의뢰의 확정 바꾸기 — 카트 줄을 잠근 채(§29.9)', () => {
+  const steps: string[] = [];
+  const deadlock = () => Object.assign(new Error('Deadlock found'), { errno: 1213 });
+  const locked = (state: string, remove = vi.fn().mockResolvedValue(true)) => {
+    steps.length = 0;
+    g5.withCartRowLock.mockImplementation(async (_ctId: unknown, work: (cart: unknown) => Promise<unknown>) => {
+      steps.push('잠금');
+      const result = await work({ state, remove: (...args: unknown[]): unknown => { steps.push('줄 빼기'); return (remove as (...values: unknown[]) => unknown)(...args); }, restore: () => { steps.push('줄 되돌리기'); return Promise.resolve(); } });
+      steps.push('놓음');
+      return result;
+    });
+    db.spSmtOrder.updateMany.mockImplementation(() => { steps.push('번호 비우기'); return Promise.resolve({ count: 1 }); });
+    return remove;
+  };
+  const change = () => { steps.push('바꾸기'); return Promise.resolve(1); };
+
+  it('담아 둔 의뢰 — 그 줄을 빼고 바꾸는 것까지 잠근 채 한다. 의뢰의 줄 번호는 놓은 뒤에 비운다', async () => {
+    const remove = locked('cart');
+    expect(await changeUnorderedSmtOrder({ id: 7n, ctId: 501 }, log, change)).toEqual({ ordered: false, value: 1 });
+    expect(steps).toEqual(['잠금', '줄 빼기', '바꾸기', '놓음', '번호 비우기']);
+    expect(g5.withCartRowLock).toHaveBeenCalledWith(501, expect.any(Function));
+    expect(remove).toHaveBeenCalledWith('sp-smt-assy', 'smt-7');
+    expect(db.spSmtOrder.updateMany).toHaveBeenCalledWith({ where: { id: 7n, ctId: 501 }, data: { ctId: null, orderedQuoteId: null } });
+  });
+
+  it('잠그고 보니 주문됐으면 바꾸지 않는다 · 담겨 있지 않거나 바뀐 것이 없으면 카트를 건드리지 않는다', async () => {
+    locked('ordered');
+    expect(await changeUnorderedSmtOrder({ id: 7n, ctId: 501 }, log, change)).toEqual({ ordered: true });
+    expect(steps).toEqual(['잠금', '놓음']);
+    for (const state of ['none', 'canceled']) {
+      locked(state);
+      expect(await changeUnorderedSmtOrder({ id: 7n, ctId: 501 }, log, change)).toEqual({ ordered: false, value: 1 });
+      expect(steps).toEqual(['잠금', '바꾸기', '놓음']);
+    }
+    locked('cart');
+    await changeUnorderedSmtOrder({ id: 7n, ctId: 501 }, log, change, () => false);
+    expect(steps).toEqual(['잠금', '줄 빼기', '바꾸기', '줄 되돌리기', '놓음']);
+  });
+
+  it('교착으로 밀려나면 아직 바꾼 것이 없어 처음부터 다시 한다 — 세 번까지. 카트를 빼지 못하면 바꾸지 않는다', async () => {
+    locked('cart', vi.fn().mockRejectedValueOnce(deadlock()).mockRejectedValueOnce(deadlock()).mockResolvedValue(true));
+    expect(await changeUnorderedSmtOrder({ id: 7n, ctId: 501 }, log, change)).toEqual({ ordered: false, value: 1 });
+    expect(steps).toEqual(['잠금', '줄 빼기', '잠금', '줄 빼기', '잠금', '줄 빼기', '바꾸기', '놓음', '번호 비우기']);
+    locked('cart', vi.fn().mockImplementation(() => Promise.reject(deadlock())));
+    await expect(changeUnorderedSmtOrder({ id: 7n, ctId: 501 }, log, change)).rejects.toThrow('Deadlock');
+    expect(steps).toEqual(['잠금', '줄 빼기', '잠금', '줄 빼기', '잠금', '줄 빼기']);
+    locked('cart', vi.fn().mockRejectedValue(new Error('g5 down')));
+    await expect(changeUnorderedSmtOrder({ id: 7n, ctId: 501 }, log, change)).rejects.toThrow('g5 down');
+    expect(steps).toEqual(['잠금', '줄 빼기']);
+    // 바꾸는 중에 난 교착은 다시 하지 않는다 — 어디까지 됐는지 모른다.
+    locked('cart');
+    await expect(changeUnorderedSmtOrder({ id: 7n, ctId: 501 }, log, () => Promise.reject(deadlock()))).rejects.toThrow('Deadlock');
+    expect(steps).toEqual(['잠금', '줄 빼기']);
   });
 });
 

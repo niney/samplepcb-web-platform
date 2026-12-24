@@ -15,7 +15,7 @@ const { db, shop } = vi.hoisted(() => ({
     spSmtReview: { findUnique: vi.fn(), updateMany: vi.fn() },
     spSmtPart: { findFirst: vi.fn(), findMany: vi.fn() },
   },
-  shop: { smtShopLinkOf: vi.fn(), releaseSmtCart: vi.fn() },
+  shop: { smtShopLinkOf: vi.fn(), changeUnorderedSmtOrder: vi.fn() },
 }));
 vi.mock('./prisma', () => ({ prisma: db }));
 vi.mock('./g5-db', () => ({}));
@@ -57,7 +57,8 @@ beforeEach(() => {
   db.spSmtReview.updateMany.mockResolvedValue({ count: 1 });
   db.spSmtPart.findFirst.mockResolvedValue(null);
   shop.smtShopLinkOf.mockResolvedValue(null);
-  shop.releaseSmtCart.mockResolvedValue(true);
+  // 잠그고 바꾸기(§29.9)는 lib/smartsmt-shop-order.test.ts 가 본다 — 기본은 주문되지 않은 의뢰다.
+  shop.changeUnorderedSmtOrder.mockImplementation(async (_order: unknown, _log: unknown, change: () => Promise<number>) => ({ ordered: false, value: await change() }));
 });
 
 describe('트랙의 금액', () => {
@@ -315,22 +316,21 @@ describe('보낸 견적과 트랙', () => {
     expect(await smtQuoteMatchesTracks(7n, 71n)).toBe(true);
   });
 
-  it('트랙의 금액이 바뀌면 보낸 견적을 임시 저장으로 되돌린다 — 담아 둔 카트 줄도 뺀다', async () => {
-    shop.smtShopLinkOf.mockResolvedValue({ state: 'cart', ctId: 501 });
+  it('트랙의 금액이 바뀌면 보낸 견적을 임시 저장으로 되돌린다 — 카트 줄을 잠근 채, 푼 것이 있을 때만 그 줄을 뺀다', async () => {
     db.spSmtOrder.findUnique.mockResolvedValue(order({ ctId: 501 }));
     expect(await unconfirmSmtQuote(7n, 'pcb 확정가 변경', log)).toBe(true);
     expect(db.spSmtReview.updateMany).toHaveBeenCalledWith({ where: { quoteRefId: 71n, status: 'confirmed' }, data: { status: 'draft', confirmedAt: null, confirmedEnvelope: null } });
-    expect(shop.releaseSmtCart).toHaveBeenCalledTimes(1);
+    const [locked, , , changed] = shop.changeUnorderedSmtOrder.mock.calls[0] as [{ id: bigint; ctId: number }, unknown, unknown, (count: number) => boolean];
+    expect(locked).toMatchObject({ id: 7n, ctId: 501 });
+    expect([changed(1), changed(0)]).toEqual([true, false]);
   });
 
   it('주문된 의뢰 · 보낸 견적이 없는 의뢰는 건드리지 않는다', async () => {
-    shop.smtShopLinkOf.mockResolvedValue({ state: 'ordered', ctId: 501 });
+    shop.changeUnorderedSmtOrder.mockResolvedValueOnce({ ordered: true });
     expect(await unconfirmSmtQuote(7n, 'x', log)).toBe(false);
     expect(db.spSmtReview.updateMany).not.toHaveBeenCalled();
-    shop.smtShopLinkOf.mockResolvedValue(null);
     db.spSmtReview.updateMany.mockResolvedValue({ count: 0 });
     expect(await unconfirmSmtQuote(7n, 'x', log)).toBe(false);
-    expect(shop.releaseSmtCart).not.toHaveBeenCalled();
   });
 
   it('파트의 확정가 · 사양 · 부품이 바뀌면 그 의뢰를 찾아 푼다 — 파트가 아니면 아무 일도 없고, 실패해도 트랙의 저장을 막지 않는다', async () => {

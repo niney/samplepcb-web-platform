@@ -455,7 +455,13 @@ describe.skipIf(!RUN)('SMT 의뢰와 PCB · 스마트 BOM 프로세스의 연계
     expect(now.parts.find((part) => part.kind === 'parts')?.stale).toBe(false);
 
     // 다시 만들기 — 옛 Case 가 사라지고 지금 견적으로 새 Case 가 생긴다. 확정가는 다시 넣어야 한다.
-    const remade = await api(admin(), 'POST', `/api/admin/smt/orders/${String(orderRowId)}/parts`, { kind: 'pcb', recreate: true });
+    // 화면에서 본 진행 건과 견적을 함께 보낸다 — 보내지 않으면(배포 전부터 열어 둔 화면) 멈춘다(§29.9).
+    const remake = async (seen?: { refId: number; quoteRowId: number }) =>
+      api(admin(), 'POST', `/api/admin/smt/orders/${String(orderRowId)}/parts`, { kind: 'pcb', recreate: true, seen });
+    const blind = await remake();
+    expect([blind.status, (blind.json as { error: string }).error]).toEqual([409, 'CHANGED']);
+    const latest = (await prisma.spSmtOrder.findUnique({ where: { id: orderRowId }, select: { latestQuoteId: true } })) as { latestQuoteId: bigint };
+    const remade = await remake({ refId: Number(specId), quoteRowId: Number(latest.latestQuoteId) });
     expect(remade.status, JSON.stringify(remade.json)).toBe(200);
     const fresh = (await smtPartRefs(ORDER)).get('pcb') ?? 0n;
     expect(fresh).not.toBe(specId);

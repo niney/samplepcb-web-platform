@@ -197,6 +197,11 @@ export function useSmtFulfillment(source: () => SmtFulfillmentSource | null) {
   async function make(kind: SmtPartKind, recreate = false): Promise<void> {
     const orderRowId = source()?.orderRowId;
     if (orderRowId === undefined || create.isPending.value) return;
+    // 누른 순간에 보이던 진행 건 — 확인창을 띄워 둔 사이 화면이 새로 읽혀도 바뀌지 않는다.
+    const shown = source()?.parts.find((part) => part.kind === kind);
+    const { refId = null, quoteRowId = null } = shown ?? {};
+    const seen = refId === null || quoteRowId === null ? null : { refId, quoteRowId };
+    if (recreate && seen === null) return;
     // 다시 만들기 — 옛 Case 가 협력사 견적 · 확정가째 지워진다. 한 번 더 묻는다.
     if (
       recreate &&
@@ -212,7 +217,7 @@ export function useSmtFulfillment(source: () => SmtFulfillmentSource | null) {
     error.value = null;
     pendingKind.value = kind;
     try {
-      await create.mutateAsync({ orderRowId, kind, recreate });
+      await create.mutateAsync({ orderRowId, kind, ...(recreate && seen !== null ? { recreate: seen } : {}) });
     } catch (e) {
       fail(kind, failText(e, '진행 건을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.'));
     } finally {

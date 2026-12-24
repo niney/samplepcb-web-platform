@@ -13,6 +13,8 @@
 //   ⑧ 담당자가 진행 건에 부품을 더하면 — 고객 줄 합계와의 차이를 알리고, 고객 안내 글을 적어야 확정된다(§29.5)
 //   ⑨ 평소 길이 아닌 때(§29.6) — 다시 만들기가 실패하면 옛 진행 건이 그대로 남는다 · 앞 견적에 이어진 채인 진행 건은 확정할 때 잇고, 화면도 그 값을 읽는다(§29.7) ·
 //      자리(REF)가 다르면 [다시 만들기]가 보인다 · 줄 번호가 없는 옛 견적서도 차이가 있으면 안내 글이 필요하다
+//   ⑩ 겹치는 일(§29.9) — 오래 열어 둔 화면의 [다시 만들기]는 다른 담당자가 새로 만들어 확정한 진행 건을 지우지 못한다 ·
+//      고객이 담아 둔 의뢰는 다시 만들지 못한다 · 확정을 푸는 도중의 결제는 다 풀릴 때까지 기다린다
 //
 // 주문 번호는 SIM-E2E-<실행 꼬리>- 로 시작한다. 정리(afterAll)는 실패해도 돌고, 이 실행이 만든 것만 지운다.
 // 실행: cd e2e && PORTAL_E2E=1 NODE_OPTIONS=--use-system-ca npx vitest run smt-set-mismatch
@@ -51,7 +53,7 @@ const SMT_ANCHOR_ITEM = 'sp-smt-assy';
 const REVIEW = { lineAmounts: { 'SMT-P03': 30000 }, blockAmounts: { SHIPPING: 5000 }, customerNote: '' };
 
 interface Detail {
-  parts: { kind: string; refId: number | null; stale: boolean }[];
+  parts: { kind: string; refId: number | null; quoteRowId: number | null; stale: boolean }[];
   trackPrices: { kind: string; state: string; amount: number | null; setMismatch: { caseSets: number; quoteSets: number } | null }[];
   review: { status: string; blockAmounts: Record<string, number> } | null;
 }
@@ -133,6 +135,23 @@ describe.skipIf(!RUN)('부품이 다른 세트 수로 계산돼 온 견적서', 
     await page.getByTestId('smt-panel-sheet').click();
     await page.getByTestId('smt-parts-toggle').click();
     await page.getByTestId('smt-part-lines').waitFor();
+  };
+  /** 화면의 [다시 만들기]처럼 — 본 진행 건과 견적을 함께 보낸다(§29.9). */
+  const recreate = async (kind: string) => {
+    const part = (await detail()).parts.find((row) => row.kind === kind);
+    return api(admin(), 'POST', `/api/admin/smt/orders/${String((await orderRow()).id)}/parts`, { kind, recreate: true, seen: { refId: part?.refId, quoteRowId: part?.quoteRowId } });
+  };
+  /** 진행 건을 지금 견적에 맞춘다 — 손대지 않아 저절로 다시 만들어진 것은 그대로다. */
+  const matchPart = async (kind: string): Promise<void> => {
+    if ((await detail()).parts.find((row) => row.kind === kind)?.stale !== true) return;
+    const remade = await recreate(kind);
+    expect(remade.status, JSON.stringify(remade.json)).toBe(200);
+  };
+  /** 손댄 부품 진행 건을 버리고 새로 만든다 — 지금 견적에 맞는 진행 건은 다시 만들 수 없어(§29.9), BOM 에서 지운 것처럼 하고 만든다. */
+  const freshParts = async (): Promise<void> => {
+    await getPrisma().spBomQuote.delete({ where: { id: (await caseOf()).id } });
+    const made = await api(admin(), 'POST', `/api/admin/smt/orders/${String((await orderRow()).id)}/parts`, { kind: 'parts' });
+    expect(made.status, JSON.stringify(made.json)).toBe(200);
   };
   const numberIn = (text: string): number => Number(text.replace(/[^\d]/g, ''));
   const confirm = async () => api(admin(), 'PUT', `/api/admin/smt/quotes/${await latestQuoteRowId()}/review`, { ...REVIEW, confirm: true });
@@ -315,9 +334,7 @@ describe.skipIf(!RUN)('부품이 다른 세트 수로 계산돼 온 견적서', 
   });
 
   test('⑥ 주문을 취소한 뒤에 온 새 견적 — 세트 수를 견주고 확정을 막는다', async () => {
-    const { id } = await orderRow();
-    const remade = await api(admin(), 'POST', `/api/admin/smt/orders/${String(id)}/parts`, { kind: 'parts', recreate: true });
-    expect(remade.status, JSON.stringify(remade.json)).toBe(200);
+    await matchPart('parts');
     expect(await caseOf()).toMatchObject({ setQty: 201 });
     await confirmSmtBomPart(admin(), ORDER, 209_040);
     const done = await confirm();
@@ -330,12 +347,7 @@ describe.skipIf(!RUN)('부품이 다른 세트 수로 계산돼 온 견적서', 
 
   test('⑦ 세트 수는 같고 PCB 사양 · 부품이 바뀐 새 견적 — 옛 진행 건의 확정가로는 확정되지 않는다', async () => {
     const page = session.page;
-    const { id } = await orderRow();
-    const recreate = async (kind: string): Promise<void> => {
-      const remade = await api(admin(), 'POST', `/api/admin/smt/orders/${String(id)}/parts`, { kind, recreate: true });
-      expect(remade.status, JSON.stringify(remade.json)).toBe(200);
-    };
-    await recreate('parts');
+    await matchPart('parts');
     await confirmSmtBomPart(admin(), ORDER, (await caseOf()).itemsTotal);
     expect((await confirm()).status).toBe(200);
 
@@ -364,8 +376,8 @@ describe.skipIf(!RUN)('부품이 다른 세트 수로 계산돼 온 견적서', 
     await snap(page, 'smt-stale-blocked');
 
     // 맞추면 풀린다 — 확정가가 지워졌으니 다시 정한다.
-    await recreate('pcb');
-    await recreate('parts');
+    await matchPart('pcb');
+    await matchPart('parts');
     await priceSmtPcbPart(admin(), ORDER);
     await confirmSmtBomPart(admin(), ORDER, (await caseOf()).itemsTotal);
     await page.reload();
@@ -378,8 +390,7 @@ describe.skipIf(!RUN)('부품이 다른 세트 수로 계산돼 온 견적서', 
   test('⑧ 담당자가 부품을 더한 진행 건 — 고객 줄 합계와의 차이를 알리고, 안내 글을 적어야 확정된다', async () => {
     const page = session.page;
     const prisma = getPrisma();
-    const { id } = await orderRow();
-    expect((await api(admin(), 'POST', `/api/admin/smt/orders/${String(id)}/parts`, { kind: 'parts', recreate: true })).status).toBe(200);
+    await freshParts();
     const made = await caseOf();
     expect((await api(admin(), 'PATCH', `/api/admin/bom-quotes/${String(made.id)}`, { status: 'reviewing' })).status).toBe(200);
     // 카탈로그의 부품 하나를 세트마다 두 개씩 더한다.
@@ -417,14 +428,23 @@ describe.skipIf(!RUN)('부품이 다른 세트 수로 계산돼 온 견적서', 
     const page = session.page;
     const prisma = getPrisma();
     const { id } = await orderRow();
-    const recreate = async (kind: string) => api(admin(), 'POST', `/api/admin/smt/orders/${String(id)}/parts`, { kind, recreate: true });
     const partRow = async (kind: string) =>
       (await prisma.spSmtPart.findFirst({ where: { orderRefId: id, kind }, select: { id: true, refId: true, quoteRefId: true } })) as { id: bigint; refId: bigint; quoteRefId: bigint };
-    expect((await recreate('parts')).status).toBe(200);
+    await freshParts();
     await confirmSmtBomPart(admin(), ORDER, (await caseOf()).itemsTotal);
     expect((await confirm()).status).toBe(200);
+    // 지금 견적에 맞는 진행 건은 다시 만들지 않는다 — 협력사 견적과 확정가만 잃는다(§29.9).
+    const needless = await recreate('pcb');
+    expect([needless.status, (needless.json as { error: string }).error]).toEqual([409, 'CHANGED']);
+    expect((await detail()).review?.status).toBe('confirmed');
 
-    // ㉮ 제조 파일의 사본을 만들지 못했다 — 옛 PCB 진행 건 · 확정가 · 보낸 견적이 그대로다.
+    // ㉮ PCB 층수만 바뀐 새 견적 — 다시 만들다가 제조 파일의 사본을 만들지 못했다. 옛 PCB 진행 건과 확정가가 그대로다.
+    await sendQuote(301, 301, (envelope, lines) => {
+      Object.assign(lines[2] ?? {}, { mpn: 'U1-NEW', name: 'U1-NEW', unit_price: 3000, amount: 301 * 3000 });
+      const spec = envelope.header.user_edits.pcb_spec_inputs;
+      if (spec !== undefined) spec.layers = '8';
+    });
+    expect((await detail()).parts.filter((part) => part.stale).map((part) => part.kind)).toEqual(['pcb']);
     const before = await partRow('pcb');
     const quotes = (await prisma.spSmtQuote.findMany({ where: { orderId: ORDER }, select: { id: true } })) as { id: bigint }[];
     const gerbers = (await prisma.spFile.findMany({ where: { refType: 'sp_smt_quote', refId: { in: quotes.map((quote) => quote.id) }, slot: 'gerber_archive' }, select: { id: true, pathToken: true } })) as { id: bigint; pathToken: string }[];
@@ -435,7 +455,6 @@ describe.skipIf(!RUN)('부품이 다른 세트 수로 계산돼 온 견적서', 
     expect([failed.status, (failed.json as { error: string }).error]).toEqual([502, 'FILE_COPY_FAILED']);
     expect(await partRow('pcb')).toEqual(before);
     expect((await prisma.spOrderSpec.findUnique({ where: { id: before.refId }, select: { status: true, finalPrice: true } })) as unknown).toMatchObject({ status: 'active', finalPrice: 95_700 });
-    expect((await detail()).review?.status).toBe('confirmed');
     // 성공하면 새 진행 건으로 옮기고 옛것은 없어진다.
     expect((await recreate('pcb')).status).toBe(200);
     expect((await partRow('pcb')).refId).not.toBe(before.refId);
@@ -486,7 +505,7 @@ describe.skipIf(!RUN)('부품이 다른 세트 수로 계산돼 온 견적서', 
     await sendQuote(5, 5, (_envelope, lines) => {
       for (const line of lines) Reflect.deleteProperty(line, 'row_idx');
     });
-    for (const kind of ['pcb', 'parts']) expect((await recreate(kind)).status).toBe(200);
+    for (const kind of ['pcb', 'parts']) await matchPart(kind);
     await priceSmtPcbPart(admin(), ORDER);
     // 줄 번호가 없으면 미실장 자리도 이을 수 없다 — 원본 BOM 그대로 C2 까지 센다(5,300원).
     expect(await caseOf()).toMatchObject({ itemsTotal: 5_300 });
@@ -494,5 +513,92 @@ describe.skipIf(!RUN)('부품이 다른 세트 수로 계산돼 온 견적서', 
     const noted = await confirm();
     expect([noted.status, (noted.json as { error: string }).error]).toEqual([409, 'PARTS_GAP_NOTE_REQUIRED']);
     expect((noted.json as { message: string }).message).toContain('10,100원 많습니다');
+  });
+
+  test('⑩ 겹치는 일 — 오래 열어 둔 화면 · 담아 둔 의뢰 · 확정을 푸는 도중의 결제', async () => {
+    const page = session.page;
+    const prisma = getPrisma();
+    const pcbCase = async () => {
+      const { refId } = (await prisma.spSmtPart.findFirst({ where: { order: { orderId: ORDER }, kind: 'pcb' }, select: { refId: true } })) as { refId: bigint };
+      const spec = (await prisma.spOrderSpec.findUnique({ where: { id: refId }, select: { finalPrice: true } })) as { finalPrice: number | null };
+      return { refId, finalPrice: spec.finalPrice };
+    };
+    const layered = (layers: string) => (envelope: SentEnvelope): void => {
+      const spec = envelope.header.user_edits.pcb_spec_inputs;
+      if (spec !== undefined) spec.layers = layers;
+    };
+    await sendQuote(5, 5, layered('6'));
+    await matchPart('pcb');
+    await freshParts();
+    await priceSmtPcbPart(admin(), ORDER);
+    await sendQuote(5, 5, layered('8'));
+
+    // ㉮ 담당자 A 가 「새 견적과 다름」 화면을 열어 둔 사이, B 가 다시 만들고 값을 확정해 견적을 보냈다.
+    await gotoApp(page, `/admin/smt/quotes/${await latestQuoteRowId()}`);
+    await page.getByTestId('smt-part-recreate').waitFor();
+    await matchPart('pcb');
+    await priceSmtPcbPart(admin(), ORDER);
+    await confirmSmtBomPart(admin(), ORDER, (await caseOf()).itemsTotal);
+    const sent = await confirm();
+    expect(sent.status, JSON.stringify(sent.json)).toBe(200);
+    const byB = await pcbCase();
+    expect(byB.finalPrice).toBe(95_700);
+    // A 의 화면에는 아직 단추가 있다. 누르면 까닭을 말하고, B 의 것은 그대로다. 화면은 새로 읽혀 단추가 사라진다.
+    await page.getByTestId('smt-part-recreate').click();
+    await page.getByRole('alertdialog').or(page.getByRole('dialog')).getByRole('button', { name: '다시 만들기' }).click();
+    await page.getByText('그사이 의뢰가 바뀌어 다시 만들지 않았습니다').waitFor();
+    await page.getByTestId('smt-part-recreate').waitFor({ state: 'detached' });
+    expect(await pcbCase()).toEqual(byB);
+    expect((await detail()).review?.status).toBe('confirmed');
+
+    // ㉯ 고객이 담아 두었다 — 새 견적이 오기 전에는 다르지 않지만, 자리가 어긋난 부품 진행 건이라도 다시 만들지 못한다.
+    let ctId = await putInCart();
+    const row = (await prisma.spBomQuoteItem.findFirst({ where: { quoteId: (await caseOf()).id, rowIdx: 0 }, select: { id: true, sourceRow: true } })) as { id: bigint; sourceRow: Record<string, unknown> };
+    await prisma.spBomQuoteItem.update({ where: { id: row.id }, data: { sourceRow: { ...row.sourceRow, referenceDesignators: ['R1', 'R9'] } } });
+    const inCart = await recreate('parts');
+    await prisma.spBomQuoteItem.update({ where: { id: row.id }, data: { sourceRow: row.sourceRow } });
+    expect([inCart.status, (inCart.json as { error: string }).error]).toEqual([409, 'IN_CART']);
+    expect((await detail()).review?.status).toBe('confirmed');
+
+    // ㉰ 확정을 푸는 도중에 결제 — 확정 행을 잠가 그 순간에 세워 둔다. 결제(영카트의 카트 UPDATE)는 기다렸다가, 줄이 빠져 0행이 된다.
+    const quoteRowId = BigInt(await latestQuoteRowId());
+    // 영카트의 문장(orderformupdate.php) 그대로 — 줄 번호가 아니라 장바구니 번호(od_id)로 찾는다. 잠그는 차례가 여기에 달려 있다.
+    const bucket = async (): Promise<string> => {
+      const rows = (await prisma.$queryRawUnsafe('SELECT CAST(od_id AS CHAR) AS od FROM g5_shop_cart WHERE ct_id = ?', ctId)) as { od: string }[];
+      return rows[0]?.od ?? '';
+    };
+    let cartBucket = await bucket();
+    const pay = () => prisma.$executeRawUnsafe(`UPDATE g5_shop_cart SET ct_status = '입금' WHERE od_id = ? AND ct_select = '1'`, cartBucket) as Promise<number>;
+    const during = async (work: () => Promise<{ status: number }>): Promise<{ status: number; paid: number }> => {
+      let working: Promise<{ status: number }> = Promise.resolve({ status: 0 });
+      let paying: Promise<number> = Promise.resolve(-1);
+      let paidEarly = false;
+      await prisma.$transaction(async (tx: typeof prisma) => {
+        await tx.$queryRawUnsafe('SELECT id FROM sp_smt_review WHERE quoteRefId = ? FOR UPDATE', quoteRowId);
+        working = work();
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        paying = pay().then((count) => {
+          paidEarly = true;
+          return count;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        expect(paidEarly, '확정을 푸는 동안 결제가 끼어들었다').toBe(false);
+      }, { timeout: 20_000 });
+      return { status: (await working).status, paid: await paying };
+    };
+    const reviewPath = `/api/admin/smt/quotes/${String(quoteRowId)}/review`;
+    expect(await during(() => api(admin(), 'PUT', reviewPath, { ...REVIEW, confirm: false }))).toEqual({ status: 200, paid: 0 });
+    expect(await orderRow()).toMatchObject({ ctId: null });
+    expect((await detail()).review?.status).toBe('draft');
+
+    // 먼저 결제됐으면 확정은 풀리지 않는다 — 고객의 확정 견적서도 그대로다.
+    expect((await confirm()).status).toBe(200);
+    ctId = await putInCart();
+    cartBucket = await bucket();
+    expect(await pay()).toBe(1);
+    const late = await api(admin(), 'PUT', reviewPath, { ...REVIEW, confirm: false });
+    expect([late.status, (late.json as { error: string }).error]).toEqual([409, 'ORDER_LOCKED']);
+    expect((await detail()).review?.status).toBe('confirmed');
+    expect((await customerParts()).amount).toBeGreaterThan(0);
   });
 });

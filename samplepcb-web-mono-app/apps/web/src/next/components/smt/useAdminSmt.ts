@@ -169,14 +169,16 @@ export function useStartSmtBomBuild() {
 export function useCreateSmtPart() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { orderRowId: number; kind: SmtPartKind; recreate?: boolean }) =>
+    // seen — 다시 만들 때, 화면에서 본 진행 건과 견적. 그사이 다른 담당자가 바꿨으면 서버가 멈춘다(§29.9).
+    mutationFn: (input: { orderRowId: number; kind: SmtPartKind; recreate?: { refId: number; quoteRowId: number } }) =>
       apiSend(
         'POST',
         `${base}/orders/${String(input.orderRowId)}/parts`,
-        { kind: input.kind, ...(input.recreate === true ? { recreate: true } : {}) },
+        { kind: input.kind, ...(input.recreate === undefined ? {} : { recreate: true, seen: input.recreate }) },
         AdminSmtPartCreateResponse,
       ),
-    onSuccess: () => {
+    // 거절됐을 때도 다시 부른다 — 대개 화면이 낡아서다.
+    onSettled: () => {
       void qc.invalidateQueries({ queryKey: SMT_KEY });
     },
   });

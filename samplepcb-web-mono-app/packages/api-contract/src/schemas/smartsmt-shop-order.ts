@@ -128,7 +128,8 @@ export const SMT_PART_KIND_LABELS: Readonly<Record<SmtPartKind, string>> = {
  *  NO_GERBER       보관한 제조 파일(gerber_archive)이 없다 — 가져온(pull) 견적만 있는 의뢰
  *  NO_BOM_QUOTE    견적서의 부품 견적 번호로 이을 BOM 견적이 없다(없음 · 서비스 계정 것이 아님)
  *  IN_PROGRESS     다시 만들기 — 주문된 의뢰이거나 그 Case 에 발주가 있다
- *  CHANGED         다시 만들기 — 만드는 사이 의뢰가 바뀌었다(새 견적 · 장바구니 · 다른 사람이 먼저 만듦, §29.7)
+ *  CHANGED         다시 만들기 — 화면을 연 뒤나 만드는 사이에 의뢰가 바뀌었다(새 견적 · 장바구니 · 다른 사람이 먼저 만듦), 이미 지금 견적에 맞는 Case 다(§29.7 · §29.9)
+ *  IN_CART         다시 만들기 — 고객이 장바구니에 담아 두었다(결제가 겹칠 수 있다, §29.9)
  *  SETTLED         메탈마스크 — SMT 상세에서 이미 입고 확인 · 받지 않음으로 적었다(§19)
  * (NOT_PAID · ORDER_CLOSED 는 파트를 결제 뒤에 만들던 때의 이유다 — 지금은 견적서를 받을 때 만들어 쓰지 않는다, §13.8)
  */
@@ -141,6 +142,7 @@ export const SMT_PART_BLOCK_REASONS = [
   'NO_BOM_QUOTE',
   'IN_PROGRESS',
   'CHANGED',
+  'IN_CART',
   'SETTLED',
 ] as const;
 export type SmtPartBlockReason = (typeof SMT_PART_BLOCK_REASONS)[number];
@@ -153,7 +155,8 @@ export const SMT_PART_BLOCK_LABELS: Readonly<Record<SmtPartBlockReason, string>>
   NO_GERBER: '보관한 제조 파일이 없습니다 — 고객이 보낸 견적이 있어야 합니다',
   NO_BOM_QUOTE: '견적서의 부품 견적(BOM)을 찾을 수 없습니다',
   IN_PROGRESS: '이미 주문됐거나 발주한 파트입니다 — 다시 만들 수 없습니다',
-  CHANGED: '만드는 사이 의뢰가 바뀌었습니다(새 견적 · 장바구니 등) — 화면을 새로 고쳐 확인하세요',
+  CHANGED: '그사이 의뢰가 바뀌어 다시 만들지 않았습니다(새 견적 · 다른 담당자의 변경 등) — 진행 건의 지금 상태를 확인하세요',
+  IN_CART: '고객이 장바구니에 담은 의뢰입니다 — SMT 견적을 되돌린 뒤 다시 만들 수 있습니다',
   SETTLED: '이미 입고 확인(또는 받지 않음)으로 적은 자재입니다 — 되돌린 뒤에 만들 수 있습니다',
 };
 
@@ -165,6 +168,8 @@ export const AdminSmtPart = z.object({
    * 그 트랙의 Case 번호 — PCB · 메탈마스크 = PCB 프로젝트(sp_order_spec.id), 부품 = BOM 견적(sp_bom_quote.id). 아직 없으면 null.
    */
   refId: z.number().nullable(),
+  /** 지금 견적(sp_smt_quote.id) — 이 파트가 맞는지 견준 견적. 없으면 null. 다시 만들 때 seen 으로 되돌려 보낸다(§29.9). */
+  quoteRowId: z.number().int().nullable(),
   /** 지금 만들 수 있는가. */
   creatable: z.boolean(),
   /** 만들 수 없는 이유(SMT_PART_BLOCK_REASONS). 만들 수 있거나 이미 있으면 null. */
@@ -239,6 +244,11 @@ export const AdminSmtPartCreateBody = z.object({
   kind: z.enum(SMT_PART_KINDS),
   /** 이미 있는 Case 를 지우고 지금 견적으로 다시 만든다(협력사 견적 · 확정가째 지워진다). 발주가 있거나 주문된 의뢰는 안 된다. */
   recreate: z.boolean().optional(),
+  /**
+   * 다시 만들 때 — 누른 사람이 화면에서 본 진행 건과 지금 견적(AdminSmtPart 의 refId · quoteRowId). 서버의 지금 값과 다르거나 보내지 않으면 CHANGED 다:
+   * 오래 열어 둔 화면이 다른 담당자가 새로 만들어 확정까지 한 진행 건을 지우지 않게(§29.9).
+   */
+  seen: z.object({ refId: z.number().int(), quoteRowId: z.number().int() }).optional(),
 });
 export type AdminSmtPartCreateBodyType = z.infer<typeof AdminSmtPartCreateBody>;
 

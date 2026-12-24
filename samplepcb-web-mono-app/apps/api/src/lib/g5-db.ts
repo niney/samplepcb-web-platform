@@ -196,7 +196,9 @@
 //   • addOrderRefund — od_refund_price 원자 증가 + od_mod_history append + recomputeOrderMoney(⑭ updateOrderRefund
 //       의 증분판 — 정산 원장 한 건씩 닫을 때). 돈은 보내지 않는다(기록만).
 //   코어 정합성(규율 3): 영카트 부분취소(orderpartcancel)는 미수 음수일 때만 열리므로 감액이 먼저다.
-// ㉓ SmartSMT 의뢰 주문 전환(docs/SMARTSMT_INTEGRATION.md §13) — 앵커 1, 새 쓰기 함수 없음:
+// ㉓ SmartSMT 의뢰 주문 전환(docs/SMARTSMT_INTEGRATION.md §13) — 앵커 1, 잠금 1:
+//   • withCartRowLock — 카트 줄 하나를 FOR UPDATE 로 잠그고 일한다(§29.9). 확정을 풀거나 진행 건을 바꾸는 동안 결제를 기다리게 하고,
+//       담겨만 있는 줄은 같은 연결에서 지운다(⑥ deleteCartRowIfUnordered + deleteQuoteOption 과 같은 조건).
 //   • SMT_ANCHOR_IT_ID('sp-smt-assy')·getSmtAnchorItem — 확정한 의뢰의 카트행 앵커(⑲ 동형, read-only SELECT).
 //       옵션 행/카트 INSERT·갱신·삭제는 ①②⑥ insertQuoteOption/insertCartRow/updateCartQuoteRow/deleteCartRowIfUnordered 를
 //       io_id=`smt-{sp_smt_order.id}` 로 재사용한다. 상태는 getCartOrderLinks·getCartOrderAttemptsByIoIds·getOrderHeadersLite 로 읽는다.
@@ -434,17 +436,19 @@ export async function deleteCartRow(ctId: number): Promise<void> {
 // Case 강제삭제 전용 안전 가드 — 영카트의 주문 여부 정본인 ct_status가 여전히 '쇼핑'인
 // 정확한 BOM 행만 물리삭제한다. 쇼핑 cart의 임시 od_id는 과거 주문번호와 충돌할 수 있어
 // 주문 헤더 존재만으로 차단하지 않는다. checkout이 ct_status를 바꾼 뒤에는 0행으로 중단한다.
+// 줄 번호로 바로 지우지 않고 withCartRowLock 으로 잠근 뒤 지운다 — 바로 지우면 같은 순간의 결제와 교착이 나고, 밀려난 쪽이
+// 결제면 고객의 결제가 취소된다(실측, docs/SMARTSMT_INTEGRATION.md §29.9). 이쪽이 밀려나면 다시 한다. 그 줄의 견적 옵션도 함께 지운다.
 export async function deleteCartRowIfUnordered(
   ctId: number,
   expectedItId: string,
   expectedIoId: string,
 ): Promise<boolean> {
-  const [res] = await getG5Pool().query<ResultSetHeader>(
-    `DELETE FROM g5_shop_cart
-      WHERE ct_id = ? AND it_id = ? AND io_id = ? AND ct_status = '쇼핑'`,
-    [ctId, expectedItId, expectedIoId],
-  );
-  return res.affectedRows > 0;
+  const run = () => withCartRowLock(ctId, (cart) => cart.remove(expectedItId, expectedIoId));
+  const again = (err: unknown): Promise<boolean> => {
+    if (!isDbDeadlock(err)) throw err;
+    return run();
+  };
+  return run().catch(again).catch(again);
 }
 
 // 계약 checkout 멱등 청소 — 같은 io_id(=contractKey)의 '쇼핑' 행만 삭제(더블클릭·우회 담기로
@@ -479,6 +483,84 @@ const CART_CANCELED_STATUSES = new Set(['취소', '반품', '품절', '삭제'])
 export function cartStateFromStatus(status: string): Exclude<BomCartState, 'none'> {
   if (status === '쇼핑') return 'cart';
   return CART_CANCELED_STATUSES.has(status) ? 'canceled' : 'ordered';
+}
+
+/** 잠근 카트 줄 — 상태는 잠근 뒤에 읽은 값이라, 놓을 때까지 바뀌지 않는다. */
+export interface LockedCartRow {
+  state: BomCartState;
+  /** 담겨만 있는(쇼핑) 이 줄과 그 견적 옵션을 지운다 — 잠근 그 연결에서. 상품 · 옵션이 다르거나 이미 주문됐으면 false. */
+  remove: (itId: string, ioId: string) => Promise<boolean>;
+  /** remove 를 되돌린다 — 잠금은 그대로 쥐고 있다. */
+  restore: () => Promise<void>;
+}
+
+/** 서로 기다리다 한쪽이 밀려난 오류(교착) — 아무것도 저장되지 않았으므로 처음부터 다시 하면 된다. */
+export const isDbDeadlock = (err: unknown): boolean => (err as { errno?: unknown } | null)?.errno === 1213;
+
+/**
+ * 카트 줄 하나를 잠그고 일한다 — 그동안 영카트의 주문(orderformupdate.php 의 카트 UPDATE)은 기다린다. "주문됐는가"를 묻고 그 답에 기대어
+ * 다른 것을 고칠 때, 둘 사이에 결제가 끼어들지 않게(docs/SMARTSMT_INTEGRATION.md §29.9). 줄이 없으면(ctId null · 지워짐) 'none'.
+ *
+ * **영카트와 같은 길로 잠근다** — 그 UPDATE 는 od_id 색인으로 줄을 찾는다(색인 → 줄). 줄 번호로 먼저 잠그면(줄 → 색인) 순서가 엇갈려 지울 때 교착이
+ * 나고, 밀려난 쪽이 결제면 고객의 결제가 취소된다. 그래서 줄의 od_id 를 읽고 그 색인으로 잠근다. 그사이 주문되면 od_id 가 바뀌므로 다시 읽는다.
+ *
+ * work 안에서는 이 모듈의 다른 함수를 부르지 않는다 — 같은 줄을 고치면 자기 잠금을 기다리고, 읽기만 해도 연결(4개)을 모두 쥐면 서로 기다린다.
+ * work 가 던지면 지운 것도 되돌린다.
+ */
+export async function withCartRowLock<T>(ctId: number | null, work: (cart: LockedCartRow) => Promise<T>): Promise<T> {
+  const nothing: LockedCartRow = { state: 'none', remove: () => Promise.resolve(false), restore: () => Promise.resolve() };
+  if (ctId === null) return work(nothing);
+  const connection = await getG5Pool().getConnection();
+  try {
+    for (let attempt = 1; ; attempt += 1) {
+      // 트랜잭션 밖에서 읽는다 — 안에서 읽으면 다시 읽어도 처음 본 값(REPEATABLE READ)이다.
+      const [found] = await connection.query<RowDataPacket[]>(`SELECT od_id FROM g5_shop_cart WHERE ct_id = ?`, [ctId]);
+      const odId = found[0]?.od_id as string | number | undefined;
+      if (odId === undefined) return await work(nothing);
+      await connection.beginTransaction();
+      let rows: RowDataPacket[];
+      try {
+        [rows] = await connection.query<RowDataPacket[]>(
+          `SELECT ct_id, ct_status FROM g5_shop_cart FORCE INDEX (od_id) WHERE od_id = ? FOR UPDATE`,
+          [odId],
+        );
+      } catch (err) {
+        if (!isDbDeadlock(err) || attempt >= 5) throw err;
+        await connection.rollback(); // 잠그다 밀려났다 — 아직 아무 일도 하지 않았으므로 다시 잠근다.
+        continue;
+      }
+      const status = rows.find((row) => Number(row.ct_id) === ctId)?.ct_status as string | undefined;
+      if (status === undefined) {
+        // 읽고 잠그는 사이 주문됐거나(od_id 가 주문 번호로 바뀐다) 지워졌다.
+        await connection.rollback();
+        if (attempt < 5) continue;
+        throw new Error(`카트 줄 ${String(ctId)} 을 잠그지 못했습니다 — 계속 바뀌고 있습니다`);
+      }
+      const result = await work({
+        state: cartStateFromStatus(status),
+        remove: async (itId, ioId) => {
+          await connection.query('SAVEPOINT cart_row');
+          const [res] = await connection.query<ResultSetHeader>(
+            `DELETE FROM g5_shop_cart WHERE ct_id = ? AND it_id = ? AND io_id = ? AND ct_status = '쇼핑'`,
+            [ctId, itId, ioId],
+          );
+          if (res.affectedRows === 0) return false;
+          await connection.query(`DELETE FROM g5_shop_item_option WHERE it_id = ? AND io_id = ?`, [itId, ioId]);
+          return true;
+        },
+        restore: async () => {
+          await connection.query('ROLLBACK TO SAVEPOINT cart_row');
+        },
+      });
+      await connection.commit();
+      return result;
+    }
+  } catch (err) {
+    await connection.rollback().catch(() => undefined);
+    throw err;
+  } finally {
+    connection.release();
+  }
 }
 
 const CART_STATUS_DELETED = '삭제';

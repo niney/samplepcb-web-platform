@@ -109,7 +109,7 @@ import {
 } from '../lib/smartsmt-supplied';
 import type { SmtOrderRequestRef } from '../lib/smartsmt-orders';
 import { loadSmtBadgeCounts } from '../lib/smartsmt-badges';
-import { isSmtOrderedQuote, loadSmtShopOrders, releaseSmtCart, smtCurrentQuoteOf, smtShopLinkOf } from '../lib/smartsmt-shop-order';
+import { changeUnorderedSmtOrder, isSmtOrderedQuote, loadSmtShopOrders, smtCurrentQuoteOf, smtShopLinkOf } from '../lib/smartsmt-shop-order';
 import type { SmtOrderCartRef } from '../lib/smartsmt-shop-order';
 import { smartsmtSecret } from '../lib/smartsmt-token';
 import {
@@ -254,24 +254,21 @@ async function shopOrdersOf(
 
 const ORDER_CART_SELECT = { id: true, ctId: true, orderedQuoteId: true } satisfies Prisma.SpSmtOrderSelect;
 
-/**
- * 이 견적이 카트에 담겼거나 주문된 견적인가 — 확정을 고치기 전에 본다.
- * 'ordered' 주문됨(고칠 수 없다) · 'cart' 장바구니에 담김(고친 뒤 카트 줄을 뺀다) · 'none' 상관없음.
- * 주문된 의뢰라도 주문한 견적이 아니면(이력의 옛 견적) 'none' 이다.
- */
-async function cartedStateOf(quote: { id: bigint; order: SmtOrderCartRef }): Promise<'ordered' | 'cart' | 'none'> {
-  if (quote.order.ctId === null || !isSmtOrderedQuote(quote.order, quote.id)) return 'none';
-  const state = (await smtShopLinkOf(quote.order))?.state;
-  return state === 'ordered' || state === 'cart' ? state : 'none';
-}
+/** 이 견적으로 주문됐는가 — 그러면 확정을 고칠 수 없다(§13). 주문된 의뢰라도 주문한 견적이 아니면(이력의 옛 견적) 아니다. */
+const isOrderedQuoteNow = async (quote: { id: bigint; order: SmtOrderCartRef }): Promise<boolean> =>
+  quote.order.ctId !== null && isSmtOrderedQuote(quote.order, quote.id) && (await smtShopLinkOf(quote.order))?.state === 'ordered';
 
-/** 담아 둔 카트 줄을 뺀다. 확정은 이미 저장됐으므로 실패해도 흐름을 막지 않는다 — 주문할 때 서버가 금액을 다시 맞춘다. */
-async function dropStaleCart(order: SmtOrderCartRef, log: FastifyBaseLogger): Promise<void> {
-  try {
-    if (await releaseSmtCart(order)) log.info({ orderRowId: Number(order.id) }, 'smartsmt: 확정이 바뀌어 담아 둔 카트 줄을 뺐습니다');
-  } catch (err) {
-    log.warn({ err, orderRowId: Number(order.id) }, 'smartsmt: 담아 둔 카트 줄을 빼지 못했습니다');
-  }
+/**
+ * 그 견적의 확정을 바꾸고, 담아 둔 카트 줄이 있으면 뺀다 — 카트 줄을 잠근 채 한다(§29.9). 위에서 주문 여부를 본 뒤 견적서를 만드는 사이에 결제됐으면
+ * 아무것도 바꾸지 않고 ordered. 주문한 견적이 아니면(이력의 옛 견적) 카트를 보지 않는다.
+ */
+async function changeCartedReview<T>(
+  quote: { id: bigint; order: SmtOrderCartRef },
+  log: FastifyBaseLogger,
+  change: () => Promise<T>,
+): Promise<{ ordered: true } | { ordered: false; value: T }> {
+  if (quote.order.ctId === null || !isSmtOrderedQuote(quote.order, quote.id)) return { ordered: false, value: await change() };
+  return changeUnorderedSmtOrder(quote.order, log, change);
 }
 
 // 견적관리의 탭 조건 — SMT 메뉴 배지와 같이 쓴다(lib/smartsmt-order-tabs.ts).
@@ -457,6 +454,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
     async (request, reply) => {
       const result = await createSmtPart(request.params.id, request.body.kind, request.user.mbId, request.log, {
         recreate: request.body.recreate === true,
+        seen: request.body.seen ?? null,
       });
       if (result.ok) return { result: true as const, data: { part: result.part } };
       if (result.error === 'NOT_FOUND') return reply.notFound('의뢰를 찾을 수 없습니다');
@@ -909,8 +907,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       });
       if (quote === null) return reply.notFound('견적을 찾을 수 없습니다');
       // 주문된 의뢰의 주문한 견적은 고칠 수 없다 — 주문 금액이 이 확정에 묶여 있다(§13).
-      const carted = await cartedStateOf(quote);
-      if (carted === 'ordered') {
+      if (await isOrderedQuoteNow(quote)) {
         return reply.status(409).send({ error: SMT_ORDER_LOCKED, message: SMT_ORDER_LOCKED_MESSAGE });
       }
 
@@ -1011,18 +1008,20 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         if (gap !== null && note === '') return reply.status(409).send({ error: 'PARTS_GAP_NOTE_REQUIRED', message: smartsmtPartsGapText(gap) });
         confirmedEnvelope = JSON.stringify(built.confirmed);
       }
-      const row = await prisma.spSmtReview.upsert({
-        where: { quoteRefId: quote.id },
-        create: { quoteRefId: quote.id, ...data, confirmedEnvelope },
-        update: { ...data, confirmedEnvelope },
-      });
       // 고객이 장바구니에 담아 둔 견적이면 그 카트 줄을 뺀다 — 옛 금액(또는 확정이 풀린 견적)으로 주문되지 않게.
-      if (carted === 'cart') await dropStaleCart(quote.order, request.log);
+      const saved = await changeCartedReview(quote, request.log, () =>
+        prisma.spSmtReview.upsert({
+          where: { quoteRefId: quote.id },
+          create: { quoteRefId: quote.id, ...data, confirmedEnvelope },
+          update: { ...data, confirmedEnvelope },
+        }),
+      );
+      if (saved.ordered) return reply.status(409).send({ error: SMT_ORDER_LOCKED, message: SMT_ORDER_LOCKED_MESSAGE });
       request.log.info(
         { quoteId: quote.quoteId, status: data.status, total: totals.total, by: request.user.mbId },
         'smartsmt: 견적 확정 저장',
       );
-      return { result: true as const, data: { review: toReview(row) } };
+      return { result: true as const, data: { review: toReview(saved.value) } };
     },
   );
 
@@ -1036,13 +1035,10 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         select: { id: true, order: { select: ORDER_CART_SELECT } },
       });
       // 없는 견적은 되돌릴 것도 없다 — 전과 같이 빈 확정으로 답한다.
-      const carted = quote === null ? 'none' : await cartedStateOf(quote);
-      if (carted === 'ordered') {
-        return reply.status(409).send({ error: SMT_ORDER_LOCKED, message: SMT_ORDER_LOCKED_MESSAGE });
-      }
-      const removed = await prisma.spSmtReview.deleteMany({ where: { quoteRefId: request.params.id } });
-      if (quote !== null && carted === 'cart') await dropStaleCart(quote.order, request.log);
-      if (removed.count > 0) {
+      if (quote === null) return { result: true as const, data: { review: null } };
+      const removed = await changeCartedReview(quote, request.log, () => prisma.spSmtReview.deleteMany({ where: { quoteRefId: quote.id } }));
+      if (removed.ordered) return reply.status(409).send({ error: SMT_ORDER_LOCKED, message: SMT_ORDER_LOCKED_MESSAGE });
+      if (removed.value.count > 0) {
         request.log.info({ quoteRowId: Number(request.params.id), by: request.user.mbId }, 'smartsmt: 견적 확정 되돌림');
       }
       return { result: true as const, data: { review: null } };

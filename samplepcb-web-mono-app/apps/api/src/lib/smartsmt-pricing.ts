@@ -15,7 +15,7 @@ import { smtBomSetMismatch } from './smartsmt-parts-lines';
 import { smtSetsOfQuote } from './smartsmt-quote-sets';
 import { SMT_SUPPLY_SELECT, orderedSmtProcesses } from './smartsmt-supplied';
 import type { SmtPartTrack } from './smartsmt-part-gate';
-import { releaseSmtCart, smtCurrentQuoteOf, smtShopLinkOf } from './smartsmt-shop-order';
+import { changeUnorderedSmtOrder, smtCurrentQuoteOf, smtShopLinkOf } from './smartsmt-shop-order';
 
 // ── SMT 견적의 금액이 어디서 오는가 (docs/SMARTSMT_INTEGRATION.md §13.8) ──────────────────────────
 // SMT 의뢰의 PCB · 부품은 그 트랙(PCB 견적요청 · 스마트 BOM 견적관리)에서 하던 대로 값을 정한다. SMT 견적서의 그 블록 금액은
@@ -159,6 +159,15 @@ export async function smtQuoteMatchesTracks(orderRowId: bigint, quoteRowId: bigi
 // 메탈마스크는 뺀다(§19) — 확정가가 바뀌어도 보낸 견적을 풀지 않는다.
 const TRACK_KINDS: Readonly<Record<SmtPartTrack, readonly string[]>> = { pcb: ['pcb'], bom: ['parts'] };
 
+/** 그 견적의 확정을 임시 저장으로 — 저장본(§28)도 비운다. 확정한 것이 아니면 0. 주문되지 않은 의뢰인지는 부르는 쪽이 본다. */
+export const draftSmtReview = async (db: Pick<Prisma.TransactionClient, 'spSmtReview'>, quoteRowId: bigint): Promise<number> =>
+  (
+    await db.spSmtReview.updateMany({
+      where: { quoteRefId: quoteRowId, status: 'confirmed' },
+      data: { status: 'draft', confirmedAt: null, confirmedEnvelope: null },
+    })
+  ).count;
+
 /**
  * 그 의뢰의 보낸 견적(지금 견적의 확정)을 임시 저장으로 되돌린다 — 트랙의 금액이 바뀌어 박아 둔 합계가 낡았을 때.
  * 고객이 담아 둔 카트 줄도 뺀다. 주문된 의뢰는 건드리지 않는다(주문 금액은 이미 정해졌다). 푼 것이 있으면 true.
@@ -170,18 +179,9 @@ export async function unconfirmSmtQuote(orderRowId: bigint, reason: string, log:
   });
   const quoteRowId = order?.latestQuoteId ?? null;
   if (order === null || quoteRowId === null) return false;
-  const link = await smtShopLinkOf(order);
-  if (link?.state === 'ordered') return false;
-  const updated = await prisma.spSmtReview.updateMany({
-    where: { quoteRefId: quoteRowId, status: 'confirmed' },
-    data: { status: 'draft', confirmedAt: null, confirmedEnvelope: null },
-  });
-  if (updated.count === 0) return false;
-  if (link?.state === 'cart') {
-    await releaseSmtCart(order).catch((err: unknown) => {
-      log.warn({ err, orderId: order.orderId }, 'smartsmt: 보낸 견적을 풀었지만 담아 둔 카트 줄을 빼지 못했습니다');
-    });
-  }
+  // 카트 줄을 잠근 채 푼다(§29.9) — 주문 여부를 본 뒤 결제가 끼어들면 결제한 의뢰의 확정이 풀린다.
+  const done = await changeUnorderedSmtOrder(order, log, () => draftSmtReview(prisma, quoteRowId), (count) => count > 0);
+  if (done.ordered || done.value === 0) return false;
   log.info({ orderId: order.orderId, reason }, 'smartsmt: 트랙의 금액이 바뀌어 보낸 견적을 임시 저장으로 되돌렸다');
   return true;
 }

@@ -12,8 +12,10 @@ import {
   getSmtAnchorItem,
   insertCartRow,
   insertQuoteOption,
+  isDbDeadlock,
   isPaidOrderLineStatus,
   updateCartQuoteRow,
+  withCartRowLock,
 } from './g5-db';
 import { prisma } from './prisma';
 
@@ -232,11 +234,46 @@ export async function orderSmtOrder(
  */
 export async function releaseSmtCart(order: Pick<SmtOrderCartRef, 'id' | 'ctId'>): Promise<boolean> {
   if (order.ctId === null) return false;
-  const ioId = smtIoId(order.id);
-  if (!(await deleteCartRowIfUnordered(order.ctId, SMT_ANCHOR_IT_ID, ioId))) return false;
-  await deleteQuoteOption(SMT_ANCHOR_IT_ID, ioId);
+  if (!(await deleteCartRowIfUnordered(order.ctId, SMT_ANCHOR_IT_ID, smtIoId(order.id)))) return false;
   await prisma.spSmtOrder.updateMany({ where: { id: order.id, ctId: order.ctId }, data: { ctId: null, orderedQuoteId: null } });
   return true;
+}
+
+/**
+ * 주문되지 않은 의뢰의 확정을 바꾼다(§29.9) — 카트 줄을 잠근 채 주문 여부를 보고, 담아 둔 줄이 있으면 빼고, change 를 한다. 셋 사이에 결제가 끼어들지
+ * 못한다: 전에는 결제한 의뢰의 확정이 풀려 고객에게 확정 견적서가 없고, 주문 잠금 때문에 다시 확정할 수도 없었다.
+ * 이미 주문됐으면 아무것도 하지 않고 ordered. 바꾼 것이 없으면(changed 가 false) 뺀 줄을 되돌린다.
+ * 카트에서 **먼저** 뺀다 — 다른 카트 작업과 교착이 나 밀려나면 잠금도 함께 풀리는데, 아직 바꾼 것이 없어 처음부터 다시 하면 된다.
+ * change 안에서는 g5 를 읽지 않는다(withCartRowLock).
+ */
+export async function changeUnorderedSmtOrder<T>(
+  order: Pick<SmtOrderCartRef, 'id' | 'ctId'>,
+  log: FastifyBaseLogger,
+  change: () => Promise<T>,
+  changed: (value: T) => boolean = () => true,
+): Promise<{ ordered: true } | { ordered: false; value: T }> {
+  const progress = { started: false };
+  const run = () =>
+    withCartRowLock(order.ctId, async (cart) => {
+      if (cart.state === 'ordered') return null;
+      const released = cart.state === 'cart' && (await cart.remove(SMT_ANCHOR_IT_ID, smtIoId(order.id)));
+      progress.started = true;
+      const value = await change();
+      if (!released || changed(value)) return { value, released };
+      await cart.restore();
+      return { value, released: false };
+    });
+  const again = (err: unknown): ReturnType<typeof run> => {
+    if (progress.started || !isDbDeadlock(err)) throw err;
+    return run();
+  };
+  const done = await run().catch(again).catch(again);
+  if (done === null) return { ordered: true };
+  if (done.released) {
+    await prisma.spSmtOrder.updateMany({ where: { id: order.id, ctId: order.ctId }, data: { ctId: null, orderedQuoteId: null } });
+    log.info({ orderRowId: Number(order.id) }, 'smartsmt: 확정이 바뀌어 담아 둔 카트 줄을 뺐습니다');
+  }
+  return { ordered: false, value: done.value };
 }
 
 /** 견적서를 받기 전에 — 그 주문 번호의 의뢰가 지금 어떤 주문 상태인가. 처음 보는 주문이면 'none'. */
