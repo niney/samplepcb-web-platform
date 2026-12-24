@@ -11,6 +11,7 @@ const { db } = vi.hoisted(() => ({
     spFile: { findMany: vi.fn() },
     spSmtPart: { findFirst: vi.fn() },
     spBomQuoteItem: { findMany: vi.fn() },
+    spBomQuote: { findUnique: vi.fn() },
     spOrderSpec: { findUnique: vi.fn() },
   },
 }));
@@ -60,6 +61,7 @@ beforeEach(() => {
   db.spFile.findMany.mockResolvedValue([]);
   db.spSmtPart.findFirst.mockResolvedValue(null);
   db.spBomQuoteItem.findMany.mockResolvedValue([]);
+  db.spBomQuote.findUnique.mockResolvedValue(null);
   db.spOrderSpec.findUnique.mockResolvedValue(null);
   db.spSmtOrder.update.mockResolvedValue({});
   shopLink.mockResolvedValue(null);

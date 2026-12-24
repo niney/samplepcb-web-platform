@@ -1,8 +1,9 @@
 import { SMT_PART_KINDS } from '@sp/api-contract';
 import type { AdminPcbCaseOrigin, AdminSmtParentType, AdminSmtTagType, SmtPartKind } from '@sp/api-contract';
-import { getCartOrderLinks, getOrderHeadersLite, getOrderInfoByCtId, isPaidOrderLineStatus } from './g5-db';
+import { cartStateFromStatus, getCartOrderLinks, getOrderHeadersLite, getOrderInfoByCtId, isPaidOrderLineStatus } from './g5-db';
 import { prisma } from './prisma';
 import { smtBomSetMismatch } from './smartsmt-parts-lines';
+import { smtSetsOfQuote } from './smartsmt-quote-sets';
 
 // SMT 의뢰의 이행 파트가 보는 "주문" (docs/SMARTSMT_INTEGRATION.md §13.6).
 //
@@ -121,10 +122,15 @@ export async function loadSmtParent(track: SmtPartTrack, refId: bigint): Promise
 export async function loadSmtSetMismatch(bom: { id: bigint; setQty: number; spareQty: number }): Promise<{ caseSets: number; quoteSets: number } | null> {
   const part = await prisma.spSmtPart.findFirst({
     where: { kind: { in: [...KINDS.bom] }, refId: bom.id },
-    select: { order: { select: { orderedQuoteId: true, latestQuote: { select: { quantity: true } } } } },
+    select: { order: { select: { ctId: true, latestQuote: { select: { id: true, quantity: true } } } } },
   });
-  if (part?.order.orderedQuoteId !== null) return null;
-  return smtBomSetMismatch(bom, part.order.latestQuote?.quantity ?? null);
+  // 담기만 했거나 취소한 의뢰는 주문된 것이 아니다 — 영카트의 상태로 본다.
+  if (part === null) return null;
+  // 담기만 했거나, 장바구니에서 뺐거나, 취소한 의뢰는 주문된 것이 아니다(§29.4).
+  const { ctId } = part.order;
+  const line = ctId === null ? undefined : (await getCartOrderLinks([ctId])).get(ctId);
+  if (line !== undefined && cartStateFromStatus(line.ctStatus) === 'ordered') return null;
+  return smtBomSetMismatch(bom, await smtSetsOfQuote(part.order.latestQuote));
 }
 
 /**

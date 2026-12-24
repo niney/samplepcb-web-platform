@@ -62,7 +62,8 @@ const SERVICE_MB_ID = process.env.SVC_BOM_MB_ID ?? readApiEnv('SVC_BOM_MB_ID') ?
 const FILE_SERVER_URL = process.env.FILE_SERVER_URL ?? readApiEnv('FILE_SERVER_URL') ?? 'https://file.samplepcb.kr';
 const ADMIN = { mbId: 'e2e-admin', isAdmin: true } as const;
 /** SMT 담당자가 확인하는 금액 — 피더 작업비 · 배송. PCB · 부품은 보내도 버려진다(트랙의 값). */
-const SMT_EDITS = { lineAmounts: { 'SMT-P03': 30000 }, blockAmounts: { SHIPPING: 5000, PCB: 1, PARTS: 2 }, customerNote: '' };
+// 부품 총액을 줄 합계와 다르게 확정하는 시험이라 안내 글을 적는다(§29.6).
+const SMT_EDITS = { lineAmounts: { 'SMT-P03': 30000 }, blockAmounts: { SHIPPING: 5000, PCB: 1, PARTS: 2 }, customerNote: '부품 금액에 관리비가 들어 있습니다.' };
 const PCB_FINAL = 95_700; // 부가세 포함 — 공급가 87,000
 const BOM_CONFIRMED = 20_000; // 부가세 별도
 

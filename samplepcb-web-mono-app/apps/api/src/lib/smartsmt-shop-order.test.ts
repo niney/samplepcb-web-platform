@@ -28,6 +28,7 @@ const {
   releaseSmtCart,
   smtCartOption,
   smtConfirmedPrice,
+  smtCurrentQuoteOf,
   smtIoId,
   smtOrderBlockReason,
   smtReceiveLock,
@@ -297,6 +298,18 @@ describe('SMT 주문 — 담아 둔 카트 줄 빼기', () => {
   it('담은 적이 없으면 영카트를 부르지 않는다', async () => {
     expect(await releaseSmtCart({ id: 7n, ctId: null })).toBe(false);
     expect(g5.deleteCartRowIfUnordered).not.toHaveBeenCalled();
+  });
+});
+
+describe('의뢰의 지금 견적 (§29.4)', () => {
+  it('실제로 주문된 의뢰는 주문한 견적, 담김 · 취소 · 장바구니에서 뺀 의뢰는 마지막 견적', () => {
+    const order = { orderedQuoteId: 70n, latestQuoteId: 71n };
+    expect(smtCurrentQuoteOf(order, { state: 'ordered' })).toEqual({ ordered: true, quoteRowId: 70n });
+    for (const shop of [{ state: 'cart' }, { state: 'canceled' }, { state: 'none' }, null, undefined] as const) {
+      expect(smtCurrentQuoteOf(order, shop)).toEqual({ ordered: false, quoteRowId: 71n });
+    }
+    // 담은 견적 번호가 없는 옛 주문은 마지막 견적으로 본다.
+    expect(smtCurrentQuoteOf({ orderedQuoteId: null, latestQuoteId: 71n }, { state: 'ordered' })).toEqual({ ordered: true, quoteRowId: 71n });
   });
 });
 

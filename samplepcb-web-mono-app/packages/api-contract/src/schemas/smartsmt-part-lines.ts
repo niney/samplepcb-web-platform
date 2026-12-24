@@ -14,6 +14,17 @@ const textList = (value: unknown): string[] =>
   Array.isArray(value) ? (value as unknown[]).filter((item): item is string => typeof item === 'string' && item !== '') : [];
 const asCount = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null);
 
+/**
+ * 순수 — 견적의 세트 수(예비 포함). SmartSMT 가 SMT 작업비를 셈하지 못한 견적서에는 `quote.quantity` 가 없다 — 그때는 머리의
+ * `quantities.total_set_qty` 를 본다(12-24 서버: 167건 가운데 18건, 모두 부품이 들어 있었다). 둘 다 없으면 null.
+ * 저장(sp_smt_quote.quantity) · 진행 건 만들기 · 확정 견적서가 이 함수 하나로 읽는다.
+ */
+export function smartsmtQuoteSets(envelope: unknown): number | null {
+  const root = asRecord(envelope);
+  const told = [asRecord(root.quote).quantity, asRecord(asRecord(root.header).quantities).total_set_qty];
+  return told.find((value): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 2_147_483_647) ?? null;
+}
+
 /** 고객이 Pick Place 에서 미실장으로 바꾼 자리(header.user_edits.nc_overrides) — REF → true. */
 export const smartsmtNcOverrides = (envelope: unknown): Readonly<Record<string, unknown>> =>
   asRecord(asRecord(asRecord(asRecord(envelope).header).user_edits).nc_overrides);

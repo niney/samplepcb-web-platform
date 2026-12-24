@@ -280,6 +280,9 @@ const draft = useSmtReviewDraft({
   trackPrices: () => detail.value?.trackPrices ?? [],
   // PCB 진행 건에서 고친 사양 — 반영 금액으로 볼 때 고친 값으로 보인다(§27.3).
   pcbSpecEdits: () => detail.value?.pcbSpecEdits ?? [],
+  // 새 견적과 달라진 진행 건 · 부품 진행 건의 구매 값 — 확정을 막는 까닭과 고객에게 갈 부품 줄(§29.5).
+  parts: () => detail.value?.parts ?? [],
+  partsCase: () => detail.value?.partsCase ?? null,
 });
 // ── 보기 기준(§9.7) — [반영 금액](기본): 카드 · 창 · 머리가 견적 확정 표의 지금 값(고친 금액 · 트랙의 확정가)으로 그린다.
 // [SmartSMT 원본]: SmartSMT 가 보낸 값 · 상태 그대로(고치지 못한다). 견적 확정 표 · 패널은 두 기준을 늘 나란히 보인다.

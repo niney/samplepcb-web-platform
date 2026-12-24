@@ -75,6 +75,18 @@ export async function smtShopLinkOf(order: Pick<SmtOrderCartRef, 'ctId'>): Promi
 export const isSmtOrderedQuote = (order: Pick<SmtOrderCartRef, 'orderedQuoteId'>, quoteRowId: bigint): boolean =>
   order.orderedQuoteId === null || order.orderedQuoteId === quoteRowId;
 
+/**
+ * 순수 — 의뢰의 지금 견적(§29.4). **실제로 주문된** 의뢰는 주문한 견적, 그 밖에는 마지막 견적. orderedQuoteId 는 장바구니에 담을 때 적히고
+ * 장바구니에서 빼거나 주문을 취소해도 남으므로, 그 칸만 보고 "주문됨"으로 읽지 않는다. shop = 영카트의 주문 상태(smtShopLinkOf).
+ */
+export function smtCurrentQuoteOf(
+  order: Pick<SmtOrderCartRef, 'orderedQuoteId'> & { latestQuoteId: bigint | null },
+  shop: { state: SmtShopOrderState } | null | undefined,
+): { ordered: boolean; quoteRowId: bigint | null } {
+  const ordered = shop?.state === 'ordered';
+  return { ordered, quoteRowId: ordered ? (order.orderedQuoteId ?? order.latestQuoteId) : (order.latestQuoteId ?? order.orderedQuoteId) };
+}
+
 const NO_SHOP_ORDER: AdminSmtShopOrderType = {
   state: 'none',
   quoteRowId: null,

@@ -383,14 +383,16 @@ export async function quoteBomPartByPartner(j: SmtJourney, opts: { unitPrice?: n
 }
 
 /** SMT 견적 확정 본문의 기본 — 견본(판 9)의 빈 항목 둘: 피더 작업비 · 배송. */
-export const SMT_REVIEW_BASE = { lineAmounts: { 'SMT-P03': 30_000 }, blockAmounts: { SHIPPING: 5_000 }, customerNote: '' } as const;
+/** 부품 총액을 줄 합계와 다르게 확정하는 여정이라 안내 글을 적는다 — 비우면 확정되지 않는다(docs §29.5). */
+const REVIEW_NOTE = '시험 견적입니다 — 부품 금액에 관리비가 들어 있습니다.';
+export const SMT_REVIEW_BASE = { lineAmounts: { 'SMT-P03': 30_000 }, blockAmounts: { SHIPPING: 5_000 }, customerNote: REVIEW_NOTE } as const;
 
 /** SMT 견적을 저장 · 확정한다 — 결과를 그대로 돌려준다(막히는 것을 볼 수 있게). */
 export function saveSmtReview(j: SmtJourney, confirm: boolean, over: { lineAmounts?: Record<string, number>; blockAmounts?: Record<string, number> } = {}): Promise<ApiResult> {
   return api(j.A(), 'PUT', `/api/admin/smt/quotes/${String(j.quoteRowId)}/review`, {
     lineAmounts: { ...SMT_REVIEW_BASE.lineAmounts, ...over.lineAmounts },
     blockAmounts: { ...SMT_REVIEW_BASE.blockAmounts, ...over.blockAmounts },
-    customerNote: '',
+    customerNote: REVIEW_NOTE,
     confirm,
   });
 }

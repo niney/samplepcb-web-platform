@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { smartsmtEnvelopeVersion, smartsmtLineNcRefs, smartsmtNcOverrides, smartsmtPartsQtyMismatch, unreadSmartsmtDnpMarks } from '@sp/api-contract';
+import { smartsmtEnvelopeVersion, smartsmtLineNcRefs, smartsmtNcOverrides, smartsmtPartsQtyMismatch, smartsmtQuoteSets, unreadSmartsmtDnpMarks } from '@sp/api-contract';
 
 // 견적서의 부품 줄 읽기 — 계약의 판정(docs/SMARTSMT_INTEGRATION.md §29). 모양은 12-24 실측(판 19 #165 · #175, 판 18 #159)을 줄인 것이다.
 
@@ -33,6 +33,16 @@ describe('부품 블록의 세트 수', () => {
     expect(smartsmtPartsQtyMismatch(envelope({ included: false, reason: 'NOT_ORDERED' }))).toBeNull();
     expect(smartsmtPartsQtyMismatch(envelope({ reason: null }))).toBeNull();
     expect(smartsmtPartsQtyMismatch(null)).toBeNull();
+  });
+});
+
+describe('견적의 세트 수 (§29.4)', () => {
+  it('quote.quantity, 없으면 머리의 총 세트 수 — SMT 작업비를 셈하지 못한 견적서에는 앞의 칸이 없다', () => {
+    const header = { quantities: { make_set_qty: 5, spare_set_qty: 1, total_set_qty: 6 } };
+    expect(smartsmtQuoteSets({ header, quote: { quantity: 101 } })).toBe(101);
+    expect(smartsmtQuoteSets({ header, quote: { quote_status: 'REVIEW_REQUIRED' } })).toBe(6);
+    expect(smartsmtQuoteSets({ header, quote: { quantity: 0 } })).toBe(6);
+    expect([smartsmtQuoteSets({ quote: {} }), smartsmtQuoteSets(null), smartsmtQuoteSets({ quote: { quantity: '6' } }), smartsmtQuoteSets({ quote: { quantity: 1.5 } })]).toEqual([null, null, null, null]);
   });
 });
 

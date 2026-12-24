@@ -143,11 +143,12 @@ export function smtCloneRowState(
   const parsed = BomQuoteSelectedOffer.safeParse({ offerKey: null, ...stored });
   const offer: BomQuoteSelectedOfferType | null = parsed.success ? parsed.data : null;
   const orderQty = Math.max(1, offer === null ? Math.round(wanted) : stampOrderQty(Math.round(wanted), offer.moq, offer.orderMultiple));
-  if (orderQty === row.orderQty) return bomQty === row.bomQty ? same : { ...same, changed: true, bomQty };
-  if (offer === null) return { ...same, changed: true, bomQty, orderQty };
-  if (resizeTo !== null && offer.stock !== null && offer.stock < orderQty) {
+  // 재고를 먼저 본다 — 최소 주문 수량 때문에 주문 수량이 그대로여도 재고가 모자라면 그 가격으로 살 수 없다.
+  if (resizeTo !== null && offer !== null && offer.stock !== null && offer.stock < orderQty) {
     return { ...same, changed: true, bomQty, orderQty, selectedOffer: null, lineTotalKrw: null };
   }
+  if (orderQty === row.orderQty) return bomQty === row.bomQty ? same : { ...same, changed: true, bomQty };
+  if (offer === null) return { ...same, changed: true, bomQty, orderQty };
   // 바뀐 수량의 가격 구간으로 단가를 다시 찍는다(lib/bom-quote.ts recalcItems 와 같은 산수).
   const step = pickBreak(offer.priceBreaks, orderQty);
   const unitPrice = step === null ? offer.unitPrice : step.price;

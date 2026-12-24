@@ -8,11 +8,17 @@ import {
   computeSmartsmtSheet,
   readSmartsmtSheetInput,
   smartsmtLabel,
+  smartsmtPartsGap,
+  smartsmtPartsGapText,
   smartsmtPartsQtyMismatch,
   smtSetMismatchText,
+  smtStaleKinds,
+  smtStaleText,
+  type AdminSmtPartType,
   type AdminSmtReviewType,
   type AdminSmtTrackPriceType,
   type SmartsmtPartLineEdit,
+  type SmartsmtPartsCaseType,
   type SmartsmtPcbSpecEditType,
 } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
@@ -61,6 +67,10 @@ export interface SmtReviewDraftSource {
   trackPrices?: () => readonly AdminSmtTrackPriceType[];
   /** 담당자가 PCB 진행 건에서 고친 사양(§27.3) — 입력이 아니다. 반영본에 보이고, 확정하면 서버가 확정 견적서에 싣는다. */
   pcbSpecEdits?: () => readonly SmartsmtPcbSpecEditType[];
+  /** 이행 파트 — 지금 견적과 달라진 진행 건(stale)이 금액을 정하고 있으면 확정을 막는다(§29.5). */
+  parts?: () => readonly AdminSmtPartType[];
+  /** 부품 진행 건의 지금 부품 · 구매 값(§29.5) — 반영본의 부품 줄이 고객에게 갈 확정 견적서와 같아진다. */
+  partsCase?: () => SmartsmtPartsCaseType | null;
 }
 
 /** 부품 줄에 넣을 값 — null 은 그 칸을 비운다(SmartSMT 값 그대로). */
@@ -199,6 +209,10 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
       ? ''
       : `견적서의 부품 금액이 ${String(mismatch.source ?? '?')}세트 기준입니다(견적은 ${String(mismatch.assembled ?? '?')}세트) — 부품의 확정 금액을 직접 넣거나 고객에게 견적을 다시 요청해 주세요`;
   });
+  /** 지금 견적과 달라진 진행 건이 금액을 정하고 있다(§29.5) — 확정을 막는 까닭(서버와 같은 판정). */
+  const staleKinds = computed(() => (locked.value ? [] : smtStaleKinds(source.parts?.() ?? [], tracks.value)));
+  const staleText = computed(() => (staleKinds.value.length === 0 ? '' : smtStaleText(staleKinds.value)));
+  const partsCase = computed(() => source.partsCase?.() ?? null);
   /** 그 블록은 트랙이 정하는가 — 입력칸을 잠근다. */
   const isTrackedBlock = (name: string): boolean => name in trackAmounts.value;
   /** 그 견적 줄에 트랙의 확정가가 들어갔는가 — 입력칸을 잠근다. */
@@ -219,8 +233,22 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
   const appliedEnvelope = computed<Readonly<Record<string, unknown>>>(() => {
     const tracked = [...Object.keys(trackAmounts.value), ...Object.keys(trackLineAmounts.value)];
     if (editCount.value === 0 && tracked.length === 0 && pcbSpec.value.length === 0) return envelope.value;
-    return applySmartsmtDraft(envelope.value, { ...applied.value, tracked, pcbSpec: pcbSpec.value });
+    return applySmartsmtDraft(envelope.value, { ...applied.value, tracked, pcbSpec: pcbSpec.value, partsCase: partsCase.value });
   });
+  /**
+   * 부품 금액이 고객에게 보이는 줄 합계와 다르다(§29.5) — 고객 안내 글을 적어야 확정된다. 고객에게 갈 견적서(반영본)를 놓고 센다. 세트 수가 어긋났거나
+   * 진행 건이 달라졌으면 그것부터 맞춘다 — 맞추면 줄이 바뀐다.
+   */
+  const partsGapText = computed(() => {
+    if (locked.value || setMismatchText.value !== '' || staleText.value !== '') return '';
+    const gap = smartsmtPartsGap(appliedEnvelope.value, partsCase.value?.purchase?.added);
+    return gap === null ? '' : smartsmtPartsGapText(gap);
+  });
+  const partsGapBlocks = computed(() => partsGapText.value !== '' && note.value.trim() === '');
+  /** 확정 단추를 막는 까닭 하나 — 단추의 툴팁. 막지 않으면 빈 글자. */
+  const confirmBlockText = computed(() => setMismatchText.value || staleText.value || (partsGapBlocks.value ? partsGapText.value : ''));
+  /** 부품 진행 건이 부품 금액을 정하는 견적의 부품 줄 — 고객에게 갈 값. 여기서 고치지 않는다(그 진행 건에서 고친다). 아니면 null. */
+  const fixedPartRows = computed(() => (isTrackedBlock(SMARTSMT_PARTS_BLOCK) ? readSmtPartRows(appliedEnvelope.value) : null));
   const partsOverridden = computed(() => typeof parsed.value.get(`block:${SMARTSMT_PARTS_BLOCK}`) === 'number');
 
   // 저장된 것과 달라졌는가 — 고친 금액과 안내 글.
@@ -264,7 +292,7 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
       !locked.value &&
       !busy.value &&
       invalidCount.value === 0 &&
-      setMismatchText.value === '' &&
+      confirmBlockText.value === '' &&
       totals.value.complete &&
       (dirty.value || review.value?.status !== 'confirmed'),
   );
@@ -355,6 +383,12 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
     isTrackedLine,
     dirty,
     setMismatchText,
+    staleKinds,
+    staleText,
+    partsGapText,
+    partsGapBlocks,
+    confirmBlockText,
+    fixedPartRows,
     emptyItems,
     status,
     saving,

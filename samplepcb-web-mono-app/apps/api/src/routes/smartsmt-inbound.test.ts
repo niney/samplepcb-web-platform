@@ -12,7 +12,7 @@ import { smartsmtInboundRoutes } from './smartsmt-inbound';
 
 const { db, tx, upload, remove, lock, release } = vi.hoisted(() => {
   const txMock = {
-    spSmtOrder: { upsert: vi.fn(), update: vi.fn() },
+    spSmtOrder: { upsert: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     spSmtQuote: { create: vi.fn() },
     spFile: { create: vi.fn() },
   };
@@ -401,7 +401,7 @@ describe('SmartSMT 견적서 수신 — 거절', () => {
     expect(lastLog()).toMatchObject({ result: 'accepted' });
   });
 
-  it('주문이 취소된 의뢰 · 담지 않은 의뢰는 그대로 받는다 — 카트를 건드리지 않는다', async () => {
+  it('주문이 취소된 의뢰 · 장바구니에서 뺀 의뢰는 그대로 받는다 — 카트를 건드리지 않고, 그때 담은 견적의 표시만 지운다(§29.4)', async () => {
     for (const state of ['canceled', 'none']) {
       vi.clearAllMocks();
       db.spSmtQuote.findUnique.mockResolvedValue(null);
@@ -409,6 +409,19 @@ describe('SmartSMT 견적서 수신 — 거절', () => {
       lock.mockResolvedValue({ state, order: { id: 7n, ctId: 501, orderedQuoteId: 70n } });
       expect((await send()).statusCode).toBe(200);
       expect(release).not.toHaveBeenCalled();
+      // 그사이 다시 담았으면(카트 줄이 달라졌으면) 지우지 않는다.
+      const cleared = tx.spSmtOrder.updateMany.mock.calls.map(([args]) => args as { where: Record<string, unknown>; data: unknown });
+      expect(cleared).toHaveLength(1);
+      expect(cleared[0]).toMatchObject({ where: { ctId: 501, orderedQuoteId: 70n }, data: { orderedQuoteId: null } });
+    }
+    // 담은 적이 없는 의뢰 · 처음 보는 주문은 지울 것이 없다.
+    for (const order of [{ id: 7n, ctId: null, orderedQuoteId: null }, null]) {
+      vi.clearAllMocks();
+      db.spSmtQuote.findUnique.mockResolvedValue(null);
+      db.spSmtReceiveLog.create.mockResolvedValue({});
+      lock.mockResolvedValue({ state: 'none', order });
+      expect((await send()).statusCode).toBe(200);
+      expect(tx.spSmtOrder.updateMany).not.toHaveBeenCalled();
     }
   });
 

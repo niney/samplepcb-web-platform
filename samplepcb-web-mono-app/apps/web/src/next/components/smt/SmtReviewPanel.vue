@@ -33,8 +33,9 @@ const trackRows = computed(() =>
     track,
     label: SMT_PART_KIND_LABELS[track.kind],
     // 메탈마스크의 '등록 전'은 막는 일이 아니다 — 주의색을 쓰지 않는다.
-    variant: track.state === 'confirmed' ? ('success' as const) : track.state === 'pending' && track.kind !== 'stencil' ? ('warning' as const) : ('secondary' as const),
-    text: track.kind === 'stencil' ? maskText(track) :
+    stale: props.draft.staleKinds.includes(track.kind),
+    variant: props.draft.staleKinds.includes(track.kind) ? ('warning' as const) : track.state === 'confirmed' ? ('success' as const) : track.state === 'pending' && track.kind !== 'stencil' ? ('warning' as const) : ('secondary' as const),
+    text: props.draft.staleKinds.includes(track.kind) ? '지금 견적과 다른 진행 건입니다 — 다시 만들어 맞춰 주세요' : track.kind === 'stencil' ? maskText(track) :
       track.state === 'confirmed'
         ? track.kind === 'pcb'
           ? `${money(track.amount ?? 0)} (확정가 ${money(track.trackPrice ?? 0)}, 부가세 포함)`
@@ -74,6 +75,11 @@ const stateText = computed(() => smtDraftStateText(props.draft));
       <NoticeBand v-if="draft.error !== ''" tone="destructive" role="alert">{{ draft.error }}</NoticeBand>
       <NoticeBand v-else-if="draft.notice !== ''" tone="info" role="status" data-testid="smt-panel-notice">{{ draft.notice }}</NoticeBand>
       <NoticeBand v-if="draft.setMismatchText !== ''" tone="warning" data-testid="smt-panel-set-mismatch">{{ draft.setMismatchText }}.</NoticeBand>
+      <NoticeBand v-if="draft.staleText !== ''" tone="warning" data-testid="smt-panel-stale">{{ draft.staleText }}.</NoticeBand>
+      <NoticeBand v-if="draft.partsGapText !== ''" :tone="draft.partsGapBlocks ? 'warning' : 'info'" data-testid="smt-panel-parts-gap">
+        {{ draft.partsGapText }}.
+        <Button v-if="draft.partsGapBlocks" variant="link" size="xs" data-testid="smt-panel-parts-gap-note" @click="emit('sheet')">안내 글 적기</Button>
+      </NoticeBand>
       <NoticeBand v-if="draft.emptyItems.length > 0" tone="warning" data-testid="smt-panel-empty">
         금액이 비어 있는 항목 {{ draft.emptyItems.length }}건 — {{ draft.emptyItems.join(', ') }}. 모두 채워야 확정할 수 있습니다.
       </NoticeBand>
@@ -87,7 +93,7 @@ const stateText = computed(() => smtDraftStateText(props.draft));
           :variant="row.variant"
           data-testid="smt-track-state"
         >
-          {{ row.track.state === 'confirmed' ? '확정' : row.track.state === 'pending' ? '확정 전' : '연결 없음' }}
+          {{ row.stale ? '새 견적과 다름' : row.track.state === 'confirmed' ? '확정' : row.track.state === 'pending' ? '확정 전' : '연결 없음' }}
         </Badge>
         <span class="text-muted-foreground w-full text-xs" data-testid="smt-track-text">{{ row.text }}</span>
       </li>

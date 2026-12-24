@@ -5,7 +5,7 @@
 // 담김·주문됨 전부 거부. 유령 active(cart 행 소실)는 사용자 lazy reconcile 과 동일하게
 // 보관함(deleted)으로 정리한 뒤 거부한다(유령 건에 확정하는 것 방지 — 기존 라우트 승계).
 import type { SpOrderSpec } from '@prisma/client';
-import { getCartStates } from './g5-db';
+import { cartStateFromStatus, getCartOrderLinks, getCartStates } from './g5-db';
 import { prisma } from './prisma';
 import { smtPartRefOf } from './smartsmt-part-gate';
 
@@ -54,8 +54,11 @@ export const checkPcbPriceGate = async (specId: bigint): Promise<PcbPriceGateRes
   // 메탈마스크(§19)는 다르다 — 확정가가 보낸 견적을 풀지 않는다(다시 보낼 때 들어간다). 담아 둔 동안에는 확정할 수 있고,
   // 주문된 뒤에는 고객 금액이 정해져 확정가가 쓰일 데가 없다.
   const part = await smtPartRefOf('pcb', spec.id);
+  // 취소한 주문은 주문된 것이 아니다(§29.5) — 고객이 새 견적을 보내면 다시 값을 정해 다시 주문받는다. 일반 견적의 getCartStates 는 취소도
+  // '주문됨'으로 센다(그 스펙의 카트 줄은 하나뿐이라 새로 담지 않는다) — SMT 의뢰는 취소 뒤 새 줄로 다시 담는다.
   if (part !== null && part.ctId !== null) {
-    const state = (await getCartStates([part.ctId])).get(part.ctId);
+    const line = (await getCartOrderLinks([part.ctId])).get(part.ctId);
+    const state = line === undefined ? 'none' : cartStateFromStatus(line.ctStatus);
     if (part.kind === 'stencil') {
       if (state !== 'ordered') return { ok: true, spec };
       return {

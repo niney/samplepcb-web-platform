@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { smartsmtQuoteSets } from './smartsmt-part-lines';
 
 // SmartSMT 견적의 관리자 확정 — 항목별 가격 수정 (docs/SMARTSMT_INTEGRATION.md §9).
 //
@@ -113,6 +114,8 @@ export interface SmartsmtPartLine {
   unitPrice: number | null;
   /** SmartSMT 가 낸 금액. null = 가격 없음. */
   amount: number | null;
+  /** 구매에서 뺀 줄(match EXCLUDED — PCB 자체처럼 살 것이 아닌 줄). 금액이 비어 있어도 "가격 없는 부품"으로 세지 않는다. */
+  excluded?: true;
 }
 
 export interface SmartsmtPartLineEdit {
@@ -167,7 +170,13 @@ export function readSmartsmtSheetInput(envelope: unknown): SmartsmtSheetInput {
     }),
     partLines: asList(asRecord(asRecord(parts).detail).lines).flatMap((entry, index) =>
       isJson(entry)
-        ? [{ key: String(index), qty: asAmount(entry.qty), unitPrice: asAmount(entry.unit_price), amount: asAmount(entry.amount) }]
+        ? [{
+            key: String(index),
+            qty: asAmount(entry.qty),
+            unitPrice: asAmount(entry.unit_price),
+            amount: asAmount(entry.amount),
+            ...(entry.match === 'EXCLUDED' ? { excluded: true as const } : {}),
+          }]
         : [],
     ),
     rates: {
@@ -228,7 +237,7 @@ export interface SmartsmtPartsSum {
   sum: number;
   /** 고친 줄 수. */
   editedCount: number;
-  /** 가격이 없는 줄 수(고친 값을 넣은 뒤). 부품 금액에 들어 있지 않다. */
+  /** 가격이 없는 줄 수(고친 값을 넣은 뒤). 부품 금액에 들어 있지 않다. 구매에서 뺀 줄은 세지 않는다. */
   unpricedCount: number;
   /**
    * 부품 줄에서 계산한 부품 금액 — 받은 부품 금액에 줄의 차액을 더한 값(관리비 · 부품 배송비처럼 줄에 없는 금액은 그대로 남는다).
@@ -251,7 +260,7 @@ export function computeSmartsmtParts(input: SmartsmtSheetInput, edits: SmartsmtS
     originalSum += line.amount ?? 0;
     sum += amount ?? 0;
     if (isPartLineEdited(edit)) editedCount += 1;
-    if (amount === null) unpricedCount += 1;
+    if (amount === null && line.excluded !== true) unpricedCount += 1;
   }
   const received =
     input.blocks.find((block) => block.block === SMARTSMT_PARTS_BLOCK && block.included)?.amount ?? null;
@@ -370,13 +379,6 @@ const FIXTURE_LINE = 'JIG-01';
 
 const wonText = (value: number): string => value.toLocaleString('ko-KR');
 
-/** 세트 수 — 줄의 식 "× 6 EA" 에 쓰는 수. */
-function readSmartsmtSetQty(root: Json): number | null {
-  const sets =
-    asAmount(asRecord(root.quote).quantity) ?? asAmount(asRecord(asRecord(root.header).quantities).total_set_qty);
-  return sets !== null && sets > 0 ? sets : null;
-}
-
 export interface SmartsmtAddonDefault {
   amount: number;
   formula: string;
@@ -397,7 +399,7 @@ export function smartsmtAddonDefault(envelope: unknown, code: string): SmartsmtA
     const unit = asAmount(rates['tooling.fixture_unit_price']) ?? asAmount(line.unit_price);
     return unit === null || unit <= 0 ? null : { amount: Math.round(unit), formula: `1SET × ${wonText(unit)}원 × 1회` };
   }
-  const sets = readSmartsmtSetQty(root);
+  const sets = smartsmtQuoteSets(root);
   if (sets === null) return null;
   if (code === NITROGEN_LINE) {
     const perEa = asAmount(rates['reflow.nitrogen_per_ea']);
@@ -441,16 +443,81 @@ function applyAddonChoice(line: Json, amount: number, fallback: SmartsmtAddonDef
  * 담당자가 고른 부품 — 그 의뢰의 부품 파트(BOM 견적)의 지금 선택(docs/SMARTSMT_INTEGRATION.md §14.2).
  * 견적서 부품 줄의 `row_idx`(= BOM 견적의 줄 차례, 견적서 버전 "15"~)로 잇는다.
  */
-export interface SmartsmtPartSelection {
-  rowIdx: number;
+export const SmartsmtPartSelection = z.object({
+  rowIdx: z.number(),
   /** 고른 부품의 품번. 고른 것이 없으면 빈 글자. */
-  mpn: string;
+  mpn: z.string(),
   /** 제조사. 모르면 빈 글자. */
-  manufacturer: string;
+  manufacturer: z.string(),
   /** 판매처. 고른 판매처가 없으면 null. */
-  supplier: string | null;
-  supplierSku: string | null;
+  supplier: z.string().nullable(),
+  supplierSku: z.string().nullable(),
+});
+export type SmartsmtPartSelectionType = z.infer<typeof SmartsmtPartSelection>;
+
+/**
+ * 부품 진행 건이 지금 사는 것 — 부품 금액이 그 진행 건의 확정가일 때, 확정 견적서의 부품 줄을 여기에 맞춘다(§29.4).
+ * 맞추지 않으면 고객에게 가는 견적서의 부품 금액과 줄 합계가 어긋난다.
+ */
+export const SmartsmtPartsPurchase = z.object({
+  /** 진행 건의 세트 수(예비 포함). */
+  sets: z.number(),
+  itemsTotal: z.number(),
+  shippingFee: z.number(),
+  managementFee: z.number(),
+  /** 사는 부품 가운데 가격이 없는 것의 수 — 견적서의 uncosted_count. 견적서 줄로 센 uncosted_line_count 와 다르다(구매에서 뺀 줄은 여기 없다). */
+  uncostedCount: z.number(),
+  /** 견적서에 없는데 사는 부품 — 담당자가 진행 건에 더했다. 고객에게 가는 줄에는 보이지 않는다. */
+  added: z.object({ count: z.number(), amount: z.number() }),
+  /**
+   * 견적서 줄마다의 지금 값. bought false = 진행 건에서 사지 않는 줄 — 받은 견적서에 값이 있었으면 가격을 비운다(미실장 · 고객 제공은 그대로).
+   * 사는 줄인데 고른 구매 조건이 없으면 unitPrice · amount 가 null 이다(가격 없는 부품).
+   */
+  lines: z.array(z.object({ rowIdx: z.number(), bought: z.boolean(), qty: z.number(), unitPrice: z.number().nullable(), amount: z.number().nullable() })),
+});
+export type SmartsmtPartsPurchaseType = z.infer<typeof SmartsmtPartsPurchase>;
+
+/** 부품 진행 건에서 확정 견적서에 실을 것 — 서버가 확정할 때 쓰고, 관리자 화면의 반영본(applySmartsmtDraft)이 같은 값으로 미리 보인다. */
+export const SmartsmtPartsCase = z.object({
+  /** 줄마다 지금 고른 부품. 진행 건이 없거나 이 견적의 것이 아니면 빈 목록. */
+  selections: z.array(SmartsmtPartSelection),
+  /** 줄마다 지금 사는 값 — 부품 금액이 그 진행 건의 확정가가 아니면 null(줄은 받은 값 그대로). */
+  purchase: SmartsmtPartsPurchase.nullable(),
+});
+export type SmartsmtPartsCaseType = z.infer<typeof SmartsmtPartsCase>;
+
+export interface SmartsmtPartsGap {
+  /** 부품 금액 − 고객이 보는 내역(줄 합계 + 운송료 + 관리비). */
+  amount: number;
+  addedCount: number;
+  addedAmount: number;
 }
+
+/**
+ * 순수 — 고객에게 가는 견적서의 부품 금액이 그 내역과 다른가(§29.5 · §29.6). **보낼 견적서 자체**(확정 견적서, 화면에서는 반영본)를 놓고 센다 —
+ * 어떤 까닭으로든 줄이 금액을 설명하지 못하면 걸린다: 담당자가 진행 건에 부품을 더했다(고객의 줄에는 없다) · 총액을 다르게 적었다 ·
+ * 부품 금액을 직접 넣었다. 다르면 고객 안내 글을 적어야 확정된다. 같으면 null.
+ * 부품을 사지 않는 견적 · 금액이 아직 없는 견적 · 부품 줄이 없는 견적(판 9)은 묻지 않는다. 받은 견적서는 이 차이가 없다(12-24 서버 113건 모두 0).
+ */
+export function smartsmtPartsGap(envelope: unknown, added: SmartsmtPartsPurchaseType['added'] | null | undefined = null): SmartsmtPartsGap | null {
+  const blocks = asList(asRecord(asRecord(asRecord(envelope).quote).integrated).blocks);
+  const block = asRecord(blocks.find((entry) => isJson(entry) && entry.block === SMARTSMT_PARTS_BLOCK && entry.included === true));
+  const total = asAmount(block.amount);
+  const detail = asRecord(block.detail);
+  const lines = asList(detail.lines).filter(isJson);
+  if (total === null || lines.length === 0) return null;
+  const shown =
+    lines.reduce((sum, line) => sum + (asAmount(line.amount) ?? 0), 0) + (asAmount(detail.shipping_fee_krw) ?? 0) + (asAmount(detail.management_fee_krw) ?? 0);
+  const amount = Math.round(total - shown);
+  return amount === 0 ? null : { amount, addedCount: added?.count ?? 0, addedAmount: added?.amount ?? 0 };
+}
+
+/** 그 차이의 안내 — 서버(409)와 화면이 같은 글을 쓴다. */
+export const smartsmtPartsGapText = (gap: SmartsmtPartsGap): string => {
+  const won = (value: number): string => `${Math.abs(value).toLocaleString('ko-KR')}원`;
+  const added = gap.addedCount === 0 ? '' : `(진행 건에 더한 부품 ${String(gap.addedCount)}종 ${won(gap.addedAmount)}은 고객의 부품 줄에 보이지 않습니다) `;
+  return `부품 금액이 고객에게 보이는 줄 합계보다 ${won(gap.amount)} ${gap.amount > 0 ? '많습니다' : '적습니다'} ${added}— 고객 안내 글에 까닭을 적어야 확정할 수 있습니다`;
+};
 
 /** 담당자가 직접 고친 칸 하나 — 확정 견적서 맨 위 `staff_edits` 의 한 줄(§14.1). */
 export interface SmartsmtStaffEdit {
@@ -478,7 +545,9 @@ export interface SmartsmtReviewToApply extends SmartsmtSheetEdits {
   /** 확정한 시각(ISO 8601). */
   reviewedAt: string;
   /** 담당자가 바꾼 부품(부품 파트의 지금 선택). 주지 않으면 부품 줄의 품번 · 제조사 · 판매처는 받은 값 그대로다. */
-  partSelections?: readonly SmartsmtPartSelection[];
+  partSelections?: readonly SmartsmtPartSelectionType[];
+  /** 부품 진행 건이 지금 사는 것 — 부품 금액이 그 진행 건의 확정가일 때만 준다. 주지 않으면 줄의 수량 · 단가 · 금액은 받은 값(과 부품 줄 고침)이다. */
+  partsPurchase?: SmartsmtPartsPurchaseType | null;
   /** 담당자가 고친 PCB 사양(PCB 진행 건의 지금 사양). 주지 않으면 사양은 받은 값 그대로다. */
   pcbSpec?: readonly SmartsmtPcbSpecEditType[];
 }
@@ -505,6 +574,107 @@ function writePcbSpec(root: Json, edits: readonly SmartsmtPcbSpecEditType[]): Js
 }
 
 const PARTS_LINES_PATH = `quote.integrated.blocks[block=${SMARTSMT_PARTS_BLOCK}].detail.lines`;
+
+/**
+ * 부품 블록(사본)의 줄을 부품 진행 건이 지금 사는 값으로 적는다(§29.4). 고친 칸의 경로와, 값이 바뀐 줄(받은 금액)을 준다.
+ * 값이 같은 줄은 받은 숫자를 그대로 둔다 — 견적서의 줄 금액은 원 단위로 끊은 값이라 소수까지 같지 않다.
+ * 바꾼 줄은 원 단위로 끊되, 끊으면서 생긴 몇 원의 차이는 오차가 큰 줄부터 1원씩 나눈다 — 줄 합계가 진행 건의 부품값과 같아진다.
+ * 바꾼 줄만으로 모자라면 그대로인 줄에서도 나눈다. 0원인 줄은 그대로 둔다.
+ */
+function writePartsPurchase(block: Json, purchase: SmartsmtPartsPurchaseType): { paths: string[]; changed: { line: Json; received: number | null }[] } {
+  const detail = isJson(block.detail) ? block.detail : null;
+  if (detail === null || !Array.isArray(detail.lines)) return { paths: [], changed: [] };
+  const paths: string[] = [];
+  const changed: { line: Json; received: number | null }[] = [];
+  // 다른 세트 수로 계산돼 온 견적서 — 줄이 모두 달라지지만 담당자가 고친 것이 아니라 세트 수를 따라 바뀐 값이다.
+  const sourceQty = asAmount(block.source_qty);
+  const resized = isJson(detail.qty_mismatch) || (sourceQty !== null && sourceQty !== purchase.sets);
+  const buying = new Map(purchase.lines.map((line) => [line.rowIdx, line]));
+  const uncosted: Json[] = [];
+  const priced: { line: Json; amount: number; error: number; kept: boolean }[] = [];
+  for (const line of detail.lines as unknown[]) {
+    if (!isJson(line)) continue;
+    const mine = typeof line.row_idx === 'number' ? buying.get(line.row_idx) : undefined;
+    const received = { qty: asAmount(line.qty), unitPrice: asAmount(line.unit_price), amount: asAmount(line.amount) };
+    const now =
+      mine === undefined
+        ? null
+        : mine.bought
+          ? { qty: mine.qty, unitPrice: mine.unitPrice, amount: mine.amount }
+          : line.supply !== 'CUSTOMER' && (received.amount ?? 0) > 0
+            ? { qty: received.qty, unitPrice: null, amount: null }
+            : null;
+    if (now !== null) {
+      const at = `${PARTS_LINES_PATH}[row_idx=${String(line.row_idx)}]`;
+      if (now.qty !== received.qty) {
+        line.qty = now.qty;
+        if (!resized) paths.push(`${at}.qty`);
+      }
+      const samePrice =
+        now.unitPrice === null || received.unitPrice === null
+          ? now.unitPrice === received.unitPrice
+          : Math.abs(now.unitPrice - received.unitPrice) < 0.0001;
+      if (!samePrice) {
+        line.unit_price = now.unitPrice;
+        if (!resized) paths.push(`${at}.unit_price`);
+      }
+      const sameLine = samePrice && now.qty === received.qty;
+      const kept = sameLine && now.amount !== null && received.amount !== null && Math.abs(now.amount - received.amount) < 1;
+      const amount = now.amount === null ? null : kept ? received.amount : Math.round(now.amount);
+      line.amount = amount;
+      if (now.amount !== null && amount !== null) priced.push({ line, amount, error: now.amount - amount, kept });
+      if (!sameLine || amount !== received.amount) changed.push({ line, received: received.amount });
+    }
+    if (asAmount(line.amount) === null) uncosted.push(line);
+  }
+  // 맞출 합 — 이 줄들의 끊기 전 합을 원으로 끊은 값. 진행 건의 부품값(더한 부품은 빼고)이 거기서 1원 안이면 그 값이다(끊는 순서로 생긴 1원).
+  const exact = priced.reduce((sum, { amount, error }) => sum + amount + error, 0);
+  const told = purchase.itemsTotal - purchase.added.amount;
+  const short = (Math.abs(told - exact) < 1 ? told : Math.round(exact)) - priced.reduce((sum, { amount }) => sum + amount, 0);
+  const step = Math.sign(short);
+  // 끊으면서 그 방향으로 어긋난 줄부터(그래야 1원을 옮겨도 원래 값에서 1원 안이다), 그 안에서는 바꾼 줄부터. 0원인 줄은 건드리지 않고, 0원으로 만들지도 않는다.
+  const towards = (row: { error: number }): number => (row.error * step > 0 ? 0 : 1);
+  const movable = priced.filter(({ amount }) => (step < 0 ? amount > 1 : amount > 0));
+  movable.sort((a, b) => towards(a) - towards(b) || Number(a.kept) - Number(b.kept) || step * (b.error - a.error));
+  for (const { line, amount } of movable.slice(0, Math.abs(short))) line.amount = amount + step;
+  block.source_qty = purchase.sets;
+  delete detail.qty_mismatch;
+  detail.items_total_krw = purchase.itemsTotal;
+  detail.shipping_fee_krw = purchase.shippingFee;
+  detail.management_fee_krw = purchase.managementFee;
+  // 앞은 사는 부품 수, 뒤는 견적서의 줄 수 — SmartSMT 도 따로 센다(구매에서 뺀 줄은 뒤에만 들어간다).
+  if ('uncosted_count' in detail) detail.uncosted_count = purchase.uncostedCount;
+  if ('uncosted_line_count' in detail) detail.uncosted_line_count = uncosted.length;
+  if ('uncosted_refs' in detail) {
+    detail.uncosted_refs = uncosted.flatMap((line) => {
+      const nc = new Set(asList(line.nc_refs));
+      return asList(line.refs).filter((ref) => typeof ref === 'string' && !nc.has(ref));
+    });
+  }
+  return { paths, changed };
+}
+
+/**
+ * 부품 줄(사본)의 네 칸을 담당자가 고른 부품으로 적는다(§14.2). 네 칸이 다 같으면 그대로 두고 빈 목록, 하나라도 다르면 네 칸의 이름을 준다 —
+ * SmartSMT 는 하나라도 빠진 줄을 고객 부품 그대로 둔다(§27.1).
+ */
+function writePartSelection(line: Json, pick: SmartsmtPartSelectionType): string[] {
+  const chosen = {
+    mpn: textOf(pick.mpn),
+    manufacturer: textOf(pick.manufacturer),
+    supplier: optionalText(pick.supplier),
+    supplier_sku: optionalText(pick.supplierSku),
+  };
+  const samePart =
+    textOf(line.mpn) === chosen.mpn &&
+    textOf(line.manufacturer) === chosen.manufacturer &&
+    optionalText(line.supplier) === chosen.supplier &&
+    optionalText(line.supplier_sku) === chosen.supplier_sku;
+  if (samePart) return [];
+  Object.assign(line, chosen);
+  return Object.keys(chosen);
+}
+
 /** 부품 줄의 품번 · 제조사는 빈 글자, 판매처는 null 이 "없음"이다 — 견적서(버전 "15")의 표기. */
 const textOf = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 const optionalText = (value: unknown): string | null => (textOf(value) === '' ? null : textOf(value));
@@ -523,6 +693,8 @@ const optionalText = (value: unknown): string | null => (textOf(value) === '' ? 
  *   quote.direct_cost … total · known_subtotal                 다시 계산한 SMT 작업비
  *   quote.integrated.totals.supply_price · vat · total         다시 계산한 통합 합계
  *   quote.quote_status=CALCULATED, quote.unknown_lines=[], quote.integrated.blocked_by=[]
+ *   PARTS 블록 — review.partsPurchase 를 줬을 때(§29.4)          lines[] 의 qty · unit_price · amount 를 진행 건의 값으로, source_qty(진행 건의 세트 수) ·
+ *                                                              items_total_krw · shipping_fee_krw · management_fee_krw · uncosted_*. qty_mismatch 는 지운다
  *   PARTS 블록의 detail.lines[] (담당자가 부품을 바꾼 줄만)     mpn · manufacturer · supplier · supplier_sku — review.partSelections 를 줬을 때
  *   header.user_edits.pcb_spec_inputs (담당자가 고친 칸만)      review.pcbSpec 을 줬을 때(§27.3)
  *   맨 위 review_status=CONFIRMED · customer_note · reviewed_at
@@ -531,6 +703,7 @@ const optionalText = (value: unknown): string | null => (textOf(value) === '' ? 
  *
  * staff_edits 에는 **받은 값과 달라진, 직접 고친 칸**만 싣는다: PCB 사양 · 줄 금액 · 블록 금액(트랙의 확정가로 채운 PCB · 부품 블록 포함) ·
  * 부품 줄의 수량 · 단가 · 바꾼 부품. 거기서 따라 바뀐 값(소계 · 합계 · 부품 줄 금액)은 싣지 않는다.
+ * 받은 견적서의 부품이 다른 세트 수로 계산돼 왔으면(qty_mismatch) 줄의 수량 · 단가도 세트 수를 따라 바뀐 값이라 싣지 않는다.
  * 바꾼 부품은 네 칸(품번 · 제조사 · 판매처 · 판매처 번호)의 경로를 **함께** 싣는다 — SmartSMT 는 네 칸이 다 적힌 줄만 작업 화면에 얹는다(§27.1).
  * 그래서 판매처가 그대로인 교체도 판매처 칸이 실린다.
  * 부품 줄은 `row_idx` 로 고른다 — `row_idx` 가 없는 줄(버전 "14" 이하)은 값은 고치되 경로는 싣지 않는다.
@@ -554,7 +727,7 @@ export function applySmartsmtReview(envelope: unknown, review: SmartsmtReviewToA
   const quote = isJson(root.quote) ? root.quote : {};
   root.quote = quote;
   const amountOf = new Map<string, number>();
-  const sets = readSmartsmtSetQty(root);
+  const sets = smartsmtQuoteSets(root);
   if (Array.isArray(quote.lines)) {
     for (const entry of quote.lines as unknown[]) {
       if (!isJson(entry) || typeof entry.code !== 'string') continue;
@@ -612,9 +785,11 @@ export function applySmartsmtReview(envelope: unknown, review: SmartsmtReviewToA
       entry.request_status = 'DONE';
       entry.valuation = 'CONFIRMED';
       entry.completeness = 'COMPLETE';
+      const purchase = isParts ? (review.partsPurchase ?? null) : null;
+      if (purchase !== null) for (const path of writePartsPurchase(entry, purchase).paths) edited(path);
       // 견적서 표의 단가(금액 ÷ 수량)가 고친 금액과 어긋나지 않게 한다.
       const sourceQty = asAmount(entry.source_qty);
-      if (amount !== received && typeof entry.display_only_unit_price === 'number' && sourceQty !== null && sourceQty > 0) {
+      if ((amount !== received || purchase !== null) && typeof entry.display_only_unit_price === 'number' && sourceQty !== null && sourceQty > 0) {
         entry.display_only_unit_price = Math.round((amount / sourceQty) * 100) / 100;
       }
       if (isParts && isJson(entry.detail) && (parts.editedCount > 0 || selections.size > 0)) {
@@ -640,21 +815,7 @@ export function applySmartsmtReview(envelope: unknown, review: SmartsmtReviewToA
           // 담당자가 부품을 바꿨으면 그 줄의 품번 · 제조사 · 판매처를 지금 고른 부품으로 고친다(§14.2).
           const pick = rowIdx === null ? undefined : selections.get(rowIdx);
           if (pick === undefined || at === null) continue;
-          const chosen = {
-            mpn: textOf(pick.mpn),
-            manufacturer: textOf(pick.manufacturer),
-            supplier: optionalText(pick.supplier),
-            supplier_sku: optionalText(pick.supplierSku),
-          };
-          const samePart =
-            textOf(line.mpn) === chosen.mpn &&
-            textOf(line.manufacturer) === chosen.manufacturer &&
-            optionalText(line.supplier) === chosen.supplier &&
-            optionalText(line.supplier_sku) === chosen.supplier_sku;
-          if (samePart) continue;
-          // 한 칸만 달라졌어도 네 칸을 다 적는다 — SmartSMT 는 하나라도 빠진 줄을 고객 부품 그대로 둔다(§27.1).
-          Object.assign(line, chosen);
-          for (const key of Object.keys(chosen)) edited(`${at}.${key}`);
+          for (const key of writePartSelection(line, pick)) edited(`${at}.${key}`);
         }
         if (parts.editedCount > 0 && typeof detail.items_total_krw === 'number') {
           detail.items_total_krw = Math.max(0, detail.items_total_krw + parts.sum - parts.originalSum);
@@ -703,6 +864,8 @@ export interface SmartsmtDraftToApply {
   tracked: readonly string[];
   /** 담당자가 고친 PCB 사양(§27.3) — 고친 칸의 고객 값은 user_edits 의 SMARTSMT_SOURCE_KEY 에 남긴다. */
   pcbSpec?: readonly SmartsmtPcbSpecEditType[];
+  /** 부품 진행 건의 지금 부품 · 구매 값(§29.5) — 확정 견적서와 같은 규칙으로 줄에 적는다. */
+  partsCase?: SmartsmtPartsCaseType | null;
 }
 
 /**
@@ -742,7 +905,7 @@ export function applySmartsmtDraft(envelope: unknown, draft: SmartsmtDraftToAppl
   const tracked = new Set(draft.tracked);
   const totals = computeSmartsmtSheet(input, edits);
   const parts = computeSmartsmtParts(input, edits);
-  const sets = readSmartsmtSetQty(root);
+  const sets = smartsmtQuoteSets(root);
 
   const pcbSpec = draft.pcbSpec ?? [];
   const userEdits = writePcbSpec(root, pcbSpec);
@@ -824,13 +987,26 @@ export function applySmartsmtDraft(envelope: unknown, draft: SmartsmtDraftToAppl
     const status = typeof entry.reason === 'string' ? entry.reason : '';
     entry[SMARTSMT_SOURCE_KEY] = { amount: received, status, from: tracked.has(name) ? 'track' : 'edit' } satisfies SmartsmtSourceValue;
     entry.amount = amount;
+    const purchase = isParts && amount !== null ? (draft.partsCase?.purchase ?? null) : null;
+    if (purchase !== null) {
+      for (const { line, received: before } of writePartsPurchase(entry, purchase).changed) {
+        line[SMARTSMT_SOURCE_KEY] = { amount: before, status: '', from: 'track' } satisfies SmartsmtSourceValue;
+      }
+    }
+    if (isParts && draft.partsCase) {
+      const picks = new Map(draft.partsCase.selections.map((pick) => [pick.rowIdx, pick]));
+      for (const line of asList(asRecord(entry.detail).lines)) {
+        const pick = isJson(line) && typeof line.row_idx === 'number' ? picks.get(line.row_idx) : undefined;
+        if (isJson(line) && pick !== undefined) writePartSelection(line, pick);
+      }
+    }
     if (amount !== null) {
       entry.reason = null;
       entry.request_status = 'DONE';
       entry.valuation = 'CONFIRMED';
       entry.completeness = 'COMPLETE';
       const sourceQty = asAmount(entry.source_qty);
-      if (amount !== received && typeof entry.display_only_unit_price === 'number' && sourceQty !== null && sourceQty > 0) {
+      if ((amount !== received || purchase !== null) && typeof entry.display_only_unit_price === 'number' && sourceQty !== null && sourceQty > 0) {
         entry.display_only_unit_price = Math.round((amount / sourceQty) * 100) / 100;
       }
     }
@@ -865,6 +1041,36 @@ export function applySmartsmtDraft(envelope: unknown, draft: SmartsmtDraftToAppl
   );
   integrated.blocked_by = [...totals.unknownBlocks, ...(smtOpen ? ['DETAIL'] : [])];
   return root;
+}
+
+/**
+ * 순수 — 확정할 때 남긴 견적서(저장본, §28)에서 부품 줄에 실린 것을 도로 읽는다. 주문된 견적의 반영본은 진행 건의 지금 값이 아니라
+ * 고객이 주문한 값으로 보인다. 줄 번호가 없는 견적서면 null.
+ */
+export function confirmedPartsCase(confirmed: unknown): SmartsmtPartsCaseType | null {
+  const quote = asRecord(asRecord(confirmed).quote);
+  const block = asList(asRecord(quote.integrated).blocks).find((entry) => isJson(entry) && entry.block === SMARTSMT_PARTS_BLOCK && entry.included === true);
+  const detail = asRecord(asRecord(block).detail);
+  const sets = asAmount(asRecord(block).source_qty);
+  const lines = asList(detail.lines).flatMap((line) => {
+    const qty = isJson(line) ? asAmount(line.qty) : null;
+    return isJson(line) && typeof line.row_idx === 'number' && qty !== null ? [{ line, rowIdx: line.row_idx, qty }] : [];
+  });
+  if (sets === null || lines.length === 0) return null;
+  return {
+    selections: lines.map(({ line, rowIdx }) => ({
+      rowIdx, mpn: textOf(line.mpn), manufacturer: textOf(line.manufacturer), supplier: optionalText(line.supplier), supplierSku: optionalText(line.supplier_sku),
+    })),
+    purchase: {
+      sets,
+      itemsTotal: asAmount(detail.items_total_krw) ?? 0,
+      shippingFee: asAmount(detail.shipping_fee_krw) ?? 0,
+      managementFee: asAmount(detail.management_fee_krw) ?? 0,
+      uncostedCount: asAmount(detail.uncosted_count) ?? 0,
+      added: { count: 0, amount: 0 },
+      lines: lines.map(({ line, rowIdx, qty }) => ({ rowIdx, bought: true, qty, unitPrice: asAmount(line.unit_price), amount: asAmount(line.amount) })),
+    },
+  };
 }
 
 /** 반영본의 칸(줄 · 블록 · 부품 줄)에서 SmartSMT 원래 값을 읽는다 — 바꾸지 않은 칸이면 null. */

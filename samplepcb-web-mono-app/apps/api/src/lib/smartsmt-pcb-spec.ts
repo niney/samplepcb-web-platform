@@ -192,13 +192,19 @@ export function sameSmtPeerSpec(a: unknown, b: unknown): boolean {
 /**
  * 그 의뢰의 PCB 진행 건에서 담당자가 고친 사양 — 진행 건이 없거나 지워졌거나 **이 견적**의 것이 아니면 빈 목록.
  * 새 견적과 어긋난 진행 건(옛 견적으로 만든 것)의 사양을 실으면 고객이 새로 고른 값을 덮는다(부품과 같은 규칙, §14.2).
+ * sameContent — 앞 견적에 이어진 채여도 내용이 이 견적과 같다고 이미 견준 때(관리자 미리보기, §29.7).
  */
-export async function loadSmtPcbSpecEdits(orderRowId: bigint, quoteRowId: bigint, envelope: unknown): Promise<SmartsmtPcbSpecEditType[]> {
+export async function loadSmtPcbSpecEdits(
+  orderRowId: bigint,
+  quoteRowId: bigint,
+  envelope: unknown,
+  options: { sameContent?: boolean } = {},
+): Promise<SmartsmtPcbSpecEditType[]> {
   const part = await prisma.spSmtPart.findFirst({
     where: { orderRefId: orderRowId, kind: 'pcb' },
     select: { refId: true, quoteRefId: true },
   });
-  if (part?.quoteRefId !== quoteRowId) return [];
+  if (part === null || (part.quoteRefId !== quoteRowId && options.sameContent !== true)) return [];
   const spec = await prisma.spOrderSpec.findUnique({ where: { id: part.refId }, select: { status: true, specJson: true } });
   return spec?.status === 'active' ? smtPcbSpecEdits(envelope, spec.specJson) : [];
 }

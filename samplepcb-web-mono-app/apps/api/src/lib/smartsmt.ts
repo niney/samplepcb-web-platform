@@ -3,7 +3,7 @@ import { Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { FastifyBaseLogger, FastifyRequest } from 'fastify';
 import { Prisma } from '@prisma/client';
-import { SMARTSMT_FILE_PART_PATTERN, SMARTSMT_MAX_FILE_PARTS, SMARTSMT_MAX_STATE_BYTES } from '@sp/api-contract';
+import { SMARTSMT_FILE_PART_PATTERN, SMARTSMT_MAX_FILE_PARTS, SMARTSMT_MAX_STATE_BYTES, smartsmtQuoteSets } from '@sp/api-contract';
 import type { SmartsmtEnvelopeType, SmartsmtInboundReason } from '@sp/api-contract';
 import { deleteFromFileServer, uploadToFileServer } from './file-server';
 import type { UploadedFileType } from './file-server';
@@ -59,8 +59,6 @@ const asText = (value: unknown, max: number): string | null =>
 /** 금액 — null 은 "미정", 0 은 "0원"이다. 숫자가 아니면 미정으로 둔다. Decimal(16,2) 범위 밖도 미정. */
 const asAmount = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) && Math.abs(value) < 1e14 ? value : null;
-const asCount = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isInteger(value) && Math.abs(value) <= 2_147_483_647 ? value : null;
 
 /** 날짜 — 앞 열 자가 실제로 있는 YYYY-MM-DD 일 때만. 그 밖의 글은 지정하지 않은 것으로 본다. */
 const asDay = (value: unknown): string | null => {
@@ -134,7 +132,8 @@ export function summarizeSmartsmtEnvelope(envelope: SmartsmtEnvelopeType): Smart
     lang: asText(header.lang, 8),
     strategy: asText(header.strategy, 16) ?? asText(quote.strategy, 16),
     quoteStatus: asText(quote.quote_status, 32),
-    quantity: asCount(quote.quantity),
+    // SMT 작업비를 셈하지 못한 견적서에는 quote.quantity 가 없다 — 머리의 세트 수로 채운다(§29.4).
+    quantity: smartsmtQuoteSets(envelope),
     smtTotal: asAmount(quote.total),
     finalSupplyPrice: asAmount(totals?.supply_price),
     finalVat: asAmount(totals?.vat),
@@ -435,6 +434,14 @@ export async function saveSmartsmtQuote(
       });
       // 최신 = 마지막에 받은 견적(SmartSMT 의 최신 판정 기준은 미확인 — 문서 §6-4).
       await tx.spSmtOrder.update({ where: { id: order.id }, data: { latestQuoteId: quote.id } });
+      // 주문을 취소했거나 장바구니에서 뺀 뒤에 온 새 견적이면 그때 담은 견적의 표시를 지운다(§29.4) — 남아 있으면 그 옛 견적을 지금 견적으로
+      // 읽어, 새 견적의 트랙 금액 · 세트 수를 보지 않는다. 그사이 다시 담았으면(카트 줄이 달라졌다) 건드리지 않는다.
+      if (lock.order !== null && lock.order.orderedQuoteId !== null && lock.state !== 'cart') {
+        await tx.spSmtOrder.updateMany({
+          where: { id: order.id, ctId: lock.order.ctId, orderedQuoteId: lock.order.orderedQuoteId },
+          data: { orderedQuoteId: null },
+        });
+      }
       for (const [index, file] of files.entries()) {
         const stored = uploaded[index];
         if (stored === undefined) continue;

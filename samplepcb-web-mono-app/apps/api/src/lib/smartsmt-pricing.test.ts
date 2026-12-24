@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger } from 'fastify';
 import { applySmartsmtTrackAmounts, computeSmartsmtSheet } from '@sp/api-contract';
 import type { SmartsmtSheetInput } from '@sp/api-contract';
+import type * as SmartsmtShopOrder from './smartsmt-shop-order';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // SMT 견적의 금액이 어디서 오는가(docs §13.8) — PCB · 부품 블록은 그 트랙의 확정가다. DB · 카트는 흉내다.
@@ -17,7 +18,8 @@ const { db, shop } = vi.hoisted(() => ({
   shop: { smtShopLinkOf: vi.fn(), releaseSmtCart: vi.fn() },
 }));
 vi.mock('./prisma', () => ({ prisma: db }));
-vi.mock('./smartsmt-shop-order', () => shop);
+vi.mock('./g5-db', () => ({}));
+vi.mock('./smartsmt-shop-order', async (original) => ({ smtCurrentQuoteOf: (await original<typeof SmartsmtShopOrder>()).smtCurrentQuoteOf, ...shop }));
 vi.mock('./smartsmt-materials', () => ({
   requestedSmtKinds: (processes: unknown): string[] =>
     Array.isArray(processes) ? (processes as string[]).filter((kind) => kind !== 'smt') : ['pcb', 'stencil', 'parts'],
@@ -66,7 +68,7 @@ describe('트랙의 금액', () => {
       { kind: 'parts', block: 'PARTS', line: null, refId: 88, state: 'pending', amount: null, trackPrice: null, setMismatch: null },
     ]);
     // 시킨 파트는 지금 견적(주문한 견적, 없으면 마지막 견적)의 공정으로 본다.
-    expect(db.spSmtQuote.findUnique).toHaveBeenCalledWith({ where: { id: 71n }, select: { processes: true, metalMaskSupply: true, partsCustomerAll: true, quantity: true } });
+    expect(db.spSmtQuote.findUnique).toHaveBeenCalledWith({ where: { id: 71n }, select: { processes: true, metalMaskSupply: true, partsCustomerAll: true, id: true, quantity: true } });
   });
 
   it('고객이 보내는 메탈마스크 · 부품은 트랙 금액이 없다 — 견적서 금액 그대로(§25)', async () => {
@@ -101,9 +103,31 @@ describe('트랙의 금액', () => {
     ]);
     db.spBomQuote.findUnique.mockResolvedValue({ status: 'answered', confirmedTotal: 2_278_542, setQty: 100, spareQty: 1 });
     expect((await loadSmtTrackPrices(7n))[0]).toMatchObject({ state: 'confirmed', amount: 2_278_542, setMismatch: null });
-    db.spSmtOrder.findUnique.mockResolvedValue(order({ orderedQuoteId: 70n }));
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ ctId: 501, orderedQuoteId: 70n }));
     db.spBomQuote.findUnique.mockResolvedValue({ status: 'answered', confirmedTotal: 405_536, setQty: 6, spareQty: 0 });
+    shop.smtShopLinkOf.mockResolvedValue({ state: 'ordered' });
     expect((await loadSmtTrackPrices(7n))[0]).toMatchObject({ state: 'confirmed', amount: 405_536, setMismatch: null });
+    expect((db.spSmtQuote.findUnique.mock.calls.at(-1)?.[0] as { where: unknown }).where).toEqual({ id: 70n });
+  });
+
+  it('세트 수 칸이 빈 견적은 견적서 머리의 세트 수와 견준다(§29.5)', async () => {
+    const envelope = JSON.stringify({ header: { quantities: { total_set_qty: 101 } }, quote: {} });
+    db.spSmtQuote.findUnique.mockImplementation(({ select }: { select: Record<string, unknown> }) =>
+      Promise.resolve(select.envelope === true ? { envelope } : { id: 71n, processes: ['parts', 'smt'], quantity: null }),
+    );
+    db.spBomQuote.findUnique.mockResolvedValue({ status: 'answered', confirmedTotal: 405_536, setQty: 6, spareQty: 0 });
+    expect((await loadSmtTrackPrices(7n))[0]).toMatchObject({ state: 'pending', setMismatch: { caseSets: 6, quoteSets: 101 } });
+  });
+
+  it('담은 표시(orderedQuoteId)가 남아 있어도 주문된 것이 아니면 마지막 견적으로 본다 — 담김 · 취소 · 장바구니에서 뺌(§29.4)', async () => {
+    db.spSmtOrder.findUnique.mockResolvedValue(order({ ctId: 501, orderedQuoteId: 70n }));
+    db.spSmtQuote.findUnique.mockResolvedValue({ processes: ['parts', 'smt'], quantity: 101 });
+    db.spBomQuote.findUnique.mockResolvedValue({ status: 'answered', confirmedTotal: 405_536, setQty: 6, spareQty: 0 });
+    for (const link of [{ state: 'cart' }, { state: 'canceled' }, null]) {
+      shop.smtShopLinkOf.mockResolvedValue(link);
+      expect((await loadSmtTrackPrices(7n))[0]).toMatchObject({ state: 'pending', amount: null, setMismatch: { caseSets: 6, quoteSets: 101 } });
+      expect((db.spSmtQuote.findUnique.mock.calls.at(-1)?.[0] as { where: unknown }).where).toEqual({ id: 71n });
+    }
   });
 
   it('검토 중에 적어 둔 확정 합계는 초안이다 — 회신 확정(answered) 전에는 쓰지 않는다', async () => {

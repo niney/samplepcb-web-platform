@@ -6,6 +6,7 @@ import {
   applySmartsmtTrackAmounts,
   computeSmartsmtParts,
   computeSmartsmtSheet,
+  confirmedPartsCase,
   pickSmartsmtSheetEdits,
   readSmartsmtPartLineEdits,
   readSmartsmtPcbSpecSource,
@@ -13,8 +14,10 @@ import {
   readSmartsmtSheetInput,
   smartsmtAddonDefault,
   smartsmtPartLineAmount,
+  smartsmtPartsGap,
+  smartsmtPartsGapText,
 } from '@sp/api-contract';
-import type { SmartsmtSheetEdits, SmartsmtSheetInput } from '@sp/api-contract';
+import type { SmartsmtPartsPurchaseType, SmartsmtSheetEdits, SmartsmtSheetInput } from '@sp/api-contract';
 import { buildSampleEnvelope } from './smartsmt-sample';
 
 // 관리자 확정의 계산 — 항목 금액에서 합계를 낸다(계약 smartsmt-review.ts). 순수 함수만 본다.
@@ -24,6 +27,15 @@ const NONE = { lineAmounts: {}, blockAmounts: {}, partLines: {} };
 const rates = { indirect: 8, profit: 10, vat: 10 };
 
 describe('SmartSMT 견적 계산 — 항목에서 합계로', () => {
+  it('구매에서 뺀 줄(EXCLUDED)은 금액이 비어 있어도 가격 없는 부품이 아니다(§29.6)', () => {
+    const envelope = { quote: { integrated: { blocks: [{ block: 'PARTS', included: true, amount: 100, detail: { lines: [
+      { refs: ['R1'], qty: 1, unit_price: 100, amount: 100, match: 'MATCHED' },
+      { refs: [], qty: 6, unit_price: null, amount: null, match: 'EXCLUDED' },
+      { refs: ['U1'], qty: 6, unit_price: null, amount: null, match: 'REVIEW' },
+    ] } }] } } };
+    expect(computeSmartsmtParts(readSmartsmtSheetInput(envelope), NONE).unpricedCount).toBe(1);
+  });
+
   it('실제 견적(PCB+부품+SMT): 줄 합 873,750 → 공급가액 1,944,500 · 부가세 194,450 · 합계 2,138,950', () => {
     const input: SmartsmtSheetInput = {
       lines: [
@@ -148,7 +160,7 @@ describe('SmartSMT 부품 줄 — 수량 · 단가에서 부품 금액으로', (
       { key: '1', qty: 100, unitPrice: 27.6, amount: 2760 },
       { key: '2', qty: 5, unitPrice: 2400, amount: 12000 },
       { key: '3', qty: 5, unitPrice: null, amount: null },
-      { key: '4', qty: 0, unitPrice: null, amount: 0 },
+      { key: '4', qty: 0, unitPrice: null, amount: 0, excluded: true },
     ]);
     expect(computeSmartsmtParts(input, NONE)).toMatchObject({
       originalSum: 15360,
@@ -555,6 +567,187 @@ describe('SmartSMT 확정 견적서 — 담당자가 고친 칸(staff_edits)과 
     ]);
     // 부품을 바꾼 것만으로는 금액이 바뀌지 않는다 — 금액은 부품 블록 금액(트랙의 확정가)과 부품 줄 고침이 정한다.
     expect(lines.map((line) => line.amount)).toEqual([600, 2760, 12000, null, 0]);
+  });
+
+  describe('부품 금액이 부품 진행 건의 확정가면 줄도 그 진행 건의 값이다 (§29.4)', () => {
+    type Block = Record<string, unknown> & { block: string; detail: Record<string, unknown> & { lines: PartLine[] } };
+    const partsBlock = (envelope: unknown): Block => {
+      const block = (envelope as { quote: { integrated: { blocks: Block[] } } }).quote.integrated.blocks[1];
+      if (block === undefined) throw new Error('견본에 부품 블록이 없습니다');
+      return block;
+    };
+    const bought = (index: number, qty: number, unitPrice: number | null) => ({
+      rowIdx: (index + 1) * 10, bought: true, qty, unitPrice, amount: unitPrice === null ? null : qty * unitPrice,
+    });
+    const notBought = (index: number) => ({ rowIdx: (index + 1) * 10, bought: false, qty: 0, unitPrice: null, amount: null });
+    const purchase = (over: Partial<SmartsmtPartsPurchaseType> = {}): SmartsmtPartsPurchaseType => ({
+      sets: 5, itemsTotal: 15_360, shippingFee: 0, managementFee: 0, uncostedCount: 0, added: { count: 0, amount: 0 }, lines: [], ...over,
+    });
+    const sumOf = (block: Block): number => block.detail.lines.reduce((sum, line) => sum + (typeof line.amount === 'number' ? line.amount : 0), 0);
+
+    it('세트 수가 어긋나 온 견적서 — 모든 줄 · 세트 수 · 합계가 확정가와 맞는다. 줄의 경로는 싣지 않는다(세트 수를 따라 바뀐 값)', () => {
+      const original = v15();
+      Object.assign(partsBlock(original), { reason: 'QTY_MISMATCH' });
+      Object.assign(partsBlock(original).detail, { qty_mismatch: { assembled_qty: 101, source_qty: 5 }, uncosted_count: 1, uncosted_line_count: 1, uncosted_refs: ['J1'] });
+      Object.assign(partsBlock(original).detail.lines[2] ?? {}, { refs: ['U1', 'U2'], nc_refs: ['U2'] });
+      const lines = [bought(0, 1010, 10), bought(1, 2020, 20.5), bought(2, 101, null), bought(3, 101, 800), notBought(4)];
+      const itemsTotal = 1010 * 10 + 2020 * 20.5 + 101 * 800;
+      const filled = applySmartsmtReview(original, { ...base, blockAmounts: { PARTS: itemsTotal + 3000 }, partsPurchase: purchase({ sets: 101, itemsTotal, shippingFee: 1000, managementFee: 2000, uncostedCount: 7, lines }) });
+      const block = partsBlock(filled);
+      expect(block.detail.lines.map((line) => [line.qty, line.unit_price, line.amount])).toEqual([
+        [1010, 10, 10_100],
+        [2020, 20.5, 41_410],
+        [101, null, null],
+        [101, 800, 80_800],
+        [0, null, 0], // 미실장 — 그대로
+      ]);
+      expect(block).toMatchObject({ amount: itemsTotal + 3000, source_qty: 101, reason: null, display_only_unit_price: Math.round(((itemsTotal + 3000) / 101) * 100) / 100 });
+      expect(block.detail).toMatchObject({ items_total_krw: itemsTotal, shipping_fee_krw: 1000, management_fee_krw: 2000, uncosted_count: 7, uncosted_line_count: 1, uncosted_refs: ['U1'] });
+      expect(block.detail).not.toHaveProperty('qty_mismatch');
+      expect(block.detail.lines.reduce((sum, line) => sum + (typeof line.amount === 'number' ? line.amount : 0), 0) + 3000).toBe(block.amount);
+      expect(pathsOf(filled)).toEqual(['quote.integrated.blocks[block=PARTS].amount']);
+      expect(partsBlock(original).detail).toHaveProperty('qty_mismatch');
+    });
+
+    it('세트 수가 맞는 견적서 — 달라진 줄만 고치고 경로를 싣는다. 같은 값은 받은 숫자 그대로', () => {
+      const lines = [bought(0, 50, 12), bought(1, 100, 27.60004), bought(2, 5, 2100), notBought(3), notBought(4)];
+      const filled = applySmartsmtReview(v15(), { ...base, blockAmounts: { PARTS: 13_860 }, partsPurchase: purchase({ itemsTotal: 13_860, lines }) });
+      expect(partsBlock(filled).detail.lines.map((line) => [line.qty, line.unit_price, line.amount])).toEqual([
+        [50, 12, 600],
+        [100, 27.6, 2760],
+        [5, 2100, 10_500],
+        [5, null, null], // 받은 견적서에도 값이 없던 줄
+        [0, null, 0],
+      ]);
+      expect(pathsOf(filled)).toEqual(['quote.integrated.blocks[block=PARTS].amount', `${LINES}[row_idx=30].unit_price`]);
+    });
+
+    it('원 단위로 끊으면서 생긴 차이를 나눠 줄 합계를 진행 건의 부품값과 맞춘다 — 그대로인 줄은 건드리지 않는다', () => {
+      // 원래 값의 합 = 600.4 + 1000.4 + 2000.4 + 800.4 = 4401.6 → 4,402. 따로 끊으면 4,400 이다.
+      const amounts = [600.4, 1000.4, 2000.4, 800.4];
+      const lines = [
+        { ...bought(0, 50, 12), amount: 600.4 },
+        ...[1, 2, 3].map((index) => ({ ...bought(index, 7, 1), amount: amounts[index] ?? 0 })),
+        notBought(4),
+      ];
+      const filled = applySmartsmtReview(v15(), { ...base, blockAmounts: { PARTS: 4_402 }, partsPurchase: purchase({ itemsTotal: 4_402, lines }) });
+      const got = partsBlock(filled).detail.lines.map((line) => Number(line.amount));
+      expect(got[0]).toBe(600);
+      expect(got.reduce((sum, amount) => sum + amount, 0)).toBe(4_402);
+      got.slice(1, 4).forEach((amount, index) => {
+        expect(Math.abs(amount - (amounts[index + 1] ?? 0))).toBeLessThan(1);
+      });
+    });
+
+    it('단가만 1원 안쪽으로 달라진 줄도 다시 센다 — 줄 합계가 진행 건의 부품값과 1원도 어긋나지 않는다', () => {
+      // 받은 12,000원 → 11,999.4원. 받은 금액을 그대로 두면 합계가 1원 많다. 끊기 전 합 = 600 + 2,760 + 11,999.4 = 15,359.4.
+      const lines = [bought(0, 50, 12), bought(1, 100, 27.6), { ...bought(2, 5, 2399.88), amount: 11_999.4 }];
+      const filled = applySmartsmtReview(v15(), { ...base, blockAmounts: { PARTS: 15_359 }, partsPurchase: purchase({ itemsTotal: 15_359, lines }) });
+      expect(partsBlock(filled).detail.lines.map((line) => line.amount)).toEqual([600, 2760, 11_999, null, 0]);
+      // 줄은 모두 그대로인데 끊는 자리에서만 1원이 갈린 경우 — 그대로인 줄에서 맞춘다.
+      const half = [{ ...bought(0, 50, 12), amount: 600.3 }, { ...bought(1, 100, 27.6), amount: 2760.3 }];
+      const nudged = applySmartsmtReview(v15(), { ...base, blockAmounts: { PARTS: 3361 }, partsPurchase: purchase({ itemsTotal: 3361, lines: half }) });
+      expect(partsBlock(nudged).detail.lines.slice(0, 2).reduce((sum, line) => sum + Number(line.amount), 0)).toBe(3361);
+    });
+
+    it('진행 건에 더한 부품은 줄에 넣지 않는다 — 줄 합계는 그만큼 모자라고, 그 차이를 알린다(§29.5)', () => {
+      const lines = [bought(0, 50, 12), bought(1, 100, 27.6), bought(2, 5, 2400)];
+      const withAdded = purchase({ itemsTotal: 15_360 + 10_100, added: { count: 1, amount: 10_100 }, lines });
+      const filled = applySmartsmtReview(v15(), { ...base, blockAmounts: { PARTS: 25_460 }, partsPurchase: withAdded });
+      expect([partsBlock(filled).amount, sumOf(partsBlock(filled))]).toEqual([25_460, 15_360]);
+      expect(smartsmtPartsGap(filled, withAdded.added)).toEqual({ amount: 10_100, addedCount: 1, addedAmount: 10_100 });
+      expect(smartsmtPartsGapText({ amount: 10_100, addedCount: 1, addedAmount: 10_100 })).toMatch(/10,100원 많습니다.*더한 부품 1종 10,100원.*고객 안내 글/);
+      // 운송료와 관리비는 내역에 있다.
+      const withFees = purchase({ shippingFee: 1000, managementFee: 500, lines });
+      expect(smartsmtPartsGap(applySmartsmtReview(v15(), { ...base, blockAmounts: { PARTS: 16_860 }, partsPurchase: withFees }))).toBeNull();
+    });
+
+    it('차이는 보낼 견적서 자체로 센다 — 진행 건을 잇지 못했거나 줄 번호가 없는 견적서도 걸린다(§29.6)', () => {
+      const gapOf = (envelope: Record<string, unknown>, parts: number) => smartsmtPartsGap(applySmartsmtReview(envelope, { ...base, blockAmounts: { PARTS: parts } }))?.amount ?? null;
+      // 받은 견적서는 금액 = 줄 합계다. 총액만 바꾸면 줄 번호가 있든 없든 그만큼 다르다.
+      expect([smartsmtPartsGap(v15()), smartsmtPartsGap(buildSampleEnvelope({ review: true }))]).toEqual([null, null]);
+      expect([gapOf(v15(), 15_000), gapOf(buildSampleEnvelope({ review: true }), 25_460)]).toEqual([-360, 10_100]);
+      expect(smartsmtPartsGapText({ amount: -360, addedCount: 0, addedAmount: 0 })).toMatch(/360원 적습니다 — 고객 안내 글/);
+      // 부품 줄을 고쳐 바뀐 금액은 줄이 설명한다.
+      expect(smartsmtPartsGap(applySmartsmtReview(v15(), { ...base, partLines: { 0: { qty: 60, unitPrice: null } } }))).toBeNull();
+      // 묻지 않는 것 — 금액이 아직 없다 · 부품 줄이 없다(판 9) · 부품을 사지 않는다 · 견적서가 아니다.
+      const without = (edit: (block: Block) => void): Record<string, unknown> => {
+        const envelope = v15();
+        edit(partsBlock(envelope));
+        return envelope;
+      };
+      expect(smartsmtPartsGap(without((block) => { block.amount = null; }))).toBeNull();
+      expect(smartsmtPartsGap(without((block) => { block.amount = 1; block.detail.lines = []; }))).toBeNull();
+      expect(smartsmtPartsGap(without((block) => { block.amount = 1; block.included = false; }))).toBeNull();
+      expect(smartsmtPartsGap(null)).toBeNull();
+    });
+
+    it('반올림 차이를 나눌 때 0원인 줄은 건드리지 않는다 — 음수 금액이 생기지 않는다(§29.6)', () => {
+      // 0원으로 고른 줄만 바뀌었고, 끊는 차이(−1원)는 그대로인 줄에서 생겼다.
+      const lines = [bought(0, 50, 0), { ...bought(1, 100, 27.6), amount: 2759.6 }, { ...bought(2, 5, 2400), amount: 11_999.6 }];
+      const filled = applySmartsmtReview(v15(), { ...base, blockAmounts: { PARTS: 14_759 }, partsPurchase: purchase({ itemsTotal: 14_759, lines }) });
+      const got = partsBlock(filled).detail.lines.slice(0, 3).map((line) => Number(line.amount));
+      expect(got[0]).toBe(0);
+      expect(got.reduce((sum, amount) => sum + amount, 0)).toBe(14_759);
+      expect(Math.min(...got)).toBeGreaterThanOrEqual(0);
+    });
+
+    it('관리자의 반영본이 고객에게 가는 확정 견적서와 같은 부품 블록을 보인다 — 줄에는 받은 금액을 남긴다(§29.5)', () => {
+      const original = v15();
+      Object.assign(partsBlock(original), { reason: 'QTY_MISMATCH' });
+      Object.assign(partsBlock(original).detail, { qty_mismatch: { assembled_qty: 101, source_qty: 5 } });
+      const lines = [bought(0, 1010, 10), bought(1, 100, 27.6), bought(2, 101, null), notBought(3), notBought(4)];
+      const partsPurchase = purchase({ sets: 101, itemsTotal: 12_860, lines });
+      const partSelections = [{ ...same(0), mpn: 'OTHER' }];
+      const confirmed = partsBlock(applySmartsmtReview(original, { ...base, blockAmounts: { PARTS: 12_860 }, partSelections, partsPurchase }));
+      const { input, edits } = applySmartsmtTrackAmounts(readSmartsmtSheetInput(original), NONE, { PARTS: 12_860 });
+      const drafted = applySmartsmtDraft(original, { input, edits, tracked: ['PARTS'], partsCase: { selections: partSelections, purchase: partsPurchase } });
+      const shown = partsBlock(drafted);
+      const plain = (line: PartLine): PartLine => Object.fromEntries(Object.entries(line).filter(([key]) => key !== SMARTSMT_SOURCE_KEY));
+      expect(shown.detail.lines.map(plain)).toEqual(confirmed.detail.lines);
+      for (const key of ['amount', 'source_qty', 'display_only_unit_price', 'reason']) expect(shown[key], key).toEqual(confirmed[key]);
+      expect({ ...shown.detail, lines: [] }).toEqual({ ...confirmed.detail, lines: [] });
+      expect(shown.detail.lines.map((line) => readSmartsmtSource(line)?.amount)).toEqual([600, undefined, 12_000, undefined, undefined]);
+      // 확정 전(금액 없음)이면 줄의 수량 · 금액은 받은 값 그대로다.
+      const pending = applySmartsmtTrackAmounts(readSmartsmtSheetInput(original), NONE, { PARTS: null });
+      const waiting = applySmartsmtDraft(original, { ...pending, tracked: ['PARTS'], partsCase: { selections: [], purchase: null } });
+      expect(partsBlock(waiting).detail.lines.map((line) => line.qty)).toEqual(partsBlock(original).detail.lines.map((line) => line.qty));
+    });
+
+    it('저장본에서 부품을 도로 읽으면 주문한 견적의 반영본이 저장본과 같다 — 줄 번호가 없으면 null', () => {
+      const lines = [bought(0, 1010, 10.123), bought(1, 100, 27.6), bought(2, 101, null), notBought(3), notBought(4)];
+      const total = Math.round(1010 * 10.123 + 2760);
+      const frozen = applySmartsmtReview(v15(), { ...base, blockAmounts: { PARTS: total }, partSelections: [{ ...same(1), mpn: 'OTHER' }], partsPurchase: purchase({ sets: 101, itemsTotal: total, lines }) });
+      const read = confirmedPartsCase(frozen);
+      expect(read?.purchase).toMatchObject({ sets: 101, itemsTotal: total, added: { count: 0, amount: 0 } });
+      const { input, edits } = applySmartsmtTrackAmounts(readSmartsmtSheetInput(v15()), NONE, { PARTS: total });
+      const drafted = partsBlock(applySmartsmtDraft(v15(), { input, edits, tracked: ['PARTS'], partsCase: read }));
+      expect(drafted.detail.lines.map((line) => [line.mpn, line.qty, line.unit_price, line.amount])).toEqual(
+        partsBlock(frozen).detail.lines.map((line) => [line.mpn, line.qty, line.unit_price, line.amount]),
+      );
+      // 전에 굳힌 저장본은 부품값 합(고객이 고치기 전)이 줄 합계와 몇 원 다르다 — 그 차이로 줄을 건드리지 않는다.
+      const old = v15();
+      partsBlock(old).detail.items_total_krw = 15_363;
+      expect(sumOf(partsBlock(applySmartsmtReview(old, { ...base, blockAmounts: { PARTS: 15_360 }, partsPurchase: confirmedPartsCase(old)?.purchase ?? null })))).toBe(15_360);
+      expect(confirmedPartsCase(buildSampleEnvelope({ review: true }))).toBeNull();
+      expect(confirmedPartsCase(null)).toBeNull();
+    });
+
+    it('담당자가 사지 않기로 한 줄은 가격을 비운다 — 고객 제공은 그대로', () => {
+      const original = v15();
+      Object.assign(partsBlock(original).detail.lines[1] ?? {}, { supply: 'CUSTOMER' });
+      const filled = applySmartsmtReview(original, { ...base, blockAmounts: { PARTS: 12_000 }, partsPurchase: purchase({ itemsTotal: 12_000, lines: [notBought(0), notBought(1), bought(2, 5, 2400)] }) });
+      expect(partsBlock(filled).detail.lines.slice(0, 3).map((line) => [line.qty, line.unit_price, line.amount])).toEqual([[50, null, null], [100, 27.6, 2760], [5, 2400, 12_000]]);
+      expect(pathsOf(filled)).toContain(`${LINES}[row_idx=10].unit_price`);
+    });
+
+    it('부품 줄이 없는 견적서(판 9)는 줄을 만들지 않는다', () => {
+      const original = v15();
+      delete (partsBlock(original).detail as Record<string, unknown>).lines;
+      const filled = applySmartsmtReview(original, { ...base, blockAmounts: { PARTS: 1 }, partsPurchase: purchase({ sets: 101 }) });
+      expect(partsBlock(filled)).toMatchObject({ amount: 1, source_qty: 5 });
+      expect(partsBlock(filled).detail).not.toHaveProperty('lines');
+    });
   });
 
   it('한 줄에서 수량과 부품을 함께 고치면 그 줄의 경로가 이어서 실린다 — 받은 견적서는 그대로', () => {

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as G5Db from './g5-db';
 
 // SMT 의뢰의 이행 파트가 보는 "주문"(docs §13.6) — 자기 카트 줄이 없는 스펙 · 견적은 상위 SMT 주문의 카트 줄로 결제를 본다.
-const { db, orderInfo, cartLinks } = vi.hoisted(() => ({ db: { spSmtPart: { findFirst: vi.fn(), findMany: vi.fn() } }, orderInfo: vi.fn(), cartLinks: vi.fn() }));
+const { db, orderInfo, cartLinks } = vi.hoisted(() => ({ db: { spSmtPart: { findFirst: vi.fn(), findMany: vi.fn() }, spSmtQuote: { findUnique: vi.fn() } }, orderInfo: vi.fn(), cartLinks: vi.fn() }));
 vi.mock('./prisma', () => ({ prisma: db }));
 vi.mock('./g5-db', async (original) => ({ ...(await original<typeof G5Db>()), getOrderInfoByCtId: orderInfo, getCartOrderLinks: cartLinks }));
 
@@ -55,17 +55,30 @@ describe('이행 파트의 주문 게이트', () => {
 
 describe('부품 진행 건의 세트 수 (§29)', () => {
   const bom = { id: 1800n, setQty: 6, spareQty: 0 };
-  const linked = (orderedQuoteId: bigint | null, quantity: number | null) => ({ order: { orderedQuoteId, latestQuote: { quantity } } });
+  const linked = (ctId: number | null, quantity: number | null) => ({ order: { ctId, latestQuote: { id: 71n, quantity } } });
+  const cartLine = (ctStatus: string) => new Map([[501, { odId: '2026122400000001', ctStatus, ordered: ctStatus !== '쇼핑' }]]);
   it('지금 견적의 세트 수와 견준다 — 파트가 아니거나 주문된 의뢰는 묻지 않는다', async () => {
     expect(await loadSmtSetMismatch(bom)).toBeNull();
     db.spSmtPart.findFirst.mockResolvedValue(linked(null, 101));
     expect(await loadSmtSetMismatch(bom)).toEqual({ caseSets: 6, quoteSets: 101 });
     expect((db.spSmtPart.findFirst.mock.calls.at(-1)?.[0] as { where: unknown }).where).toEqual({ kind: { in: ['parts'] }, refId: 1800n });
     expect(await loadSmtSetMismatch({ ...bom, setQty: 100, spareQty: 1 })).toBeNull();
-    db.spSmtPart.findFirst.mockResolvedValue(linked(71n, 101));
+    db.spSmtPart.findFirst.mockResolvedValue(linked(501, 101));
+    cartLinks.mockResolvedValue(cartLine('입금'));
     expect(await loadSmtSetMismatch(bom)).toBeNull();
+    // 장바구니에 담기만 했거나, 취소했거나, 장바구니에서 뺐으면 주문된 것이 아니다 — 묻는다(§29.4).
+    for (const links of [cartLine('쇼핑'), cartLine('취소'), new Map()]) {
+      cartLinks.mockResolvedValue(links);
+      expect(await loadSmtSetMismatch(bom)).toEqual({ caseSets: 6, quoteSets: 101 });
+    }
+    // 세트 수 칸이 빈 견적은 견적서에서 읽는다 — 읽을 수 없으면 묻지 않는다(§29.5).
     db.spSmtPart.findFirst.mockResolvedValue(linked(null, null));
-    expect(await loadSmtSetMismatch(bom)).toBeNull();
+    db.spSmtQuote.findUnique.mockResolvedValue({ envelope: JSON.stringify({ header: { quantities: { total_set_qty: 101 } }, quote: {} }) });
+    expect(await loadSmtSetMismatch(bom)).toEqual({ caseSets: 6, quoteSets: 101 });
+    for (const row of [{ envelope: '{}' }, { envelope: '깨진 글' }, null]) {
+      db.spSmtQuote.findUnique.mockResolvedValue(row);
+      expect(await loadSmtSetMismatch(bom)).toBeNull();
+    }
   });
 });
 

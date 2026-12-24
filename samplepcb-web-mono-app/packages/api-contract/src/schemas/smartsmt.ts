@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AdminCaseCustomer, AdminEstimateCompany } from './admin';
 import { SMARTSMT_VIEWS } from './smartsmt-orders';
-import { AdminSmtReview, SmartsmtPcbSpecEdit } from './smartsmt-review';
+import { AdminSmtReview, SmartsmtPartsCase, SmartsmtPcbSpecEdit } from './smartsmt-review';
 import { AdminSmtAssembly, AdminSmtPart, AdminSmtShopOrder, AdminSmtTrackPrice, SMT_PART_KINDS } from './smartsmt-shop-order';
 
 // SmartSMT 연동 — 견적서 수신 계약 (docs/SMARTSMT_INTEGRATION.md).
@@ -409,6 +409,8 @@ export const AdminSmtQuoteDetailResponse = z.object({
     trackPrices: z.array(AdminSmtTrackPrice).default([]),
     /** 담당자가 PCB 진행 건에서 고친 사양(§27.3) — 확정하면 고객 화면에 전해지는 칸만. 고친 것이 없거나 지난 견적이면 빈 목록. */
     pcbSpecEdits: z.array(SmartsmtPcbSpecEdit).default([]),
+    /** 부품 진행 건의 지금 부품 · 구매 값(§29.5) — 확정하면 고객의 부품 줄이 되는 값. 주문된 견적이면 확정할 때 남긴 값. 지난 견적이면 null. */
+    partsCase: SmartsmtPartsCase.nullable().default(null),
   }),
 });
 export type AdminSmtQuoteDetailResponseType = z.infer<typeof AdminSmtQuoteDetailResponse>;

@@ -53,8 +53,13 @@ import {
   SmartsmtSheetTotals,
   applySmartsmtTrackAmounts,
   computeSmartsmtSheet,
+  confirmedPartsCase,
+  smartsmtPartsGap,
+  smartsmtPartsGapText,
   smartsmtPartsQtyMismatch,
   smtSetMismatchText,
+  smtStaleKinds,
+  smtStaleText,
   pickSmartsmtSheetEdits,
   readSmartsmtPartLineEdits,
   readSmartsmtSheetInput,
@@ -66,7 +71,9 @@ import type {
   AdminSmtQuoteSummaryType,
   AdminSmtReviewType,
   AdminSmtShopOrderType,
+  SmartsmtPartsCaseType,
   SmartsmtPcbSpecEditType,
+  SmtPartKind,
 } from '@sp/api-contract';
 import { downloadFromFileServer } from '../lib/file-server';
 import { getMembersByIds } from '../lib/g5-db';
@@ -77,8 +84,10 @@ import { deleteSmartsmtOrders } from '../lib/smartsmt-delete';
 import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
 import { getSmtBomBuild, startSmtBomBuild } from '../lib/smartsmt-bom-build';
 import { smartsmtStaffViewUrl } from '../lib/smartsmt-open';
-import { createSmtPart, loadSmtParts } from '../lib/smartsmt-parts';
+import { createSmtPart, loadSmtParts, settleSmtParts } from '../lib/smartsmt-parts';
+import { loadSmtPartsOfCase, smtPartLineRefs } from '../lib/smartsmt-part-selections';
 import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
+import { smtSetsOfQuote } from '../lib/smartsmt-quote-sets';
 import { confirmedPcbSpecEdits, loadSmtPcbSpecEdits } from '../lib/smartsmt-pcb-spec';
 import { loadSmtOrderTracks, loadSmtTrackPrices, smtTrackAmountsOf, smtTrackLineAmountsOf } from '../lib/smartsmt-pricing';
 import { SMT_PAYMENT_TAB_FILTERS, countSmtPayments, loadSmtPaymentItems } from '../lib/smartsmt-payments';
@@ -86,7 +95,7 @@ import { pullSmartsmtQuote, smartsmtBaseUrl, smartsmtTimeoutMs } from '../lib/sm
 import { fillSmartsmtPulledQuote } from '../lib/smartsmt-replay';
 import { countSmtQueue, loadSmtQueueItems, matchesSmtQueueSearch, smtQueueTabItems } from '../lib/smartsmt-queue';
 import { SMT_ORDER_TAB_WHERE } from '../lib/smartsmt-order-tabs';
-import { freezeSmtConfirmedEnvelope, liveSmtOrderRequest, readFrozenEnvelope, smtOrderTitle } from '../lib/smartsmt-orders';
+import { buildSmtConfirmedEnvelope, liveSmtOrderRequest, readFrozenEnvelope, smtOrderTitle } from '../lib/smartsmt-orders';
 import { countSmtLogiBoard, isSmtLogiInTab, loadSmtLogiBoard, matchesSmtLogiSearch } from '../lib/smartsmt-logistics-board';
 import { countSmtPoBoard, isSmtPoInTab, loadSmtPoBoard, matchesSmtPoSearch } from '../lib/smartsmt-po-board';
 import { loadSmtPoDetail } from '../lib/smartsmt-po-detail';
@@ -100,7 +109,7 @@ import {
 } from '../lib/smartsmt-supplied';
 import type { SmtOrderRequestRef } from '../lib/smartsmt-orders';
 import { loadSmtBadgeCounts } from '../lib/smartsmt-badges';
-import { isSmtOrderedQuote, loadSmtShopOrders, releaseSmtCart, smtShopLinkOf } from '../lib/smartsmt-shop-order';
+import { isSmtOrderedQuote, loadSmtShopOrders, releaseSmtCart, smtCurrentQuoteOf, smtShopLinkOf } from '../lib/smartsmt-shop-order';
 import type { SmtOrderCartRef } from '../lib/smartsmt-shop-order';
 import { smartsmtSecret } from '../lib/smartsmt-token';
 import {
@@ -338,10 +347,21 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         prisma.spSmtOrder.count({ where: TAB_WHERE.unsent }),
         prisma.spSmtOrder.count({ where: TAB_WHERE.sent }),
       ]);
-      const [members, shopOrders, tracks, supply] = await Promise.all([
+      const shopOrders = await shopOrdersOf(rows, request.log);
+      // 세트 수는 아직 주문되지 않은 의뢰만 견준다(§29) — 담기만 했거나 취소한 의뢰는 주문된 것이 아니다. 주문 상태를 읽지 못했으면 담은 표시로 본다.
+      const isOrdered = (row: SmtOrderCartRef): boolean =>
+        shopOrders === null ? row.orderedQuoteId !== null : shopOrders.get(row.id)?.state === 'ordered';
+      const [members, tracks, supply] = await Promise.all([
         existingMemberIds(rows.map((row) => row.ownerMbId), request.log),
-        shopOrdersOf(rows, request.log),
-        loadSmtOrderTracks(rows.flatMap((row) => (row.latestQuote === null ? [] : [{ id: row.id, processes: orderedSmtProcesses(row.latestQuote), sets: row.orderedQuoteId === null ? row.latestQuote.quantity : null }]))),
+        loadSmtOrderTracks(
+          await Promise.all(
+            rows.flatMap((row) =>
+              row.latestQuote === null
+                ? []
+                : [row.latestQuote].map(async (latest) => ({ id: row.id, processes: orderedSmtProcesses(latest), sets: isOrdered(row) ? null : await smtSetsOfQuote(latest) })),
+            ),
+          ),
+        ),
         Promise.all(
           rows.map(async ({ latestQuote }) =>
             latestQuote === null
@@ -796,7 +816,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       // 부품 블록이 가리키는 우리 BOM 견적(읽기만 — lib/smartsmt-parts-bom.ts, docs §12.17).
       const partsBom = await readSmtPartsBom(envelope, request.log);
       // 트랙의 금액(§13.8) — 의뢰의 지금 견적일 때만(지난 견적에는 파트가 이어져 있지 않다).
-      const isCurrentQuote = (quote.order.orderedQuoteId ?? quote.order.latestQuoteId) === quote.id;
+      const isCurrentQuote = smtCurrentQuoteOf(quote.order, orderShop).quoteRowId === quote.id;
       const trackPrices = isCurrentQuote
         ? await loadSmtTrackPrices(quote.order.id).catch((err: unknown) => {
             request.log.warn({ err }, 'smartsmt: 트랙의 금액을 읽지 못했습니다');
@@ -806,14 +826,30 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       // 담당자가 PCB 진행 건에서 고친 사양(§27.3) — 확정하면 고객 화면에 전해지는 칸. 읽지 못해도 화면은 뜬다.
       // 결제한 견적은 확정할 때 남긴 저장본의 것이다(§28) — 그 뒤 바뀐 제작 사양은 PCB 진행 건에서 본다.
       const frozen = shopOrder?.locked === true ? readFrozenEnvelope(quote.review?.confirmedEnvelope) : null;
+      // 내용은 같은데 앞 견적에 이어진 채인 진행 건(받을 때 잇기에 실패한 것)도 그 값을 읽는다(§29.7) — 확정하면 이어지므로, 읽지 않으면 화면이
+      // 없는 차이를 말하며 확정을 막는다. 잇는 일 자체는 확정할 때 한다(settleSmtParts).
+      const sameContent = (kind: SmtPartKind): { sameContent: boolean } => ({ sameContent: parts.some((part) => part.kind === kind && part.refId !== null && !part.stale) });
       const livePcbSpecEdits = async (): Promise<SmartsmtPcbSpecEditType[]> => {
         if (!isCurrentQuote) return [];
-        return loadSmtPcbSpecEdits(quote.order.id, quote.id, envelope).catch((err: unknown) => {
+        return loadSmtPcbSpecEdits(quote.order.id, quote.id, envelope, sameContent('pcb')).catch((err: unknown) => {
           request.log.warn({ err }, 'smartsmt: 고친 PCB 사양을 읽지 못했습니다');
           return [];
         });
       };
       const pcbSpecEdits = frozen === null ? await livePcbSpecEdits() : confirmedPcbSpecEdits(frozen, envelope);
+      // 부품 진행 건의 지금 부품 · 구매 값(§29.5) — 화면의 반영본이 고객에게 갈 확정 견적서와 같은 값을 보이게. 규칙은 위 PCB 사양과 같다.
+      const livePartsCase = async (): Promise<SmartsmtPartsCaseType | null> => {
+        const track = trackPrices.find((price) => price.kind === 'parts' && price.state !== 'unlinked');
+        if (track === undefined) return null;
+        return loadSmtPartsOfCase(quote.order.id, quote.id, envelope, track.amount, sameContent('parts'));
+      };
+      const partsCase =
+        frozen === null
+          ? await livePartsCase().catch((err: unknown) => {
+              request.log.warn({ err }, 'smartsmt: 부품 진행 건의 구매 값을 읽지 못했습니다');
+              return null;
+            })
+          : confirmedPartsCase(frozen);
 
       const latestId = quote.order.latestQuoteId;
       reply.header('cache-control', 'no-store');
@@ -847,6 +883,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
           assembly,
           trackPrices,
           pcbSpecEdits,
+          partsCase,
         },
       };
     },
@@ -862,7 +899,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       schema: {
         params: IdParams,
         body: AdminSmtReviewBody,
-        response: { 200: AdminSmtReviewResponse, 404: ApiError, 409: ApiError },
+        response: { 200: AdminSmtReviewResponse, 404: ApiError, 409: ApiError, 503: ApiError },
       },
     },
     async (request, reply) => {
@@ -889,7 +926,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       }
       // PCB · 부품 블록은 그 트랙의 확정가다(§13.8) — 화면이 보낸 값이 아니라 트랙에서 읽은 값을 쓴다. 의뢰의 지금 견적에만 해당한다.
       // 메탈마스크 줄(STN-01)도 같다(§19). 다만 확정된 값이 있을 때만이다 — 없으면 화면이 보낸 값 · SmartSMT 금액으로 보낼 수 있다.
-      const isCurrentQuote = (quote.order.orderedQuoteId ?? quote.order.latestQuoteId) === quote.id;
+      const isCurrentQuote = smtCurrentQuoteOf(quote.order, await smtShopLinkOf(quote.order)).quoteRowId === quote.id;
       const trackPrices = isCurrentQuote ? await loadSmtTrackPrices(quote.order.id) : [];
       // 이 견적에 없는 줄 · 사지 않는 블록 · 없는 부품 줄의 값은 버린다(화면이 옛 견적의 값을 들고 있었을 때).
       const { input, edits } = applySmartsmtTrackAmounts(
@@ -915,6 +952,12 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
               : `견적서의 부품 금액이 ${String(mismatch?.source ?? '?')}세트 기준입니다(견적은 ${String(mismatch?.assembled ?? '?')}세트) — 부품의 확정 금액을 직접 넣거나 고객에게 견적을 다시 요청해 주세요`,
           });
         }
+      }
+      if (request.body.confirm && trackPrices.length > 0) {
+        // 새 견적과 달라진 진행 건의 확정가로는 확정하지 않는다(§29.5) — 옛 사양 · 옛 부품의 값이고, 발주도 옛것으로 나간다.
+        // 내용은 같은데 앞 견적에 이어진 채인 진행 건은 여기서 지금 견적으로 잇는다(받을 때 잇지 못한 것).
+        const stale = smtStaleKinds(await settleSmtParts(quote.order.id), trackPrices);
+        if (stale.length > 0) return reply.status(409).send({ error: 'SMT_CASE_STALE', message: smtStaleText(stale) });
       }
       if (request.body.confirm && !totals.complete) {
         // 트랙이 아직 값을 정하지 않은 블록은 어디서 정하는지 알린다.
@@ -947,14 +990,27 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         updatedBy: request.user.mbId,
         confirmedAt: request.body.confirm ? new Date() : null,
       };
-      // 고객에게 내주는 확정 견적서를 지금 모습으로 남긴다(§28). 진행 건을 읽지 못했으면 비워 둔다 — 그 확정은 읽을 때 만든다.
-      const confirmedEnvelope =
-        data.confirmedAt === null
-          ? null
-          : await freezeSmtConfirmedEnvelope(quote.order.id, quote.id, envelope, { ...data, updatedAt: data.confirmedAt }).catch((err: unknown) => {
-              request.log.warn({ err, quoteId: quote.quoteId }, 'smartsmt: 확정 견적서의 저장본을 남기지 못했습니다');
-              return null;
-            });
+      // 고객에게 내주는 확정 견적서를 지금 모습으로 만들어(§28), **그것을 검사하고 그대로 저장한다**(§29.6). 진행 건을 읽지 못하면 확정하지 않는다 —
+      // 빠진 채로 고객에게 가지 않게.
+      let confirmedEnvelope: string | null = null;
+      if (data.confirmedAt !== null) {
+        const built = await buildSmtConfirmedEnvelope(quote.order.id, quote.id, envelope, { ...data, updatedAt: data.confirmedAt }).catch((err: unknown) => {
+          request.log.error({ err, quoteId: quote.quoteId }, 'smartsmt: 확정 견적서를 만들지 못했습니다');
+          return null;
+        });
+        if (built === null) {
+          return reply.status(503).send({ error: 'CONFIRM_BUILD_FAILED', message: '진행 건을 읽지 못해 확정 견적서를 만들지 못했습니다 — 확정되지 않았습니다. 잠시 뒤 다시 확정해 주세요' });
+        }
+        // 부품 금액이 진행 건의 확정가인데 그 구매 값을 줄에 싣지 못했다 — 줄은 받은 값 그대로라 금액과 어긋난다. 줄 번호가 없는 견적서(버전 "14" 이하)는 이을 수 없어 넘긴다.
+        const partsTracked = trackPrices.some((price) => price.kind === 'parts' && price.state === 'confirmed');
+        if (partsTracked && built.parts.purchase === null && smtPartLineRefs(envelope).size > 0) {
+          return reply.status(409).send({ error: 'SMT_CASE_STALE', message: '부품 진행 건의 구매 값을 견적서의 부품 줄에 잇지 못했습니다 — 화면을 새로 고쳐 진행 건의 상태를 확인한 뒤 다시 확정해 주세요' });
+        }
+        // 부품 금액이 고객에게 보이는 줄 합계와 다르면 까닭을 적게 한다(§29.5).
+        const gap = smartsmtPartsGap(built.confirmed, built.parts.purchase?.added);
+        if (gap !== null && note === '') return reply.status(409).send({ error: 'PARTS_GAP_NOTE_REQUIRED', message: smartsmtPartsGapText(gap) });
+        confirmedEnvelope = JSON.stringify(built.confirmed);
+      }
       const row = await prisma.spSmtReview.upsert({
         where: { quoteRefId: quote.id },
         create: { quoteRefId: quote.id, ...data, confirmedEnvelope },

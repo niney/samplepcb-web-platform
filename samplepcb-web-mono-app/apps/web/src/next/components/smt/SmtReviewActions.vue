@@ -36,7 +36,7 @@ const props = withDefaults(defineProps<{ draft: SmtReviewDraft; scope?: string; 
     <Button
       :size="props.compact ? 'xs' : 'sm'"
       :disabled="!props.draft.canConfirm"
-      :title="props.draft.setMismatchText !== '' ? props.draft.setMismatchText : props.draft.totals.complete ? '' : '금액이 비어 있는 항목을 모두 채워야 확정할 수 있습니다'"
+      :title="props.draft.confirmBlockText !== '' ? props.draft.confirmBlockText : props.draft.totals.complete ? '' : '금액이 비어 있는 항목을 모두 채워야 확정할 수 있습니다'"
       :data-testid="`${props.scope}-confirm`"
       @click="void props.draft.submit(true)"
     >

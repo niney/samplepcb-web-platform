@@ -2,10 +2,14 @@ import type { FastifyBaseLogger } from 'fastify';
 import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as Materials from './smartsmt-materials';
+import type * as SmartsmtShopOrder from './smartsmt-shop-order';
 
 // SMT 의뢰의 이행 파트 — 만들기와 요약(docs §13.6). DB · 파일서버 · 카트는 흉내다.
 const { db, tx, files, shopLink, materials, unconfirm } = vi.hoisted(() => {
+  const updateParts = vi.fn();
   const txMock = {
+    $queryRaw: vi.fn(),
+    spSmtPart: { updateMany: updateParts },
     spQuote: { create: vi.fn() },
     spOrderSpec: { create: vi.fn() },
     spFile: { create: vi.fn() },
@@ -22,7 +26,8 @@ const { db, tx, files, shopLink, materials, unconfirm } = vi.hoisted(() => {
     db: {
       spSmtOrder: { findUnique: vi.fn() },
       spSmtQuote: { findUnique: vi.fn(), findMany: vi.fn() },
-      spSmtPart: { create: vi.fn(), deleteMany: vi.fn(), update: vi.fn() },
+      spSmtPart: { create: vi.fn(), deleteMany: vi.fn(), update: vi.fn(), updateMany: updateParts },
+      spBomQuoteItem: { findMany: vi.fn() },
       spSmtSupplied: { findFirst: vi.fn() },
       spFile: { findFirst: vi.fn(), findMany: vi.fn(), deleteMany: vi.fn() },
       spBomQuote: { findUnique: vi.fn(), deleteMany: vi.fn() },
@@ -42,7 +47,7 @@ const { db, tx, files, shopLink, materials, unconfirm } = vi.hoisted(() => {
 });
 vi.mock('./prisma', () => ({ prisma: db }));
 vi.mock('./file-server', () => ({ downloadFromFileServer: files.download, uploadToFileServer: files.upload, deleteFromFileServer: files.remove }));
-vi.mock('./smartsmt-shop-order', () => ({ smtShopLinkOf: shopLink }));
+vi.mock('./smartsmt-shop-order', async (original) => ({ smtCurrentQuoteOf: (await original<typeof SmartsmtShopOrder>()).smtCurrentQuoteOf, smtShopLinkOf: shopLink }));
 // 보낸 견적 풀기(docs §13.8)는 lib/smartsmt-pricing.test.ts 가 본다 — 여기서는 불렀는지만.
 vi.mock('./smartsmt-pricing', () => ({ unconfirmSmtQuote: unconfirm }));
 // 자재 입고 판정(docs §13.7)은 lib/smartsmt-materials.test.ts 가 본다 — 시킨 파트 읽기만 진짜를 쓴다.
@@ -52,7 +57,7 @@ vi.mock('./smartsmt-materials', async (original) => ({
   bomMaterial: materials.bom,
 }));
 
-const { SMT_BOM_OWNER_MB_ID, createSmtPart, loadSmtParts, smtPcbSpecOf, smtStencilSpecOf, syncSmtParts } = await import('./smartsmt-parts');
+const { SMT_BOM_OWNER_MB_ID, createSmtPart, loadSmtParts, settleSmtParts, smtPcbSpecOf, smtStencilSpecOf, syncSmtParts } = await import('./smartsmt-parts');
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as FastifyBaseLogger;
 
@@ -154,6 +159,13 @@ beforeEach(() => {
   db.spPcbPo.findMany.mockResolvedValue([]);
   db.spPcbPo.count.mockResolvedValue(0);
   db.spSmtPart.update.mockResolvedValue({});
+  db.spSmtPart.updateMany.mockResolvedValue({ count: 1 });
+  // 옮기기 직전에 잠그고 읽는 의뢰의 지금 값 — 기본은 처음 읽은 그대로다.
+  tx.$queryRaw.mockImplementation(async () => {
+    const { ctId, orderedQuoteId, latestQuoteId } = (await (db.spSmtOrder.findUnique as () => Promise<Record<string, unknown> | null>)()) ?? {};
+    return [{ ctId, orderedQuoteId, latestQuoteId }];
+  });
+  db.spBomQuoteItem.findMany.mockResolvedValue([]);
   db.spSmtSupplied.findFirst.mockResolvedValue(null);
   db.spBomRfq.count.mockResolvedValue(0);
   db.spBomPo.count.mockResolvedValue(0);
@@ -683,6 +695,7 @@ describe('새 견적과 파트', () => {
 
   it('부품 줄이 같아도 진행 건의 세트 수가 견적과 다르면 달라진 것이다 — 주문된 의뢰는 묻지 않는다(§29)', async () => {
     db.spSmtOrder.findUnique.mockResolvedValue(behind(['parts']));
+    shopLink.mockResolvedValue(null);
     // 견적은 101세트인데 부품 줄은 6세트로 계산돼 왔다 — 줄만 견주면 같다.
     db.spSmtQuote.findUnique.mockResolvedValue({ ...quoteRow(), quantity: 101 });
     db.spSmtQuote.findMany.mockImplementation(({ select }: { select: Record<string, unknown> }) =>
@@ -695,25 +708,151 @@ describe('새 견적과 파트', () => {
     db.spSmtOrder.findUnique.mockResolvedValue({ ...behind(['parts']), parts: [{ id: 1n, kind: 'parts', refId: 1800n, quoteRefId: 71n }] });
     expect(await stale()).toEqual(['parts']);
     db.spSmtOrder.findUnique.mockResolvedValue({ ...behind(['parts']), orderedQuoteId: 71n });
+    shopLink.mockResolvedValue(PAID);
     expect(await stale()).toEqual([]);
+    // 담은 표시만 남고 주문된 것이 아니면(장바구니에서 뺌 · 취소) 묻는다(§29.4).
+    shopLink.mockResolvedValue(null);
+    expect(await stale()).toEqual(['parts']);
+    shopLink.mockResolvedValue({ ...PAID, state: 'canceled', ctStatus: '취소' });
+    expect(await stale()).toEqual(['parts']);
   });
 
-  it('다시 만들기 — 옛 Case 를 지우고 지금 견적으로 만든다', async () => {
+  it('세트 수 칸이 빈 견적은 견적서 머리의 세트 수로 본다(§29.4)', async () => {
+    db.spSmtOrder.findUnique.mockResolvedValue(behind(['parts']));
+    shopLink.mockResolvedValue(null);
+    const row = quoteRow();
+    const body = JSON.parse(row.envelope) as Record<string, unknown> & { quote: Record<string, unknown> };
+    delete body.quote.quantity;
+    const blocked = (total: number) => ({ ...row, quantity: null, envelope: JSON.stringify({ ...body, header: { ...(body.header as object | undefined), quantities: { total_set_qty: total } } }) });
+    db.spSmtQuote.findMany.mockImplementation(({ select }: { select: Record<string, unknown> }) =>
+      Promise.resolve(select.envelope === true ? [{ id: 70n, ...quoteRow() }] : [{ id: 71n }, { id: 70n }]),
+    );
+    liveCases();
+    const stale = async () => (await loadSmtParts(7n)).filter((part) => part.stale).map((part) => part.kind);
+    db.spSmtQuote.findUnique.mockResolvedValue(blocked(6));
+    expect(await stale()).toEqual([]);
+    db.spSmtQuote.findUnique.mockResolvedValue(blocked(101));
+    expect(await stale()).toEqual(['parts']);
+  });
+
+  const recreatable = (): void => {
     db.spSmtOrder.findUnique.mockResolvedValue(behind(['pcb']));
     db.spSmtQuote.findUnique.mockResolvedValue(quoteRow({ sha: 'sha-b' }));
     db.spSmtQuote.findMany.mockImplementation(({ select }: { select: Record<string, unknown> }) =>
       Promise.resolve(select.envelope === true ? [{ id: 70n, ...quoteRow() }] : [{ id: 71n }, { id: 70n }]),
     );
     db.spOrderSpec.findUnique.mockResolvedValue({ status: 'active', quoteId: 'quote-old' });
+    tx.spOrderSpec.create.mockResolvedValue({ id: 30000n });
     shopLink.mockResolvedValue(null);
+  };
+  const deletedSpecs = (): unknown[] => db.spOrderSpec.deleteMany.mock.calls.map(([args]) => (args as { where: { id: bigint } }).where.id);
+
+  it('다시 만들기 — 새 Case 를 만들지 못하면 옛 Case 가 그대로 남는다(§29.6)', async () => {
+    recreatable();
+    // 제조 파일이 없다 · 사본을 올리지 못했다 · 쓰다 실패했다.
+    files.download.mockResolvedValueOnce(null);
+    expect(await createSmtPart(7n, 'pcb', 'admin', log, { recreate: true })).toEqual({ ok: false, error: 'FILE_COPY_FAILED' });
+    files.upload.mockRejectedValueOnce(new Error('file server down'));
+    expect(await createSmtPart(7n, 'pcb', 'admin', log, { recreate: true })).toEqual({ ok: false, error: 'FILE_COPY_FAILED' });
+    tx.spOrderSpec.create.mockRejectedValueOnce(new Error('db down'));
+    await expect(createSmtPart(7n, 'pcb', 'admin', log, { recreate: true })).rejects.toThrow('db down');
+    expect(deletedSpecs()).toEqual([]);
+    expect(db.spSmtPart.deleteMany).not.toHaveBeenCalled();
+    expect(db.spSmtPart.updateMany).not.toHaveBeenCalled();
+    expect(unconfirm).not.toHaveBeenCalled();
+  });
+
+  it('다시 만들기 — 만드는 사이 고객이 주문했거나 다른 사람이 먼저 만들었으면 새 Case 를 되돌린다(§29.6)', async () => {
+    // 담아 둔 의뢰가 사본을 만드는 동안 결제됐다 — 카트 번호는 그대로다.
+    recreatable();
+    tx.spOrderSpec.create.mockImplementationOnce(() => {
+      shopLink.mockResolvedValue(PAID);
+      return Promise.resolve({ id: 30001n });
+    });
+    expect(await createSmtPart(7n, 'pcb', 'admin', log, { recreate: true })).toEqual({ ok: false, error: 'IN_PROGRESS' });
+    expect(deletedSpecs()).toEqual([30001n]);
+    expect(db.spSmtPart.updateMany).not.toHaveBeenCalled();
+
+    // 카트가 없던 의뢰를 그사이 새로 담았다 · 새 견적이 왔다 · 의뢰가 지워졌다(§29.7) — 처음 읽은 값이 아니라 지금 값으로 본다.
+    for (const now of [[{ ctId: 10, orderedQuoteId: 71n, latestQuoteId: 71n }], [{ ctId: 501, orderedQuoteId: null, latestQuoteId: 72n }], []]) {
+      recreatable();
+      db.spOrderSpec.deleteMany.mockClear();
+      tx.$queryRaw.mockResolvedValueOnce(now);
+      tx.spOrderSpec.create.mockResolvedValueOnce({ id: 30003n });
+      expect(await createSmtPart(7n, 'pcb', 'admin', log, { recreate: true })).toEqual({ ok: false, error: 'CHANGED' });
+      expect(deletedSpecs()).toEqual([30003n]);
+      expect(db.spSmtPart.updateMany).not.toHaveBeenCalled();
+    }
+
+    recreatable();
+    db.spOrderSpec.deleteMany.mockClear();
+    tx.spOrderSpec.create.mockResolvedValueOnce({ id: 30002n });
+    db.spSmtPart.updateMany.mockResolvedValueOnce({ count: 0 });
+    expect(await createSmtPart(7n, 'pcb', 'admin', log, { recreate: true })).toEqual({ ok: false, error: 'CHANGED' });
+    expect(deletedSpecs()).toEqual([30002n]);
+    expect(unconfirm).not.toHaveBeenCalled();
+  });
+
+  it('다시 만들기 — 옮긴 바로 뒤에 주문된 것이 보이면 옛 Case 로 되돌린다(§29.7)', async () => {
+    recreatable();
+    // 결제는 영카트가 해서 잠글 수 없다 — 옮기고 보낸 견적을 푸는 사이에 주문됐다.
+    unconfirm.mockImplementationOnce(() => {
+      shopLink.mockResolvedValue(PAID);
+      return Promise.resolve(false);
+    });
+    expect(await createSmtPart(7n, 'pcb', 'admin', log, { recreate: true })).toEqual({ ok: false, error: 'IN_PROGRESS' });
+    expect(db.spSmtPart.updateMany.mock.calls.map(([args]) => args as unknown)).toEqual([
+      { where: { id: 1n, refId: 21800n, quoteRefId: 70n }, data: { refId: 30000n, quoteRefId: 71n, createdBy: 'admin' } },
+      { where: { id: 1n, refId: 30000n }, data: { refId: 21800n, quoteRefId: 70n, createdBy: undefined } },
+    ]);
+    // 지운 것은 새로 만든 것뿐이다 — 확정가가 있는 옛 Case 는 그대로다.
+    expect(deletedSpecs()).toEqual([30000n]);
+  });
+
+  it('부품 진행 건의 자리(REF)가 견적서와 다르면 달라진 것이다 — 이미 이 견적의 것이어도(§29.6). 주문된 의뢰는 묻지 않는다', async () => {
+    shopLink.mockResolvedValue(null);
+    db.spSmtOrder.findUnique.mockResolvedValue({ ...behind(['parts']), parts: [{ id: 1n, kind: 'parts', refId: 1800n, quoteRefId: 71n }] });
+    const row = quoteRow({ lines: [{ row_idx: 0, refs: ['R1', 'R2'], qty: 12, supply: 'TURNKEY', mount: 'SMT' }] });
+    db.spSmtQuote.findUnique.mockResolvedValue({ ...row, envelope: row.envelope.replace('"block":"PARTS"', '"block":"PARTS","included":true') });
+    db.spSmtQuote.findMany.mockResolvedValue([{ id: 71n }]);
+    liveCases();
+    const stale = async () => (await loadSmtParts(7n)).filter((part) => part.stale).map((part) => part.kind);
+    const rowWith = (refs: string[]) => [{ rowIdx: 0, sourceRow: { referenceDesignators: refs } }];
+    db.spBomQuoteItem.findMany.mockResolvedValue(rowWith(['R1', 'R2']));
+    expect(await stale()).toEqual([]);
+    db.spBomQuoteItem.findMany.mockResolvedValue(rowWith(['R1', 'R9']));
+    expect(await stale()).toEqual(['parts']);
+    shopLink.mockResolvedValue(PAID);
+    expect(await stale()).toEqual([]);
+  });
+
+  it('확정하기 직전에 — 내용이 같은데 앞 견적에 이어진 채인 파트를 지금 견적으로 잇는다. 달라진 파트는 그대로 두고 알린다(§29.6)', async () => {
+    recreatable();
+    db.spSmtQuote.findUnique.mockResolvedValue(quoteRow());
+    expect((await settleSmtParts(7n)).map((part) => [part.kind, part.stale])).toEqual([['pcb', false], ['stencil', false], ['parts', false]]);
+    expect(db.spSmtPart.update).toHaveBeenCalledExactlyOnceWith({ where: { id: 1n }, data: { quoteRefId: 71n } });
+    db.spSmtPart.update.mockClear();
+    db.spSmtQuote.findUnique.mockResolvedValue(quoteRow({ sha: 'sha-b' }));
+    expect((await settleSmtParts(7n)).find((part) => part.kind === 'pcb')).toMatchObject({ stale: true });
+    expect(db.spSmtPart.update).not.toHaveBeenCalled();
+    db.spSmtOrder.findUnique.mockResolvedValue(null);
+    expect(await settleSmtParts(9n)).toEqual([]);
+  });
+
+  it('다시 만들기 — 새 Case 를 만들어 파트를 옮긴 뒤에 옛 Case 를 지운다', async () => {
+    recreatable();
     const result = await createSmtPart(7n, 'pcb', 'admin', log, { recreate: true });
     expect(result.ok).toBe(true);
     expect(db.spOrderSpec.deleteMany).toHaveBeenCalledWith({ where: { id: 21800n, mbId: null } });
     expect(db.spQuote.deleteMany).toHaveBeenCalledWith({ where: { id: 'quote-old' } });
     // 그 Case 의 확정가가 사라졌다 — 보낸 SMT 견적을 푼다.
     expect(unconfirm).toHaveBeenCalledWith(7n, 'pcb 파트 다시 만들기', log);
-    // 새 파트는 지금 견적으로 잇는다.
-    expect((db.spSmtPart.create.mock.calls.at(-1)?.[0] as { data: Record<string, unknown> }).data).toMatchObject({ orderRefId: 7n, kind: 'pcb', quoteRefId: 71n });
+    // 옛 Case 를 가리키던 파트 줄을 새 Case · 지금 견적으로 옮긴다 — 만들고, 옮기고, 지우는 차례다.
+    expect(db.spSmtPart.updateMany).toHaveBeenCalledExactlyOnceWith({ where: { id: 1n, refId: 21800n, quoteRefId: 70n }, data: { refId: 30000n, quoteRefId: 71n, createdBy: 'admin' } });
+    expect(db.spSmtPart.create).not.toHaveBeenCalled();
+    const at = (mock: { mock: { invocationCallOrder: number[] } }): number => mock.mock.invocationCallOrder[0] ?? 0;
+    expect(at(tx.spOrderSpec.create)).toBeLessThan(at(db.spSmtPart.updateMany));
+    expect(at(db.spSmtPart.updateMany)).toBeLessThan(at(db.spOrderSpec.deleteMany));
   });
 
   it('다시 만들기 — 주문된 의뢰 · 발주가 있는 Case 는 안 된다', async () => {
@@ -775,7 +914,7 @@ describe('견적서를 받을 때 파트를 맞춘다', () => {
     db.spPcbRfq.count.mockResolvedValue(0);
     await syncSmtParts(7n, log);
     expect(db.spOrderSpec.deleteMany).toHaveBeenCalledWith({ where: { id: 21800n, mbId: null } });
-    expect((db.spSmtPart.create.mock.calls.at(-1)?.[0] as { data: Record<string, unknown> }).data).toMatchObject({ kind: 'pcb', quoteRefId: 71n, createdBy: 'auto' });
+    expect((db.spSmtPart.updateMany.mock.calls.at(-1)?.[0] as { data: Record<string, unknown> }).data).toMatchObject({ quoteRefId: 71n, createdBy: 'auto' });
   });
 
   it('새 견적에서 고객 제공으로 바뀐 품목 — 손대지 않은 Case 는 치우고, 손댄 Case 는 둔다(§25)', async () => {

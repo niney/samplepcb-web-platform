@@ -53,7 +53,8 @@ const TITLE = `E2E-전달-${RUN_TAG}`;
 const SERVICE_MB_ID = process.env.SVC_BOM_MB_ID ?? readApiEnv('SVC_BOM_MB_ID') ?? 'apibot';
 const FILE_SERVER_URL = process.env.FILE_SERVER_URL ?? readApiEnv('FILE_SERVER_URL') ?? 'https://file.samplepcb.kr';
 const ADMIN = { mbId: 'e2e-admin', mbNick: 'E2E 담당자', isAdmin: true } as const;
-const REVIEW = { lineAmounts: { 'SMT-P03': 30000 }, blockAmounts: { SHIPPING: 5000 }, customerNote: '' };
+// 부품 총액을 줄 합계와 다르게 확정하는 시험이라 안내 글을 적는다(§29.5).
+const REVIEW = { lineAmounts: { 'SMT-P03': 30000 }, blockAmounts: { SHIPPING: 5000 }, customerNote: '부품 금액에 관리비가 들어 있습니다.' };
 const SPEC_PATH = 'header.user_edits.pcb_spec_inputs';
 const LINE_PATH = 'quote.integrated.blocks[block=PARTS].detail.lines';
 
@@ -144,9 +145,9 @@ describe.skipIf(!RUN)('SMT — 담당자가 고친 값 전하기 · 고객 화�
     const bom = (await prisma.spBomQuote.create({
       data: {
         mbId: SERVICE_MB_ID, title: `E2E-전달-BOM-${RUN_TAG}`, fileName: 'bom.xlsx', sourceKind: 'upload', status: 'draft', buildStatus: 'ready', enrichStatus: 'done',
-        procurementMode: 'sample', setQty: 5, spareQty: 0, itemsTotal: 3400, shippingFee: 0, managementFee: 0, finalTotal: 3400, usdKrwRateUsed: 1400, uncostedCount: 0,
+        procurementMode: 'sample', setQty: 5, spareQty: 0, itemsTotal: 3360, shippingFee: 0, managementFee: 0, finalTotal: 3360, usdKrwRateUsed: 1400, uncostedCount: 0,
         sheets: { create: { sheetIndex: 0, sheetName: 'BOM', status: 'parsed', componentCount: 2, selected: true } },
-        items: { create: [item(0, 'R1', `E2E-R-${RUN_TAG}`, 'Yageo', 50, 12), item(1, 'C1', `E2E-C-${RUN_TAG}`, 'Samsung', 100, 28)] },
+        items: { create: [item(0, 'R1', `E2E-R-${RUN_TAG}`, 'Yageo', 50, 12), item(1, 'C1', `E2E-C-${RUN_TAG}`, 'Samsung', 100, 27.6)] },
       },
       select: { id: true },
     })) as { id: bigint };
@@ -372,9 +373,15 @@ describe.skipIf(!RUN)('SMT — 담당자가 고친 값 전하기 · 고객 화�
     const lines = blockOf(confirmed, 'PARTS').detail.lines ?? [];
     expect(lines[1]).toMatchObject({ row_idx: 1, mpn, manufacturer: 'Samsung', supplier: 'digikey', supplier_sku: `${mpn}-ND` });
     expect(lines[0]).toMatchObject({ row_idx: 0, mpn: `E2E-R-${RUN_TAG}`, supplier_sku: `E2E-R-${RUN_TAG}-ND` });
+    // 바꾼 부품의 단가 · 금액도 줄에 실린다(§29.4) — 그날 환율로 계산되므로 진행 건의 값과 견준다. 그대로인 줄은 받은 값이다.
+    const bought = (await getPrisma().spBomQuoteItem.findFirst({
+      where: { quoteId: (await smtPartRefs(ORDER)).get('parts') ?? 0n, rowIdx: 1 }, select: { selectedOffer: true, lineTotalKrw: true },
+    })) as { selectedOffer: { unitPriceKrw: number }; lineTotalKrw: unknown };
+    expect(bought.selectedOffer.unitPriceKrw).not.toBe(27.6);
+    expect(lines.map((line) => [line.qty, line.unit_price, line.amount])).toEqual([[50, 12, 600], [100, bought.selectedOffer.unitPriceKrw, Math.round(Number(bought.lineTotalKrw))]]);
     // 제조사 · 판매처는 그대로지만 네 칸을 다 적는다 — SmartSMT 는 하나라도 빠진 줄을 고객 부품 그대로 둔다.
     const paths = (confirmed.staff_edits ?? []).map((edit) => edit.path).filter((path) => path.startsWith(LINE_PATH));
-    expect(paths).toEqual(['mpn', 'manufacturer', 'supplier', 'supplier_sku'].map((key) => `${LINE_PATH}[row_idx=1].${key}`));
+    expect(paths).toEqual(['unit_price', 'mpn', 'manufacturer', 'supplier', 'supplier_sku'].map((key) => `${LINE_PATH}[row_idx=1].${key}`));
   });
 
   test('⑤ [고객 화면] — 고른 smteyes 화면을 새 창에 보기 전용으로 연다. 못 열면 까닭을 말한다', async () => {

@@ -128,6 +128,7 @@ export const SMT_PART_KIND_LABELS: Readonly<Record<SmtPartKind, string>> = {
  *  NO_GERBER       보관한 제조 파일(gerber_archive)이 없다 — 가져온(pull) 견적만 있는 의뢰
  *  NO_BOM_QUOTE    견적서의 부품 견적 번호로 이을 BOM 견적이 없다(없음 · 서비스 계정 것이 아님)
  *  IN_PROGRESS     다시 만들기 — 주문된 의뢰이거나 그 Case 에 발주가 있다
+ *  CHANGED         다시 만들기 — 만드는 사이 의뢰가 바뀌었다(새 견적 · 장바구니 · 다른 사람이 먼저 만듦, §29.7)
  *  SETTLED         메탈마스크 — SMT 상세에서 이미 입고 확인 · 받지 않음으로 적었다(§19)
  * (NOT_PAID · ORDER_CLOSED 는 파트를 결제 뒤에 만들던 때의 이유다 — 지금은 견적서를 받을 때 만들어 쓰지 않는다, §13.8)
  */
@@ -139,6 +140,7 @@ export const SMT_PART_BLOCK_REASONS = [
   'NO_GERBER',
   'NO_BOM_QUOTE',
   'IN_PROGRESS',
+  'CHANGED',
   'SETTLED',
 ] as const;
 export type SmtPartBlockReason = (typeof SMT_PART_BLOCK_REASONS)[number];
@@ -151,6 +153,7 @@ export const SMT_PART_BLOCK_LABELS: Readonly<Record<SmtPartBlockReason, string>>
   NO_GERBER: '보관한 제조 파일이 없습니다 — 고객이 보낸 견적이 있어야 합니다',
   NO_BOM_QUOTE: '견적서의 부품 견적(BOM)을 찾을 수 없습니다',
   IN_PROGRESS: '이미 주문됐거나 발주한 파트입니다 — 다시 만들 수 없습니다',
+  CHANGED: '만드는 사이 의뢰가 바뀌었습니다(새 견적 · 장바구니 등) — 화면을 새로 고쳐 확인하세요',
   SETTLED: '이미 입고 확인(또는 받지 않음)으로 적은 자재입니다 — 되돌린 뒤에 만들 수 있습니다',
 };
 
@@ -170,7 +173,7 @@ export const AdminSmtPart = z.object({
   summary: z.string().nullable(),
   /** 이 파트의 자재가 samplepcb 에 입고 확인됐는가 — 조립을 여는 신호(§13.7). Case 가 없으면 false. */
   received: z.boolean().default(false),
-  /** 새 견적이 와서 이 파트의 내용(사양 · 제조 파일 · 부품 줄)이 Case 를 만든 견적과 달라졌다 — 다시 만들거나 Case 에서 맞춘다(§13.8). */
+  /** 새 견적이 와서 이 파트의 내용(사양 · 제조 파일 · 부품 줄)이 Case 를 만든 견적과 달라졌다 — 다시 만들어 맞춘다(§13.8). 그때까지 견적을 확정하지 못한다(§29.5). */
   stale: z.boolean().default(false),
 });
 export type AdminSmtPartType = z.infer<typeof AdminSmtPart>;
@@ -296,6 +299,24 @@ export type AdminSmtTrackPriceType = z.infer<typeof AdminSmtTrackPrice>;
 /** 세트 수가 어긋난 부품 진행 건의 안내 — 확정 단추를 막는 까닭으로 서버와 화면이 같은 글을 쓴다. */
 export const smtSetMismatchText = (mismatch: { caseSets: number; quoteSets: number }): string =>
   `부품 진행 건은 ${String(mismatch.caseSets)}세트 기준인데 견적은 ${String(mismatch.quoteSets)}세트입니다 — 부품을 [다시 만들기]로 맞춘 뒤 BOM 을 확정해 주세요`;
+
+/**
+ * 순수 — 지금 견적과 달라진 진행 건이 견적 금액을 정하고 있는가(§29.5). 그 확정가는 옛 사양 · 옛 부품의 값이라 확정을 막는다.
+ * 세트 수가 어긋난 부품은 따로 말한다(smtSetMismatchText). 메탈마스크는 확정가가 견적 줄에 들어갈 때만 — 등록 전이면 SmartSMT 금액으로 보낸다.
+ */
+export const smtStaleKinds = (
+  parts: readonly Pick<AdminSmtPartType, 'kind' | 'stale'>[],
+  prices: readonly Pick<AdminSmtTrackPriceType, 'kind' | 'block' | 'state' | 'setMismatch'>[],
+): SmtPartKind[] =>
+  parts.flatMap((part) => {
+    const price = prices.find((row) => row.kind === part.kind);
+    if (!part.stale || price?.setMismatch !== null) return [];
+    return price.state === 'confirmed' || (price.state === 'pending' && price.block !== null) ? [part.kind] : [];
+  });
+
+/** 그 안내 — 확정 단추를 막는 까닭으로 서버와 화면이 같은 글을 쓴다. */
+export const smtStaleText = (kinds: readonly SmtPartKind[]): string =>
+  `${kinds.map((kind) => SMT_PART_KIND_LABELS[kind]).join(' · ')} 진행 건이 지금 견적과 다릅니다(사양 · 제조 파일 · 부품이 바뀐 새 견적) — [다시 만들기]로 맞춘 뒤 가격을 확정해 주세요`;
 
 // ── 관리자 — SMT 생산 (docs §13.7 · §23) ──────────────────────────────────────────────────
 // SMT 생산(조립)은 samplepcb 가 직접 한다 — 협력 트랙이 없어 단계를 의뢰(sp_smt_order.assemblyStatus)에 직접 적는다.

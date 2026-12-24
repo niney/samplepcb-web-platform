@@ -149,6 +149,12 @@ describe('그 의뢰의 PCB 진행 건에서 읽기', () => {
     expect(db.spSmtPart.findFirst).toHaveBeenCalledWith({ where: { orderRefId: 7n, kind: 'pcb' }, select: { refId: true, quoteRefId: true } });
   });
 
+  it('앞 견적에 이어진 채여도 내용이 같다고 견준 진행 건이면 읽는다(§29.7)', async () => {
+    const edited = [{ key: 'surfaceFinish', value: 'ENIG', received: 'HASL(lead)' }];
+    expect(await loadSmtPcbSpecEdits(7n, 109n, envelope(), { sameContent: true })).toEqual(edited);
+    expect(await loadSmtPcbSpecEdits(7n, 109n, envelope(), { sameContent: false })).toEqual([]);
+  });
+
   it('진행 건이 없거나 · 다른 견적의 것이거나 · 지워졌으면 빈 목록', async () => {
     db.spOrderSpec.findUnique.mockResolvedValue({ status: 'deleted', specJson: { surfaceFinish: 'enig' } });
     expect(await loadSmtPcbSpecEdits(7n, 108n, envelope())).toEqual([]);

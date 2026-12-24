@@ -12,9 +12,10 @@ import { splitVatIncluded } from '@sp/utils';
 import { prisma } from './prisma';
 import { requestedSmtKinds } from './smartsmt-materials';
 import { smtBomSetMismatch } from './smartsmt-parts-lines';
+import { smtSetsOfQuote } from './smartsmt-quote-sets';
 import { SMT_SUPPLY_SELECT, orderedSmtProcesses } from './smartsmt-supplied';
 import type { SmtPartTrack } from './smartsmt-part-gate';
-import { releaseSmtCart, smtShopLinkOf } from './smartsmt-shop-order';
+import { releaseSmtCart, smtCurrentQuoteOf, smtShopLinkOf } from './smartsmt-shop-order';
 
 // ── SMT 견적의 금액이 어디서 오는가 (docs/SMARTSMT_INTEGRATION.md §13.8) ──────────────────────────
 // SMT 의뢰의 PCB · 부품은 그 트랙(PCB 견적요청 · 스마트 BOM 견적관리)에서 하던 대로 값을 정한다. SMT 견적서의 그 블록 금액은
@@ -70,12 +71,12 @@ const bomTrackValue = (
 export async function loadSmtTrackPrices(orderRowId: bigint): Promise<AdminSmtTrackPriceType[]> {
   const order = await prisma.spSmtOrder.findUnique({
     where: { id: orderRowId },
-    select: { orderedQuoteId: true, latestQuoteId: true, parts: { select: { kind: true, refId: true } } },
+    select: { ctId: true, orderedQuoteId: true, latestQuoteId: true, parts: { select: { kind: true, refId: true } } },
   });
   if (order === null) return [];
-  const quoteRowId = order.orderedQuoteId ?? order.latestQuoteId;
-  const quote = quoteRowId === null ? null : await prisma.spSmtQuote.findUnique({ where: { id: quoteRowId }, select: { ...SMT_SUPPLY_SELECT, quantity: true } });
-  const quoteSets = order.orderedQuoteId === null ? (quote?.quantity ?? null) : null;
+  const { ordered, quoteRowId } = smtCurrentQuoteOf(order, await smtShopLinkOf(order));
+  const quote = quoteRowId === null ? null : await prisma.spSmtQuote.findUnique({ where: { id: quoteRowId }, select: { ...SMT_SUPPLY_SELECT, id: true, quantity: true } });
+  const quoteSets = ordered ? null : await smtSetsOfQuote(quote);
   const out: AdminSmtTrackPriceType[] = [];
   for (const kind of requestedSmtKinds(orderedSmtProcesses(quote))) {
     const part = order.parts.find((row) => row.kind === kind);

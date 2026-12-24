@@ -1,10 +1,10 @@
 import type { Prisma } from '@prisma/client';
 import { applySmartsmtReview, readSmartsmtPartLineEdits } from '@sp/api-contract';
-import type { SmartsmtPartSelection, SmartsmtPcbSpecEditType } from '@sp/api-contract';
+import type { SmartsmtPartsCaseType, SmartsmtPcbSpecEditType } from '@sp/api-contract';
 import { PARTNER_SUPPLIER_LABEL, SAMPLEPCB_SUPPLIER } from './parts-facts';
 import { prisma } from './prisma';
 import { SMARTSMT_FILE_REF_TYPE } from './smartsmt';
-import { loadSmtPartSelections } from './smartsmt-part-selections';
+import { loadSmtPartsOfCase } from './smartsmt-part-selections';
 import { loadSmtPcbSpecEdits } from './smartsmt-pcb-spec';
 import { smtOrderBlockReason, smtShopLinkOf } from './smartsmt-shop-order';
 import type { SmtOrderCartRef, SmtQuoteForCart } from './smartsmt-shop-order';
@@ -263,11 +263,11 @@ export interface SmtConfirmedReview {
   updatedAt: Date;
 }
 
-/** 순수 — 받은 견적서 + 확정 + 진행 건에서 읽은 것(바꾼 부품 · 고친 PCB 사양) → 확정 견적서. */
+/** 순수 — 받은 견적서 + 확정 + 진행 건에서 읽은 것(바꾼 부품 · 지금 사는 값 · 고친 PCB 사양) → 확정 견적서. */
 const fillConfirmed = (
   envelope: JsonObject,
   review: SmtConfirmedReview,
-  partSelections: SmartsmtPartSelection[],
+  parts: SmartsmtPartsCaseType,
   pcbSpec: SmartsmtPcbSpecEditType[],
 ): JsonObject =>
   applySmartsmtReview(envelope, {
@@ -276,25 +276,35 @@ const fillConfirmed = (
     partLines: readSmartsmtPartLineEdits(review.partLines),
     customerNote: review.customerNote ?? '',
     reviewedAt: smtConfirmedAtOf(review).toISOString(),
-    partSelections,
+    partSelections: parts.selections,
+    partsPurchase: parts.purchase,
     pcbSpec,
   });
 
+/** 확정에 박힌 부품 금액 — 직접 넣었거나 부품 진행 건의 확정가. 없으면 null. */
+const partsAmountOf = (review: SmtConfirmedReview): number | null => toAmounts(review.blockAmounts).PARTS ?? null;
+
 /**
  * 확정 견적서의 저장본(§28) — 확정할 때 만들어 확정과 함께 남긴다(sp_smt_review.confirmedEnvelope). 결제한 뒤 진행 건의 사양 · 부품을
- * 바꿔도 고객이 결제한 견적서는 그대로여야 한다. 진행 건을 읽지 못하면 던진다 — 빠진 채로 굳히지 않는다(부르는 쪽이 비워 두면 읽을 때 만든다).
+ * 바꿔도 고객이 결제한 견적서는 그대로여야 한다. 진행 건을 읽지 못하면 던진다 — 빠진 채로 굳히지 않는다.
+ * 확정 검사는 이 견적서를 보고, 저장도 이것을 한다(§29.6) — 검사한 것과 고객에게 가는 것이 같은 한 벌이다. 진행 건에서 읽은 부품(parts)도 함께 준다.
  */
-export async function freezeSmtConfirmedEnvelope(
+export async function buildSmtConfirmedEnvelope(
   orderRowId: bigint,
   quoteRowId: bigint,
   envelope: unknown,
   review: SmtConfirmedReview,
-): Promise<string> {
-  const [partSelections, pcbSpec] = await Promise.all([
-    loadSmtPartSelections(orderRowId, quoteRowId, envelope),
+): Promise<{ confirmed: Readonly<Record<string, unknown>>; parts: SmartsmtPartsCaseType }> {
+  const [parts, pcbSpec] = await Promise.all([
+    loadSmtPartsOfCase(orderRowId, quoteRowId, envelope, partsAmountOf(review)),
     loadSmtPcbSpecEdits(orderRowId, quoteRowId, envelope),
   ]);
-  return JSON.stringify(fillConfirmed(isObject(envelope) ? envelope : {}, review, partSelections, pcbSpec));
+  return { confirmed: fillConfirmed(isObject(envelope) ? envelope : {}, review, parts, pcbSpec), parts };
+}
+
+/** 저장본의 글 — 저장본이 없는 옛 확정을 채울 때(scripts/smartsmt-freeze-confirmed.ts). */
+export async function freezeSmtConfirmedEnvelope(orderRowId: bigint, quoteRowId: bigint, envelope: unknown, review: SmtConfirmedReview): Promise<string> {
+  return JSON.stringify((await buildSmtConfirmedEnvelope(orderRowId, quoteRowId, envelope, review)).confirmed);
 }
 
 /** 저장본을 읽는다 — 없거나 읽을 수 없으면 null(읽을 때 만든다). */
@@ -370,11 +380,11 @@ export async function loadSmtOrderOf(owner: string, orderId: string): Promise<Sm
   // 담당자가 바꾼 부품(§14.2) · 고친 PCB 사양(§27.3). 읽지 못해도 확정 견적서는 내준다(그 칸은 받은 값).
   let confirmedEnvelope = readFrozenEnvelope(review?.confirmedEnvelope);
   if (review !== null && confirmedEnvelope === null) {
-    const [partSelections, pcbSpec] = await Promise.all([
-      loadSmtPartSelections(order.id, latest.id, envelope).catch(() => []),
+    const [parts, pcbSpec] = await Promise.all([
+      loadSmtPartsOfCase(order.id, latest.id, envelope, partsAmountOf(review)).catch(() => ({ selections: [], purchase: null })),
       loadSmtPcbSpecEdits(order.id, latest.id, envelope).catch(() => []),
     ]);
-    confirmedEnvelope = fillConfirmed(envelope, review, partSelections, pcbSpec);
+    confirmedEnvelope = fillConfirmed(envelope, review, parts, pcbSpec);
   }
 
   return {

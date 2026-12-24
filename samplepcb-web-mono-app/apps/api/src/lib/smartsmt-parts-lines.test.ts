@@ -148,6 +148,10 @@ describe('원본 행을 견적서의 줄에 맞추기', () => {
   it('다시 센 수량을 감당할 재고가 없으면 가격을 비운다 — 담당자가 다른 후보를 고른다(§29)', () => {
     const short = row({ bomQty: 1, orderQty: 6, selectedOffer: { ...offer, stock: 100 } });
     expect(smtCloneRowState(short, lines.get(0), noEdits, null, 101)).toMatchObject({ included: true, orderQty: 101, selectedOffer: null, lineTotalKrw: null });
+    // 최소 주문 수량 때문에 주문 수량이 그대로여도 재고가 모자라면 비운다.
+    const moq = row({ bomQty: 1, orderQty: 500, selectedOffer: { ...offer, moq: 500, stock: 300 }, lineTotalKrw: 25_000 });
+    expect(smtCloneRowState(moq, lines.get(0), noEdits, null, 101)).toMatchObject({ changed: true, orderQty: 500, selectedOffer: null, lineTotalKrw: null });
+    expect(smtCloneRowState({ ...moq, selectedOffer: { ...offer, moq: 500, stock: 500 } }, lines.get(0), noEdits, null, 101)).toMatchObject({ changed: false, orderQty: 500, lineTotalKrw: 25_000 });
     // 세트 수가 맞는 견적서에서는 재고를 묻지 않는다 — 견적서가 낸 값 그대로다.
     expect(smtCloneRowState({ ...short, selectedOffer: { ...offer, stock: 10 } }, lines.get(0), noEdits, null)).toMatchObject({ orderQty: 50, lineTotalKrw: 2500 });
   });
