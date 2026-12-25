@@ -795,6 +795,7 @@ async function copyRaw(): Promise<void> {
         :envelope="shownEnvelope"
         :files="detail.files"
         :review="detail.review"
+        :supply="detail.supply"
         @close="dialog = null"
       />
     </template>

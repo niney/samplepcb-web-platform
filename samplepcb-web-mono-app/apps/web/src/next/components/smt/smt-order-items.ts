@@ -6,7 +6,7 @@ import { smtAmount, smtCount, smtSumText } from './smt-format';
 import { smtHandSolderWarnCount, type SmtHandSolderView } from './smt-handsolder';
 import type { SmtNcView } from './smt-nc';
 import type { SmtPartsBomView, SmtPartsCardView } from './smt-parts';
-import type { SmtPcbView } from './smt-pcb';
+import { smtLeadTimeText, type SmtPcbView } from './smt-pcb';
 import type { SmtSourceNote } from './smt-source';
 import type { SmtStencilView } from './smt-stencil';
 
@@ -112,6 +112,7 @@ const pcbItem = (pcb: SmtPcbView): SmtOrderItem => {
     tone: toneOf(sum),
     sum,
     warnCount: pcb.warnings.length,
+    notes: pcb.leadTime?.urgent === true ? [{ text: `제작기간 ${smtLeadTimeText(pcb.leadTime)}`, tone: 'warning', testId: 'smt-pcb-lead' }] : [],
     sources: pcb.sources,
     trackLabel: pcb.amount === null ? 'PCB 확정 전' : 'PCB 확정가',
   };

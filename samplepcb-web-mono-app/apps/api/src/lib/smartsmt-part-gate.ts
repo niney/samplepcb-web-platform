@@ -1,7 +1,8 @@
-import { SMT_PART_KINDS } from '@sp/api-contract';
+import { SMT_PART_KINDS, smartsmtPcbLeadTime } from '@sp/api-contract';
 import type { AdminPcbCaseOrigin, AdminSmtParentType, AdminSmtTagType, SmtPartKind } from '@sp/api-contract';
 import { cartStateFromStatus, getCartOrderLinks, getOrderHeadersLite, getOrderInfoByCtId, isPaidOrderLineStatus } from './g5-db';
 import { prisma } from './prisma';
+import { loadSmtOldParts } from './smartsmt-old-parts';
 import { smtBomSetMismatch } from './smartsmt-parts-lines';
 import { smtSetsOfQuote } from './smartsmt-quote-sets';
 
@@ -100,11 +101,15 @@ export async function loadSmtParent(track: SmtPartTrack, refId: bigint): Promise
   });
   if (part === null) return null;
   const { order } = part;
-  const info = order.ctId === null ? null : await getOrderInfoByCtId(order.ctId);
   // 지금 견적으로 간다 — 주문한 견적, 없으면 마지막 견적(새 견적이 오면 파트를 만든 견적은 이력이 된다).
   const quoteRowId = order.orderedQuoteId ?? order.latestQuoteId ?? part.quoteRefId;
+  const kind = kindOf(part.kind);
+  const [info, notes] = await Promise.all([
+    order.ctId === null ? null : getOrderInfoByCtId(order.ctId),
+    smtQuoteNotes({ kind, refId, ofQuote: part.quoteRefId === quoteRowId }, quoteRowId),
+  ]);
   return {
-    kind: kindOf(part.kind),
+    kind,
     orderRowId: Number(order.id),
     orderId: order.orderId,
     title: order.title,
@@ -115,7 +120,28 @@ export async function loadSmtParent(track: SmtPartTrack, refId: bigint): Promise
     isPaid: info !== null && isPaidOrderLineStatus(info.rowCtStatus),
     ownerMbId: order.ownerMbId,
     ownerName: order.ownerName,
+    ...notes,
   };
+}
+
+/**
+ * Case 화면에 알릴 것(§31) — 지금 견적에서 읽는다. PCB 는 고객이 고른 제작기간, 부품은 고른 부품이 옛 수량 때의 것인가.
+ * ofQuote — 그 파트가 지금 견적의 것인가. 앞 견적의 부품 파트는 「새 견적과 다름」이 먼저다.
+ */
+async function smtQuoteNotes(
+  part: { kind: SmtPartKind; refId: bigint; ofQuote: boolean },
+  quoteRowId: bigint | null,
+): Promise<Pick<AdminSmtParentType, 'pcbLeadTime' | 'oldParts'>> {
+  const none = { pcbLeadTime: null, oldParts: null };
+  if (quoteRowId === null || part.kind === 'stencil' || (part.kind === 'parts' && !part.ofQuote)) return none;
+  const quote = await prisma.spSmtQuote.findUnique({ where: { id: quoteRowId }, select: { envelope: true } });
+  let envelope: unknown;
+  try {
+    envelope = JSON.parse(quote?.envelope ?? 'null');
+  } catch {
+    return none;
+  }
+  return part.kind === 'pcb' ? { ...none, pcbLeadTime: smartsmtPcbLeadTime(envelope) } : { ...none, oldParts: await loadSmtOldParts(envelope, part.refId) };
 }
 
 /** 그 BOM 견적이 SMT 의뢰의 부품 진행 건이고 세트 수가 견적과 다르면 두 값(§29). 파트가 아니거나 주문된 의뢰 · 맞는 진행 건은 null. */

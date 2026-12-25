@@ -166,10 +166,28 @@ export const SMT_PART_BLOCK_LABELS: Readonly<Record<SmtPartBlockReason, string>>
   NO_GERBER: '보관한 제조 파일이 없습니다 — 고객이 보낸 견적이 있어야 합니다',
   NO_BOM_QUOTE: '견적서의 부품 견적(BOM)을 찾을 수 없습니다',
   IN_PROGRESS: '이미 주문됐거나 발주한 파트입니다 — 다시 만들 수 없습니다',
-  CHANGED: '그사이 의뢰가 바뀌어 다시 만들지 않았습니다(새 견적 · 다른 담당자의 변경 등) — 진행 건의 지금 상태를 확인하세요',
+  CHANGED: '그사이 의뢰가 바뀌어 다시 만들지 않았습니다(새 견적 · 수량 변경 · 다른 담당자의 확정이나 견적요청 등) — 진행 건의 지금 상태를 확인하세요',
   IN_CART: '고객이 장바구니에 담은 의뢰입니다 — SMT 견적을 되돌린 뒤 다시 만들 수 있습니다',
   SETTLED: '이미 입고 확인(또는 받지 않음)으로 적은 자재입니다 — 되돌린 뒤에 만들 수 있습니다',
 };
+
+/**
+ * 부품 진행 건이 고른 부품이 옛 수량 때의 것이다(§31.3) — 고객이 수량을 바꾼 직후에 요청해 부품이 바꾸기 전 세트 수로 계산돼 온 견적(§29)인데,
+ * SmartSMT 가 새 수량으로 다시 고르기 전에 우리가 복제했다. 진행 건의 세트 수 · 금액은 이미 견적에 맞춰 다시 셌다. 확정을 막지는 않는다.
+ */
+export const AdminSmtOldParts = z.object({
+  /** 견적의 세트 수 · 견적서의 부품을 계산한 세트 수(오지 않았으면 null). */
+  quoteSets: z.number(),
+  partSets: z.number().nullable(),
+  /**
+   * SmartSMT 가 새 수량으로 다시 고른 부품과 다른 줄 수 — [다시 만들기]로 그 부품을 가져온다. 담당자가 진행 건에서 바꾼 줄은 세지 않는다.
+   * null 이면 견줄 수 없다: 아직 다시 고르지 않았거나, 고객이 그 뒤에 수량을 또 바꿨다. 그때는 다시 만들어도 나아지지 않는다.
+   */
+  changedLines: z.number().nullable(),
+  /** 담당자가 진행 건에서 바꾸거나 더한 줄 수 — 다시 만들면 함께 지워진다. */
+  staffLines: z.number(),
+});
+export type AdminSmtOldPartsType = z.infer<typeof AdminSmtOldParts>;
 
 export const AdminSmtPart = z.object({
   kind: z.enum(SMT_PART_KINDS),
@@ -191,6 +209,10 @@ export const AdminSmtPart = z.object({
   received: z.boolean().default(false),
   /** 새 견적이 와서 이 파트의 내용(사양 · 제조 파일 · 부품 줄)이 Case 를 만든 견적과 달라졌다 — 다시 만들어 맞춘다(§13.8). 그때까지 견적을 확정하지 못한다(§29.5). */
   stale: z.boolean().default(false),
+  /** 고른 부품이 옛 수량 때의 것이다 — 부품 파트일 때만. 부품 금액을 확정했거나 stale 이면 null. */
+  oldParts: AdminSmtOldParts.nullable().default(null),
+  /** Case 의 지금 모습(상태 · 고친 시각 · 협력사 견적요청)을 적은 글 — 뜻은 읽지 않는다. 다시 만들 때 seen 으로 되돌려 보낸다(§31.4). Case 가 없으면 null. */
+  stamp: z.string().nullable().default(null),
 });
 export type AdminSmtPartType = z.infer<typeof AdminSmtPart>;
 
@@ -247,6 +269,10 @@ export const AdminSmtParent = z.object({
   /** 의뢰한 고객(견적서의 owner) — Case 의 고객 카드가 쓴다. */
   ownerMbId: z.string().nullable().default(null),
   ownerName: z.string().nullable().default(null),
+  /** 고객이 고른 PCB 제작기간(§31) — PCB 파트일 때만. 급행이어도 견적서의 PCB 금액은 표준 가격이다(계약 smartsmtPcbLeadTime). */
+  pcbLeadTime: z.object({ days: z.number(), urgent: z.boolean() }).nullable().default(null),
+  /** 고른 부품이 옛 수량 때의 것이다(§31.3) — 부품 파트일 때만. SMT 상세의 AdminSmtPart.oldParts 와 같은 판정. */
+  oldParts: AdminSmtOldParts.nullable().default(null),
 });
 export type AdminSmtParentType = z.infer<typeof AdminSmtParent>;
 
@@ -256,10 +282,11 @@ export const AdminSmtPartCreateBody = z.object({
   /** 이미 있는 Case 를 지우고 지금 견적으로 다시 만든다(협력사 견적 · 확정가째 지워진다). 발주가 있거나 주문된 의뢰는 안 된다. */
   recreate: z.boolean().optional(),
   /**
-   * 다시 만들 때 — 누른 사람이 화면에서 본 진행 건과 지금 견적(AdminSmtPart 의 refId · quoteRowId). 서버의 지금 값과 다르거나 보내지 않으면 CHANGED 다:
-   * 오래 열어 둔 화면이 다른 담당자가 새로 만들어 확정까지 한 진행 건을 지우지 않게(§29.9).
+   * 다시 만들 때 — 누른 사람이 화면에서 본 진행 건과 지금 견적(AdminSmtPart 의 refId · quoteRowId · stamp). 서버의 지금 값과 다르거나 보내지 않으면
+   * CHANGED 다: 오래 열어 둔 화면이 다른 담당자가 새로 만들어 확정까지 한 진행 건이나(§29.9), 그 뒤에 보낸 견적요청을 모르고 지우지 않게(§31.4).
+   * stamp 만 빠진 것(배포 전에 연 화면)은 그것을 견주지 않는다.
    */
-  seen: z.object({ refId: z.number().int(), quoteRowId: z.number().int() }).optional(),
+  seen: z.object({ refId: z.number().int(), quoteRowId: z.number().int(), stamp: z.string().max(400).optional() }).optional(),
 });
 export type AdminSmtPartCreateBodyType = z.infer<typeof AdminSmtPartCreateBody>;
 

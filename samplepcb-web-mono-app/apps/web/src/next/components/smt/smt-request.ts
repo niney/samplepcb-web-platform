@@ -7,6 +7,8 @@ import {
   SMARTSMT_REGION_LABELS,
   SMARTSMT_STRATEGY_LABELS,
   smartsmtLabel,
+  smartsmtPcbLeadTime,
+  type SmartsmtPcbLeadTime,
 } from '@sp/api-contract';
 import { asArray, asNumber, asRecord, asText, isRecord, valueText } from './smt-envelope';
 
@@ -28,6 +30,8 @@ export interface SmtRequestView {
   due: SmtRequestFact;
   /** 긴급 제작을 요청했다(user_edits.preorder.rush). */
   rush: boolean;
+  /** 고객이 고른 PCB 제작기간(§31) — 급행이면 화면이 표지를 붙인다. 오지 않았으면 null. */
+  pcbLeadTime: SmartsmtPcbLeadTime | null;
   partsForm: SmtRequestFact;
   assembly: SmtRequestFact;
   /** 값이 있을 때만 보이는 칸. */
@@ -137,10 +141,20 @@ const readAssembly = (header: Readonly<Record<string, unknown>>): SmtRequestFact
   );
 };
 
+/**
+ * 컷테이프 종수 — 사람이 직접 적은 값(cut_tape_types)이 먼저다. 고객이 사급 줄에서 체크한 것은 그 칸에 오지 않고(null 그대로)
+ * 셈한 종수가 SMT-P04 줄의 수량에 온다(SmartSMT 회신 12-24, §31).
+ */
+const cutTapesOf = (envelope: Readonly<Record<string, unknown>>): number | null => {
+  const line = asArray(asRecord(envelope.quote).lines).find((entry) => isRecord(entry) && entry.code === 'SMT-P04');
+  return positive(asRecord(envelope.header).cut_tape_types) ?? positive(asRecord(line).count);
+};
+
 export function readSmtRequest(envelope: Readonly<Record<string, unknown>>, quantity: number | null): SmtRequestView {
   const header = asRecord(envelope.header);
   const preorder = asRecord(asRecord(header.user_edits).preorder);
-  const cutTapes = positive(header.cut_tape_types);
+  const cutTapes = cutTapesOf(envelope);
+  const pcbLeadTime = smartsmtPcbLeadTime(envelope);
   const scenario = asText(header.order_scenario);
   const counted = (key: string, label: string, unit: string): SmtRequestFact[] => {
     const count = positive(header[key]);
@@ -152,6 +166,7 @@ export function readSmtRequest(envelope: Readonly<Record<string, unknown>>, quan
     quantity: readQuantity(header, quantity),
     due: fact('due_date', '희망 납기', noteText(header.due_date) ?? '미지정'),
     rush: preorder.rush === true,
+    pcbLeadTime,
     partsForm: fact(
       'preorder.parts_form',
       '부품 공급 형태',
@@ -160,6 +175,7 @@ export function readSmtRequest(envelope: Readonly<Record<string, unknown>>, quan
     ),
     assembly: readAssembly(header),
     options: [
+      ...(pcbLeadTime === null ? [] : [fact('pcb_lead_time', 'PCB 제작기간', `${String(pcbLeadTime.days)}일`)]),
       // 신규 · 변경이 보통이다 — 재주문일 때만 띄운다.
       ...(scenario === null || scenario === '' || scenario === 'NEW_OR_CHANGED'
         ? []

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { PrinterIcon } from '@lucide/vue';
-import { SMARTSMT_REPORT_IMAGE_PARTS, type AdminSmtQuoteFileType, type AdminSmtReviewType } from '@sp/api-contract';
+import { SMARTSMT_REPORT_IMAGE_PARTS, type AdminSmtQuoteFileType, type AdminSmtReviewType, type AdminSmtSupplyModeType } from '@sp/api-contract';
 // 인쇄 격리는 인쇄 문서라 옛 것을 그대로 쓴다(docs/ADMIN_NEXT_UI.md 허용 예외).
 import { usePrintIsolation } from '@/lib/usePrintIsolation';
 import { Button } from '@/next/components/ui/button';
@@ -23,10 +23,12 @@ const props = defineProps<{
   envelope: Readonly<Record<string, unknown>>;
   files: readonly AdminSmtQuoteFileType[];
   review: AdminSmtReviewType | null;
+  /** 품목별 조달 방식 — 상세의 「고객 요청」과 같은 값. */
+  supply: readonly AdminSmtSupplyModeType[];
 }>();
 const emit = defineEmits<{ close: [] }>();
 
-const report = computed(() => readSmtReport(props.envelope));
+const report = computed(() => readSmtReport(props.envelope, props.supply));
 const confirmedTotal = computed(() => (props.review?.status === 'confirmed' ? props.review.totals.total : null));
 
 // 그림 — 약속한 파트 이름으로 저장된 파일만, 약속한 순서대로. 불러오지 못한 그림은 건너뛴다.

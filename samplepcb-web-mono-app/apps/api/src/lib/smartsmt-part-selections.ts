@@ -8,6 +8,7 @@ import { prisma } from './prisma';
 // `row_idx` 는 SmartSMT 가 견적을 낸 우리 BOM 견적의 줄 차례(sp_bom_quote_item.rowIdx)다(2026-12-12 실견적 141줄 전부 일치).
 // 담당자는 그 의뢰의 부품 파트(BOM 견적의 복제본, §13.8)에서 하던 대로 부품을 바꾼다 — 복제본은 줄 차례를 그대로 옮겨 온다.
 // 여기서는 복제본 줄의 지금 선택을 `row_idx` 별로 읽어 준다. 받은 값과 다른 칸만 확정 견적서에서 고쳐진다(계약 applySmartsmtReview).
+// 부품이 바뀐 줄은 품명 · 규격도 함께 바뀐다(§31) — 고객이 보는 확정 견적서 창이 그 두 칸을 쓴다.
 //
 // 엉뚱한 Case 의 값이 실리지 않게 두 가지를 본다 — 하나라도 어긋나면 아무것도 싣지 않는다(부품 줄은 받은 값 그대로):
 //   · 그 파트가 **이 견적**으로 만든(또는 이 견적으로 옮겨 온) 것인가(quoteRefId)
@@ -40,6 +41,7 @@ export interface SmtPartCaseRow {
   rowIdx: number;
   mpn: string | null;
   manufacturerName: string | null;
+  description: string | null;
   selectedOffer: unknown;
   sourceRow: unknown;
 }
@@ -74,12 +76,17 @@ export function pickSmtPartSelections(
     seen.add(row.rowIdx);
     if (!lineRefs.has(row.rowIdx)) continue;
     const offer = isObject(row.selectedOffer) ? row.selectedOffer : {};
+    const mpn = textOf(row.mpn);
+    const manufacturer = textOf(row.manufacturerName);
     out.push({
       rowIdx: row.rowIdx,
-      mpn: textOf(row.mpn),
-      manufacturer: textOf(row.manufacturerName),
+      mpn,
+      manufacturer,
       supplier: textOf(offer.supplier) === '' ? null : textOf(offer.supplier),
       supplierSku: textOf(offer.supplierSku) === '' ? null : textOf(offer.supplierSku),
+      // SmartSMT 가 우리 BOM 견적으로 적는 것과 같은 표기 — 서버의 12개 견적 1,253줄이 모두 이 모양이었다(12-25).
+      name: mpn,
+      spec: [manufacturer, textOf(row.description)].filter((text) => text !== '').join(' / '),
     });
   }
   return out;
@@ -157,7 +164,7 @@ export async function loadSmtPartsOfCase(
       where: { quoteId: part.refId },
       orderBy: { rowIdx: 'asc' },
       select: {
-        rowIdx: true, mpn: true, manufacturerName: true, selectedOffer: true, sourceRow: true,
+        rowIdx: true, mpn: true, manufacturerName: true, description: true, selectedOffer: true, sourceRow: true,
         included: true, bomQty: true, orderQty: true, lineTotalKrw: true,
       },
     }),

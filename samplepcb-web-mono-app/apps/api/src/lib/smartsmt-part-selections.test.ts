@@ -23,6 +23,7 @@ const row = (rowIdx: number, refs: string[], over: Partial<CaseRow> = {}): CaseR
   rowIdx,
   mpn: `MPN-${String(rowIdx)}`,
   manufacturerName: 'Yageo',
+  description: '10 kΩ 칩 저항',
   selectedOffer: { supplier: 'digikey', supplierSku: `DK-${String(rowIdx)}`, unitPriceKrw: 12 },
   sourceRow: { referenceDesignators: refs },
   ...over,
@@ -53,18 +54,20 @@ describe('견적서 부품 줄의 줄 번호', () => {
 describe('부품 파트의 줄에서 고른 부품 읽기', () => {
   const lineRefs = smtPartLineRefs(v15());
 
-  it('줄 차례로 잇는다 — 품번 · 제조사 · 판매처, 고른 판매처가 없으면 null', () => {
+  it('줄 차례로 잇는다 — 품번 · 제조사 · 판매처 · 품명 · 규격("제조사 / 설명"), 고른 판매처가 없으면 null', () => {
     const picks = pickSmtPartSelections(lineRefs, [
-      ...caseRows().slice(0, 3),
-      row(3, ['J1'], { mpn: null, manufacturerName: null, selectedOffer: null }),
+      ...caseRows().slice(0, 1),
+      row(1, ['C1'], { description: null }),
+      row(2, ['U1'], { manufacturerName: ' ' }),
+      row(3, ['J1'], { mpn: null, manufacturerName: null, description: null, selectedOffer: null }),
       row(4, ['R9', 'R10', 'R11', 'R12'], { selectedOffer: { supplier: ' ', supplierSku: '' } }),
     ]);
     expect(picks).toEqual([
-      { rowIdx: 0, mpn: 'MPN-0', manufacturer: 'Yageo', supplier: 'digikey', supplierSku: 'DK-0' },
-      { rowIdx: 1, mpn: 'MPN-1', manufacturer: 'Yageo', supplier: 'digikey', supplierSku: 'DK-1' },
-      { rowIdx: 2, mpn: 'MPN-2', manufacturer: 'Yageo', supplier: 'digikey', supplierSku: 'DK-2' },
-      { rowIdx: 3, mpn: '', manufacturer: '', supplier: null, supplierSku: null },
-      { rowIdx: 4, mpn: 'MPN-4', manufacturer: 'Yageo', supplier: null, supplierSku: null },
+      { rowIdx: 0, mpn: 'MPN-0', manufacturer: 'Yageo', supplier: 'digikey', supplierSku: 'DK-0', name: 'MPN-0', spec: 'Yageo / 10 kΩ 칩 저항' },
+      { rowIdx: 1, mpn: 'MPN-1', manufacturer: 'Yageo', supplier: 'digikey', supplierSku: 'DK-1', name: 'MPN-1', spec: 'Yageo' },
+      { rowIdx: 2, mpn: 'MPN-2', manufacturer: '', supplier: 'digikey', supplierSku: 'DK-2', name: 'MPN-2', spec: '10 kΩ 칩 저항' },
+      { rowIdx: 3, mpn: '', manufacturer: '', supplier: null, supplierSku: null, name: '', spec: '' },
+      { rowIdx: 4, mpn: 'MPN-4', manufacturer: 'Yageo', supplier: null, supplierSku: null, name: 'MPN-4', spec: 'Yageo / 10 kΩ 칩 저항' },
     ]);
   });
 

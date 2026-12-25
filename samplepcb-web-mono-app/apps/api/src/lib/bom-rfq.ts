@@ -343,6 +343,20 @@ export interface RfqScopeExpansion {
   magicToken: string;
 }
 
+/** 견적요청을 보낼 수 있는 견적 상태 — 라우트가 먼저 보고, 보내는 트랜잭션이 견적을 잠근 뒤에 한 번 더 본다. */
+export const isRfqSendableStatus = (status: string): boolean => status === 'requested' || status === 'reviewing';
+
+/**
+ * 보내는 사이 견적이 닫혔거나 지워졌다 — 취소 · 회신 확정 · SMT 의뢰에서 부품 진행 건을 다시 만듦(docs/SMARTSMT_INTEGRATION.md §31.4).
+ * 아무것도 보내지 않고 라우트가 409 로 알린다: 닫힌 견적의 요청 메일을 받은 협력사는 열리지 않는 링크를 받는다.
+ */
+export class RfqQuoteClosedError extends Error {
+  constructor() {
+    super('BOM quote closed during RFQ send');
+  }
+}
+export const RFQ_QUOTE_CLOSED_MESSAGE = '보내는 사이 견적이 닫혔거나 지워졌습니다(취소 · 회신 확정 · 진행 건 다시 만들기) — 화면을 새로 고쳐 확인해 주세요.';
+
 /** 행 추가 대상이 이미 회신한 요청이다 — 트랜잭션을 되돌리고 라우트가 409 로 알린다. */
 export class RfqExpandConflictError extends Error {
   constructor(readonly partnerName: string) {
@@ -407,10 +421,10 @@ export const diffSendRfqs = async (
 ): Promise<RfqDiffResult> => {
   const wanted = new Set(partnerIds.map((id) => BigInt(id)));
   return prisma.$transaction(async (tx) => {
-    const quoteLock = await tx.$queryRaw<{ id: bigint }[]>(Prisma.sql`
-      SELECT id FROM sp_bom_quote WHERE id = ${quoteId} FOR UPDATE
+    const [locked] = await tx.$queryRaw<{ status: string }[]>(Prisma.sql`
+      SELECT status FROM sp_bom_quote WHERE id = ${quoteId} FOR UPDATE
     `);
-    if (quoteLock.length === 0) throw new Error(`BOM quote ${String(quoteId)} not found during RFQ send`);
+    if (locked === undefined || !isRfqSendableStatus(locked.status)) throw new RfqQuoteClosedError();
     const existing = await tx.spBomRfq.findMany({ where: { quoteId, parentPartnerId } });
     const existingByPartner = new Map(existing.map((r) => [r.partnerId, r]));
 

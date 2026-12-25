@@ -45,6 +45,11 @@ const emit = defineEmits<{ candidates: [line: SmtPartsBomLine]; review: []; impo
 
 const won = (value: number | null): string => (value === null ? '—' : smtAmount(Math.round(value), props.parts.currency));
 
+// 도급 — 우리가 사서 싣는 줄만(§31.5). 부품 줄이 없는 옛 견적서(판 9)는 견적서의 집계로.
+const turnkeyText = computed(() => {
+  const { lines, refs } = props.parts.split?.buy ?? props.parts.total;
+  return `${String(lines)}종 · ${String(refs)}개`;
+});
 // 사급 — 없으면 smteyes 처럼 '없음'.
 const customerText = computed(() => {
   const { lines, refs } = props.parts.customer;
@@ -54,11 +59,13 @@ const customerText = computed(() => {
 const splitText = computed(() => {
   const split = props.parts.split;
   if (split === null) return null;
+  const lines = split.buy.lines + split.customer.lines + split.nc.lines + split.excluded.lines;
   const parts = [`구매 ${String(split.buy.lines)}종 · ${String(split.buy.refs)}개`];
-  if (split.buyNcRefs > 0) parts.push(`구매하는 줄의 미실장 자리 ${String(split.buyNcRefs)}개`);
+  if (split.customer.lines > 0) parts.push(`사급 ${String(split.customer.lines)}종 · ${String(split.customer.refs)}개`);
+  if (split.partialNcRefs > 0) parts.push(`싣는 줄의 미실장 자리 ${String(split.partialNcRefs)}개`);
   if (split.nc.lines > 0) parts.push(`NC ${String(split.nc.lines)}종 · ${String(split.nc.refs)}개(구매 안 함)`);
   if (split.excluded.lines > 0) parts.push(`검색 제외 ${String(split.excluded.lines)}줄(EXCLUDED — 사지 않음)`);
-  return `머리의 ${String(props.parts.total.lines)}종 · ${String(props.parts.total.refs)}개 = ${parts.join(' + ')} — REF 수는 PCBA 한 장분.`;
+  return `부품 줄 ${String(lines)}종 · ${String(props.parts.total.refs)}개 = ${parts.join(' + ')} — REF 수는 PCBA 한 장분.`;
 });
 // 환율 — 기준 시각(fx_at)이 없으면 그렇다고 적는다(판 13 실견적은 null, §12.2).
 const fxText = computed(() => {
@@ -159,7 +166,7 @@ const unitWon = (value: number | null): string =>
               <span class="block font-medium">도급 부품</span>
               <span class="text-muted-foreground block text-xs">샘플피씨비가 구매하여 조립하는 부품</span>
             </TableCell>
-            <TableCell class="tabular-nums">{{ parts.total.lines }}종 · {{ parts.total.refs }}개</TableCell>
+            <TableCell class="tabular-nums" data-testid="smt-parts-turnkey">{{ turnkeyText }}</TableCell>
             <TableCell class="text-right font-medium tabular-nums">{{ smtAmount(parts.amount, parts.currency) }}</TableCell>
           </TableRow>
           <TableRow>

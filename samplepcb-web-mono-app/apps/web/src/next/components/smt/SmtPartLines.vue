@@ -23,7 +23,7 @@ import { parseSheetPrice, parseSheetQty, partPriceKey, partQtyKey, type SmtPartR
 //   · 가격 없는 줄은 부품 금액에 들어 있지 않다. 단가를 넣으면 들어간다. 확정을 막지는 않는다.
 //   · 싣지 않는 자리(NC) · 수량 0 인 줄은 접어 둔다 — 고친 값이 있는 줄은 늘 보인다.
 //   · 부품 금액을 스마트 BOM 진행 건이 정하는 견적(fixed)이면 고치지 못한다 — 서버도 받지 않는다(§13.8). 고객에게 갈 값(진행 건의 지금 수량 ·
-//     단가 · 금액)을 보이고, 고치는 일은 그 진행 건에서 한다(§29.5).
+//     단가 · 금액, 바꾼 부품이면 새 품명 · 규격(§31))을 보이고, 고치는 일은 그 진행 건에서 한다(§29.5).
 // 입력 글자는 부모(SmtQuoteSheet)가 들고 있다 — 저장 · 변경 감지가 견적서 표와 한 벌이라서.
 const props = defineProps<{
   rows: readonly SmtPartRow[];
@@ -47,7 +47,11 @@ const isTouched = (row: SmtPartRow): boolean => fixedByKey.value === null && (qt
 const isEdited = (row: SmtPartRow): boolean =>
   typeof parseSheetQty(qtyText(row)) === 'number' || typeof parseSheetPrice(priceText(row)) === 'number';
 const amountOf = (row: SmtPartRow): number | null => (fixedByKey.value === null ? (props.parts.amounts[row.key] ?? null) : fixedOf(row).original);
-const isChanged = (row: SmtPartRow): boolean => fixedByKey.value !== null && (fixedOf(row).qty !== row.qty || fixedOf(row).original !== row.original);
+const isChanged = (row: SmtPartRow): boolean =>
+  fixedByKey.value !== null && (fixedOf(row).qty !== row.qty || fixedOf(row).original !== row.original || fixedOf(row).name !== row.name);
+/** 품명 위의 툴팁 — 담당자가 부품을 바꾼 줄은 SmartSMT 가 보낸 부품을 함께 말한다. */
+const nameTitle = (row: SmtPartRow): string =>
+  fixedOf(row).name === row.name ? row.name : `${fixedOf(row).name} — SmartSMT 가 보낸 부품은 ${[row.name, row.spec].filter((text) => text !== '').join(' · ')}`;
 const fixedSum = computed(() => (props.fixed ?? []).reduce((sum, row) => sum + (row.original ?? 0), 0));
 /** 가격이 없는 부품인가 — 구매에서 뺀 줄(PCB 자체처럼 살 것이 아닌 줄)은 금액이 비어 있어도 아니다. 「부품 구매」 카드와 같은 수다. */
 const isUnpriced = (row: SmtPartRow): boolean => row.match !== 'EXCLUDED' && amountOf(row) === null;
@@ -125,8 +129,8 @@ const kindText = (row: SmtPartRow): string =>
         <TableRow v-for="row in visible" :key="row.key" :data-testid="`smt-part-${row.key}`">
           <TableCell class="font-mono text-xs">{{ row.refs === '' ? '—' : row.refs }}</TableCell>
           <TableCell>
-            <span class="block max-w-sm truncate font-medium" :title="row.name">{{ row.name === '' ? '—' : row.name }}</span>
-            <span v-if="row.spec !== ''" class="text-muted-foreground block max-w-sm truncate text-xs" :title="row.spec">{{ row.spec }}</span>
+            <span class="block max-w-sm truncate font-medium" :title="nameTitle(row)">{{ fixedOf(row).name === '' ? '—' : fixedOf(row).name }}</span>
+            <span v-if="fixedOf(row).spec !== ''" class="text-muted-foreground block max-w-sm truncate text-xs" :title="fixedOf(row).spec">{{ fixedOf(row).spec }}</span>
           </TableCell>
           <TableCell class="text-muted-foreground text-xs">{{ kindText(row) === '' ? '—' : kindText(row) }}</TableCell>
           <TableCell>

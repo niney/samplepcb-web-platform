@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { smartsmtEnvelopeVersion, smartsmtLineNcRefs, smartsmtNcOverrides, smartsmtPartsQtyMismatch, smartsmtQuoteSets, unreadSmartsmtDnpMarks } from '@sp/api-contract';
+import { smartsmtEnvelopeVersion, smartsmtLineNcRefs, smartsmtNcOverrides, smartsmtPartsQtyMismatch, smartsmtPcbLeadTime, smartsmtQuoteSets, unreadSmartsmtDnpMarks } from '@sp/api-contract';
 
 // 견적서의 부품 줄 읽기 — 계약의 판정(docs/SMARTSMT_INTEGRATION.md §29). 모양은 12-24 실측(판 19 #165 · #175, 판 18 #159)을 줄인 것이다.
 
@@ -33,6 +33,17 @@ describe('부품 블록의 세트 수', () => {
     expect(smartsmtPartsQtyMismatch(envelope({ included: false, reason: 'NOT_ORDERED' }))).toBeNull();
     expect(smartsmtPartsQtyMismatch(envelope({ reason: null }))).toBeNull();
     expect(smartsmtPartsQtyMismatch(null)).toBeNull();
+  });
+});
+
+describe('PCB 제작기간 (§31)', () => {
+  const of = (told: unknown) => smartsmtPcbLeadTime({ header: { pcb_lead_time: told } });
+  it('고객이 고른 날짜와 급행 여부 — 오지 않았거나 읽을 수 없으면 null', () => {
+    expect(of({ days: 3, urgent: true })).toEqual({ days: 3, urgent: true });
+    expect(of({ days: 8, urgent: false })).toEqual({ days: 8, urgent: false });
+    expect(of({ days: 8 })).toEqual({ days: 8, urgent: false });
+    for (const told of [null, undefined, {}, { days: 0, urgent: true }, { days: '3', urgent: true }, 3]) expect(of(told), JSON.stringify(told)).toBeNull();
+    expect(smartsmtPcbLeadTime(null)).toBeNull();
   });
 });
 

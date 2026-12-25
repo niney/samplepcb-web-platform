@@ -126,7 +126,7 @@ const AVOID = 'break-inside: avoid; page-break-inside: avoid';
       >
         <div v-for="(stat, index) in section.stats" :key="stat.label" :style="`padding: 2.5mm 4mm; ${index === 0 ? '' : 'border-left: 1px solid #ddd'}`">
           <div style="font-size: 12pt; font-weight: 800">{{ stat.value }}</div>
-          <div style="color: #666">{{ stat.label }}</div>
+          <div style="color: #666; word-break: keep-all">{{ stat.label }}</div>
         </div>
       </div>
 

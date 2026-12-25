@@ -490,6 +490,9 @@ export const SmartsmtPartSelection = z.object({
   /** 판매처. 고른 판매처가 없으면 null. */
   supplier: z.string().nullable(),
   supplierSku: z.string().nullable(),
+  /** 고른 부품의 품명 · 규격 — 견적서 부품 줄의 표기 그대로(품번 · "제조사 / 설명"). 부품이 바뀐 줄에만 쓴다. 품명이 빈 글자면 줄의 글을 그대로 둔다. */
+  name: z.string().default(''),
+  spec: z.string().default(''),
 });
 export type SmartsmtPartSelectionType = z.infer<typeof SmartsmtPartSelection>;
 
@@ -694,7 +697,8 @@ function writePartsPurchase(block: Json, purchase: SmartsmtPartsPurchaseType): {
 
 /**
  * 부품 줄(사본)의 네 칸을 담당자가 고른 부품으로 적는다(§14.2). 네 칸이 다 같으면 그대로 두고 빈 목록, 하나라도 다르면 네 칸의 이름을 준다 —
- * SmartSMT 는 하나라도 빠진 줄을 고객 부품 그대로 둔다(§27.1).
+ * SmartSMT 는 하나라도 빠진 줄을 고객 부품 그대로 둔다(§27.1). 판매처만 바뀐 것이 아니면 품명 · 규격도 새 부품의 것으로 적는다: 옛 품번과 제조사가
+ * 새 품번 옆에 보이지 않게(§31). 이 두 칸은 확정 견적서 창에만 쓰여 경로를 싣지 않는다(SmartSMT 회신 12-24).
  */
 function writePartSelection(line: Json, pick: SmartsmtPartSelectionType): string[] {
   const chosen = {
@@ -709,7 +713,8 @@ function writePartSelection(line: Json, pick: SmartsmtPartSelectionType): string
     optionalText(line.supplier) === chosen.supplier &&
     optionalText(line.supplier_sku) === chosen.supplier_sku;
   if (samePart) return [];
-  Object.assign(line, chosen);
+  const swapped = textOf(line.mpn) !== chosen.mpn || textOf(line.manufacturer) !== chosen.manufacturer;
+  Object.assign(line, chosen, swapped && textOf(pick.name) !== '' ? { name: textOf(pick.name), spec: textOf(pick.spec) } : {});
   return Object.keys(chosen);
 }
 
@@ -733,7 +738,8 @@ const optionalText = (value: unknown): string | null => (textOf(value) === '' ? 
  *   quote.quote_status=CALCULATED, quote.unknown_lines=[], quote.integrated.blocked_by=[]
  *   PARTS 블록 — review.partsPurchase 를 줬을 때(§29.4)          lines[] 의 qty · unit_price · amount 를 진행 건의 값으로, source_qty(진행 건의 세트 수) ·
  *                                                              items_total_krw · shipping_fee_krw · management_fee_krw · uncosted_*. qty_mismatch 는 지운다
- *   PARTS 블록의 detail.lines[] (담당자가 부품을 바꾼 줄만)     mpn · manufacturer · supplier · supplier_sku — review.partSelections 를 줬을 때
+ *   PARTS 블록의 detail.lines[] (담당자가 부품을 바꾼 줄만)     mpn · manufacturer · supplier · supplier_sku — review.partSelections 를 줬을 때.
+ *                                                              품번이나 제조사가 바뀌었으면 name · spec 도(§31)
  *   header.user_edits.pcb_spec_inputs (담당자가 고친 칸만)      review.pcbSpec 을 줬을 때(§27.3)
  *   맨 위 review_status=CONFIRMED · customer_note · reviewed_at
  *   맨 위 staff_edits                                          담당자가 직접 고친 칸의 경로 목록(§14.1) — 고친 것이 없으면 빈 목록
@@ -1022,7 +1028,8 @@ export function applySmartsmtDraft(envelope: unknown, draft: SmartsmtDraftToAppl
         line[SMARTSMT_SOURCE_KEY] = { amount: before, status: '', from: 'track' } satisfies SmartsmtSourceValue;
       }
     }
-    if (isParts && draft.partsCase) {
+    // 진행 건이 금액을 정하기 전이면 줄은 받은 값 그대로다 — 새 부품의 이름 옆에 옛 부품의 단가가 서지 않게(§31).
+    if (isParts && amount !== null && draft.partsCase) {
       const picks = new Map(draft.partsCase.selections.map((pick) => [pick.rowIdx, pick]));
       for (const line of asList(asRecord(entry.detail).lines)) {
         const pick = isJson(line) && typeof line.row_idx === 'number' ? picks.get(line.row_idx) : undefined;
@@ -1089,6 +1096,7 @@ export function confirmedPartsCase(confirmed: unknown): SmartsmtPartsCaseType | 
   return {
     selections: lines.map(({ line, rowIdx }) => ({
       rowIdx, mpn: textOf(line.mpn), manufacturer: textOf(line.manufacturer), supplier: optionalText(line.supplier), supplierSku: optionalText(line.supplier_sku),
+      name: textOf(line.name), spec: textOf(line.spec),
     })),
     purchase: {
       sets,

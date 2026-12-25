@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as G5Db from './g5-db';
 
 // SMT 의뢰의 이행 파트가 보는 "주문"(docs §13.6) — 자기 카트 줄이 없는 스펙 · 견적은 상위 SMT 주문의 카트 줄로 결제를 본다.
-const { db, orderInfo, cartLinks } = vi.hoisted(() => ({ db: { spSmtPart: { findFirst: vi.fn(), findMany: vi.fn() }, spSmtQuote: { findUnique: vi.fn() } }, orderInfo: vi.fn(), cartLinks: vi.fn() }));
+const { db, orderInfo, cartLinks, oldParts } = vi.hoisted(() => ({ oldParts: vi.fn(), db: { spSmtPart: { findFirst: vi.fn(), findMany: vi.fn() }, spSmtQuote: { findUnique: vi.fn() } }, orderInfo: vi.fn(), cartLinks: vi.fn() }));
 vi.mock('./prisma', () => ({ prisma: db }));
+// 옛 수량의 부품인가(docs §31.3)는 lib/smartsmt-old-parts.test.ts 가 본다 — 여기서는 어느 Case 를 물었는지만.
+vi.mock('./smartsmt-old-parts', () => ({ loadSmtOldParts: oldParts }));
 vi.mock('./g5-db', async (original) => ({ ...(await original<typeof G5Db>()), getOrderInfoByCtId: orderInfo, getCartOrderLinks: cartLinks }));
 
 const { loadSmtPaidParts, loadSmtPaidRefIds, loadSmtParent, loadSmtPartRefsOfOwner, loadSmtSetMismatch, loadSmtTags, matchesBundleOrigin, matchesOrigin, orderGateCtId, smtParentCtId, smtPartOwnerMbId, smtPartRefOf } =
@@ -19,6 +21,8 @@ const part = (ctId: number | null, over: Record<string, unknown> = {}) => ({
 beforeEach(() => {
   vi.clearAllMocks();
   db.spSmtPart.findFirst.mockResolvedValue(null);
+  db.spSmtQuote.findUnique.mockResolvedValue(null);
+  oldParts.mockResolvedValue(null);
   orderInfo.mockResolvedValue(null);
 });
 
@@ -137,6 +141,8 @@ describe('관리자 Case 상세의 상위 SMT 의뢰', () => {
       odStatus: '입금',
       ctStatus: '입금',
       isPaid: true,
+      pcbLeadTime: null,
+      oldParts: null,
     });
     expect(orderInfo).toHaveBeenCalledWith(501);
 
@@ -150,6 +156,43 @@ describe('관리자 Case 상세의 상위 SMT 의뢰', () => {
     expect(orderInfo).not.toHaveBeenCalled();
     db.spSmtPart.findFirst.mockResolvedValue({ kind: 'stencil', quoteRefId: null, order: { id: 7n, orderId: 'O-1', title: null, ctId: 501, orderedQuoteId: null, latestQuoteId: 71n } });
     expect(await loadSmtParent('pcb', 1n)).toMatchObject({ kind: 'stencil', quoteRowId: 71, title: null, isPaid: false });
+  });
+});
+
+describe('Case 상세에 알릴 것 — 지금 견적에서 읽는다(§31)', () => {
+  const told = { header: { pcb_lead_time: { days: 3, urgent: true } } };
+  const quoteOf = (): unknown => (db.spSmtQuote.findUnique.mock.calls[0]?.[0] as { where: { id: unknown } } | undefined)?.where.id;
+
+  it('PCB 파트는 고객이 고른 제작기간 — 파트를 만든 견적이 아니라 지금 견적의 것', async () => {
+    db.spSmtPart.findFirst.mockResolvedValue(part(null, { kind: 'pcb', quoteRefId: 69n }));
+    db.spSmtQuote.findUnique.mockResolvedValue({ envelope: JSON.stringify(told) });
+    expect(await loadSmtParent('pcb', 1n)).toMatchObject({ pcbLeadTime: { days: 3, urgent: true }, oldParts: null });
+    expect(quoteOf()).toBe(70n);
+    expect(oldParts).not.toHaveBeenCalled();
+  });
+
+  it('부품 파트는 고른 부품이 옛 수량 때의 것인가 — 앞 견적의 파트면 묻지 않는다', async () => {
+    const old = { quoteSets: 101, partSets: 251, changedLines: 7, staffLines: 0 };
+    oldParts.mockResolvedValue(old);
+    db.spSmtPart.findFirst.mockResolvedValue(part(null));
+    db.spSmtQuote.findUnique.mockResolvedValue({ envelope: JSON.stringify(told) });
+    expect(await loadSmtParent('bom', 1800n)).toMatchObject({ pcbLeadTime: null, oldParts: old });
+    expect(oldParts).toHaveBeenCalledExactlyOnceWith(told, 1800n);
+    db.spSmtQuote.findUnique.mockClear();
+    db.spSmtPart.findFirst.mockResolvedValue(part(null, { quoteRefId: 69n }));
+    expect(await loadSmtParent('bom', 1800n)).toMatchObject({ pcbLeadTime: null, oldParts: null });
+    expect(db.spSmtQuote.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('메탈마스크 · 읽을 수 없는 견적서 · 지워진 견적은 알릴 것이 없다 — Case 는 그대로 열린다', async () => {
+    const none = { pcbLeadTime: null, oldParts: null };
+    db.spSmtPart.findFirst.mockResolvedValue(part(null, { kind: 'stencil' }));
+    expect(await loadSmtParent('pcb', 1n)).toMatchObject(none);
+    expect(db.spSmtQuote.findUnique).not.toHaveBeenCalled();
+    db.spSmtPart.findFirst.mockResolvedValue(part(null, { kind: 'pcb' }));
+    expect(await loadSmtParent('pcb', 1n)).toMatchObject({ ...none, quoteRowId: 70 });
+    db.spSmtQuote.findUnique.mockResolvedValue({ envelope: '{깨진 글' });
+    expect(await loadSmtParent('pcb', 1n)).toMatchObject({ ...none, quoteRowId: 70 });
   });
 });
 

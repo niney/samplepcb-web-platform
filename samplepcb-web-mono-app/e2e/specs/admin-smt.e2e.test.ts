@@ -1387,7 +1387,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 견적관리 · 상세 · 연동
       expect(reportPcb).toContain(text);
     }
     const reportBom = await section('bom');
-    for (const text of ['5종 BOM 줄', '3종 금액 반영 (실장)', '1종 금액 미반영 (실장)', '1종 NC (구매 제외)', '재고 없음 1종 0종 1종 J1']) expect(reportBom).toContain(text);
+    for (const text of ['5종 BOM 줄', '3종 당사 구매 · 금액 반영', '1종 당사 구매 · 금액 미반영', '1종 NC (구매 제외)', '재고 없음 1종 0종 1종 J1']) expect(reportBom).toContain(text);
     const reportChecks = await section('checks');
     for (const text of ['확인 극성 표시가 거버 실크와 반대로 보이는 부품 D1', '알림 테스트 포인트 · 패드 · 점퍼 · 실드캔 · 나사구멍 TP1, TP2']) expect(reportChecks).toContain(text);
     const reportCost = await section('cost');
@@ -1402,7 +1402,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 견적관리 · 상세 · 연동
     ]) {
       expect(reportCost).toContain(text);
     }
-    expect(await section('notes')).toContain('금액 미반영 부품은 실장 줄만 셉니다');
+    expect(await section('notes')).toContain('「도급」과 금액 미반영 부품은 샘플피씨비가 사서 싣는 줄만 셉니다');
     // 그림 — 약속한 이름(report_board_top)으로 온 동봉 파일이 표지에 보인다. 다른 그림은 오지 않았으니 한 장뿐.
     const reportImages = report.getByTestId('smt-report-images').locator('img');
     await reportImages.first().waitFor();

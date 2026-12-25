@@ -10,7 +10,9 @@ import {
   SMARTSMT_PROCESS_LABELS,
   SMARTSMT_REFLOW_LABELS,
   SMARTSMT_SUPPLY_LABELS,
+  SMT_SUPPLY_MODE_LABELS,
   smartsmtLabel,
+  type AdminSmtSupplyModeType,
 } from '@sp/api-contract';
 import { readSmtAddons } from './smt-addons';
 import { readSmtAnalysis, type SmtCheckItem } from './smt-analysis';
@@ -20,7 +22,7 @@ import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
 import { smtAmount, smtCount } from './smt-format';
 import { readSmtHandSolder } from './smt-handsolder';
 import { readSmtNc } from './smt-nc';
-import { readSmtPartsCard } from './smt-parts';
+import { readSmtPartsCard, splitSmtPartLines } from './smt-parts';
 import { readSmtPcb } from './smt-pcb';
 import { readSmtPcba } from './smt-pcba';
 import { readSmtStencil } from './smt-stencil';
@@ -30,7 +32,8 @@ import { readSmtStencil } from './smt-stencil';
 //
 // SmartSMT 검토서와 다르게 한 것(사용자 결정 2026-12-04, 권장안):
 //   · 판정("조건부 주문 가능 / 주문 가능")은 문구만 빌리고 규칙은 「분석 결과」의 확인 필요 건수다(0건 = 주문 가능).
-//   · 금액 미반영 부품은 실장 줄만 센다(SmartSMT 는 NC 줄을 섞어 40종 — 우리는 35종 + NC 별도).
+//   · 금액 미반영 부품은 우리가 살 줄만 센다(SmartSMT 는 NC 줄을 섞어 40종 — 우리는 35종 + NC 별도).
+//   · 「도급」 종수는 우리가 사서 싣는 줄만이다(§31.5) — SmartSMT 는 미실장 줄까지 도급에 넣는다. 전체 = 당사 구매 + 고객 사급 + NC + 검색 제외.
 //   · 최종 금액에 배송 줄을 넣어 줄의 합 = 공급가가 되게 한다. 견적번호는 받은 견적의 번호(SmartSMT 는 내려받을 때마다 새 번호).
 //   · 금액은 받은 견적서 값. 관리자가 확정한 합계는 문서(SmtReportDoc)가 한 줄 덧붙인다.
 // 견적서에 없어 못 채우는 칸(그림 · Gerber 실측 · 부품 선정 5분류 · 면별 수 · Any Vendor · 스텐실 면/두께)은 "견적서에 없음"으로 남긴다.
@@ -115,7 +118,10 @@ const matchRank = (code: string): number => {
 /** 문서 확인 목록(checks)에서 온 항목인가 — 「분석 결과」가 덧붙인 항목(가격 없음 · 금액 없는 줄 …)과 가른다. */
 const isCheckItem = (item: SmtCheckItem): boolean => item.key in SMARTSMT_CHECK_LABELS || item.key.startsWith('load_failed_');
 
-export function readSmtReport(envelope: Readonly<Record<string, unknown>>): SmtReportView {
+/** supply — 상세의 「조달 방식」(서버 판정, §15 · §25). 견적서의 parts_supply 는 주문 단위 값이라 고객이 줄마다 사급으로 바꿔도 '도급' 그대로다. */
+export function readSmtReport(envelope: Readonly<Record<string, unknown>>, supply: readonly AdminSmtSupplyModeType[]): SmtReportView {
+  const partsSupply = supply.find((item) => item.kind === 'parts') ?? null;
+  const partsByCustomer = partsSupply?.mode === 'customer';
   const header = asRecord(envelope.header);
   const quote = asRecord(envelope.quote);
   const currency = asText(header.currency);
@@ -135,9 +141,13 @@ export function readSmtReport(envelope: Readonly<Record<string, unknown>>): SmtR
   const lines = asArray(quote.lines).filter(isRecord);
   const partsBlock = asArray(asRecord(quote.integrated).blocks).find((entry) => isRecord(entry) && entry.block === SMARTSMT_PARTS_BLOCK);
   const allPartLines = asArray(asRecord(asRecord(partsBlock).detail).lines).filter(isRecord);
-  const buyLines = allPartLines.filter((line) => line.mount !== 'NC' && line.match !== 'EXCLUDED');
-  const ncLines = allPartLines.filter((line) => line.mount === 'NC');
+  const { buy: buyLines, customer: customerLines, nc: ncLines, excluded: excludedLines } = splitSmtPartLines(allPartLines);
   const unpricedLines = buyLines.filter((line) => asNumber(line.amount) === null);
+  const customerRefs = allPartLines.length === 0 ? (parts?.customer.refs ?? []) : customerLines.flatMap((line) => refsOf(line.refs));
+  const customerCount = allPartLines.length === 0 ? (parts?.customer.lines ?? 0) : customerLines.length;
+  const customerText = customerLines.length === 0 ? null : `고객 사급 ${String(customerLines.length)}종`;
+  const ncText = ncLines.length === 0 ? null : `NC ${String(ncLines.length)}종`;
+  const excludedText = excludedLines.length === 0 ? null : `검색 제외 ${String(excludedLines.length)}종`;
   const quantities = asRecord(header.quantities);
   const totalSets = asNumber(quantities.total_set_qty) ?? asNumber(quantities.set_qty);
   const spareSets = asNumber(quantities.spare_set_qty);
@@ -203,13 +213,19 @@ export function readSmtReport(envelope: Readonly<Record<string, unknown>>): SmtR
   if (parts !== null) {
     statusRows.push([
       c('자재 조달'),
-      !parts.ordered ? badge('안 시킴', 'muted') : parts.unpriced.lines > 0 ? badge('확인 필요', 'warn') : badge('확인', 'ok'),
+      partsByCustomer ? badge('사급', 'muted') : !parts.ordered ? badge('안 시킴', 'muted') : parts.unpriced.lines > 0 ? badge('확인 필요', 'warn') : badge('확인', 'ok'),
       c(
         !parts.ordered
           ? ''
           : parts.split === null
             ? `${String(parts.total.lines)}종 · 가격 없음 ${String(parts.unpriced.lines)}종`
-            : `실장 ${String(parts.split.buy.lines)}종 중 ${String(parts.unpriced.lines)}종 금액 미반영${parts.split.nc.lines > 0 ? ` · NC ${String(parts.split.nc.lines)}종 별도` : ''}`,
+            : [
+                `${customerText === null ? '실장' : '당사 구매'} ${String(buyLines.length)}종 중 ${String(unpricedLines.length)}종 금액 미반영`,
+                customerText,
+                ncText === null ? null : `${ncText} 별도`,
+              ]
+                .filter((part) => part !== null)
+                .join(' · '),
       ),
       c(parts.ordered && parts.unpriced.lines > 0 ? '가격 없는 부품은 부품 금액에 들어 있지 않음 — 품번 · 대체품 · 재고 확인' : ''),
     ]);
@@ -260,7 +276,10 @@ export function readSmtReport(envelope: Readonly<Record<string, unknown>>): SmtR
   };
 
   // ── 1. 주문 및 PCB 분석 ───────────────────────────────────────────────────
-  const partsSupply = asText(header.parts_supply);
+  const partsSupplyText =
+    partsSupply === null
+      ? '—'
+      : `${SMT_SUPPLY_MODE_LABELS[partsSupply.mode]}${partsSupply.mode === 'turnkey' ? ' (구매 대행)' : partsSupply.customerLines === null ? '' : ` (고객 제공 ${String(partsSupply.customerLines)}종)`}`;
   const sides = asText(header.assembly_sides);
   const reflow = asText(header.reflow_atmosphere);
   const packing = asText(header.packing_mode);
@@ -269,7 +288,7 @@ export function readSmtReport(envelope: Readonly<Record<string, unknown>>): SmtR
     ...(addons?.items.filter((item) => item.state === 'selected' && item.label !== '질소 리플로우').map((item) => item.label) ?? []),
   ].filter((part): part is string => part !== null);
   const conditionRows: SmtReportCell[][] = [
-    [c('부품 공급'), c(partsSupply === null ? '—' : `${smartsmtLabel(SMARTSMT_SUPPLY_LABELS, partsSupply)}${partsSupply === 'TURNKEY' ? ' (구매 대행)' : ''}`), c('')],
+    [c('부품 공급'), c(partsSupplyText), c('')],
     [c('실장 면'), c(sides === null ? '—' : smartsmtLabel(SMARTSMT_ASSEMBLY_SIDES_LABELS, sides)), c('면별(Top · Bottom) 점수는 견적서에 없음', 'muted')],
     [c('리플로우'), c(reflow === null ? '—' : smartsmtLabel(SMARTSMT_REFLOW_LABELS, reflow)), c('')],
     [c('검사 · 추가 공정'), c(extraWork.length === 0 ? '없음' : extraWork.join(' · ')), c(addons?.items.some((item) => item.amount === null) === true ? '고른 작업 가운데 요율이 없어 금액이 빈 줄이 있다(세척)' : '', 'muted')],
@@ -355,8 +374,22 @@ export function readSmtReport(envelope: Readonly<Record<string, unknown>>): SmtR
       c(`${String(group.unpriced)}종`, group.unpriced > 0 ? 'warn' : undefined),
       c(group.unpricedRefs.length === 0 ? '—' : group.unpricedRefs.join(' / ')),
     ]);
+  if (customerLines.length > 0) {
+    bomRows.push([c('고객 사급'), c(`${String(customerLines.length)}종`), c('—'), c('—'), c('고객이 보냄 — 구매하지 않음(3장)', 'muted')]);
+  }
   if (ncLines.length > 0) {
     bomRows.push([c('NC (실장 안 함)'), c(`${String(ncLines.length)}종`), c('—'), c('—'), c('구매 · 실장 제외 — 4장의 NC 표', 'muted')]);
+  }
+  if (excludedLines.length > 0) {
+    // PCB 행처럼 자리가 없는 줄도 있고, 값에 NC 라고 적혔지만 미실장으로는 오지 않은 줄도 있다(#195 의 C16 · C17) — 뒤의 것은 실장하는지 봐야 한다(§23.6).
+    const refs = excludedLines.flatMap((line) => refsOf(line.refs));
+    bomRows.push([
+      c('검색 제외'),
+      c(`${String(excludedLines.length)}종`),
+      c('—'),
+      c('—'),
+      refs.length === 0 ? c('부품이 아닌 줄(PCB 행 등) — 구매하지 않음', 'muted') : c(`SmartSMT 가 구매에서 뺀 줄 — 실장하는지 확인: ${refs.join(', ')}`, 'warn'),
+    ]);
   }
   const unpricedRefCount = unpricedLines.reduce((sum, line) => sum + refsOf(line.refs).length, 0);
   const bomSection: SmtReportSection = {
@@ -370,10 +403,12 @@ export function readSmtReport(envelope: Readonly<Record<string, unknown>>): SmtR
             { value: `${String(parts?.unpriced.lines ?? 0)}종`, label: '금액 미반영' },
           ]
         : [
-            { value: `${String(buyLines.length + ncLines.length)}종`, label: 'BOM 줄' },
-            { value: `${String(buyLines.length - unpricedLines.length)}종`, label: '금액 반영 (실장)' },
-            { value: `${String(unpricedLines.length)}종`, label: '금액 미반영 (실장)' },
+            { value: `${String(allPartLines.length)}종`, label: 'BOM 줄' },
+            { value: `${String(buyLines.length - unpricedLines.length)}종`, label: '당사 구매 · 금액 반영' },
+            { value: `${String(unpricedLines.length)}종`, label: '당사 구매 · 금액 미반영' },
+            ...(customerLines.length > 0 ? [{ value: `${String(customerLines.length)}종`, label: '고객 사급' }] : []),
             { value: `${String(ncLines.length)}종`, label: 'NC (구매 제외)' },
+            ...(excludedLines.length > 0 ? [{ value: `${String(excludedLines.length)}종`, label: '검색 제외' }] : []),
           ],
     notes:
       unpricedLines.length === 0
@@ -399,7 +434,7 @@ export function readSmtReport(envelope: Readonly<Record<string, unknown>>): SmtR
 
   // ── 3. 공급 방식 및 실장 예외 ─────────────────────────────────────────────
   const cplCount = Object.keys(asRecord(asRecord(header.user_edits).people_mark_keys)).length;
-  const turnkeyLines = allPartLines.length === 0 ? (parts?.total.lines ?? 0) : [...buyLines, ...ncLines].filter((line) => line.supply !== 'CUSTOMER').length;
+  const turnkeyLines = allPartLines.length === 0 ? (parts?.total.lines ?? 0) : buyLines.length;
   const supplyRows: SmtReportCell[][] = [];
   if (pcb !== null) {
     supplyRows.push([
@@ -420,19 +455,31 @@ export function readSmtReport(envelope: Readonly<Record<string, unknown>>): SmtR
   if (parts !== null) {
     supplyRows.push([
       c('전자부품'),
-      c(parts.ordered ? `도급 ${String(turnkeyLines)}종` : '안 시킴'),
+      c(parts.ordered ? `도급 ${String(turnkeyLines)}종` : partsByCustomer ? '사급' : '안 시킴'),
       c(
-        allPartLines.length === 0
-          ? `가격 없음 ${String(parts.unpriced.lines)}종`
-          : `금액 반영 ${String(buyLines.length - unpricedLines.length)}종 · 미반영 ${String(unpricedLines.length)}종 · NC ${String(ncLines.length)}종`,
+        partsByCustomer
+          ? '고객이 모두 보냄 — 부품 금액은 합계에 없음'
+          : allPartLines.length === 0
+            ? `가격 없음 ${String(parts.unpriced.lines)}종`
+            : !parts.ordered
+              ? ''
+              : [
+                  `전체 ${String(allPartLines.length)}종`,
+                  `당사 구매 ${String(buyLines.length)}종(금액 반영 ${String(buyLines.length - unpricedLines.length)} · 미반영 ${String(unpricedLines.length)})`,
+                  customerText,
+                  ncText,
+                  excludedText,
+                ]
+                  .filter((part) => part !== null)
+                  .join(' · '),
       ),
       c(parts.ordered && parts.unpriced.lines > 0 ? '품번 · 대체품 · 재고 조건' : ''),
     ]);
     supplyRows.push([
       c('고객 지급자재'),
-      c(`사급 ${String(parts.customer.lines)}종`),
-      c(parts.customer.lines === 0 ? '사급 품목 없음' : parts.customer.refs.join(', ')),
-      c(parts.customer.lines === 0 ? '' : '수량 · Loss · 포장 · MSL 검수'),
+      c(`사급 ${String(customerCount)}종`),
+      c(customerCount === 0 ? '사급 품목 없음' : customerRefs.join(', ')),
+      c(customerCount === 0 ? '' : '수량 · Loss · 포장 · MSL 검수'),
     ]);
   }
   supplyRows.push([c('Any Vendor 부품'), missing(), c(''), c('SmartSMT 검토서에만 있다', 'muted')]);
@@ -442,7 +489,8 @@ export function readSmtReport(envelope: Readonly<Record<string, unknown>>): SmtR
     const refs = refsOf(checks[key]);
     return [c(label), c(`${String(refs.length)}개`, refs.length > 0 ? 'warn' : undefined), c(refs.length === 0 ? '미검출' : refs.join(', '))];
   };
-  const mountedRefs = buyLines.reduce((sum, line) => sum + refsOf(line.refs).length, 0);
+  // 싣는 자리 — 싣는 줄에서도 일부 자리만 미실장일 수 있다(§29). 그 자리는 NC 쪽에 센다.
+  const mountedRefs = (parts?.split?.buy.refs ?? 0) + (parts?.split?.customer.refs ?? 0);
   const matchRows: SmtReportCell[][] = [
     [
       c('BOM 참조번호'),
@@ -460,7 +508,7 @@ export function readSmtReport(envelope: Readonly<Record<string, unknown>>): SmtR
     side: '사급/도급 · BOM/CPL · NC/DNP',
     stats: [
       { value: `${String(turnkeyLines)}종`, label: '도급 (구매 대행)' },
-      { value: `${String(parts?.customer.lines ?? 0)}종`, label: '사급 (고객 지급)' },
+      { value: `${String(customerCount)}종`, label: '사급 (고객 지급)' },
       { value: parts === null ? '—' : `${String(parts.total.refs)}개`, label: 'BOM 참조번호' },
       { value: cplCount === 0 ? '—' : `${String(cplCount)}개`, label: 'CPL 좌표' },
     ],
@@ -583,7 +631,15 @@ export function readSmtReport(envelope: Readonly<Record<string, unknown>>): SmtR
   if (partsRow !== null) {
     finalRows.push([
       c('자재'),
-      c(partsRow.amount === null ? (partsRow.note ?? '') : unpricedLines.length > 0 ? `금액 미반영 ${String(unpricedLines.length)}종 제외` : ''),
+      c(
+        partsRow.amount === null
+          ? partsByCustomer
+            ? '고객이 모두 보냄 — 합계에 없음'
+            : (partsRow.note ?? '')
+          : unpricedLines.length > 0
+            ? `금액 미반영 ${String(unpricedLines.length)}종 제외`
+            : '',
+      ),
       c(partsRow.amount === null ? '—' : money(partsRow.amount)),
     ]);
   }
@@ -635,7 +691,7 @@ export function readSmtReport(envelope: Readonly<Record<string, unknown>>): SmtR
     currency,
     stats: [
       { value: assembly === null ? '—' : `${smtCount(assembly.pointsPerPcba)}점`, label: '실장점 / 세트' },
-      { value: parts === null ? '—' : `${String(parts.split?.buy.lines ?? parts.total.lines)}종`, label: '부품 종수 (실장)' },
+      { value: parts === null ? '—' : `${String(parts.split === null ? parts.total.lines : buyLines.length + customerLines.length)}종`, label: '부품 종수 (실장)' },
       { value: `${String(issues)}건`, label: '확인 필요' },
       { value: `${String(asNumber(buckets.bga_review) ?? 0)}건`, label: '그중 BGA 수동 검토' },
     ],
@@ -643,7 +699,7 @@ export function readSmtReport(envelope: Readonly<Record<string, unknown>>): SmtR
     sections: [summary, pcbSection, bomSection, supplySection, smtSection, checkSection, costSection],
     differs: [
       '판정과 확인 건수는 받은 견적서로 셀 수 있는 것(PCB 금액 · 가격 없는 부품 · 금액 없는 줄 · 문서 확인 목록)만 셉니다 — SmartSMT 검토서의 판정과 다를 수 있습니다.',
-      '금액 미반영 부품은 실장 줄만 셉니다(SmartSMT 검토서는 NC 줄을 섞어 셉니다).',
+      '「도급」과 금액 미반영 부품은 샘플피씨비가 사서 싣는 줄만 셉니다(SmartSMT 검토서는 싣지 않는 NC 줄을 도급에 섞어 셉니다). 고객 사급 · NC · 검색 제외는 따로 셉니다.',
       '최종 금액에 배송 줄을 넣어 줄의 합이 공급가가 됩니다(SmartSMT 검토서는 "배송비 미포함"이라 적고 포함한 값을 보입니다).',
       '견적번호는 받은 견적의 번호입니다(SmartSMT 검토서는 내려받을 때마다 새 번호를 매깁니다).',
     ],

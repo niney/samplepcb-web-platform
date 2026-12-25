@@ -5,7 +5,8 @@
 //   ② PCB 진행 건에서 사양을 고치면 SMT 상세가 고친 칸을 표시하고(고객 값은 툴팁, 원본으로 보면 없음), 확정하면
 //      SmartSMT 읽기 주소의 확정 견적서에 smteyes 의 칸 · 값으로 실리고 staff_edits 에 그 경로가 있다. 받은 견적서는 그대로다(§27.3)
 //   ③ 확정한 뒤 고객에게 가는 사양을 고치면 보낸 견적이 풀리고 사양 수정 창이 알린다 — 가지 않는 칸(크기)만 고치면 그대로다
-//   ④ 부품을 바꾸면 같은 판매처 안에서라도 네 칸의 경로가 함께 실린다(§27.1). 확정한 뒤 바꾸면 보낸 견적이 풀린다
+//   ④ 부품을 바꾸면 같은 판매처 안에서라도 네 칸의 경로가 함께 실린다(§27.1). 확정한 뒤 바꾸면 보낸 견적이 풀린다.
+//      품명 · 규격도 새 부품의 것이고(§31), 관리자의 「부품 줄」이 그 값을 미리 보인다
 //   ⑤ [고객 화면] — 고른 smteyes 화면을 새 창에 보기 전용으로 연다. 못 열면 빈 창을 닫고 까닭을 말한다(§27.5)
 //      ⚠ 열람 표는 진짜 비밀로 서명된다 — smteyes 로 나가지 않게 시험이 그 주소를 가로챈다
 // 고객 견적관리의 화면 골라 열기(§27.4)는 smt-order-data · smt-order-flow 가 본다.
@@ -373,6 +374,14 @@ describe.skipIf(!RUN)('SMT — 담당자가 고친 값 전하기 · 고객 화�
     const lines = blockOf(confirmed, 'PARTS').detail.lines ?? [];
     expect(lines[1]).toMatchObject({ row_idx: 1, mpn, manufacturer: 'Samsung', supplier: 'digikey', supplier_sku: `${mpn}-ND` });
     expect(lines[0]).toMatchObject({ row_idx: 0, mpn: `E2E-R-${RUN_TAG}`, supplier_sku: `E2E-R-${RUN_TAG}-ND` });
+    // 품명 · 규격도 새 부품의 것이다 — 옛 품명이 새 품번 옆에 남지 않는다(§31). 바꾸지 않은 줄은 받은 글 그대로.
+    const received = blockOf((await readPeer()).envelope, 'PARTS').detail.lines ?? [];
+    expect(lines.map((line) => [line.name, line.spec])).toEqual([[received[0]?.name, received[0]?.spec], [mpn, 'Samsung / MLCC (e2e 후보)']]);
+    const { page } = session;
+    await openSmt(page);
+    await page.getByTestId('smt-panel-sheet').click();
+    await page.getByTestId('smt-parts-toggle').click();
+    expect((await page.getByTestId('smt-part-1').innerText()).replace(/\s+/g, ' ')).toContain(`${mpn} Samsung / MLCC (e2e 후보)`);
     // 바꾼 부품의 단가 · 금액도 줄에 실린다(§29.4) — 그날 환율로 계산되므로 진행 건의 값과 견준다. 그대로인 줄은 받은 값이다.
     const bought = (await getPrisma().spBomQuoteItem.findFirst({
       where: { quoteId: (await smtPartRefs(ORDER)).get('parts') ?? 0n, rowIdx: 1 }, select: { selectedOffer: true, lineTotalKrw: true },

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { SpOrderSpec, SpPartner, SpPcbRfq } from '@prisma/client';
+import { Prisma, type SpOrderSpec, type SpPartner, type SpPcbRfq } from '@prisma/client';
 import type {
   AdminPcbRfqCaseItemType,
   AdminPcbRfqViewType,
@@ -269,52 +269,62 @@ export const diffSendPcbRfqs = async (params: {
   }
 
   const targetIds = new Set(params.partnerIds.map((id) => BigInt(id).toString()));
-  const existing = await prisma.spPcbRfq.findMany({
-    where: { specId: params.specId, parentPartnerId: params.parentPartnerId, reorderRound: round },
-  });
-  const removed = await prisma.spPcbRfq.deleteMany({
-    where: {
-      specId: params.specId,
-      parentPartnerId: params.parentPartnerId,
-      reorderRound: round,
-      status: 'requested',
-      partnerId: { notIn: params.partnerIds.map((id) => BigInt(id)) },
-    },
-  });
-
-  const existingIds = new Set(existing.map((r) => r.partnerId.toString()));
-  const addedPartners = partners.filter((p) => !existingIds.has(p.id.toString()));
-  const addedTokens = new Map<string, string>();
   const suggested =
     params.suggestedDeliveryDate === null ? null : parseKstDate(params.suggestedDeliveryDate);
+  const currencies = new Map<bigint, PcbCurrencyType>();
+  for (const partner of partners) currencies.set(partner.id, await resolveLinkCurrency(params.parentPartnerId, partner));
 
-  for (const partner of addedPartners) {
-    const token = newPcbMagicToken();
-    const currency = await resolveLinkCurrency(params.parentPartnerId, partner);
-    await prisma.spPcbRfq.create({
-      data: {
+  return prisma.$transaction(async (tx): Promise<PcbRfqDiffResult> => {
+    // 스펙을 잠그고 한 번 더 본다 — 위의 게이트를 지난 뒤에 지워졌으면(SMT 의뢰에서 PCB 진행 건을 다시 만듦 등, docs/SMARTSMT_INTEGRATION.md §31.4)
+    // 보내지 않는다: 요청이 스펙과 함께 사라져 메일을 받은 협력사가 열리지 않는 링크를 받는다.
+    const [locked] = await tx.$queryRaw<{ status: string }[]>(
+      Prisma.sql`SELECT status FROM sp_order_spec WHERE id = ${params.specId} FOR UPDATE`,
+    );
+    if (locked === undefined || locked.status === 'deleted') return { ok: false, error: 'NOT_ACTIVE' };
+
+    const existing = await tx.spPcbRfq.findMany({
+      where: { specId: params.specId, parentPartnerId: params.parentPartnerId, reorderRound: round },
+    });
+    const removed = await tx.spPcbRfq.deleteMany({
+      where: {
         specId: params.specId,
-        partnerId: partner.id,
         parentPartnerId: params.parentPartnerId,
         reorderRound: round,
         status: 'requested',
-        currency,
-        suggestedDeliveryDate: suggested,
-        magicToken: token,
-        magicTokenAt: new Date(),
+        partnerId: { notIn: params.partnerIds.map((id) => BigInt(id)) },
       },
     });
-    addedTokens.set(partner.id.toString(), token);
-  }
 
-  return {
-    ok: true,
-    added: addedPartners.length,
-    kept: targetIds.size - addedPartners.length,
-    removed: removed.count,
-    addedPartners,
-    addedTokens,
-  };
+    const existingIds = new Set(existing.map((r) => r.partnerId.toString()));
+    const addedPartners = partners.filter((p) => !existingIds.has(p.id.toString()));
+    const addedTokens = new Map<string, string>();
+    for (const partner of addedPartners) {
+      const token = newPcbMagicToken();
+      await tx.spPcbRfq.create({
+        data: {
+          specId: params.specId,
+          partnerId: partner.id,
+          parentPartnerId: params.parentPartnerId,
+          reorderRound: round,
+          status: 'requested',
+          currency: currencies.get(partner.id) ?? 'KRW',
+          suggestedDeliveryDate: suggested,
+          magicToken: token,
+          magicTokenAt: new Date(),
+        },
+      });
+      addedTokens.set(partner.id.toString(), token);
+    }
+
+    return {
+      ok: true,
+      added: addedPartners.length,
+      kept: targetIds.size - addedPartners.length,
+      removed: removed.count,
+      addedPartners,
+      addedTokens,
+    };
+  });
 };
 
 // ── 회신 저장(포털·관리자 대리·매직링크 공용) ────────────────────────────────

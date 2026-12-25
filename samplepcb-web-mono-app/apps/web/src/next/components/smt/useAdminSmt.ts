@@ -169,8 +169,8 @@ export function useStartSmtBomBuild() {
 export function useCreateSmtPart() {
   const qc = useQueryClient();
   return useMutation({
-    // seen — 다시 만들 때, 화면에서 본 진행 건과 견적. 그사이 다른 담당자가 바꿨으면 서버가 멈춘다(§29.9).
-    mutationFn: (input: { orderRowId: number; kind: SmtPartKind; recreate?: { refId: number; quoteRowId: number } }) =>
+    // seen — 다시 만들 때, 화면에서 본 진행 건(그때의 모습까지)과 견적. 그사이 다른 담당자가 바꿨으면 서버가 멈춘다(§29.9 · §31.4).
+    mutationFn: (input: { orderRowId: number; kind: SmtPartKind; recreate?: { refId: number; quoteRowId: number; stamp?: string } }) =>
       apiSend(
         'POST',
         `${base}/orders/${String(input.orderRowId)}/parts`,

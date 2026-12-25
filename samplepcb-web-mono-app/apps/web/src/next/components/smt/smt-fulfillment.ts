@@ -197,17 +197,19 @@ export function useSmtFulfillment(source: () => SmtFulfillmentSource | null) {
   async function make(kind: SmtPartKind, recreate = false): Promise<void> {
     const orderRowId = source()?.orderRowId;
     if (orderRowId === undefined || create.isPending.value) return;
-    // 누른 순간에 보이던 진행 건 — 확인창을 띄워 둔 사이 화면이 새로 읽혀도 바뀌지 않는다.
+    // 누른 순간에 보이던 진행 건 — 확인창을 띄워 둔 사이 화면이 새로 읽혀도 바뀌지 않는다. 그 뒤에 다른 담당자가 손댔으면 서버가 멈춘다(§31.4).
     const shown = source()?.parts.find((part) => part.kind === kind);
-    const { refId = null, quoteRowId = null } = shown ?? {};
-    const seen = refId === null || quoteRowId === null ? null : { refId, quoteRowId };
+    const { refId = null, quoteRowId = null, stamp = null } = shown ?? {};
+    const seen = refId === null || quoteRowId === null ? null : { refId, quoteRowId, ...(stamp === null ? {} : { stamp }) };
     if (recreate && seen === null) return;
-    // 다시 만들기 — 옛 Case 가 협력사 견적 · 확정가째 지워진다. 한 번 더 묻는다.
+    // 다시 만들기 — 옛 Case 가 담당자가 바꾼 부품 · 협력사 견적 · 확정가째 지워진다. 무엇이 지워지는지 말하고 한 번 더 묻는다.
+    const old = shown?.stale === true ? null : (shown?.oldParts ?? null);
+    const picks = old === null ? (kind === 'parts' ? '담당자가 바꾼 부품, ' : '') : old.staffLines > 0 ? `담당자가 바꾼 부품 ${String(old.staffLines)}줄, ` : '';
     if (
       recreate &&
       !(await confirmDialog({
-        title: '새 견적으로 다시 만들기',
-        message: `${SMT_PART_KIND_LABELS[kind]} 진행 건을 지우고 지금 견적으로 새로 만듭니다. 그 진행 건에서 받은 협력사 견적과 확정가도 함께 지워집니다.`,
+        title: old === null ? '새 견적으로 다시 만들기' : '새 수량의 부품으로 다시 만들기',
+        message: `${SMT_PART_KIND_LABELS[kind]} 진행 건을 지우고 ${old === null ? '지금 견적으로' : 'SmartSMT 가 새 수량으로 다시 고른 부품으로'} 새로 만듭니다. 그 진행 건에서 ${picks}받은 협력사 견적과 확정가도 함께 지워집니다.`,
         confirmLabel: '다시 만들기',
         tone: 'danger',
       }))

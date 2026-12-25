@@ -76,6 +76,9 @@ const stateText = computed(() => smtDraftStateText(props.draft));
       <NoticeBand v-else-if="draft.notice !== ''" tone="info" role="status" data-testid="smt-panel-notice">{{ draft.notice }}</NoticeBand>
       <NoticeBand v-if="draft.setMismatchText !== ''" tone="warning" data-testid="smt-panel-set-mismatch">{{ draft.setMismatchText }}.</NoticeBand>
       <NoticeBand v-if="draft.staleText !== ''" tone="warning" data-testid="smt-panel-stale">{{ draft.staleText }}.</NoticeBand>
+      <!-- 막지 않는 주의(§31) — 확정하기 전에 담당자가 보고 정할 것. -->
+      <NoticeBand v-if="draft.oldPartsText !== ''" tone="warning" data-testid="smt-panel-old-parts">{{ draft.oldPartsText }}.</NoticeBand>
+      <NoticeBand v-if="draft.leadTimeText !== ''" tone="warning" data-testid="smt-panel-lead-time">{{ draft.leadTimeText }}.</NoticeBand>
       <NoticeBand v-if="draft.partsGapText !== ''" :tone="draft.partsGapBlocks ? 'warning' : 'info'" data-testid="smt-panel-parts-gap">
         {{ draft.partsGapText }}.
         <Button v-if="draft.partsGapBlocks" variant="link" size="xs" data-testid="smt-panel-parts-gap-note" @click="emit('sheet')">안내 글 적기</Button>

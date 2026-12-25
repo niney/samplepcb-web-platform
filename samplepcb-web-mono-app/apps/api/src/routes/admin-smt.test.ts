@@ -493,6 +493,8 @@ describe('SmartSMT 관리자 API — 이행 파트 (docs §13.6)', () => {
     summary: '협력사 견적 0건 · 발주 전' as string | null,
     received: false,
     stale: false,
+    oldParts: null,
+    stamp: null,
     ...over,
   });
   const make = (kind: unknown, id = '7') => call('POST', `/smt/orders/${id}/parts`, { body: { kind } });
@@ -1147,7 +1149,7 @@ describe('SmartSMT 관리자 API — 견적 상세', () => {
     partsCaseOf.mockResolvedValue({ selections: [], purchase });
     expect((await call('GET', '/smt/quotes/70')).json<Body>().data.partsCase).toEqual({ selections: [], purchase });
     // 내용이 같은 진행 건이면 앞 견적에 이어진 채여도 읽는다 — 달라진 진행 건은 아니다(§29.7).
-    const shownPart = (stale: boolean) => ({ kind: 'parts' as const, requested: true, refId: 88, quoteRowId: 70, creatable: false, blockReason: null, summary: '', received: false, stale });
+    const shownPart = (stale: boolean) => ({ kind: 'parts' as const, requested: true, refId: 88, quoteRowId: 70, creatable: false, blockReason: null, summary: '', received: false, stale, oldParts: null, stamp: null });
     for (const stale of [false, true]) {
       partsOf.mockResolvedValue([shownPart(stale), { ...shownPart(stale), kind: 'pcb' }]);
       await call('GET', '/smt/quotes/70');
@@ -1546,7 +1548,7 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
       expect((await call('PUT', '/smt/quotes/70/review', { body })).statusCode).toBe(200);
     });
 
-    const stalePart = (kind: 'pcb' | 'stencil' | 'parts') => ({ kind, requested: true, refId: 1, quoteRowId: 70, creatable: false, blockReason: null, summary: '', received: false, stale: true });
+    const stalePart = (kind: 'pcb' | 'stencil' | 'parts') => ({ kind, requested: true, refId: 1, quoteRowId: 70, creatable: false, blockReason: null, summary: '', received: false, stale: true, oldParts: null, stamp: null });
 
     it('지금 견적과 달라진 진행 건의 확정가로는 확정하지 않는다 — PCB · 부품 모두(409, §29.5). 임시 저장은 된다', async () => {
       trackPrices.mockResolvedValue([track('pcb', 90000), track('parts', 20000)]);

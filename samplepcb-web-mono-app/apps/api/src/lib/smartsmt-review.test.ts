@@ -520,7 +520,10 @@ describe('SmartSMT 확정 견적서 — 담당자가 고친 칸(staff_edits)과 
     });
     return envelope;
   };
-  const same = (index: number) => ({ rowIdx: (index + 1) * 10, mpn: `MPN-${String(index)}`, manufacturer: 'Yageo', supplier: 'digikey', supplierSku: `DK-${String(index)}` });
+  const same = (index: number) => ({
+    rowIdx: (index + 1) * 10, mpn: `MPN-${String(index)}`, manufacturer: 'Yageo', supplier: 'digikey', supplierSku: `DK-${String(index)}`,
+    name: `MPN-${String(index)}`, spec: 'Yageo / 진행 건의 설명',
+  });
 
   it('고친 것이 없으면 빈 목록 — 칸은 언제나 있다', () => {
     expect(applySmartsmtReview(buildSampleEnvelope({ review: true }), base).staff_edits).toEqual([]);
@@ -577,13 +580,13 @@ describe('SmartSMT 확정 견적서 — 담당자가 고친 칸(staff_edits)과 
         // 앞뒤 공백만 다른 값은 같은 값이다.
         { ...same(1), mpn: ' MPN-1 ', supplier: 'digikey ' },
         // 셋째 줄 — 다른 부품 · 다른 판매처.
-        { rowIdx: 30, mpn: 'STM32G031F6P6', manufacturer: 'STMicroelectronics', supplier: 'mouser', supplierSku: '511-STM32G031F6P6' },
+        { rowIdx: 30, mpn: 'STM32G031F6P6', manufacturer: 'STMicroelectronics', supplier: 'mouser', supplierSku: '511-STM32G031F6P6', name: 'STM32G031F6P6', spec: 'STMicroelectronics / IC MCU 32BIT' },
         // 넷째 줄 — 판매처가 없던 줄에 판매처가 생겼다(품번 · 제조사는 그대로).
-        { rowIdx: 40, mpn: 'MPN-3', manufacturer: 'Yageo', supplier: 'digikey', supplierSku: 'DK-NEW' },
+        { ...same(3), supplierSku: 'DK-NEW' },
         // 다섯째 줄 — 판매처를 뺐다.
-        { rowIdx: 50, mpn: 'MPN-4', manufacturer: 'Yageo', supplier: null, supplierSku: null },
+        { ...same(4), supplier: null, supplierSku: null },
         // 견적서에 없는 줄 차례는 버린다(줄을 더하지 않는다).
-        { rowIdx: 999, mpn: 'EXTRA', manufacturer: 'X', supplier: null, supplierSku: null },
+        { rowIdx: 999, mpn: 'EXTRA', manufacturer: 'X', supplier: null, supplierSku: null, name: 'EXTRA', spec: 'X' },
       ],
     });
     expect(pathsOf(filled)).toEqual([
@@ -609,8 +612,28 @@ describe('SmartSMT 확정 견적서 — 담당자가 고친 칸(staff_edits)과 
       ['MPN-3', 'Yageo', 'digikey', 'DK-NEW'],
       ['MPN-4', 'Yageo', null, null],
     ]);
+    // 품명 · 규격은 부품이 바뀐 셋째 줄만 새 부품의 것이다(§31) — 판매처만 바뀐 줄은 고객이 본 글 그대로.
+    expect(lines.map((line) => [line.name, line.spec])).toEqual(
+      partLinesOf(v15()).map((line, index) => (index === 2 ? ['STM32G031F6P6', 'STMicroelectronics / IC MCU 32BIT'] : [line.name, line.spec])),
+    );
     // 부품을 바꾼 것만으로는 금액이 바뀌지 않는다 — 금액은 부품 블록 금액(트랙의 확정가)과 부품 줄 고침이 정한다.
     expect(lines.map((line) => line.amount)).toEqual([600, 2760, 12000, null, 0]);
+  });
+
+  it('품번이 같아도 제조사가 다르면 규격을 새로 적는다 — 고른 부품의 품명을 모르면 줄의 글을 그대로 둔다(§31)', () => {
+    const filled = applySmartsmtReview(v15(), {
+      ...base,
+      partSelections: [
+        { ...same(0), manufacturer: 'Walsin', spec: 'Walsin / 칩 저항' },
+        { ...same(1), mpn: '', manufacturer: '', supplier: null, supplierSku: null, name: '', spec: '' },
+      ],
+    });
+    const [first, second] = partLinesOf(filled);
+    expect(first).toMatchObject({ mpn: 'MPN-0', manufacturer: 'Walsin', name: 'MPN-0', spec: 'Walsin / 칩 저항' });
+    expect(second).toMatchObject({ mpn: '', manufacturer: '', name: '100nF 50V (1608)', spec: 'Samsung / MLCC' });
+    // SmartSMT 는 이 두 칸의 경로를 받지 않는다 — 네 칸만 싣는다.
+    expect(pathsOf(filled).filter((path) => /\.(name|spec)$/.test(path))).toEqual([]);
+    expect(pathsOf(filled)).toHaveLength(8);
   });
 
   describe('부품 금액이 부품 진행 건의 확정가면 줄도 그 진행 건의 값이다 (§29.4)', () => {
@@ -742,7 +765,7 @@ describe('SmartSMT 확정 견적서 — 담당자가 고친 칸(staff_edits)과 
       Object.assign(partsBlock(original).detail, { qty_mismatch: { assembled_qty: 101, source_qty: 5 } });
       const lines = [bought(0, 1010, 10), bought(1, 100, 27.6), bought(2, 101, null), notBought(3), notBought(4)];
       const partsPurchase = purchase({ sets: 101, itemsTotal: 12_860, lines });
-      const partSelections = [{ ...same(0), mpn: 'OTHER' }];
+      const partSelections = [{ ...same(0), mpn: 'OTHER', name: 'OTHER' }];
       const confirmed = partsBlock(applySmartsmtReview(original, { ...base, blockAmounts: { PARTS: 12_860 }, partSelections, partsPurchase }));
       const { input, edits } = applySmartsmtTrackAmounts(readSmartsmtSheetInput(original), NONE, { PARTS: 12_860 });
       const drafted = applySmartsmtDraft(original, { input, edits, tracked: ['PARTS'], partsCase: { selections: partSelections, purchase: partsPurchase } });
@@ -754,21 +777,27 @@ describe('SmartSMT 확정 견적서 — 담당자가 고친 칸(staff_edits)과 
       expect(shown.detail.lines.map((line) => readSmartsmtSource(line)?.amount)).toEqual([600, undefined, 12_000, undefined, undefined]);
       // 확정 전(금액 없음)이면 줄의 수량 · 금액은 받은 값 그대로다.
       const pending = applySmartsmtTrackAmounts(readSmartsmtSheetInput(original), NONE, { PARTS: null });
-      const waiting = applySmartsmtDraft(original, { ...pending, tracked: ['PARTS'], partsCase: { selections: [], purchase: null } });
-      expect(partsBlock(waiting).detail.lines.map((line) => line.qty)).toEqual(partsBlock(original).detail.lines.map((line) => line.qty));
+      const waiting = applySmartsmtDraft(original, { ...pending, tracked: ['PARTS'], partsCase: { selections: partSelections, purchase: null } });
+      // 바꾼 부품도 아직 적지 않는다 — 새 품명 옆에 옛 부품의 단가가 서지 않게(§31).
+      expect(partsBlock(waiting).detail.lines).toEqual(partsBlock(original).detail.lines);
     });
 
     it('저장본에서 부품을 도로 읽으면 주문한 견적의 반영본이 저장본과 같다 — 줄 번호가 없으면 null', () => {
       const lines = [bought(0, 1010, 10.123), bought(1, 100, 27.6), bought(2, 101, null), notBought(3), notBought(4)];
       const total = Math.round(1010 * 10.123 + 2760);
-      const frozen = applySmartsmtReview(v15(), { ...base, blockAmounts: { PARTS: total }, partSelections: [{ ...same(1), mpn: 'OTHER' }], partsPurchase: purchase({ sets: 101, itemsTotal: total, lines }) });
+      const frozen = applySmartsmtReview(v15(), { ...base, blockAmounts: { PARTS: total }, partSelections: [{ ...same(1), mpn: 'OTHER', name: 'OTHER' }], partsPurchase: purchase({ sets: 101, itemsTotal: total, lines }) });
       const read = confirmedPartsCase(frozen);
       expect(read?.purchase).toMatchObject({ sets: 101, itemsTotal: total, added: { count: 0, amount: 0 } });
       const { input, edits } = applySmartsmtTrackAmounts(readSmartsmtSheetInput(v15()), NONE, { PARTS: total });
       const drafted = partsBlock(applySmartsmtDraft(v15(), { input, edits, tracked: ['PARTS'], partsCase: read }));
-      expect(drafted.detail.lines.map((line) => [line.mpn, line.qty, line.unit_price, line.amount])).toEqual(
-        partsBlock(frozen).detail.lines.map((line) => [line.mpn, line.qty, line.unit_price, line.amount]),
-      );
+      const cells = (line: PartLine): unknown[] => [line.mpn, line.name, line.spec, line.qty, line.unit_price, line.amount];
+      expect(drafted.detail.lines.map(cells)).toEqual(partsBlock(frozen).detail.lines.map(cells));
+      expect(partsBlock(frozen).detail.lines[1]).toMatchObject({ mpn: 'OTHER', name: 'OTHER', spec: 'Yageo / 진행 건의 설명' });
+      // 품명을 함께 고치기 전에 굳힌 저장본은 고객이 본 글(옛 품명) 그대로 보인다.
+      const before = v15();
+      Object.assign(partsBlock(before).detail.lines[1] ?? {}, { mpn: 'OTHER' });
+      const shown = partsBlock(applySmartsmtDraft(v15(), { input, edits, tracked: ['PARTS'], partsCase: confirmedPartsCase(before) }));
+      expect(shown.detail.lines[1]).toMatchObject({ mpn: 'OTHER', name: '100nF 50V (1608)', spec: 'Samsung / MLCC' });
       // 전에 굳힌 저장본은 부품값 합(고객이 고치기 전)이 줄 합계와 몇 원 다르다 — 그 차이로 줄을 건드리지 않는다.
       const old = v15();
       partsBlock(old).detail.items_total_krw = 15_363;

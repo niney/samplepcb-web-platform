@@ -1,4 +1,4 @@
-// SmartSMT 견적서의 부품 줄을 읽는 판정 — 미실장 자리와 세트 수 (docs/SMARTSMT_INTEGRATION.md §29).
+// SmartSMT 견적서를 읽는 판정 — 부품 줄의 미실장 자리와 세트 수(docs/SMARTSMT_INTEGRATION.md §29), PCB 제작기간(§31).
 //
 // 같은 판정을 부품 진행 건 만들기 · 작업지시서 · 견적 확정(API)과 관리자 화면의 NC · 부품 카드가 함께 쓴다.
 //   · 미실장 자리 — 판 19 부터 줄마다 `nc_refs` 가 온다. BOM 의 미실장 표기와 고객이 바꾼 것(nc_overrides)을 합친 **최종 값**이라
@@ -60,6 +60,22 @@ export function smartsmtPartsQtyMismatch(envelope: unknown): SmartsmtQtyMismatch
     assembled: asCount(told.assembled_qty) ?? asCount(asRecord(asRecord(root.header).quantities).total_set_qty),
     source: asCount(told.source_qty) ?? asCount(block.source_qty),
   };
+}
+
+/**
+ * 고객이 고른 PCB 제작기간(header.pcb_lead_time, 판 20~) — urgent 는 표준보다 빠른 급행이다.
+ * **PCB 금액은 급행이어도 표준 가격으로 온다** — 급행 금액은 담당자가 정한다(SmartSMT 회신 12-24, §31).
+ */
+export interface SmartsmtPcbLeadTime {
+  days: number;
+  urgent: boolean;
+}
+
+/** 순수 — 견적서의 PCB 제작기간. PCB 를 시켰고 제작 규격이 Standard 일 때만 온다 — 오지 않았거나 읽을 수 없으면 null. */
+export function smartsmtPcbLeadTime(envelope: unknown): SmartsmtPcbLeadTime | null {
+  const told = asRecord(asRecord(asRecord(envelope).header).pcb_lead_time);
+  const days = asCount(told.days);
+  return days === null || days === 0 ? null : { days, urgent: told.urgent === true };
 }
 
 /** SmartSMT 가 미실장으로 읽는 글(판 19 — 12-24 회신과 실측). 대소문자는 가리지 않는다. */

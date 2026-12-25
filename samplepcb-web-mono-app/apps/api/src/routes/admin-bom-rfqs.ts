@@ -25,11 +25,14 @@ import {
   applyAdminRfqSelections,
   applyQuotePartnerFx,
   diffSendRfqs,
+  isRfqSendableStatus,
   loadAdminRfqs,
   loadQuotePartnerFx,
   loadRfqScopeItems,
   reissueMagicToken,
+  RFQ_QUOTE_CLOSED_MESSAGE,
   RfqExpandConflictError,
+  RfqQuoteClosedError,
   saveRfqReply,
   toAdminRfqView,
   validateRfqPartners,
@@ -327,7 +330,7 @@ export const adminBomRfqRoutes: FastifyPluginCallbackZod = (fastify, _opts, done
     async (request, reply) => {
       const quote = await prisma.spBomQuote.findUnique({ where: { id: request.params.id } });
       if (quote === null) return reply.notFound('견적을 찾을 수 없습니다');
-      if (quote.status !== 'requested' && quote.status !== 'reviewing') {
+      if (!isRfqSendableStatus(quote.status)) {
         return reply.status(409).send({
           error: 'INVALID_QUOTE_STATUS',
           message: statusGuardMessage(
@@ -381,6 +384,9 @@ export const adminBomRfqRoutes: FastifyPluginCallbackZod = (fastify, _opts, done
             : { partnerIds: expandPartnerIds, scopeItemIds: scope.map((item) => String(item.id)) },
         );
       } catch (e) {
+        if (e instanceof RfqQuoteClosedError) {
+          return reply.status(409).send({ error: 'INVALID_QUOTE_STATUS', message: RFQ_QUOTE_CLOSED_MESSAGE });
+        }
         if (!(e instanceof RfqExpandConflictError)) throw e;
         return reply.status(409).send({
           error: 'RFQ_ALREADY_REPLIED',

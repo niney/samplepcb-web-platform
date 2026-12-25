@@ -2,6 +2,7 @@ import {
   SMARTSMT_PARTS_BLOCK,
   type AdminSmtPartsBomRowType,
   type AdminSmtPartsBomType,
+  type AdminSmtOldPartsType,
   type SmartsmtPartsBomState,
   smartsmtLineNcRefs,
   smartsmtNcOverrides,
@@ -13,12 +14,25 @@ import { smtSourceNote, type SmtSourceNote } from './smt-source';
 // (docs/SMARTSMT_INTEGRATION.md §12.6). 부품 줄 전부는 「예상 견적」 창의 BOM 견적서가 보이고, 줄별 수량 · 단가는 「견적 확정」 표의 부품 줄에서 고친다(§9.6 · §12.21).
 //
 // smteyes 머리의 "141종 · 695개"는 부품 줄 전부(NC 줄 · PCB 행 포함)와 그 REF 수다 — 같은 숫자를 보이고,
-// 실제로 사는 것(실장 줄)이 몇 종 · 몇 개인지를 따로 나눠 보인다(§12.2: 141 = 구매 125 + NC 15 + PCB 행 1).
+// 실제로 사는 것이 몇 종 · 몇 개인지를 따로 나눠 보인다(§12.2: 141 = 구매 125 + NC 15 + PCB 행 1). 고객이 보내는 줄(사급)은 구매에 넣지 않는다(§31.5).
 // 판 9 처럼 부품 줄이 없으면 detail 의 집계 칸(turnkey_line_count · uncosted_*)만 쓴다.
 
 export interface SmtPartsCount {
   lines: number;
   refs: number;
+}
+
+/** 부품 줄의 내역. refs 는 싣는 자리만 센다 — 실장하는 줄에서 싣지 않는 자리(§29)는 partialNcRefs 에 있다. */
+export interface SmtPartsSplit {
+  /** 우리가 사서 싣는 줄. */
+  buy: SmtPartsCount;
+  /** 고객이 보내(사급) 싣는 줄. */
+  customer: SmtPartsCount;
+  partialNcRefs: number;
+  /** 통째로 미실장인 줄 — 누가 보내기로 했든 여기 센다. */
+  nc: SmtPartsCount;
+  /** 부품 검색에서 뺀 줄(PCB 행 등). */
+  excluded: SmtPartsCount;
 }
 
 export interface SmtPartsCardView {
@@ -32,9 +46,9 @@ export interface SmtPartsCardView {
   total: SmtPartsCount;
   /** 'C1, C2 외 140종' — 첫 줄의 REF + 나머지 줄 수. 줄이 없으면 null. */
   headline: string | null;
-  /** 실제로 사는 줄(NC · 제외 줄을 뺀 것) · NC 줄 · 제외 줄(PCB 행 등). 부품 줄이 없으면 null. */
-  split: { buy: SmtPartsCount; /** 사는 줄에서 싣지 않는 자리(§29) — buy.refs 에는 들지 않는다. */ buyNcRefs: number; nc: SmtPartsCount; excluded: SmtPartsCount } | null;
-  /** 가격이 없는 실장 줄 — 부품 금액에 들어 있지 않다. names 는 앞 몇 개. */
+  /** 부품 줄의 내역 — 네 갈래의 합이 부품 줄 전부다. 부품 줄이 없으면 null. */
+  split: SmtPartsSplit | null;
+  /** 가격이 없는 구매 줄 — 부품 금액에 들어 있지 않다. names 는 앞 몇 개. */
   unpriced: { lines: number; refs: number; names: string[] };
   /** 실장 줄의 부품 검색 결과(MATCHED · REVIEW · UNMATCHED · NOSTOCK …) 건수 — 줄이 없으면 빈 목록. */
   matches: { code: string; lines: number }[];
@@ -56,6 +70,22 @@ export interface SmtPartsCardView {
   partsForm: string | null;
 }
 
+/**
+ * 고른 부품이 옛 수량 때의 것일 수 있는 진행 건의 안내(§31.3) — 견적 상세와 BOM 진행 건이 같은 글을 쓰고, 무엇을 할지는 부르는 쪽이 잇는다.
+ * SmartSMT 가 새 수량으로 다시 고른 것이 있으면(changedLines) 몇 줄이 다른지만 말한다 — 왜 다른지는 단정하지 않는다. 견줄 수 없으면 옛 부품일 수 있다고 한다.
+ */
+export const smtOldPartsText = ({ quoteSets, partSets, changedLines, staffLines }: AdminSmtOldPartsType): string => {
+  const now = `${String(quoteSets)}세트`;
+  const then = partSets === null ? '다른 세트 수' : `${String(partSets)}세트`;
+  const head = `견적서의 부품이 ${then} 기준으로 왔습니다(견적은 ${now}).`;
+  if (changedLines === null) return `${head} 진행 건의 수량과 금액은 ${now}로 다시 셌지만, 고른 부품은 ${then} 때의 것일 수 있습니다`;
+  return `${head} SmartSMT 가 ${now}로 다시 고른 부품과 ${String(changedLines)}줄이 다릅니다${staffLines > 0 ? `(담당자가 바꾼 ${String(staffLines)}줄은 뺀 수)` : ''}`;
+};
+
+/** 그 진행 건의 배지. */
+export const smtOldPartsBadge = ({ changedLines }: AdminSmtOldPartsType): string =>
+  changedLines === null ? '부품 확인 필요' : `다시 고른 부품과 ${String(changedLines)}줄 다름`;
+
 const refsOf = (value: unknown): string[] =>
   asArray(value).flatMap((ref) => (typeof ref === 'string' && ref !== '' ? [ref] : []));
 
@@ -71,6 +101,18 @@ const matchRank = (code: string): number => {
   return index === -1 ? MATCH_ORDER.length : index;
 };
 
+/**
+ * 부품 줄을 넷으로 가른다 — 우리가 살 것 · 고객이 보낼 것(사급) · 미실장 · 부품 검색에서 뺀 것(PCB 행 등). 「부품 구매」와 검토서가 같이 쓴다.
+ * 미실장 줄에도 조달 값(supply — 대개 '도급')이 적혀 온다. 그래서 미실장부터 빼고, 싣는 줄에서만 누가 보내는지를 본다.
+ */
+export function splitSmtPartLines<T extends Readonly<Record<string, unknown>>>(lines: readonly T[]): { buy: T[]; customer: T[]; nc: T[]; excluded: T[] } {
+  const nc = lines.filter((line) => line.mount === 'NC');
+  const rest = lines.filter((line) => line.mount !== 'NC');
+  const excluded = rest.filter((line) => line.match === 'EXCLUDED');
+  const mounted = rest.filter((line) => line.match !== 'EXCLUDED');
+  return { buy: mounted.filter((line) => line.supply !== 'CUSTOMER'), customer: mounted.filter((line) => line.supply === 'CUSTOMER'), nc, excluded };
+}
+
 /** 견적서의 부품 구매 — PARTS 블록이 없으면 null(카드를 그리지 않는다). 사지 않는 주문은 ordered=false. */
 export function readSmtPartsCard(envelope: Readonly<Record<string, unknown>>): SmtPartsCardView | null {
   const header = asRecord(envelope.header);
@@ -83,16 +125,19 @@ export function readSmtPartsCard(envelope: Readonly<Record<string, unknown>>): S
   const lines = asArray(detail.lines).filter(isRecord);
   const edits = asRecord(header.user_edits);
 
-  const nc = lines.filter((line) => line.mount === 'NC');
-  const excluded = lines.filter((line) => line.mount !== 'NC' && line.match === 'EXCLUDED');
-  const buy = lines.filter((line) => line.mount !== 'NC' && line.match !== 'EXCLUDED');
-  // 사는 줄에서 일부 자리만 미실장인 것(§29) — 줄은 사지만 그 자리는 싣지 않는다.
+  const { buy, customer, nc, excluded } = splitSmtPartLines(lines);
+  // 싣는 줄에서 일부 자리만 미실장인 것(§29) — 줄은 사거나 받지만 그 자리는 싣지 않는다.
   const overrides = smartsmtNcOverrides(envelope);
-  const buyNcRefs = buy.reduce((sum, line) => sum + smartsmtLineNcRefs(line, overrides).length, 0);
+  const ncRefsIn = (entries: readonly Readonly<Record<string, unknown>>[]): number =>
+    entries.reduce((sum, line) => sum + smartsmtLineNcRefs(line, overrides).length, 0);
+  const mountedOf = (entries: readonly Readonly<Record<string, unknown>>[]): SmtPartsCount => {
+    const count = countOf(entries);
+    return { lines: count.lines, refs: count.refs - ncRefsIn(entries) };
+  };
   const unpricedLines = buy.filter((line) => asNumber(line.amount) === null);
 
   const matchCounts = new Map<string, number>();
-  for (const line of buy) {
+  for (const line of [...buy, ...customer]) {
     const code = asText(line.match) ?? '';
     if (code !== '') matchCounts.set(code, (matchCounts.get(code) ?? 0) + 1);
   }
@@ -121,7 +166,7 @@ export function readSmtPartsCard(envelope: Readonly<Record<string, unknown>>): S
     split:
       lines.length === 0
         ? null
-        : { buy: { lines: buy.length, refs: countOf(buy).refs - buyNcRefs }, buyNcRefs, nc: countOf(nc), excluded: countOf(excluded) },
+        : { buy: mountedOf(buy), customer: mountedOf(customer), partialNcRefs: ncRefsIn(buy) + ncRefsIn(customer), nc: countOf(nc), excluded: countOf(excluded) },
     unpriced:
       lines.length > 0
         ? {
@@ -209,7 +254,7 @@ export interface SmtPartsBomView {
   substitutes: SmtSubstituteLine[];
   /** 견적서 부품 줄 수. */
   lineCount: number;
-  /** 가격 없는 실장 줄(NC · 제외 줄은 뺀다). */
+  /** 가격 없는 구매 줄(사급 · NC · 제외 줄은 뺀다). */
   unpriced: SmtPartsBomLine[];
   /** 가격 없는 줄 가운데 — BOM 에 후보가 있는 줄 · 후보도 없는 줄 · BOM 에서는 이미 가격이 붙은 줄(견적서를 만든 뒤 고른 것). */
   withCandidates: number;
@@ -254,7 +299,7 @@ export function readSmtPartsBom(
         original: original !== null && original !== name ? original : null,
       });
     }
-    if (line.mount === 'NC' || line.match === 'EXCLUDED' || asNumber(line.amount) !== null) return;
+    if (line.mount === 'NC' || line.match === 'EXCLUDED' || line.supply === 'CUSTOMER' || asNumber(line.amount) !== null) return;
     unpriced.push({
       line: index,
       refs: refsOf(line.refs),

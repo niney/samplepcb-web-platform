@@ -6,6 +6,7 @@ import type {
 } from '@sp/api-contract';
 import { asBomPartnerCurrency } from './bom-fx';
 import {
+  RfqQuoteClosedError,
   diffSendRfqs,
   filterScopeForRfq,
   loadChildRfqViewsByParent,
@@ -159,6 +160,11 @@ export const sendMdChildRfqs = async (
     const unique = [...new Set(requested)];
     childRequested = iGotAll && unique.length === myIds.length ? null : unique;
   }
-  const diff = await diffSendRfqs(rfq.quoteId, partnerIds, childRequested, rfq.partnerId);
-  return { ok: true, diff, itemCount: childRequested === null ? myScope.length : childRequested.length };
+  try {
+    const diff = await diffSendRfqs(rfq.quoteId, partnerIds, childRequested, rfq.partnerId);
+    return { ok: true, diff, itemCount: childRequested === null ? myScope.length : childRequested.length };
+  } catch (e) {
+    if (e instanceof RfqQuoteClosedError) return { ok: false, error: 'RFQ_CLOSED' };
+    throw e;
+  }
 };

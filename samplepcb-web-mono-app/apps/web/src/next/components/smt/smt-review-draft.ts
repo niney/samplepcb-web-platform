@@ -11,6 +11,7 @@ import {
   smartsmtPartsGap,
   smartsmtPartsGapText,
   smartsmtPartsQtyMismatch,
+  smartsmtPcbLeadTime,
   smtSetMismatchText,
   smtStaleKinds,
   smtStaleText,
@@ -23,6 +24,7 @@ import {
 } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
 import { smtBlockNames } from './smt-badges';
+import { smtOldPartsText } from './smt-parts';
 import { smtPcbSpecLabel } from './smt-pcb';
 import {
   parseSheetAmount,
@@ -212,6 +214,23 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
   /** 지금 견적과 달라진 진행 건이 금액을 정하고 있다(§29.5) — 확정을 막는 까닭(서버와 같은 판정). */
   const staleKinds = computed(() => (locked.value ? [] : smtStaleKinds(source.parts?.() ?? [], tracks.value)));
   const staleText = computed(() => (staleKinds.value.length === 0 ? '' : smtStaleText(staleKinds.value)));
+  /** 진행 건이 고른 부품이 옛 수량 때의 것이다(§31.3, 서버의 판정) — 막지 않는다. 부품 금액을 진행 건에서 확정하면 사라진다. */
+  const oldPartsText = computed(() => {
+    // 지난 견적(이력)을 볼 때는 말하지 않는다 — 진행 건은 의뢰의 지금 견적의 것이고, 그때는 트랙의 금액이 오지 않는다.
+    const pending = !locked.value && tracks.value.some((row) => row.kind === 'parts' && row.state === 'pending');
+    const old = pending ? (source.parts?.().find((part) => part.kind === 'parts')?.oldParts ?? null) : null;
+    if (old === null) return '';
+    return `${smtOldPartsText(old)} — ${old.changedLines === null ? '스마트 BOM 진행 건에서 부품과 금액을 확인해 주세요' : '「주요 내용」의 부품에서 [다시 만들기]를 누르면 그 부품으로 바뀝니다'}`;
+  });
+  /** 고객이 급행 제작기간을 골랐다(§31) — SmartSMT 는 표준 가격만 계산한다. 급행 금액을 넣었는지는 담당자만 알아 막지 않고, 확정할 때까지 알린다. */
+  const leadTimeText = computed(() => {
+    const lead = smartsmtPcbLeadTime(envelope.value);
+    if (locked.value || lead?.urgent !== true || (review.value?.status === 'confirmed' && !dirty.value)) return '';
+    const track = tracks.value.find((row) => row.kind === 'pcb' && row.state !== 'unlinked');
+    const next =
+      track === undefined ? '견적서 표의 PCB 금액에 급행 금액을 넣어 주세요' : track.state === 'confirmed' ? 'PCB 확정가가 급행 금액인지 확인해 주세요' : 'PCB 진행 건에서 급행 금액으로 확정해 주세요';
+    return `고객이 급행 PCB 제작기간(${String(lead.days)}일)을 골랐습니다. SmartSMT 의 PCB 금액은 표준 가격입니다 — ${next}`;
+  });
   const partsCase = computed(() => source.partsCase?.() ?? null);
   /** 그 블록은 트랙이 정하는가 — 입력칸을 잠근다. */
   const isTrackedBlock = (name: string): boolean => name in trackAmounts.value;
@@ -383,6 +402,8 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
     isTrackedLine,
     dirty,
     setMismatchText,
+    oldPartsText,
+    leadTimeText,
     staleKinds,
     staleText,
     partsGapText,

@@ -1,4 +1,4 @@
-import { readSmartsmtPcbSpec, readSmartsmtPcbSpecSource } from '@sp/api-contract';
+import { readSmartsmtPcbSpec, readSmartsmtPcbSpecSource, smartsmtPcbLeadTime, type SmartsmtPcbLeadTime } from '@sp/api-contract';
 import { pcbSpecValueLabel } from '@/lib/pcb-spec';
 import { asArray, asNumber, asRecord, asText, isRecord, rawText } from './smt-envelope';
 import { smtSourceNote, type SmtSourceNote } from './smt-source';
@@ -11,7 +11,7 @@ import { smtSourceNote, type SmtSourceNote } from './smt-source';
 // 칸 이름은 **거버 앱의 상태 키**(kindpcb · edgerail · goldfingers · traceSpace(mm) · maxWidth …)라 우리 사양 사전(pcb-spec.ts,
 // 프로젝트 저장 키)과 다르다. 칸 이름 · 순서는 smteyes 카드의 고정 20칸을 따르고(Advance 여도 같은 20칸 — 거버 세트와 다르다),
 // 값 표시명은 smteyes 가 바꿔 보이는 것(녹색 · No)만 우리 사전에서 빌린다. 나머지는 받은 글자 그대로.
-// 세트 밖의 칸도 버리지 않는다 — 뒤에 원래 키 이름으로 붙인다.
+// 세트 밖의 칸도 버리지 않는다 — 뒤에 원래 키 이름으로 붙인다. 고객이 고른 제작기간(header.pcb_lead_time, §31)은 맨 끝에 선다.
 
 export interface SmtPcbSpecField {
   /** 견적서의 칸 이름(여럿이면 · 로) — 툴팁으로 원문과 맞춰 보게 한다. */
@@ -57,9 +57,11 @@ export interface SmtPcbView {
   /** 사양을 어디서 읽었나 — 고객이 보낸 사양(pcb_spec_inputs) · 가격을 물은 값(price_inputs) · 가격에 쓴 값(pcb_spec) · 없음. */
   specSource: 'pcb_spec_inputs' | 'price_inputs' | 'pcb_spec' | null;
   spec: SmtPcbSpecField[];
+  /** 고객이 고른 제작기간(§31) — 오지 않았으면 null. */
+  leadTime: SmartsmtPcbLeadTime | null;
   /** GerberEye 가 잰 값 — 금액이 나온 견적에만 온다. */
   measured: SmtPcbMeasured | null;
-  /** 관리자가 볼 어긋남(층수 ↔ 측정 구리층, 가격을 물은 값 ↔ 사양, 사양 수량 ↔ 가격 수량). */
+  /** 관리자가 볼 어긋남(층수 ↔ 측정 구리층, 가격을 물은 값 ↔ 사양, 사양 수량 ↔ 가격 수량)과 급행 제작기간. */
   warnings: string[];
   /** 제조 파일 묶음(header.files 의 gerber_archive) 이름. */
   gerberFile: string | null;
@@ -170,6 +172,9 @@ function readSpecFields(spec: Readonly<Record<string, unknown>>, sent: Readonly<
   return out;
 }
 
+/** 제작기간 — '8일' · 급행이면 '3일 · 급행'. */
+export const smtLeadTimeText = ({ days, urgent }: SmartsmtPcbLeadTime): string => `${String(days)}일${urgent ? ' · 급행' : ''}`;
+
 const firstText = (spec: Readonly<Record<string, unknown>>, keys: readonly string[]): string | null => {
   for (const key of keys) {
     if (!isEmpty(spec[key])) return rawText(spec[key]);
@@ -242,6 +247,8 @@ export function readSmtPcb(envelope: Readonly<Record<string, unknown>>): SmtPcbV
       : null;
 
   const warnings: string[] = [];
+  const ordered = pcb.included !== false && reason !== 'NOT_ORDERED';
+  const leadTime = ordered ? smartsmtPcbLeadTime(envelope) : null;
   const layers = numberOf(spec.layers);
   const copperCount = measured?.copperCount ?? null;
   if (layers !== null && copperCount !== null && layers !== copperCount) {
@@ -258,11 +265,14 @@ export function readSmtPcb(envelope: Readonly<Record<string, unknown>>): SmtPcbV
   if (specQty !== null && qty !== null && specQty !== qty) {
     warnings.push(`사양 수량 ${String(specQty)}장 ↔ PCB 가격 수량 ${String(qty)}장`);
   }
+  if (leadTime?.urgent === true) {
+    warnings.push(`고객이 급행 제작기간(${String(leadTime.days)}일)을 골랐습니다 — SmartSMT 의 PCB 금액은 표준 가격이라 급행 금액은 담당자가 정합니다.`);
+  }
 
   const gerber = asArray(header.files).find((file) => isRecord(file) && file.part === 'gerber_archive');
 
   return {
-    ordered: pcb.included !== false && reason !== 'NOT_ORDERED',
+    ordered,
     kind: firstText(spec, ['currentKind']),
     summary: summaryOf(spec),
     qty,
@@ -276,7 +286,11 @@ export function readSmtPcb(envelope: Readonly<Record<string, unknown>>): SmtPcbV
     valuation: asText(pcb.valuation),
     priceBasis: asText(detail.price_basis),
     specSource,
-    spec: readSpecFields(spec, sent),
+    spec: [
+      ...readSpecFields(spec, sent),
+      ...(leadTime === null ? [] : [{ key: 'pcb_lead_time', label: '제작기간', value: smtLeadTimeText(leadTime), raw: rawText(asRecord(header.pcb_lead_time)), sent: null }]),
+    ],
+    leadTime,
     measured,
     warnings,
     gerberFile: asText(asRecord(gerber).name),

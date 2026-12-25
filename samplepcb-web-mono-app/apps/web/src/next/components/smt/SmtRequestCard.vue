@@ -5,6 +5,7 @@ import { Badge } from '@/next/components/ui/badge';
 import SectionCard from '@/next/components/common/SectionCard.vue';
 import SmtSupplyCell from './SmtSupplyCell.vue';
 import { smtMemberBadge } from './smt-badges';
+import { smtLeadTimeText } from './smt-pcb';
 import { readSmtRequest, type SmtRequestFact } from './smt-request';
 
 // 「고객 요청」 카드 — 견적 상세 맨 위에서 누가 · 얼마나 · 언제까지 · 무엇을 시켰는지 한눈에 보인다(docs/SMARTSMT_INTEGRATION.md §17).
@@ -46,6 +47,8 @@ const brief = computed(() => [
   { key: 'quantity', label: '수량', value: request.value.quantity.value },
   { key: 'due', label: '희망 납기', value: [request.value.due.value, props.dueNote ?? ''].filter((text) => text !== '').join(' ') },
   { key: 'assembly', label: '조립', value: request.value.assembly.value },
+  // 급행만 — PCB 를 발주할 때 납기로 적어야 한다(§31).
+  ...(request.value.pcbLeadTime?.urgent === true ? [{ key: 'pcbLead', label: 'PCB 제작기간', value: smtLeadTimeText(request.value.pcbLeadTime) }] : []),
 ]);
 const facts = computed(() => [
   company.value,
@@ -81,7 +84,10 @@ const facts = computed(() => [
       </div>
       <div v-for="field in request.options" :key="field.key" class="min-w-0" :data-testid="`smt-request-${field.key}`">
         <dt class="text-muted-foreground text-xs" :title="field.key">{{ field.label }}</dt>
-        <dd class="mt-0.5 font-medium break-words">{{ field.value }}</dd>
+        <dd class="mt-0.5 font-medium break-words">
+          {{ field.value }}
+          <Badge v-if="field.key === 'pcb_lead_time' && request.pcbLeadTime?.urgent === true" variant="danger" title="표준보다 빠른 제작기간입니다 — SmartSMT 의 PCB 금액은 표준 가격입니다">급행</Badge>
+        </dd>
       </div>
     </dl>
     <dl v-if="request.notes.length > 0" class="flex flex-col gap-3 border-t pt-3 text-sm" data-testid="smt-request-notes">

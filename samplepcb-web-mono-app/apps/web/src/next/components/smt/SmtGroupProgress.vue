@@ -9,6 +9,7 @@ import SmtSuppliedRow from './SmtSuppliedRow.vue';
 import { smtDateTime } from './smt-format';
 import type { SmtFulfillment } from './smt-fulfillment';
 import type { SmtOrderGroupKey } from './smt-order-items';
+import { smtOldPartsBadge, smtOldPartsText } from './smt-parts';
 import { smtEventTitle } from './smt-production';
 
 // 「주요 내용」 묶음의 진행 줄 — 그 묶음의 일이 지금 어디까지 왔고 다음에 무엇을 하는가(docs/SMARTSMT_INTEGRATION.md §18).
@@ -35,9 +36,13 @@ const historyOpen = ref(false);
         <Badge v-if="row.part.received" variant="success" data-testid="smt-part-received">입고 완료</Badge>
         <!-- 새 견적이 와서 이 파트의 내용이 Case 를 만든 견적과 달라졌다(§13.8) — Case 에서 맞추거나 다시 만든다. -->
         <Badge v-if="row.part.stale" variant="warning" data-testid="smt-part-stale">새 견적과 다름</Badge>
+        <!-- 고른 부품이 옛 수량 때의 것일 수 있다(§31.3) — SmartSMT 가 새 수량으로 다시 고른 것이 있으면 다시 만들어 가져온다. -->
+        <Badge v-else-if="row.part.oldParts !== null" variant="warning" :title="smtOldPartsText(row.part.oldParts)" data-testid="smt-part-old">
+          {{ smtOldPartsBadge(row.part.oldParts) }}
+        </Badge>
         <span class="text-muted-foreground min-w-40 flex-1" data-testid="smt-part-summary">{{ row.part.summary ?? '' }}</span>
         <Button
-          v-if="row.part.stale"
+          v-if="row.part.stale || (row.part.oldParts?.changedLines ?? null) !== null"
           variant="ghost"
           size="xs"
           :disabled="progress.creating"
