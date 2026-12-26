@@ -7,10 +7,12 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import logging
 from threading import Lock
 import time
 
 from fastapi.testclient import TestClient
+import httpx
 
 from parts_engine_app.config import Config
 from parts_engine_app.jobs import (
@@ -41,6 +43,7 @@ from supplier_search_engine.models import (
 )
 from supplier_search_engine.planner import QueryPlanner
 from supplier_search_engine.service import SearchService
+from supplier_search_engine.suppliers import MouserClient
 
 _CSV = (
     "No,Part Number,Manufacturer,Qty,Reference\n"
@@ -75,6 +78,32 @@ def _await_completed(client: TestClient, job_id: str, timeout: float = 30.0) -> 
             return body
         time.sleep(0.05)
     raise AssertionError("job did not finish in time")
+
+
+async def test_supplier_key_in_the_address_is_not_logged(tmp_path, caplog):
+    """마우저는 키를 주소에 싣는다 — httpx 가 요청마다 남기는 주소 줄로 키가 새면 안 된다."""
+
+    addresses: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        addresses.append(str(request.url))
+        return httpx.Response(200, json={"SearchResults": {"Parts": []}})
+
+    _client(tmp_path)
+    caplog.set_level(logging.INFO)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        await MouserClient(api_key="key-that-must-stay-secret", client=http).fetch(
+            PlannedQuery(
+                component_id="component-1",
+                mode=SearchMode.IDENTITY,
+                part_number="ABC123",
+                keywords="ABC123",
+            )
+        )
+
+    assert addresses
+    assert all("key-that-must-stay-secret" in address for address in addresses)
+    assert "key-that-must-stay-secret" not in caplog.text
 
 
 def test_health(tmp_path):

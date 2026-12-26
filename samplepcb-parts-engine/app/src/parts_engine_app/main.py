@@ -16,6 +16,9 @@ load_dotenv()
 
 def create_app(config: Config | None = None) -> FastAPI:
     logging.basicConfig(level=logging.INFO)
+    # httpx 는 요청마다 주소 전체를 INFO 로 남긴다. 마우저는 API 키를 주소(?apiKey=)에 싣기 때문에
+    # 키가 로그에 그대로 남는다. 어떤 조회를 했는지는 판매처별 search_attempts 로 본다.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     app = FastAPI(
         title="samplepcb-parts-engine",
         description="PCB 부품 BOM 추출 + 공급사 검색 엔진 (sp-engine)",
