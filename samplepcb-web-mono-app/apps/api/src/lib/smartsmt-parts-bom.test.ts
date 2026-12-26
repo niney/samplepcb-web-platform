@@ -134,7 +134,14 @@ beforeEach(() => {
 
 describe('readSmtPartsRef — 부품 블록의 BOM 견적 번호', () => {
   it('quote_ref 와 부품 줄의 REF 를 읽는다', () => {
-    expect(refOf()).toEqual({ quoteRef: '1740', lineRefs: [['R1'], ['C1'], ['U1'], ['J1'], ['R9', 'R10', 'R11', 'R12']] });
+    expect(refOf()).toEqual({ quoteRef: '1740', lineRefs: [['R1'], ['C1'], ['U1'], ['J1'], ['R9', 'R10', 'R11', 'R12']], anyVendorRows: new Set() });
+  });
+
+  it('고객이 「Any Vendor」로 바꾼 줄은 행 번호로 기억한다', () => {
+    const sent = envelope('1740') as { quote: { integrated: { blocks: { block: string; detail: { lines: Record<string, unknown>[] } }[] } } };
+    const lines = sent.quote.integrated.blocks.find((block) => block.block === 'PARTS')?.detail.lines ?? [];
+    for (const [index, line] of lines.entries()) Object.assign(line, { row_idx: index, any_vendor_agreed: index === 1 });
+    expect([...(readSmtPartsRef(sent)?.anyVendorRows ?? [])]).toEqual([1]);
   });
 
   it('번호가 없거나 부품 블록이 없으면 null', () => {
@@ -145,6 +152,18 @@ describe('readSmtPartsRef — 부품 블록의 BOM 견적 번호', () => {
 });
 
 describe('buildSmtPartsBom — 연결 상태와 줄별 요약', () => {
+  it('「Any Vendor」로 바뀐 줄은 진행 건과 같은 기준으로 확인 대상이다(§32)', () => {
+    const picked = { matchStatus: 'manual', selectionSource: 'customer', matchEvidence: { ...reviewEvidence, procurementUnavailabilityReason: null } };
+    const rows = (anyVendorRows: ReadonlySet<number>) => {
+      const quote = bomQuote();
+      const items = quote.items.map((row) => (row.rowIdx === 1 ? { ...row, ...picked } : row)) as SmtPartsBomQuote['items'];
+      return buildSmtPartsBom({ ...refOf(), anyVendorRows }, { ...quote, items }).rows[1];
+    };
+    expect(rows(new Set())?.attention.reasons).not.toContain('bulk_vendor_choice');
+    expect(rows(new Set([1]))).toMatchObject({ attention: { kind: 'technical' }, review: { required: true, completed: false } });
+    expect(rows(new Set([1]))?.attention.reasons).toContain('bulk_vendor_choice');
+  });
+
   it('서비스 계정의 견적이고 줄이 맞으면 linked — 줄 순서대로 BOM 행의 요약', () => {
     const result = buildSmtPartsBom(refOf(), bomQuote());
     expect(result.state).toBe('linked');
@@ -247,7 +266,7 @@ describe('buildSmtPartsBom — 연결 상태와 줄별 요약', () => {
   });
 
   it('부품 줄이 없는 옛 견적서는 견적만 잇는다', () => {
-    const result = buildSmtPartsBom({ quoteRef: '1442', lineRefs: [] }, bomQuote({ id: 1442n }));
+    const result = buildSmtPartsBom({ quoteRef: '1442', lineRefs: [], anyVendorRows: new Set() }, bomQuote({ id: 1442n }));
     expect(result).toMatchObject({ quoteRef: '1442', state: 'linked', bom: { id: '1442', itemCount: 5 }, rows: [] });
   });
 });

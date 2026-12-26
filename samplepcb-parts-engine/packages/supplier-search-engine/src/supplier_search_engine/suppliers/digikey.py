@@ -23,7 +23,12 @@ from ..models import (
     SupplierOffer,
     SupplierProduct,
 )
-from ..normalization import normalize_package, normalized_specs_from_parameters, normalized_specs_from_text
+from ..normalization import (
+    compact_mpn,
+    normalize_package,
+    normalized_specs_from_parameters,
+    normalized_specs_from_text,
+)
 from ..pricing import valid_price_break
 from ..supplier_query import (
     is_ferrite_bead_query,
@@ -33,6 +38,9 @@ from ..supplier_query import (
 from .base import SupplierClient
 
 
+SUBSTITUTION_STRATEGY = "supplier_substitutions"
+SUBSTITUTE_DETAILS_STRATEGY = "substitute_details"
+_SUBSTITUTE_LIMIT = 3
 _CATEGORY_IDS = {"resistor": "2", "capacitor": "3", "inductor": "4"}
 _PRIMARY_REQUIREMENTS = {
     "resistor": "resistance_ohm",
@@ -79,7 +87,7 @@ class DigiKeyClient(SupplierClient):
     def cache_payload(self, query: PlannedQuery) -> dict[str, Any]:
         payload = super().cache_payload(query)
         if query.mode == SearchMode.IDENTITY and query.part_number:
-            payload["strategy"] = "product-details-substitutions-v3"
+            payload["strategy"] = "product-details-substitutions-v4"
         elif query.mode == SearchMode.PARAMETRIC and self._primary_requirement(query):
             payload.update(
                 {
@@ -105,7 +113,10 @@ class DigiKeyClient(SupplierClient):
         return 1
 
     def retry_worst_case_api_calls(self, query: PlannedQuery) -> int:
-        if query.mode in {SearchMode.IDENTITY, SearchMode.PARAMETRIC}:
+        if query.mode == SearchMode.IDENTITY:
+            # 단종 · 품절이면 대체품 목록과 대체품마다의 상품 조회가 더해진다.
+            return 3 * (2 + _SUBSTITUTE_LIMIT)
+        if query.mode == SearchMode.PARAMETRIC:
             return 6
         return 3
 
@@ -339,7 +350,7 @@ class DigiKeyClient(SupplierClient):
         substitutes = (substitutions.payload or {}).get("ProductSubstitutes")
         substitutions = self.traced_response(
             substitutions,
-            strategy="supplier_substitutions",
+            strategy=SUBSTITUTION_STRATEGY,
             query=lookup_number,
             result_count=sum(1 for item in substitutes or [] if isinstance(item, dict)),
             fallback_reason=fallback_reason,
@@ -350,6 +361,8 @@ class DigiKeyClient(SupplierClient):
         original_mpn = str(product.get("ManufacturerProductNumber") or query.part_number or "").strip()
         replacements: list[dict[str, Any]] = []
         seen: set[str] = set()
+        detail_attempts: list[RawSupplierResponse] = []
+        details_available = True
         for substitute in substitutes:
             if not isinstance(substitute, dict):
                 continue
@@ -358,36 +371,31 @@ class DigiKeyClient(SupplierClient):
             if not mpn or normalized == original_mpn.casefold() or normalized in seen:
                 continue
             seen.add(normalized)
-            manufacturer = substitute.get("Manufacturer")
-            description = substitute.get("Description")
-            variation = {
-                "DigiKeyProductNumber": substitute.get("DigiKeyProductNumber"),
-                "QuantityAvailableforPackageType": substitute.get("QuantityAvailable"),
-                "StandardPricing": [
-                    {
-                        "BreakQuantity": 1,
-                        "UnitPrice": substitute.get("UnitPrice"),
-                    }
-                ],
-            }
+            detailed: dict[str, Any] | None = None
+            if details_available:
+                try:
+                    attempt = await self._substitute_details(
+                        substitute, mpn, headers, reserve_call
+                    )
+                except SupplierCallBudgetExceeded:
+                    # 남은 호출이 없으면 값은 비워 두고 후보만 남긴다.
+                    details_available = False
+                else:
+                    detail_attempts.append(attempt)
+                    detailed = self._matching_product(attempt, mpn)
             replacements.append(
                 {
-                    "_SupplierProductId": substitute.get("DigiKeyProductNumber"),
+                    **(
+                        detailed
+                        if detailed is not None
+                        else self._substitute_without_price(substitute, mpn)
+                    ),
                     "_ReplacementForMpn": original_mpn,
                     "_ReplacementSource": ReplacementSource.DIGIKEY_SUBSTITUTION.value,
                     "_ReplacementType": substitute.get("SubstituteType"),
-                    "ManufacturerProductNumber": mpn,
-                    "Manufacturer": manufacturer,
-                    "Description": (
-                        description
-                        if isinstance(description, dict)
-                        else {"ProductDescription": description}
-                    ),
-                    "ProductUrl": substitute.get("ProductUrl"),
-                    "ProductVariations": [variation],
                 }
             )
-            if len(replacements) >= 3:
+            if len(replacements) >= _SUBSTITUTE_LIMIT:
                 break
 
         payload = dict(exact.payload or {})
@@ -395,14 +403,95 @@ class DigiKeyClient(SupplierClient):
         return exact.model_copy(
             update={
                 "payload": payload,
-                "latency_ms": exact.latency_ms + substitutions.latency_ms,
+                "latency_ms": exact.latency_ms
+                + substitutions.latency_ms
+                + sum(attempt.latency_ms for attempt in detail_attempts),
                 "http_attempt_count": (
-                    exact.http_attempt_count + substitutions.http_attempt_count
+                    exact.http_attempt_count
+                    + substitutions.http_attempt_count
+                    + sum(attempt.http_attempt_count for attempt in detail_attempts)
                 ),
-                "request_trace": [*exact.request_trace, *substitutions.request_trace],
+                "request_trace": [
+                    *exact.request_trace,
+                    *substitutions.request_trace,
+                    *(
+                        trace
+                        for attempt in detail_attempts
+                        for trace in attempt.request_trace
+                    ),
+                ],
             },
             deep=True,
         )
+
+    async def _substitute_details(
+        self,
+        substitute: dict[str, Any],
+        mpn: str,
+        headers: dict[str, str],
+        reserve_call: Callable[[], Awaitable[None]] | None,
+    ) -> RawSupplierResponse:
+        """대체품을 보통 상품으로 다시 조회한다.
+
+        대체품 목록의 UnitPrice 는 원화로 요청해도 달러이고 한 개를 살 때 값이며, 최소 수량과
+        수량별 단가가 없다. 그대로 쓰면 줄 금액이 몇백 분의 일이 되고, 환율만 곱하면 수량이
+        많을 때 몇십 배가 된다.
+        """
+
+        lookup_number = str(substitute.get("DigiKeyProductNumber") or "").strip() or mpn
+        details = await self._request_json(
+            "GET",
+            f"{self.base_url}/products/v4/search/{quote(lookup_number, safe='')}/productdetails",
+            headers=headers,
+            params={},
+            reserve_call=reserve_call,
+        )
+        return self.traced_response(
+            details,
+            strategy=SUBSTITUTE_DETAILS_STRATEGY,
+            query=lookup_number,
+            result_count=self._product_count(details),
+            fallback_reason="substitute_price_required",
+        )
+
+    @staticmethod
+    def _matching_product(
+        details: RawSupplierResponse, mpn: str
+    ) -> dict[str, Any] | None:
+        product = (details.payload or {}).get("Product") if details.ok else None
+        if not isinstance(product, dict):
+            return None
+        return (
+            product
+            if compact_mpn(product.get("ManufacturerProductNumber")) == compact_mpn(mpn)
+            else None
+        )
+
+    @staticmethod
+    def _substitute_without_price(
+        substitute: dict[str, Any], mpn: str
+    ) -> dict[str, Any]:
+        description = substitute.get("Description")
+        return {
+            "_SupplierProductId": substitute.get("DigiKeyProductNumber"),
+            "ManufacturerProductNumber": mpn,
+            "Manufacturer": substitute.get("Manufacturer"),
+            "Description": (
+                description
+                if isinstance(description, dict)
+                else {"ProductDescription": description}
+            ),
+            "ProductUrl": substitute.get("ProductUrl"),
+            "ProductVariations": [
+                {
+                    "DigiKeyProductNumber": substitute.get("DigiKeyProductNumber"),
+                    "QuantityAvailableforPackageType": substitute.get(
+                        "QuantityAvailable"
+                    ),
+                    "StandardPricing": [],
+                }
+            ],
+        }
 
     @staticmethod
     def _needs_substitution_lookup(product: dict[str, Any]) -> bool:

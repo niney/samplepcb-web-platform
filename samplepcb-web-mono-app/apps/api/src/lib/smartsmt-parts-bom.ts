@@ -1,10 +1,11 @@
 import type { FastifyBaseLogger } from 'fastify';
-import { SMARTSMT_PARTS_BLOCK, type AdminSmtPartsBomRowType, type AdminSmtPartsBomType } from '@sp/api-contract';
+import { SMARTSMT_PARTS_BLOCK, type AdminSmtPartsBomRowType, type AdminSmtPartsBomType, type BomQuoteItemType } from '@sp/api-contract';
 import { bomQuoteAdminAttention, isBomQuoteAdminEditable } from '@sp/utils';
 import { loadBomQuoteItemReviewStates } from './bom-admin-review';
 import { filterActiveQuoteItems, toItemDto, type QuoteItemRow, type QuoteSheetRow } from './bom-quote';
 import { prisma } from './prisma';
 import { isServiceMbId } from './service-actor';
+import { smtEnvelopePartLines } from './smartsmt-parts-lines';
 
 // SMT 견적의 부품 블록 ↔ 우리 BOM 견적(docs/SMARTSMT_INTEGRATION.md §12.17).
 //
@@ -26,6 +27,8 @@ export interface SmtPartsRef {
   quoteRef: string;
   /** 부품 줄마다의 REF — 부품 줄이 없는 옛 견적서(판 10 까지)는 빈 배열. */
   lineRefs: string[][];
+  /** 고객이 「Any Vendor」로 바꾼 줄의 행 번호 — 진행 건과 같은 기준으로 확인 대상을 가린다(§32). */
+  anyVendorRows: ReadonlySet<number>;
 }
 
 /** 견적서의 부품 블록에서 BOM 견적 번호와 부품 줄의 REF 를 읽는다. 블록이나 번호가 없으면 null. */
@@ -39,7 +42,8 @@ export function readSmtPartsRef(envelope: Readonly<JsonRecord>): SmtPartsRef | n
   if (quoteRef === '') return null;
   const detail = isRecord(block.detail) ? block.detail : {};
   const lines = Array.isArray(detail.lines) ? detail.lines.filter(isRecord) : [];
-  return { quoteRef, lineRefs: lines.map((line) => refsOf(line.refs)) };
+  const anyVendorRows = new Set([...smtEnvelopePartLines(envelope).values()].filter((line) => line.anyVendorAgreed).map((line) => line.rowIdx));
+  return { quoteRef, lineRefs: lines.map((line) => refsOf(line.refs)), anyVendorRows };
 }
 
 export interface SmtPartsBomQuote {
@@ -67,8 +71,14 @@ const sameRefs = (a: readonly string[], b: readonly string[]): boolean => a.leng
 /** 행마다의 관리자 품목 확인 상태(행 번호 → 상태) — 없으면 확인 기록이 없는 것으로 본다. */
 export type SmtPartsBomReviews = ReadonlyMap<string, { required: boolean; completed: boolean; stale: boolean }>;
 
-function toRow(row: QuoteItemRow, line: number, reviews: SmtPartsBomReviews): AdminSmtPartsBomRowType {
+/** BOM 견적의 행 — 「Any Vendor」로 바뀐 줄이면 진행 건에 옮길 때와 같은 표시를 단다. */
+const itemOf = (ref: SmtPartsRef, row: QuoteItemRow): BomQuoteItemType => {
   const item = toItemDto(row);
+  return ref.anyVendorRows.has(row.rowIdx) ? { ...item, sourceRow: { ...item.sourceRow, anyVendorAgreed: true } } : item;
+};
+
+function toRow(ref: SmtPartsRef, row: QuoteItemRow, line: number, reviews: SmtPartsBomReviews): AdminSmtPartsBomRowType {
+  const item = itemOf(ref, row);
   const offer = item.selectedOffer;
   const attention = bomQuoteAdminAttention(item);
   const review = reviews.get(item.id);
@@ -128,7 +138,7 @@ export function buildSmtPartsBom(
       return mine.length === 0 || theirs.length === 0 || sameRefs(mine, theirs);
     });
   if (!aligned) return { quoteRef: ref.quoteRef, state: 'line_mismatch', bom, rows: [] };
-  return { quoteRef: ref.quoteRef, state: 'linked', bom, rows: items.map((row, index) => toRow(row, index, reviews)) };
+  return { quoteRef: ref.quoteRef, state: 'linked', bom, rows: items.map((row, index) => toRow(ref, row, index, reviews)) };
 }
 
 /** 견적서의 부품 블록이 가리키는 BOM 견적 — 번호가 없으면 null. 읽기에 실패해도 화면은 뜨게 null. */
@@ -145,7 +155,7 @@ export async function readSmtPartsBom(envelope: Readonly<JsonRecord>, log: Fasti
     if (quote === null || !isServiceMbId(quote.mbId)) return buildSmtPartsBom(ref, quote);
     // 관리자 품목 확인 기록 — 관리자 BOM 상세와 같은 조회(행이 바뀌면 이전 확인은 stale).
     const active = filterActiveQuoteItems(quote.items, quote.sheets);
-    const reviews = await loadBomQuoteItemReviewStates(active, active.map((row) => toItemDto(row)));
+    const reviews = await loadBomQuoteItemReviewStates(active, active.map((row) => itemOf(ref, row)));
     return buildSmtPartsBom(ref, quote, reviews);
   } catch (err) {
     log.warn({ err, quoteRef: ref.quoteRef }, 'smartsmt: 부품 블록의 BOM 견적을 읽지 못했습니다');

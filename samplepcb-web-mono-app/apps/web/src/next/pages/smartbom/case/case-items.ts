@@ -13,6 +13,7 @@ import type {
 } from '@sp/api-contract';
 import {
   bomQuoteAdminAttention,
+  bomQuoteLowerPriceAlternative,
   isBomQuoteAdminEditable,
   neededQty,
   type BomQuoteAdminAttention,
@@ -26,6 +27,7 @@ import {
   useSelectAdminBomQuoteItem,
 } from '@/admin/useAdminBomQuotes';
 import { useAdminBomQuotePartnerStock } from '@/admin/useAdminBomRfqs';
+import { lowerPriceAlternativeText } from '@/next/components/bom/candidate/labels';
 import { confirmDialog } from '@/next/lib/dialog';
 import type { BadgeVariant } from '@/next/components/common/badge-types';
 import type { CaseCore } from './case-core';
@@ -815,7 +817,12 @@ export function useCaseItems(core: CaseCore) {
   });
 
   function adminAttentionTitle(view: AdminItemView): string {
-    const reasons = view.attention.reasons.map((reason) => ADMIN_ATTENTION_REASON_LABEL[reason]);
+    const lowerPrice = bomQuoteLowerPriceAlternative(view.item);
+    const reasons = view.attention.reasons.map((reason) =>
+      reason === 'lower_price_available' && lowerPrice !== null
+        ? `${ADMIN_ATTENTION_REASON_LABEL[reason]} — ${lowerPriceAlternativeText(lowerPrice, view.item.lineTotalKrw)}`
+        : ADMIN_ATTENTION_REASON_LABEL[reason],
+    );
     if (view.item.adminReview.stale) reasons.unshift('품목 변경으로 이전 확인 무효');
     if (view.item.adminReview.completed && view.item.adminReview.reviewedBy !== null) {
       reasons.unshift(`확인: ${view.item.adminReview.reviewedBy}`);

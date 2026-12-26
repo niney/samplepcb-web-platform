@@ -12,6 +12,7 @@ from .models import (
     CatalogSupplier,
     CandidateMatch,
     ComponentProcurementDecision,
+    LowerPriceNotice,
     OfferKeyVersion,
     OfferKind,
     OfferProcurementDecision,
@@ -33,9 +34,25 @@ from .models import (
     SupplierOffer,
     SupplierProduct,
 )
+from .replacements import (
+    original_candidates,
+    primary_value_unconfirmed,
+    replacement_selectable,
+    substitute_price_unverified,
+)
 
 
 CURRENT_OFFER_KEY_VERSION: OfferKeyVersion = "supplier-offer-key-v2"
+
+# 양산에서 릴을 고르느라 더 내도 되는 한도. 가장 싼 조건보다 이 비율 안이거나 이 금액 안이면 릴을
+# 고른다. 금액 쪽은 값싼 부품이 몇백 원 차이로 릴을 잃지 않게 하려는 것이라 원화에만 둔다.
+_REEL_PREMIUM_RATIO = Decimal("0.10")
+_REEL_PREMIUM_AMOUNT = {"KRW": Decimal("3000")}
+
+# 확인된 조건이 모두 같고 수명 정보만 없는 후보가 이보다 훨씬 싸면 담당자에게 알린다.
+# 부품은 바꾸지 않는다 — 수명을 모르는 부품으로 바꿀지는 사람이 정한다.
+_LOWER_PRICE_NOTICE_RATIO = Decimal("2")
+_LOWER_PRICE_NOTICE_AMOUNT = {"KRW": Decimal("50000")}
 _AUTOMATIC_SELECTION_EXCESS_REASON = "automatic_selection_excessive"
 _PRICE_OPTIMIZED_REQUIREMENT_KEYS = frozenset(
     {"resistance_ohm", "capacitance_f"}
@@ -55,8 +72,10 @@ _MISSING_SUPPLIER_IDENTIFIERS = frozenset(
 _CUSTOM_REEL_PATTERN = re.compile(r"\b(?:digi\s*reel|mouse\s*reel|mousereel)\b")
 _NON_REEL_PATTERN = re.compile(
     r"\b(?:cut\s*tape|cut\s*t\s*&?\s*r|bulk|tray|tube|bag|box)\b"
+    r"|컷\s*테이프|벌크|대량|트레이|튜브|봉지|박스|상자|스트립"
 )
-_REEL_PATTERN = re.compile(r"\breel\b")
+# 디지키는 한국어로 「테이프 및 릴(TR)」이라고 적는다.
+_REEL_PATTERN = re.compile(r"\breel\b|릴(?![가-힣])")
 
 
 class ProcurementReevaluationError(ValueError):
@@ -92,7 +111,7 @@ def _mass_packaging_rank(packaging: str | None) -> int:
     if not packaging:
         return 2
     normalized = unicodedata.normalize("NFKC", packaging).casefold()
-    normalized = re.sub(r"[^a-z0-9&]+", " ", normalized).strip()
+    normalized = re.sub(r"[^a-z0-9&가-힣]+", " ", normalized).strip()
     has_non_reel = _NON_REEL_PATTERN.search(normalized) is not None
     custom_reel = _CUSTOM_REEL_PATTERN.search(normalized) is not None
     has_reel = _REEL_PATTERN.search(normalized) is not None or custom_reel
@@ -108,18 +127,54 @@ def _packaging_preference_rank(
     return _mass_packaging_rank(packaging) if mode == ProcurementMode.MASS else 0
 
 
+def _reel_premium_accepted(
+    line_total: Decimal | None,
+    lowest_total: Decimal | None,
+    currency: str,
+) -> bool:
+    if line_total is None or lowest_total is None:
+        return False
+    premium = line_total - lowest_total
+    return premium <= lowest_total * _REEL_PREMIUM_RATIO or premium <= (
+        _REEL_PREMIUM_AMOUNT.get(currency, Decimal("0"))
+    )
+
+
+def _accepted_packaging_rank(
+    packaging: str | None,
+    mode: ProcurementMode,
+    line_total: Decimal | None,
+    lowest_total: Decimal | None,
+    currency: str,
+) -> int:
+    """릴 순위. 견주는 조건들 가운데 가장 싼 것보다 한도를 넘게 비싼 릴은 릴로 쳐주지 않는다."""
+
+    rank = _packaging_preference_rank(packaging, mode)
+    if (
+        mode == ProcurementMode.MASS
+        and rank < 2
+        and not _reel_premium_accepted(line_total, lowest_total, currency)
+    ):
+        return 2
+    return rank
+
+
 def _best_group_packaging_rank(
     entries: list[tuple[int, int, OfferProcurementDecision]],
     candidates: list[CandidateMatch],
-    mode: ProcurementMode,
+    policy: ProcurementPolicyInput,
+    lowest_total: Decimal | None,
 ) -> int:
     return min(
         (
-            _packaging_preference_rank(
+            _accepted_packaging_rank(
                 candidates[candidate_index].product.offers[offer_index].packaging,
-                mode,
+                policy.procurement_mode,
+                decision.line_total,
+                lowest_total,
+                policy.target_currency,
             )
-            for candidate_index, offer_index, _decision in entries
+            for candidate_index, offer_index, decision in entries
         ),
         default=2,
     )
@@ -605,7 +660,11 @@ def _offer_decision(
                     reasons.append("stock_short")
                 else:
                     reasons.append("stock_sufficient")
-            selected_break = _price_break(offer, order_quantity)
+            if substitute_price_unverified(candidate, offer):
+                reasons.append("substitute_price_unverified")
+                selected_break = None
+            else:
+                selected_break = _price_break(offer, order_quantity)
             if offer.invalid_price_break_count:
                 reasons.append("invalid_price")
             if selected_break is None:
@@ -692,13 +751,11 @@ def _dense_ranks(values: list[tuple[int, Any]]) -> dict[int, int]:
     return ranks
 
 
-def _application_group_sort_key(
+def _application_group_technical_key(
     candidates: list[CandidateMatch],
     group_key: tuple[str, str],
-    best_line_total: Decimal,
-    packaging_rank: int = 0,
 ) -> tuple[Any, ...]:
-    """Order by technical safety, optional packaging preference, then effective total."""
+    """Order fallback groups by technical safety only; purchasing terms break ties."""
 
     group = [
         candidate
@@ -750,9 +807,13 @@ def _application_group_sort_key(
         not value.endswith("_source_conflict") and value != "manufacturer_mismatch"
         for value in candidate.conflicts
     )
+    # 검토 후보인데 순위가 없으면 필수 조건을 다 확인하지 못한 것이다. 확인된 후보보다 뒤에 둔다.
+    unranked = (
+        2**31 if decision.selection_eligibility == SelectionEligibility.MANUAL_REVIEW else 0
+    )
     return (
         eligibility_order[decision.selection_eligibility],
-        decision.technical_review_rank or 0,
+        decision.technical_review_rank or unranked,
         relation_order[decision.match_relation.value],
         actual_conflicts,
         source_conflicts,
@@ -760,11 +821,6 @@ def _application_group_sort_key(
         -verification_ratio,
         -decision.verified_requirement_count,
         lifecycle_order[decision.lifecycle_state.value],
-        packaging_rank,
-        best_line_total,
-        _stable_token(candidate.product.manufacturer),
-        _stable_token(candidate.product.manufacturer_part_number),
-        group_key,
     )
 
 
@@ -834,10 +890,16 @@ def _price_optimization_enabled(
     query: PlannedQuery,
     candidate: CandidateMatch,
 ) -> bool:
-    """Limit cross-part price selection to safe R/C or manufacturer-free exact MPN."""
+    """Limit cross-part price selection to safe R/C or manufacturer-free exact MPN.
+
+    지정한 회사 것이 없어 다른 회사의 같은 품번을 쓸 때도, 남은 회사끼리는 조건이 같으므로
+    가격으로 고른다. 지정한 회사 것은 제조사 불일치가 없어 이들과 섞이지 않는다.
+    """
 
     decision = candidate.decision
-    if decision.match_relation.value == "exact" and not query.manufacturer:
+    if decision.match_relation.value == "exact" and (
+        not query.manufacturer or "manufacturer_mismatch" in candidate.conflicts
+    ):
         return True
     if decision.match_relation.value not in {"spec-compatible", "unresolved"}:
         return False
@@ -845,6 +907,49 @@ def _price_optimization_enabled(
         assessment.key in _PRICE_OPTIMIZED_REQUIREMENT_KEYS
         for assessment in decision.requirement_assessments
     )
+
+
+def _lower_price_notice(
+    query: PlannedQuery,
+    candidates: list[CandidateMatch],
+    decisions: dict[tuple[int, int], OfferProcurementDecision],
+    selected_entry: tuple[int, int],
+    policy: ProcurementPolicyInput,
+) -> LowerPriceNotice | None:
+    """확인된 조건이 모두 같은데 수명 정보가 없어 견주지 않은 훨씬 싼 후보를 찾는다."""
+
+    selected_candidate = candidates[selected_entry[0]]
+    selected_total = decisions[selected_entry].line_total
+    if (
+        selected_total is None
+        or selected_candidate.decision.lifecycle_state.value == "unknown"
+        or not _price_optimization_enabled(query, selected_candidate)
+    ):
+        return None
+    # 마지막 칸이 수명 상태다. 그것만 빼고 모두 같은 후보를 본다.
+    comparable_evidence = _technical_equivalence_band(selected_candidate)[:-1]
+    cheaper = min(
+        (
+            (decision.line_total, decision.offer_key or "")
+            for (ci, _oi), decision in decisions.items()
+            if decision.purchasable
+            and decision.line_total is not None
+            and _automatic_selection_allowed(decision)
+            and candidates[ci].decision.lifecycle_state.value == "unknown"
+            and _technical_equivalence_band(candidates[ci])[:-1] == comparable_evidence
+        ),
+        default=None,
+    )
+    if cheaper is None:
+        return None
+    line_total, offer_key = cheaper
+    if (
+        selected_total < line_total * _LOWER_PRICE_NOTICE_RATIO
+        or selected_total - line_total
+        < _LOWER_PRICE_NOTICE_AMOUNT.get(policy.target_currency, Decimal("Infinity"))
+    ):
+        return None
+    return LowerPriceNotice(offer_key=offer_key, line_total=line_total)
 
 
 def _catalog_selection_allowed(
@@ -1092,31 +1197,60 @@ def apply_procurement_decisions(
         )
         groups.setdefault(key, []).append(entry_index)
 
-    for entry_indexes in groups.values():
+    def rank_group(
+        group_key: tuple[str, str],
+        shared_lowest_total: Decimal | None = None,
+    ) -> None:
+        """묶음 안의 가격 순위와 구매 적합 순위를 매긴다.
+
+        shared_lowest_total 은 이 묶음과 견주는 다른 묶음까지 본 최저 총액이다. 릴 한도를 묶음마다
+        따로 재면, 옆 묶음의 훨씬 싼 조건을 모른 채 비싼 릴이 뽑힌다.
+        """
+
+        entry_indexes = groups[group_key]
         price_values = [
             (entry_index, entries[entry_index][4].line_total)
             for entry_index in entry_indexes
             if entries[entry_index][4].line_total is not None
         ]
         price_ranks = _dense_ranks(price_values)
-        fit_values: list[tuple[int, tuple[Any, ...]]] = []
+        conditions: dict[int, tuple[bool, ...]] = {}
+        lowest_by_condition: dict[tuple[bool, ...], Decimal] = {}
         for entry_index in entry_indexes:
-            _ci, _oi, candidate, offer, decision = entries[entry_index]
+            _ci, _oi, candidate, _offer, decision = entries[entry_index]
             if candidate.decision.selection_eligibility == SelectionEligibility.BLOCKED:
                 continue
+            condition = (
+                not decision.purchasable,
+                decision.stock_short is True,
+                not _automatic_selection_allowed(decision),
+                decision.excessive_order is True,
+                decision.stock_short is None,
+                decision.line_total is None,
+            )
+            conditions[entry_index] = condition
+            if decision.line_total is not None:
+                lowest_by_condition[condition] = min(
+                    decision.line_total,
+                    lowest_by_condition.get(condition, decision.line_total),
+                )
+        fit_values: list[tuple[int, tuple[Any, ...]]] = []
+        for entry_index, condition in conditions.items():
+            _ci, _oi, _candidate, offer, decision = entries[entry_index]
+            lowest_total = lowest_by_condition.get(condition)
+            if shared_lowest_total is not None and lowest_total is not None:
+                lowest_total = min(lowest_total, shared_lowest_total)
             fit_values.append(
                 (
                     entry_index,
                     (
-                        not decision.purchasable,
-                        decision.stock_short is True,
-                        not _automatic_selection_allowed(decision),
-                        decision.excessive_order is True,
-                        decision.stock_short is None,
-                        decision.line_total is None,
-                        _packaging_preference_rank(
+                        *condition,
+                        _accepted_packaging_rank(
                             offer.packaging,
                             policy.procurement_mode,
+                            decision.line_total,
+                            lowest_total,
+                            policy.target_currency,
                         ),
                         (
                             decision.line_total
@@ -1140,6 +1274,18 @@ def apply_procurement_decisions(
                 deep=True,
             )
 
+    for group_key in groups:
+        rank_group(group_key)
+
+    originals = original_candidates(candidates)
+    withheld_groups = {
+        group_key
+        for group_key in groups
+        for representative in (_group_representative(candidates, group_key),)
+        if not replacement_selectable(representative, originals)
+        or primary_value_unconfirmed(representative)
+    }
+
     recommended_entry: tuple[int, int] | None = None
     offer_recommendation = OfferRecommendation.NONE
     recommendation_reasons: list[str] = []
@@ -1149,6 +1295,7 @@ def apply_procurement_decisions(
     price_optimization_used = False
     packaging_preference_used = False
     catalog_selected = False
+    competing_groups: list[tuple[str, str]] = []
     if query.procurement_disposition.value != "eligible":
         if preselected_group is None:
             recommendation_reasons.append("technical_preselection_unavailable")
@@ -1177,6 +1324,8 @@ def apply_procurement_decisions(
         def recommendable_entries(
             group_key: tuple[str, str],
         ) -> list[tuple[int, int, OfferProcurementDecision]]:
+            if group_key in withheld_groups:
+                return []
             identity_key, evidence_key = group_key
             return [
                 (ci, oi, decision)
@@ -1186,6 +1335,28 @@ def apply_procurement_decisions(
                 and decision.purchasable
                 and _automatic_selection_allowed(decision)
             ]
+
+        def lowest_total(group_keys: list[tuple[str, str]]) -> Decimal | None:
+            return min(
+                (
+                    decision.line_total
+                    for group_key in group_keys
+                    for _ci, _oi, decision in recommendable_entries(group_key)
+                    if decision.line_total is not None
+                ),
+                default=None,
+            )
+
+        def packaging_rank(
+            group_key: tuple[str, str],
+            competing_lowest_total: Decimal | None,
+        ) -> int:
+            return _best_group_packaging_rank(
+                recommendable_entries(group_key),
+                candidates,
+                policy,
+                competing_lowest_total,
+            )
 
         eligible_entries = recommendable_entries(preselected_group)
         if eligible_entries:
@@ -1206,14 +1377,12 @@ def apply_procurement_decisions(
                     )
                     == technical_band
                 ]
+                competing_groups = equivalent_groups
+                equivalent_lowest_total = lowest_total(equivalent_groups)
                 application_group = min(
                     equivalent_groups,
                     key=lambda group_key: (
-                        _best_group_packaging_rank(
-                            recommendable_entries(group_key),
-                            candidates,
-                            policy.procurement_mode,
-                        ),
+                        packaging_rank(group_key, equivalent_lowest_total),
                         min(
                             decision.line_total
                             for _ci, _oi, decision in recommendable_entries(
@@ -1230,21 +1399,12 @@ def apply_procurement_decisions(
                         group_key,
                     ),
                 )
-                eligible_entries = recommendable_entries(application_group)
                 group_changed = application_group != preselected_group
                 packaging_preference_used = (
                     group_changed
                     and policy.procurement_mode == ProcurementMode.MASS
-                    and _best_group_packaging_rank(
-                        eligible_entries,
-                        candidates,
-                        policy.procurement_mode,
-                    )
-                    < _best_group_packaging_rank(
-                        recommendable_entries(preselected_group),
-                        candidates,
-                        policy.procurement_mode,
-                    )
+                    and packaging_rank(application_group, equivalent_lowest_total)
+                    < packaging_rank(preselected_group, equivalent_lowest_total)
                 )
                 price_optimization_used = group_changed and not packaging_preference_used
                 if packaging_preference_used:
@@ -1257,6 +1417,7 @@ def apply_procurement_decisions(
                     )
             else:
                 application_group = preselected_group
+                competing_groups = [preselected_group]
         elif (
             query.quantity is not None
             and _catalog_selection_allowed(candidates, preselected_group)
@@ -1298,37 +1459,62 @@ def apply_procurement_decisions(
                 and recommendable_entries(group_key)
             ]
             if fallback_groups:
-                application_group = min(
-                    fallback_groups,
-                    key=lambda group_key: _application_group_sort_key(
-                        candidates,
+                technical_keys = {
+                    group_key: _application_group_technical_key(candidates, group_key)
+                    for group_key in fallback_groups
+                }
+                best_technical_key = min(technical_keys.values())
+                # 기술 근거가 같은 묶음끼리만 구매 조건으로 가른다. 검토 순위는 근거가 같아도
+                # 이름 순으로 하나씩 매겨지므로, 첫 후보를 살 수 있을 때와 똑같이 근거로 견준다.
+                best_bands = {
+                    _technical_equivalence_band(representative)
+                    for group_key in fallback_groups
+                    if technical_keys[group_key] == best_technical_key
+                    for representative in (
+                        _group_representative(candidates, group_key),
+                    )
+                    if _price_optimization_enabled(query, representative)
+                }
+                competing_groups = [
+                    group_key
+                    for group_key in fallback_groups
+                    if technical_keys[group_key] == best_technical_key
+                    or _technical_equivalence_band(
+                        _group_representative(candidates, group_key)
+                    )
+                    in best_bands
+                ]
+                fallback_lowest_total = lowest_total(competing_groups)
+
+                def fallback_order(group_key: tuple[str, str]) -> tuple[Any, ...]:
+                    representative = _group_representative(candidates, group_key)
+                    return (
+                        packaging_rank(group_key, fallback_lowest_total),
+                        lowest_total([group_key]) or Decimal("Infinity"),
+                        _stable_token(representative.product.manufacturer),
+                        _stable_token(representative.product.manufacturer_part_number),
                         group_key,
-                        min(
-                            decision.line_total
-                            for _ci, _oi, decision in recommendable_entries(group_key)
-                            if decision.line_total is not None
-                        ),
-                        _best_group_packaging_rank(
-                            recommendable_entries(group_key),
-                            candidates,
-                            policy.procurement_mode,
-                        ),
-                    ),
-                )
-                eligible_entries = recommendable_entries(application_group)
+                    )
+
+                application_group = min(competing_groups, key=fallback_order)
                 recommendation_reasons.append(
                     "next_purchasable_technical_group_selected"
                 )
             else:
                 recommendation_reasons.append("no_purchasable_candidate_group")
+            if application_group is None and any(
+                decision.purchasable
+                for group_key in withheld_groups
+                for entry_index in groups[group_key]
+                for decision in (entries[entry_index][4],)
+            ):
+                # 살 수 있는 대체품은 있지만 같은 부품인지 확인되지 않아 담당자가 고를 후보로만 둔다.
+                recommendation_reasons.append("unverified_replacement_withheld")
 
         if application_group is not None and not catalog_selected:
-            eligible_entries = [
-                (ci, oi, decision)
-                for ci, oi, decision in eligible_entries
-                if decision.purchasable
-                and _automatic_selection_allowed(decision)
-            ]
+            if policy.procurement_mode == ProcurementMode.MASS:
+                rank_group(application_group, lowest_total(competing_groups))
+            eligible_entries = recommendable_entries(application_group)
             ci, oi, selected = min(
                 eligible_entries,
                 key=lambda item: (
@@ -1343,6 +1529,15 @@ def apply_procurement_decisions(
                 selected_offer.packaging,
                 policy.procurement_mode,
             )
+            reel_available = any(
+                _packaging_preference_rank(
+                    candidates[entry_ci].product.offers[entry_oi].packaging,
+                    policy.procurement_mode,
+                )
+                < 2
+                for group_key in competing_groups
+                for entry_ci, entry_oi, _decision in recommendable_entries(group_key)
+            )
             if policy.procurement_mode == ProcurementMode.MASS:
                 if selected_packaging_rank < 2:
                     # 후보 교체 사유는 하나뿐이다(ComponentProcurementDecision).
@@ -1355,7 +1550,9 @@ def apply_procurement_decisions(
                     )
                 else:
                     recommendation_reasons.append(
-                        "mass_production_reel_unavailable"
+                        "mass_production_reel_premium_exceeded"
+                        if reel_available
+                        else "mass_production_reel_unavailable"
                     )
             selected_candidate = candidates[ci]
             if (
@@ -1420,6 +1617,11 @@ def apply_procurement_decisions(
         if recommended_entry is not None
         else None
     )
+    lower_price_notice = (
+        _lower_price_notice(query, candidates, decisions, recommended_entry, policy)
+        if recommended_entry is not None
+        else None
+    )
     status = (
         "input_incomplete"
         if query.quantity is None or query.procurement_disposition.value != "eligible"
@@ -1441,12 +1643,20 @@ def apply_procurement_decisions(
     elif status == "catalog_selected":
         primary_unavailability_reason = ProcurementUnavailabilityReason.CATALOG_INQUIRY
     elif status == "no_recommendation":
-        nonblocked_entries = [
+        # 못 고른 까닭은 BOM 에 적힌 부품의 것이다. 재고가 있는 대체 후보가 섞여 있어도
+        # 원래 부품이 품절이면 「재고 없음」이다.
+        original_entries = [
             entry
             for entry in ranked_entries
+            if entry[0].product.replacement_source is None
+        ]
+        reason_entries = original_entries or ranked_entries
+        nonblocked_entries = [
+            entry
+            for entry in reason_entries
             if entry[0].decision.selection_eligibility != SelectionEligibility.BLOCKED
         ]
-        relevant_entries = nonblocked_entries or ranked_entries
+        relevant_entries = nonblocked_entries or reason_entries
         if not relevant_entries:
             primary_unavailability_reason = ProcurementUnavailabilityReason.NO_OFFER
         elif all(
@@ -1470,7 +1680,7 @@ def apply_procurement_decisions(
             )
         elif all(
             candidate.decision.selection_eligibility == SelectionEligibility.BLOCKED
-            for candidate, _, _ in ranked_entries
+            for candidate, _, _ in reason_entries
         ):
             primary_unavailability_reason = (
                 ProcurementUnavailabilityReason.TECHNICAL_UNAVAILABLE
@@ -1550,6 +1760,7 @@ def apply_procurement_decisions(
             else None
         ),
         recommendation_reason_codes=recommendation_reasons,
+        lower_price_notice=lower_price_notice,
     )
     _validate_procurement_result(updated_candidates, component_decision)
     return updated_candidates, component_decision

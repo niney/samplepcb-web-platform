@@ -270,6 +270,14 @@ def stock_replacement_query(*, quantity: int = 10) -> PlannedQuery:
         quantity=quantity,
         keywords="10k 1% 0603",
         requirements={
+            "part_type": Requirement(
+                name="part_type",
+                raw_value="resistor",
+                normalized_value="resistor",
+                status="extracted",
+                hard=True,
+                comparison="category",
+            ),
             "resistance_ohm": Requirement(
                 name="resistance_ohm",
                 raw_value="10k",
@@ -991,6 +999,8 @@ async def test_out_of_stock_with_insufficient_specs_adds_mpn_family_review_candi
     assert replacements[0].product.manufacturer_part_number == "XAL6060-223MEB"
     assert replacements[0].product.manufacturer == "Coilcraft"
     assert replacements[0].decision.selection_eligibility.value == "manual_review"
+    # 끝 글자만 다른 것은 포장 차이다(Coilcraft). 값이 다른 이웃 품번은 고르지 않는다
+    # (test_selection_guards 의 XAL6060-182MEC).
     assert result.procurement_decision is not None
     assert result.procurement_decision.status == "review_recommended"
     assert result.procurement_decision.confirmation_required is True
@@ -1017,6 +1027,39 @@ async def test_aggregate_out_of_stock_enriches_digikey_substitutions_before_spec
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request.url.path)
+        if request.url.path.endswith("/STOCK-ND/productdetails"):
+            return httpx.Response(
+                200,
+                json={
+                    "Product": {
+                        "ProductId": 102,
+                        "ManufacturerProductNumber": "ABC-ALT",
+                        "Manufacturer": {"Name": "Acme"},
+                        "Description": {
+                            "ProductDescription": "RES 10K OHM 1% 1/10W 0603"
+                        },
+                        "Category": {"Name": "Chip Resistor - Surface Mount"},
+                        "ProductStatus": {"Status": "Active"},
+                        "Parameters": [
+                            {"ParameterText": "Resistance", "ValueText": "10 kOhms"},
+                            {"ParameterText": "Tolerance", "ValueText": "±1%"},
+                            {"ParameterText": "Package / Case", "ValueText": "0603"},
+                        ],
+                        "ProductVariations": [
+                            {
+                                "DigiKeyProductNumber": "STOCK-ND",
+                                "PackageType": {"Name": "Cut Tape (CT)"},
+                                "QuantityAvailableforPackageType": 100,
+                                "MinimumOrderQuantity": 1,
+                                "StandardPricing": [
+                                    {"BreakQuantity": 1, "UnitPrice": 155},
+                                    {"BreakQuantity": 10, "UnitPrice": 40},
+                                ],
+                            }
+                        ],
+                    }
+                },
+            )
         if request.url.path.endswith("/productdetails"):
             return httpx.Response(
                 200,
@@ -1059,7 +1102,7 @@ async def test_aggregate_out_of_stock_enriches_digikey_substitutions_before_spec
                             "Description": "10k Ohm 1% resistor 0603",
                             "DigiKeyProductNumber": "STOCK-ND",
                             "QuantityAvailable": 100,
-                            "UnitPrice": "100",
+                            "UnitPrice": "0.1",
                         }
                     ]
                 },
@@ -1087,8 +1130,9 @@ async def test_aggregate_out_of_stock_enriches_digikey_substitutions_before_spec
     assert requests == [
         "/products/v4/search/ABC-123/productdetails",
         "/products/v4/search/ZERO-ND/substitutions",
+        "/products/v4/search/STOCK-ND/productdetails",
     ]
-    assert result.api_calls == 2
+    assert result.api_calls == 3
     replacement = next(
         candidate
         for candidate in result.candidates
@@ -1097,6 +1141,10 @@ async def test_aggregate_out_of_stock_enriches_digikey_substitutions_before_spec
     )
     assert replacement.product.manufacturer_part_number == "ABC-ALT"
     assert replacement.decision.selection_eligibility.value == "manual_review"
+    # 대체품 목록의 0.1(달러 · 1개 값)이 아니라 상품 조회의 10개 단가 40원을 쓴다.
+    offer = replacement.product.offers[0]
+    assert offer.procurement_decision is not None
+    assert offer.procurement_decision.line_total == 400
     assert result.procurement_decision is not None
     assert result.procurement_decision.status == "review_recommended"
     assert result.search_trace is not None

@@ -104,6 +104,8 @@ export const ko = {
       parametric_filter: '파라미터 필터',
       parametric_core: '핵심 스펙',
       keyword: '키워드',
+      supplier_substitutions: '대체품 목록',
+      substitute_details: '대체품 가격',
     },
     source: {
       live_api: 'API',
@@ -127,6 +129,9 @@ export const ko = {
       no_verified_candidate: '검증 후보 없음',
       parameter_filter_required: '추가 필터 필요',
       request_budget_exhausted: '호출 한도 소진',
+      stock_unavailable: '재고 없음',
+      lifecycle_caution: '단종 · 신규 설계 비권장',
+      substitute_price_required: '대체품 가격 확인',
     },
   },
   admin: {

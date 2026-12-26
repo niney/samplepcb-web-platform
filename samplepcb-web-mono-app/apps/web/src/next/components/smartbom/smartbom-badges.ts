@@ -267,6 +267,8 @@ export const ADMIN_ATTENTION_REASON_LABEL: Record<BomQuoteAdminAttentionReason, 
   stock_unverified: '재고 미확인',
   selected_stock_short: '선정 재고 부족',
   replacement_pending: '대체품 확인 필요',
+  replacement_withheld: '확인 안 된 대체품 · 직접 선택',
+  bulk_vendor_choice: 'Any Vendor 일괄 변경 확인',
   confirmation_required: '엔진 선정 확인 필요',
   engine_review: '엔진 검토 대상',
   lifecycle_attention: '단종·수명주기 확인',
@@ -275,6 +277,7 @@ export const ADMIN_ATTENTION_REASON_LABEL: Record<BomQuoteAdminAttentionReason, 
   technical_fallback: '구매 가능 차순위 선정',
   supplier_search_limited: '일부 공급사 미검색',
   catalog_inquiry: '가격·재고 문의',
+  lower_price_available: '훨씬 싼 후보 있음',
 };
 
 /** 품목 관점 RFQ 현황 칩 — 요청중=진행, 회신=끝남, 행 미회신=주의(문서는 회신됐는데 이 행만 빈칸), 마감=이력. */

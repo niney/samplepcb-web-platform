@@ -29,6 +29,8 @@ export interface SmtEnvelopePartLine {
   qty: number | null;
   /** 이 줄에서 싣지 않는 자리 — 줄이 통째로 미실장이면 전부(계약 smartsmtLineNcRefs). */
   ncRefs: string[];
+  /** 고객이 「Any Vendor」(어느 회사 것이든 됨)로 바꾼 줄 — 줄마다 부품을 고른 것이 아니다. */
+  anyVendorAgreed: boolean;
 }
 
 /** 견적서에서 고객이 고친 것(user_edits) — 행을 맞추는 데 쓰는 것만. */
@@ -54,6 +56,7 @@ export function smtEnvelopePartLines(envelope: unknown): Map<number, SmtEnvelope
       mount: typeof line.mount === 'string' ? line.mount : null,
       qty: asCount(line.qty),
       ncRefs: smartsmtLineNcRefs(line, overrides),
+      anyVendorAgreed: line.any_vendor_agreed === true,
     });
   }
   return out;
@@ -97,6 +100,14 @@ export interface SmtCloneRowState {
 }
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+/**
+ * 순수 — 복제한 행의 원본 줄 정보. 「Any Vendor」로 바꾼 줄이면 표시를 남긴다: 고객이 줄마다 보고 고른 것이 아니라서, 대체품이거나
+ * 조건이 다 확인되지 않은 부품은 담당자 확인 대상으로 남는다(@sp/utils isBomQuoteBulkVendorChoicePending).
+ */
+export function smtCloneSourceRow(sourceRow: unknown, line: SmtEnvelopePartLine | undefined): unknown {
+  return line?.anyVendorAgreed === true ? { ...asRecord(sourceRow), anyVendorAgreed: true } : sourceRow;
+}
 
 /** 순수 — 부품 진행 건의 세트 수가 견적의 세트 수와 다른가(§29). 견적의 세트 수를 모르면 묻지 않는다. 맞으면 null. */
 export const smtBomSetMismatch = (

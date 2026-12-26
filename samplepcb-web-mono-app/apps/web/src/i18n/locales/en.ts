@@ -103,6 +103,8 @@ export const en = {
       parametric_filter: 'Parametric filter',
       parametric_core: 'Core specification',
       keyword: 'Keyword',
+      supplier_substitutions: 'Substitute list',
+      substitute_details: 'Substitute price',
     },
     source: {
       live_api: 'API',
@@ -126,6 +128,9 @@ export const en = {
       no_verified_candidate: 'No verified candidate',
       parameter_filter_required: 'Additional filter required',
       request_budget_exhausted: 'Request budget exhausted',
+      stock_unavailable: 'Out of stock',
+      lifecycle_caution: 'End of life or not for new designs',
+      substitute_price_required: 'Substitute price check',
     },
   },
   admin: {

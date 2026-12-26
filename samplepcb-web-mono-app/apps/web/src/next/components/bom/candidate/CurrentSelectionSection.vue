@@ -1,9 +1,18 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { Alert, AlertDescription, AlertTitle } from '@/next/components/ui/alert';
 import { Badge } from '@/next/components/ui/badge';
 import Panel from '@/next/components/common/Panel.vue';
 import SectionCard from '@/next/components/common/SectionCard.vue';
-import { conflictText, fmtWon, missingText, reasonLabel, requirementBadgeLabel, verificationTone } from './labels';
+import {
+  conflictText,
+  fmtWon,
+  lowerPriceAlternativeText,
+  missingText,
+  reasonLabel,
+  requirementBadgeLabel,
+  verificationTone,
+} from './labels';
 import { useCandidateDrawer } from './useCandidateDrawer';
 
 // 현재 선정 — 이 행에 지금 적용된 부품과 그 근거(선정 출처·이유·기술/구매 순위·필수조건 확인률), 행 예상금액.
@@ -21,6 +30,7 @@ const {
   sourceLabel,
 } = useCandidateDrawer();
 const { engineSearchExcluded } = requirements;
+const lowerPrice = computed(() => props.context?.lowerPriceAlternative ?? null);
 </script>
 
 <template>
@@ -102,6 +112,12 @@ const { engineSearchExcluded } = requirements;
       <AlertDescription>
         <span v-if="currentCandidate.conflicts.length > 0">추가 정보 불일치: {{ conflictText(currentCandidate) }}.</span>
         <span v-if="currentCandidate.missingRequirements.length > 0"> 미확인 정보: {{ missingText(currentCandidate) }}.</span>
+      </AlertDescription>
+    </Alert>
+    <Alert v-if="lowerPrice !== null" variant="info" size="sm" role="status">
+      <AlertTitle>훨씬 싼 후보가 있습니다.</AlertTitle>
+      <AlertDescription>
+        {{ lowerPriceAlternativeText(lowerPrice, props.context.currentLineTotalKrw) }}. 써도 되는 부품이면 아래 후보에서 고르세요.
       </AlertDescription>
     </Alert>
     <Alert v-if="props.context.decisionReasonCodes.includes('purchase-fit')" variant="warning" size="sm">

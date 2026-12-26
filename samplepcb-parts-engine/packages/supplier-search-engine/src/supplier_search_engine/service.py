@@ -63,6 +63,7 @@ from .routing import suppliers_for_query
 from .settings import Settings
 from .singleflight import AsyncSingleFlight
 from .suppliers import DigiKeyClient, MouserClient, SupplierClient, UniKeyICClient
+from .suppliers.digikey import SUBSTITUTE_DETAILS_STRATEGY, SUBSTITUTION_STRATEGY
 
 
 # These are post-match shortlist limits, not supplier response-size limits.
@@ -1171,7 +1172,7 @@ class SearchService:
             None,
         )
         if current_result is None or any(
-            attempt.strategy == "supplier_substitutions"
+            attempt.strategy == SUBSTITUTION_STRATEGY
             for attempt in current_result.search_attempts
         ):
             return None
@@ -1204,7 +1205,7 @@ class SearchService:
                 except Exception:
                     self.cache.delete(namespace, cache_key)
             if any(
-                attempt.strategy == "supplier_substitutions"
+                attempt.strategy == SUBSTITUTION_STRATEGY
                 for attempt in latest_raw.request_trace
             ):
                 return latest_raw, 0, latest_state
@@ -1227,7 +1228,7 @@ class SearchService:
             except (QuotaExceeded, JobBudgetExceeded):
                 return latest_raw, call_count, latest_state
             completed_substitution_attempt = any(
-                attempt.strategy == "supplier_substitutions"
+                attempt.strategy == SUBSTITUTION_STRATEGY
                 and attempt.outcome in {"results", "empty"}
                 for attempt in enriched.request_trace
             )
@@ -1261,7 +1262,8 @@ class SearchService:
         substitution_traces = [
             attempt
             for attempt in enriched_raw.request_trace
-            if attempt.strategy == "supplier_substitutions"
+            if attempt.strategy
+            in {SUBSTITUTION_STRATEGY, SUBSTITUTE_DETAILS_STRATEGY}
         ]
         if not substitution_traces:
             return None
@@ -2507,7 +2509,16 @@ class SearchService:
             and "manufacturer_mismatch" not in candidate.conflicts
             and not candidate.missing_requirements
         )
-        if query.input_source_conflicts and not exact_identity_review:
+        # 제조사만 BOM 과 다른 같은 품번. 제조사까지 같았다면 자동으로 골랐을 후보이므로
+        # 확인을 붙여 임시로 고를 수 있게 둔다.
+        exact_other_manufacturer = (
+            decision.match_relation == MatchRelation.EXACT
+            and "manufacturer_mismatch" in candidate.conflicts
+            and not set(candidate.conflicts) & set(query.input_source_conflicts)
+        )
+        if query.input_source_conflicts and not (
+            exact_identity_review or exact_other_manufacturer
+        ):
             return False
         if (
             query.mode == SearchMode.PARAMETRIC
@@ -2536,9 +2547,8 @@ class SearchService:
             for value in candidate.conflicts
             if value.endswith("_source_conflict")
         }
-        if (
-            source_conflicts
-            and not exact_identity_review
+        if source_conflicts and not (
+            exact_identity_review or exact_other_manufacturer
         ):
             return False
         if decision.match_relation in {MatchRelation.EXACT, MatchRelation.VARIANT}:

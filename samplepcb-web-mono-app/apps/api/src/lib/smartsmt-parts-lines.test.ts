@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { smtBomSetMismatch, smtCloneRowState, smtEnvelopeLineEdits, smtEnvelopePartLines } from './smartsmt-parts-lines';
+import { smtBomSetMismatch, smtCloneRowState, smtCloneSourceRow, smtEnvelopeLineEdits, smtEnvelopePartLines } from './smartsmt-parts-lines';
 import type { SmtCloneRowInput, SmtEnvelopeLineEdits } from './smartsmt-parts-lines';
 
 // 부품 Case 의 줄을 견적서의 부품 줄에 맞춘다(docs/SMARTSMT_INTEGRATION.md §25). 12-18 옵션 시험(q55 · q56 · q80)의 모양을 줄였다.
@@ -19,7 +19,7 @@ const envelope = {
           block: 'PARTS',
           detail: {
             lines: [
-              { row_idx: 0, refs: ['C1', 'C2'], qty: 50, supply: 'TURNKEY', mount: 'SMT' },
+              { row_idx: 0, refs: ['C1', 'C2'], qty: 50, supply: 'TURNKEY', mount: 'SMT', any_vendor_agreed: true },
               { row_idx: 3, refs: ['C4'], qty: 22, supply: 'CUSTOMER', mount: 'SMT' },
               { row_idx: 4, refs: ['C7'], qty: 44, supply: 'TURNKEY', mount: 'SMT' },
               { row_idx: 110, refs: ['U16', 'U20'], qty: 22, supply: 'TURNKEY', mount: 'SMT' },
@@ -74,13 +74,25 @@ const noEdits: SmtEnvelopeLineEdits = { qtyOverrides: new Map() };
 describe('견적서의 부품 줄 읽기', () => {
   it('row_idx 로 줄을 찾는다 — 번호가 아닌 줄은 건너뛴다', () => {
     expect([...lines.keys()]).toEqual([0, 3, 4, 110, 126]);
-    expect(lines.get(3)).toEqual({ rowIdx: 3, supply: 'CUSTOMER', mount: 'SMT', qty: 22, ncRefs: [] });
+    expect(lines.get(3)).toEqual({ rowIdx: 3, supply: 'CUSTOMER', mount: 'SMT', qty: 22, ncRefs: [], anyVendorAgreed: false });
+    expect(lines.get(0)?.anyVendorAgreed).toBe(true);
     expect(smtEnvelopePartLines({}).size).toBe(0);
   });
 
   it('고객이 고친 수량 · NC — 숫자가 아닌 수량 · false 인 NC 는 버린다', () => {
     expect([...edits.qtyOverrides]).toEqual([['112985', 2]]);
     expect(lines.get(110)?.ncRefs).toEqual(['U20']);
+  });
+});
+
+describe('「Any Vendor」로 바꾼 줄의 표시', () => {
+  const source = { referenceDesignators: ['C1', 'C2'], inputPartNumber: 'CL05A105KA5NQNC' };
+
+  it('바꾼 줄에만 표시를 더하고 원본 줄 정보는 그대로 둔다', () => {
+    expect(smtCloneSourceRow(source, lines.get(0))).toEqual({ ...source, anyVendorAgreed: true });
+    expect(smtCloneSourceRow(source, lines.get(4))).toBe(source);
+    expect(smtCloneSourceRow(source, undefined)).toBe(source);
+    expect(smtCloneSourceRow(null, lines.get(0))).toEqual({ anyVendorAgreed: true });
   });
 });
 

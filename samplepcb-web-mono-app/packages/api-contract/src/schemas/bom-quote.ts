@@ -109,6 +109,10 @@ export const BomQuoteDecisionReason = z.enum([
   'engine-procurement-unavailable',
   'mass-production-reel-preferred',
   'mass-production-reel-unavailable',
+  // 릴이 있지만 한도(최저가의 10% 또는 3,000원)보다 비싸 다른 포장을 골랐다
+  'mass-production-reel-premium-exceeded',
+  // 살 수 있는 부품은 있지만 같은 부품인지 확인되지 않아 금액에 넣지 않았다 — 담당자가 고른다
+  'unverified-replacement-withheld',
   'no-safe-candidate',
 ]);
 export type BomQuoteDecisionReasonType = z.infer<typeof BomQuoteDecisionReason>;
@@ -122,6 +126,19 @@ export const BomQuotePriceEvidence = z.object({
   savingsRate: z.number().nullable(),
 });
 export type BomQuotePriceEvidenceType = z.infer<typeof BomQuotePriceEvidence>;
+
+/**
+ * 엔진이 추천한 후보보다 훨씬 싼데, 확인된 조건은 모두 같고 수명 정보만 없는 후보(docs/BOM_AUTO_SELECTION_REVIEW.md).
+ * 담당자에게 알리기만 한다 — 선정 · 금액 · 확인 완료 여부는 바뀌지 않는다.
+ */
+export const BomQuoteLowerPriceAlternative = z.object({
+  candidateKey: z.string(),
+  mpn: z.string(),
+  manufacturerName: z.string().nullable(),
+  supplier: z.string(),
+  lineTotalKrw: z.number(),
+});
+export type BomQuoteLowerPriceAlternativeType = z.infer<typeof BomQuoteLowerPriceAlternative>;
 
 export const BomQuoteSearchTraceSource = z.enum([
   'live_api',
@@ -435,6 +452,8 @@ export const BomQuoteMatchEvidence = z.object({
   verifiedRequirementCount: z.number().int().min(0),
   requiredRequirementCount: z.number().int().min(0),
   priceEvidence: BomQuotePriceEvidence.nullable(),
+  /** 추천 후보보다 훨씬 싼, 수명 정보만 없는 후보. 이 판정이 없던 때의 견적은 생략된다. */
+  lowerPriceAlternative: BomQuoteLowerPriceAlternative.nullable().optional(),
 });
 export type BomQuoteMatchEvidenceType = z.infer<typeof BomQuoteMatchEvidence>;
 
@@ -883,6 +902,8 @@ export const BomQuoteItemCandidates = z.object({
   /** sp-engine이 결정한 현재 행의 대표 구매 불가 사유. */
   procurementUnavailabilityReason: BomQuoteProcurementUnavailabilityReason.nullable().optional(),
   decisionReasonCodes: z.array(BomQuoteDecisionReason),
+  /** 추천 후보보다 훨씬 싼, 수명 정보만 없는 후보(알림). */
+  lowerPriceAlternative: BomQuoteLowerPriceAlternative.nullable().optional(),
   /** 외부 공급사보다 먼저 조회한 부품 유형별 자체 카탈로그 단계. 구버전 실행은 null이다. */
   localCatalogTrace: BomQuoteLocalCatalogTrace.nullable(),
   /** 활성 공급사 검색 실행에서 영속 조회한 컴포넌트 검색 과정. 구버전 실행은 null이다. */

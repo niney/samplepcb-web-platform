@@ -306,6 +306,16 @@ class OfferProcurementDecision(BaseModel):
         return self
 
 
+class LowerPriceNotice(BaseModel):
+    """고른 조건보다 훨씬 싼 후보가 있다는 알림. 선정은 바꾸지 않는다."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: Literal["lifecycle_unverified"] = "lifecycle_unverified"
+    offer_key: str
+    line_total: Decimal = Field(gt=0)
+
+
 class ComponentProcurementDecision(BaseModel):
     """Recommendation boundary between technical selection and supplier offers."""
 
@@ -347,6 +357,7 @@ class ComponentProcurementDecision(BaseModel):
     automatic_offer_key: str | None = None
     review_offer_key: str | None = None
     recommendation_reason_codes: list[str] = Field(default_factory=list)
+    lower_price_notice: LowerPriceNotice | None = None
 
     @model_validator(mode="after")
     def validate_recommendation(self) -> "ComponentProcurementDecision":
@@ -873,7 +884,8 @@ class CandidateDecision(BaseModel):
         "supplier-candidate-decision-v1",
         "supplier-candidate-decision-v2",
         "supplier-candidate-decision-v3",
-    ] = "supplier-candidate-decision-v3"
+        "supplier-candidate-decision-v4",
+    ] = "supplier-candidate-decision-v4"
     category_policy_version: Literal[
         "candidate-category-policy-v1",
         "candidate-category-policy-v2",

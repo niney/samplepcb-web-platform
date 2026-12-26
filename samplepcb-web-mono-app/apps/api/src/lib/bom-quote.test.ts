@@ -1286,7 +1286,8 @@ interface CandidateOptions {
   decisionPolicyVersion?:
     | 'supplier-candidate-decision-v1'
     | 'supplier-candidate-decision-v2'
-    | 'supplier-candidate-decision-v3';
+    | 'supplier-candidate-decision-v3'
+    | 'supplier-candidate-decision-v4';
   categoryPolicyVersion?: 'candidate-category-policy-v1' | 'candidate-category-policy-v2';
   eligibility?: 'automatic' | 'manual_review' | 'blocked';
   selectionMode?: 'exact' | 'variant' | 'spec-compatible' | 'review';
@@ -2094,6 +2095,111 @@ describe('BOM 엔진 후보 결정 투영', () => {
     ]);
   });
 
+  // ── 엔진 판정 v4 (docs/BOM_AUTO_SELECTION_REVIEW.md) ──
+  /** 비싼 추천 후보 하나 · 조건이 같은 싼 후보 하나, 그 사이에 다른 후보 여럿 — 양산 방식. */
+  const v4Component = (componentId: string, fillers = 0) => {
+    const make = (mpn: string, maker: string, supplier: string, unitPrice: number, key: string, recommendation: 'automatic' | 'none') => {
+      const made = candidate('spec_compatible', mpn, supplier, unitPrice, 1, {
+        currentDecisionContract: true,
+        decisionPolicyVersion: 'supplier-candidate-decision-v4',
+        identityKey: `ik1:${key}`,
+        technicalEvidenceKey: `ek1:${key}`,
+        selectionRecommendation: recommendation === 'automatic' ? 'preselect' : 'candidate_only',
+        manufacturer: maker,
+        lifecycleState: recommendation === 'automatic' ? 'active' : 'unknown',
+      });
+      attachProcurementDecision(made, `ok2:${key}`, recommendation, 10, 'supplier-offer-key-v2');
+      const offer = made.product.offers[0] as unknown as { procurement_decision: Record<string, unknown> };
+      offer.procurement_decision.procurement_mode = 'mass';
+      return made;
+    };
+    return {
+      component_id: componentId,
+      status: 'spec_compatible',
+      procurement_decision: {
+        ...componentProcurementDecision('automatic_recommended', 'ok2:engine-choice'),
+        selection_application_policy_version: 'supplier-selection-application-v4',
+        procurement_mode: 'mass',
+        packaging_preference_used: false,
+        recommendation_reason_codes: ['mass_production_reel_premium_exceeded'],
+        lower_price_notice: { reason: 'lifecycle_unverified', offer_key: 'ok2:cheap', line_total: '16.40' },
+      },
+      candidates: [
+        make('600L200FT200T4K', 'KYOCERA AVX', 'digikey', 4_484, 'engine-choice', 'automatic'),
+        ...Array.from({ length: fillers }, (_, index) => make(`OTHER-${String(index)}`, 'Test Mfr', 'mouser', 100 + index, `other-${String(index)}`, 'none')),
+        make('TCC0402COG200J500AT', 'CCTC', 'unikeyic', 1.64, 'cheap', 'none'),
+      ],
+    };
+  };
+
+  it('판정 v4 의 릴 한도 사유와 「더 싼 후보」 알림을 옮긴다 — 고른 부품은 그대로다', () => {
+    const decision = selectEngineMatch(v4Component('component-v4'), 10, null);
+    expect(decision?.candidate?.product.manufacturer_part_number).toBe('600L200FT200T4K');
+    expect(decision?.evidence.decisionReasonCodes).toEqual([
+      'engine-procurement-recommendation',
+      'mass-production-reel-premium-exceeded',
+    ]);
+    expect(decision?.evidence.lowerPriceAlternative).toEqual({
+      candidateKey: 'ik1:cheap',
+      mpn: 'TCC0402COG200J500AT',
+      manufacturerName: 'CCTC',
+      supplier: 'unikeyic',
+      lineTotalKrw: 16.4,
+    });
+  });
+
+  it('알림이 가리키는 후보는 순위가 뒤여도 저장한다 — 담당자가 눌러 볼 수 있어야 한다', async () => {
+    const items = buildItemsFromEngineResult(ENGINE_RESULT, [1]);
+    const componentId = items[0]?.sourceRow?.componentId;
+    if (typeof componentId !== 'string' || items[0] === undefined) throw new Error('테스트 견적 행의 componentId가 없습니다');
+    items[0].matchStatus = 'manual';
+    items[0].selectionSource = 'customer';
+    items[0].selectedCandidateKey = 'ik1:other-17';
+    const result = await applyEngineSupplierResult(
+      items,
+      {
+        supplier_search_schema_version: '1.7',
+        procurement_decision_contract_status: 'current',
+        search: { search_schema_version: '1.7', components: [v4Component(componentId, 18)] },
+      },
+      10 / items[0].bomQty,
+      0,
+      null,
+    );
+    expect(result.applied).toBe(true);
+    const stored = result.candidateSnapshots.map(({ candidate: snapshot }) => snapshot.mpn);
+    expect(stored).toHaveLength(10);
+    expect(stored).toContain('TCC0402COG200J500AT');
+  });
+
+  it('살 수 있지만 같은 부품인지 확인되지 않은 대체품뿐이면 고르지 않고 까닭을 남긴다', () => {
+    const original = candidate('verified_exact', 'AD8221ARZ', 'digikey', 9_000, 1, {
+      currentDecisionContract: true,
+      decisionPolicyVersion: 'supplier-candidate-decision-v4',
+      identityKey: 'ik1:engine-choice',
+      technicalEvidenceKey: 'ek1:engine-choice',
+      selectionRecommendation: 'preselect',
+      stock: 0,
+    });
+    attachProcurementDecision(original, 'ok2:original', 'none', 10, 'supplier-offer-key-v2');
+    const decision = selectEngineMatch({
+      component_id: 'component-withheld',
+      status: 'verified_exact',
+      procurement_decision: {
+        ...componentProcurementDecision('no_recommendation', null, 10, { unavailabilityReason: 'out_of_stock' }),
+        recommendation_reason_codes: ['no_purchasable_candidate_group', 'unverified_replacement_withheld'],
+      },
+      candidates: [original],
+    }, 10, null);
+    expect(decision?.candidate).toBeNull();
+    expect(decision?.evidence.procurementUnavailabilityReason).toBe('out_of_stock');
+    expect(decision?.evidence.decisionReasonCodes).toEqual([
+      'engine-procurement-unavailable',
+      'unverified-replacement-withheld',
+    ]);
+    expect(decision?.evidence.lowerPriceAlternative).toBeNull();
+  });
+
   it('공급사 결과 반영 경로에서도 명시 선택을 포함해 후보 스냅샷을 10개로 제한한다', async () => {
     const items = buildItemsFromEngineResult(ENGINE_RESULT, [1]);
     const componentId = items[0]?.sourceRow?.componentId;
@@ -2276,7 +2382,7 @@ describe('BOM 엔진 후보 결정 투영', () => {
 
     expect(decision?.pick?.offer.supplier).toBe('digikey');
     expect(decision?.offerKey).toBe('ok2:engine-selected');
-    expect(decision?.evidence.policyVersion).toBe('engine-procurement-projection-v13');
+    expect(decision?.evidence.policyVersion).toBe('engine-procurement-projection-v14');
     expect(decision?.evidence.selectionApplicationState).toBe('automatic_selected');
     expect(decision?.evidence.confirmationRequired).toBe(false);
     expect(decision?.evidence.technicalFallbackUsed).toBe(false);
@@ -3080,7 +3186,7 @@ describe('BOM 엔진 후보 결정 투영', () => {
 
     expect(decision?.candidate).toBeNull();
     expect(decision?.recommendedCandidateKey).toBeNull();
-    expect(decision?.evidence.policyVersion).toBe('engine-procurement-projection-v13');
+    expect(decision?.evidence.policyVersion).toBe('engine-procurement-projection-v14');
     expect(decision?.evidence.decisionReasonCodes).toEqual(['engine-procurement-unavailable']);
     expect(decision?.snapshots.map((candidate) => candidate.selectionRecommendation)).toEqual([
       'preselect',
@@ -3248,7 +3354,7 @@ describe('BOM 엔진 후보 결정 투영', () => {
     expect(decision?.snapshots).toHaveLength(1);
     expect(decision?.snapshots[0]?.offers).toHaveLength(2);
     expect(decision?.pick).toBeNull();
-    expect(decision?.evidence.policyVersion).toBe('engine-procurement-projection-v13');
+    expect(decision?.evidence.policyVersion).toBe('engine-procurement-projection-v14');
   });
 
   it('같은 엔진 그룹에서도 기술 근거가 다른 차단 후보의 구매 조건은 합치지 않는다', () => {

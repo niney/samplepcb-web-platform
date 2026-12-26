@@ -174,6 +174,7 @@ export interface ProcurementModeComparison {
   massReelSelectedCount: number;
   reelPreferredReasonCount: number;
   reelUnavailableReasonCount: number;
+  reelPremiumExceededReasonCount: number;
 }
 
 class VerifierApiError extends Error {
@@ -1034,6 +1035,10 @@ function compareProcurementModes(
       item.matchEvidence?.decisionReasonCodes.includes(
         'mass-production-reel-unavailable',
       ) === true).length,
+    reelPremiumExceededReasonCount: mass.items.filter((item) =>
+      item.matchEvidence?.decisionReasonCodes.includes(
+        'mass-production-reel-premium-exceeded',
+      ) === true).length,
   };
 }
 
@@ -1176,9 +1181,9 @@ function buildFileReport(
           '',
           '## 샘플 ↔ 양산 재평가',
           '',
-          '| 샘플 합계 | 양산 합계 | 선정 구매 조건 변경 | 포장 변경 | Reel 선정(샘플→양산) | Reel 우선 | Reel 없음 |',
-          '| ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
-          `| ${String(summary.procurementModeComparison.sampleFinalTotal)} | ${String(summary.procurementModeComparison.massFinalTotal)} | ${String(summary.procurementModeComparison.selectedOfferChangedCount)} | ${String(summary.procurementModeComparison.selectedPackagingChangedCount)} | ${String(summary.procurementModeComparison.sampleReelSelectedCount)}→${String(summary.procurementModeComparison.massReelSelectedCount)} | ${String(summary.procurementModeComparison.reelPreferredReasonCount)} | ${String(summary.procurementModeComparison.reelUnavailableReasonCount)} |`,
+          '| 샘플 합계 | 양산 합계 | 선정 구매 조건 변경 | 포장 변경 | Reel 선정(샘플→양산) | Reel 우선 | Reel 없음 | Reel 한도 초과 |',
+          '| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+          `| ${String(summary.procurementModeComparison.sampleFinalTotal)} | ${String(summary.procurementModeComparison.massFinalTotal)} | ${String(summary.procurementModeComparison.selectedOfferChangedCount)} | ${String(summary.procurementModeComparison.selectedPackagingChangedCount)} | ${String(summary.procurementModeComparison.sampleReelSelectedCount)}→${String(summary.procurementModeComparison.massReelSelectedCount)} | ${String(summary.procurementModeComparison.reelPreferredReasonCount)} | ${String(summary.procurementModeComparison.reelUnavailableReasonCount)} | ${String(summary.procurementModeComparison.reelPremiumExceededReasonCount)} |`,
         ]),
     '',
     '## 행별 후보 비교',

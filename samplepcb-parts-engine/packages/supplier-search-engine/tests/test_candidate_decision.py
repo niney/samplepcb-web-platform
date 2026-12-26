@@ -132,14 +132,14 @@ def test_exact_mpn_and_canonical_manufacturer_are_automatic():
     assert candidate.decision.reason_codes[0] == "identity_exact"
 
 
-def test_exact_mpn_overrides_unregistered_manufacturer_name_for_selection():
+def test_exact_mpn_of_another_manufacturer_needs_confirmation():
     query = identity_query(manufacturer="Samsung")
     candidate = decide(query, product(manufacturer="Samsung Components Division"))[0]
 
     assert manufacturers_compatible("Samsung", "Samsung Components Division") is False
     assert candidate.decision.match_relation == MatchRelation.EXACT
-    assert candidate.decision.selection_eligibility == SelectionEligibility.AUTOMATIC
-    assert candidate.decision.auto_eligible is True
+    assert candidate.decision.selection_eligibility == SelectionEligibility.MANUAL_REVIEW
+    assert candidate.decision.manual_selectable is True
     assert "manufacturer_confirmation_required" in candidate.decision.reason_codes
 
 
@@ -185,7 +185,7 @@ def test_exact_identity_keeps_missing_and_conflicting_details_automatic():
     assert real_conflict.decision.auto_eligible is True
     assert real_conflict.decision.manual_selectable is True
     assert real_conflict.decision.decision_policy_version == (
-        "supplier-candidate-decision-v3"
+        "supplier-candidate-decision-v4"
     )
     assert "identity_exact_requirement_conflict" in real_conflict.decision.reason_codes
     assert "conflict:resistance_ohm_mismatch" in real_conflict.decision.reason_codes
@@ -643,7 +643,7 @@ def test_exact_mpn_keeps_supplier_manufacturers_separate_without_conflict():
         by_supplier(
             with_bom_manufacturer, Supplier.MOUSER
         ).decision.selection_eligibility
-        == SelectionEligibility.AUTOMATIC
+        == SelectionEligibility.MANUAL_REVIEW
     )
 
 

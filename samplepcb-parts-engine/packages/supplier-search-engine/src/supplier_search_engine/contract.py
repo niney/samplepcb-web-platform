@@ -991,6 +991,81 @@ def _required_quantity(component: dict[str, Any]) -> int | None:
     return parsed if parsed > 0 else None
 
 
+# 0402 · 0603 은 인치와 미터법에 모두 있는 숫자다(미터법 0603 = 0.6×0.3mm = 인치 0201).
+_AMBIGUOUS_CHIP_SIZES = {"0402": "01005", "0603": "0201"}
+_METRIC_ONLY_CHIP_SIZES = (
+    r"(?:1005|1608|2012|3216|3225|4520|4532|5025|5750|6332|6432)"
+)
+_METRIC_ONLY_CHIP_SIZE = re.compile(rf"(?<!\d){_METRIC_ONLY_CHIP_SIZES}(?!\d)")
+_BARE_METRIC_ONLY_CHIP_SIZE = re.compile(rf"[CRL]?{_METRIC_ONLY_CHIP_SIZES}", re.I)
+_IMPERIAL_ONLY_CHIP_SIZE = re.compile(
+    r"(?<!\d)(?:01005|0201|0805|1206|1210|1808|1812|2010|2512)(?!\d)"
+)
+_AMBIGUOUS_CHIP_SIZE = re.compile(r"(?<!\d)(?:0402|0603)(?!\d)")
+_BARE_AMBIGUOUS_CHIP_SIZE = re.compile(r"[CRL]?(0402|0603)", re.I)
+# 품번 안의 크기까지 미터법으로 적는 제품군(TDK C0603X5R… · 삼성 RC0603J103CS).
+_METRIC_SIZED_PART_NUMBER = re.compile(
+    r"C0[46]0[23](?:X\d[RST]|C0G|CH|JB|NP0)|RC0[46]0[23][A-Z]\d{3,4}CS", re.I
+)
+_CHIP_COMPONENT_TYPES = {"resistor", "capacitor", "inductor"}
+# 미터법 BOM 이라고 볼 만한 최소 줄 수와, 인치 표기보다 몇 배 많아야 하는지.
+_METRIC_BOM_MIN_ROWS = 3
+_METRIC_BOM_DOMINANCE = 5
+
+
+def _is_chip_component(component: dict[str, Any]) -> bool:
+    return (
+        str(_field(component, "part_type").value or "").strip().casefold()
+        in _CHIP_COMPONENT_TYPES
+    )
+
+
+def _uses_metric_chip_sizes(components: list[dict[str, Any]]) -> bool:
+    """저항 · 콘덴서 · 인덕터의 크기를 미터법으로 적은 BOM 인가.
+
+    1005 · 1608 처럼 미터법에만 있는 숫자를 홀로 적은 줄이 0805 · 1206 처럼 인치에만 있는 숫자를
+    적은 줄보다 훨씬 많을 때만 그렇게 본다. 「0603/1608」처럼 둘을 함께 적은 줄은 0603 을 인치로
+    쓴다는 증거이고, CAPPM3216X180N 같은 회로 라이브러리 이름은 늘 미터법이라 증거가 못 된다.
+
+    품번이 인치 크기를 말하는 줄(0402 라고 적고 품번은 RC0402FR-…)이 하나라도 있으면, 그 BOM 의
+    0402 · 0603 은 인치다.
+    """
+
+    metric = imperial = 0
+    for component in components:
+        if not _is_chip_component(component):
+            continue
+        text = str(_field(component, "package").value or "").strip()
+        ambiguous = _BARE_AMBIGUOUS_CHIP_SIZE.fullmatch(text)
+        if ambiguous is not None:
+            part_number = str(_field(component, "part_number").value or "")
+            if (
+                ambiguous.group(1) in part_number
+                and _METRIC_SIZED_PART_NUMBER.match(part_number) is None
+            ):
+                return False
+            continue
+        if _IMPERIAL_ONLY_CHIP_SIZE.search(text) or (
+            _METRIC_ONLY_CHIP_SIZE.search(text) and _AMBIGUOUS_CHIP_SIZE.search(text)
+        ):
+            imperial += 1
+        elif _BARE_METRIC_ONLY_CHIP_SIZE.fullmatch(text):
+            metric += 1
+    return metric >= _METRIC_BOM_MIN_ROWS and metric >= imperial * _METRIC_BOM_DOMINANCE
+
+
+def _with_metric_chip_size(field: SearchField) -> SearchField:
+    """홀로 적힌 0402 · 0603 에 미터법임을 적어 뒤의 모든 단계가 같은 크기로 읽게 한다."""
+
+    match = _BARE_AMBIGUOUS_CHIP_SIZE.fullmatch(str(field.value or "").strip())
+    if match is None:
+        return field
+    metric = match.group(1)
+    return field.model_copy(
+        update={"value": f"{_AMBIGUOUS_CHIP_SIZES[metric]} ({metric} Metric)"}
+    )
+
+
 def build_batch_from_result(
     result: dict[str, Any],
     *,
@@ -1010,6 +1085,7 @@ def build_batch_from_result(
     """
     display = str(source_file or result.get("source_file") or "")
     components: list[SearchComponentInput] = []
+    metric_chip_sizes = _uses_metric_chip_sizes(result.get("components") or [])
     for component in result.get("components") or []:
         sheet_index = int(component["sheet_index_0based"])
         if sheet_indexes is not None and sheet_index not in sheet_indexes:
@@ -1045,6 +1121,9 @@ def build_batch_from_result(
             and quantity_resolution == QuantityResolution.VERIFIED
             else None
         )
+        fields = {name: _field(component, name) for name in VALUE_FIELDS}
+        if metric_chip_sizes and _is_chip_component(component):
+            fields["package"] = _with_metric_chip_size(fields["package"])
         components.append(
             SearchComponentInput(
                 component_id=_component_id(display, sheet_index, rows),
@@ -1084,7 +1163,7 @@ def build_batch_from_result(
                 pitch_mm=component.get("pitch_mm"),
                 body_dimensions_mm=component.get("body_dimensions_mm"),
                 required_quantity=required_quantity,
-                fields={name: _field(component, name) for name in VALUE_FIELDS},
+                fields=fields,
             )
         )
     summary = result.get("summary") or {}

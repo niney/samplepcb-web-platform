@@ -3,9 +3,11 @@ import type { BomQuoteCandidateOfferType, BomQuoteItemType } from '@sp/api-contr
 import {
   bomQuoteAdminAttention,
   bomQuoteItemMatchGroup,
+  bomQuoteLowerPriceAlternative,
   hasBomQuotePurchasableOffer,
   isBomQuoteAdminEditable,
   isBomQuoteAlternativePendingReview,
+  isBomQuoteBulkVendorChoicePending,
   isBomQuotePendingReview,
   isBomQuoteStockShort,
   summarizeBomQuoteCandidateOfferIssues,
@@ -425,6 +427,74 @@ describe('BOM 견적 화면 표시 집계', () => {
         missingRequirements: ['package'],
       } as BomQuoteItemType['matchEvidence'],
     }))).toMatchObject({ kind: 'technical', reviewRequired: true });
+  });
+
+  it('「더 싼 후보」는 알리기만 한다 — 확인 대상으로 만들지 않고, 사람이 고른 줄에는 보이지 않는다', () => {
+    const lowerPriceAlternative = {
+      candidateKey: 'cheap', mpn: 'TCC0402COG200J500AT', manufacturerName: 'CCTC', supplier: 'unikeyic', lineTotalKrw: 164,
+    };
+    const chosen = item({
+      matchStatus: 'auto',
+      lineTotalKrw: 448_422,
+      selectedCandidateKey: 'expensive',
+      recommendedCandidateKey: 'expensive',
+      selectedOffer: { supplier: 'digikey' } as BomQuoteItemType['selectedOffer'],
+      matchEvidence: {
+        selectionMode: 'spec-compatible', selectionApplicationState: 'automatic_selected', confirmationRequired: false, lowerPriceAlternative,
+      } as BomQuoteItemType['matchEvidence'],
+    });
+    expect(bomQuoteAdminAttention(chosen)).toEqual({ kind: 'ready', reasons: ['lower_price_available'], reviewRequired: false });
+    expect(bomQuoteLowerPriceAlternative(chosen)).toEqual(lowerPriceAlternative);
+    expect(bomQuoteLowerPriceAlternative({ ...chosen, matchStatus: 'manual' })).toBeNull();
+    expect(bomQuoteLowerPriceAlternative({ ...chosen, selectedCandidateKey: 'cheap' })).toBeNull();
+  });
+
+  it('확인되지 않은 대체품만 남아 비워 둔 줄은 그 까닭을 함께 보인다', () => {
+    expect(bomQuoteAdminAttention(item({
+      matchEvidence: {
+        procurementUnavailabilityReason: 'out_of_stock',
+        decisionReasonCodes: ['engine-procurement-unavailable', 'unverified-replacement-withheld'],
+      } as BomQuoteItemType['matchEvidence'],
+    }))).toMatchObject({ kind: 'procurement', reviewRequired: true, reasons: ['uncosted', 'out_of_stock', 'replacement_withheld'] });
+  });
+
+  // 견적 #2176 의 119줄 — 90줄은 조건이 모두 확인됐고 29줄만 남는다.
+  describe('고객이 「Any Vendor」로 한꺼번에 바꾼 줄', () => {
+    const bulk = (evidence: Record<string, unknown>, overrides: Partial<BomQuoteItemType> = {}) => item({
+      matchStatus: 'manual',
+      selectionSource: 'customer',
+      lineTotalKrw: 100,
+      selectedCandidateKey: 'chosen',
+      recommendedCandidateKey: 'engine',
+      selectedOffer: { supplier: 'digikey' } as BomQuoteItemType['selectedOffer'],
+      sourceRow: { anyVendorAgreed: true },
+      matchEvidence: { selectionApplicationState: 'automatic_selected', confirmationRequired: false, conflicts: [], ...evidence } as unknown as BomQuoteItemType['matchEvidence'],
+      ...overrides,
+    });
+
+    it.each([
+      ['대체품', { selectionMode: 'exact', selectedReplacementSources: ['digikey_substitution'] }],
+      ['조건을 다 확인하지 못한 부품', { selectionMode: 'review', missingRequirements: ['package'] }],
+      ['BOM 이 지정한 회사와 다른 부품', { selectionMode: 'exact', conflicts: ['manufacturer_mismatch'] }],
+    ])('%s은 담당자 확인으로 남긴다', (_label, evidence) => {
+      const attention = bomQuoteAdminAttention(bulk(evidence));
+      expect(attention).toMatchObject({ kind: 'technical', reviewRequired: true });
+      expect(attention.reasons).toContain('bulk_vendor_choice');
+    });
+
+    it.each([
+      ['판매처만 바뀐 같은 품번', { selectionMode: 'exact', missingRequirements: ['voltage_v'] }],
+      ['조건이 모두 확인된 부품', { selectionMode: 'spec-compatible' }],
+    ])('%s은 묻지 않는다', (_label, evidence) => {
+      expect(bomQuoteAdminAttention(bulk(evidence))).toMatchObject({ kind: 'ready', reviewRequired: false });
+    });
+
+    it('담당자가 직접 고르면 끝난다 · 줄마다 고른 것(표시 없음)은 원래대로 묻지 않는다', () => {
+      const risky = { selectionMode: 'review' };
+      expect(isBomQuoteBulkVendorChoicePending(bulk(risky))).toBe(true);
+      expect(isBomQuoteBulkVendorChoicePending(bulk(risky, { selectionSource: 'admin' }))).toBe(false);
+      expect(bomQuoteAdminAttention(bulk(risky, { sourceRow: {} }))).toMatchObject({ kind: 'ready', reviewRequired: false });
+    });
   });
 
   it('정상 산출 품목과 제외 품목은 관리자 확인 대상이 아니다', () => {

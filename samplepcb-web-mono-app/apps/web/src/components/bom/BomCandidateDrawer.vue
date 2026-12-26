@@ -1461,6 +1461,8 @@ function reasonLabel(reason: BomQuoteDecisionReasonType): string {
     'engine-procurement-unavailable': '적용 가능한 추천 구매 조건 없음',
     'mass-production-reel-preferred': '양산 모드 · Reel 포장 우선',
     'mass-production-reel-unavailable': '양산 모드 · 구매 가능한 Reel 없음',
+    'mass-production-reel-premium-exceeded': '양산 모드 · Reel 이 훨씬 비싸 다른 포장 선택',
+    'unverified-replacement-withheld': '같은 부품인지 확인되지 않아 고르지 않음 · 후보에서 직접 선택',
     'no-safe-candidate': '안전 자동선정 후보 없음',
   };
   return labels[reason];

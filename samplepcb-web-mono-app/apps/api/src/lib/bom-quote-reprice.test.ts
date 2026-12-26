@@ -433,6 +433,39 @@ describe('reevaluateQuoteCandidates — 후보만 지금 수량으로(SMT 부품
 // ── repriceCandidateSelections ───────────────────────────────────────────────
 
 describe('repriceCandidateSelections', () => {
+  it('수량이 바뀌면 「더 싼 후보」 알림도 새 판정의 것으로 바꾼다 — 없어졌으면 지운다', async () => {
+    const stale = { candidateKey: 'old', mpn: 'OLD', manufacturerName: null, supplier: 'mouser', lineTotalKrw: 1 };
+    const one = buildDecision('component-1', 'MPN-1', 'digikey', 10_000, 1, 10, 'mass');
+    const two = buildDecision('component-2', 'MPN-2', 'digikey', 10_000, 1, 10, 'mass');
+    const items = [autoSelectedItem('1', 0, 'component-1', one, 10), autoSelectedItem('2', 1, 'component-2', two, 10)];
+    for (const item of items) if (item.matchEvidence !== null) item.matchEvidence = { ...item.matchEvidence, lowerPriceAlternative: stale };
+    mockStoredCandidates([{ id: '1', candidate: firstSnapshot(one) }, { id: '2', candidate: firstSnapshot(two) }]);
+    const noticed = decisionPayloadFor('MPN-1', 'digikey', 10_000, 1, 20, 'mass');
+    const cheap = engineCandidateJson({
+      mpn: 'CHEAP', supplier: 'unikeyic', unitPrice: 5, moq: 1, identityKey: 'ik1:CHEAP', technicalEvidenceKey: 'ek1:CHEAP',
+      offerKey: 'ok1:CHEAP', requiredQuantity: 20, recommendation: 'none', procurementMode: 'mass',
+    });
+    cheap.decision.selection_recommendation = 'candidate_only';
+    engineFetchMock.mockResolvedValue(jsonResponse({
+      contract_version: 'supplier-procurement-reevaluation-batch-v1',
+      components: [
+        {
+          component_id: 'component-1',
+          status: 'ok',
+          candidates: [...noticed.candidates, cheap],
+          procurement_decision: { ...noticed.procurement_decision, lower_price_notice: { reason: 'lifecycle_unverified', offer_key: 'ok1:CHEAP', line_total: '100' } },
+        },
+        { component_id: 'component-2', status: 'ok', ...decisionPayloadFor('MPN-2', 'digikey', 10_000, 1, 20, 'mass') },
+      ],
+    }));
+
+    await repriceCandidateSelections(9n, items, 2, 0, null, null, createLog(), 'mass');
+
+    expect(items[0]?.matchEvidence?.lowerPriceAlternative).toMatchObject({ mpn: 'CHEAP', supplier: 'unikeyic', lineTotalKrw: 100 });
+    expect(items[0]?.mpn).toBe('MPN-1');
+    expect(items[1]?.matchEvidence?.lowerPriceAlternative).toBeNull();
+  });
+
   it('재평가가 필요한 행이 없으면 엔진을 전혀 호출하지 않는다', async () => {
     const decision = buildDecision('component-1', 'MPN-1', 'digikey', 10, 1, 10);
     const item = autoSelectedItem('1', 0, 'component-1', decision, 10);

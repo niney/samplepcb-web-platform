@@ -1,4 +1,8 @@
-import type { BomQuoteCandidateOfferType, BomQuoteItemType } from '@sp/api-contract';
+import type {
+  BomQuoteCandidateOfferType,
+  BomQuoteItemType,
+  BomQuoteLowerPriceAlternativeType,
+} from '@sp/api-contract';
 import { isSevereOrderSurplus } from './bom-pricing';
 
 export type BomQuoteItemMatchGroup = 'matched' | 'review' | 'unmatched' | 'nostock' | 'excluded';
@@ -24,6 +28,8 @@ export type BomQuoteAdminAttentionReason =
   | 'stock_unverified'
   | 'selected_stock_short'
   | 'replacement_pending'
+  | 'replacement_withheld'
+  | 'bulk_vendor_choice'
   | 'confirmation_required'
   | 'engine_review'
   | 'lifecycle_attention'
@@ -31,7 +37,8 @@ export type BomQuoteAdminAttentionReason =
   | 'requirement_missing'
   | 'technical_fallback'
   | 'supplier_search_limited'
-  | 'catalog_inquiry';
+  | 'catalog_inquiry'
+  | 'lower_price_available';
 
 /**
  * 관리자가 품목 확인을 기록하고 부품을 바꿀 수 있는 견적인가 — 서버 가드와 화면이 같은 식을 쓴다.
@@ -226,6 +233,42 @@ export function bomQuoteItemMatchGroup(item: BomQuoteItemType): BomQuoteItemMatc
   return 'unmatched';
 }
 
+const hasReplacementEvidence = (evidence: NonNullable<BomQuoteItemType['matchEvidence']>): boolean =>
+  (evidence.selectedReplacementSources?.length ?? 0) > 0
+  || (evidence.selectedReplacementForMpn ?? '').trim() !== '';
+
+/**
+ * 고객이 SmartSMT 에서 「Any Vendor」로 한꺼번에 바꾼 줄인데 담당자가 확인해야 하는가(docs/BOM_AUTO_SELECTION_REVIEW.md).
+ * 줄마다 보고 고른 것이 아니므로 matchStatus=manual 이라도 확인을 끝낸 것으로 보지 않는다. 대체품 · 조건을 다 확인하지 못한
+ * 부품 · BOM 이 지정한 회사와 다른 부품만 남기고, 같은 품번의 판매처만 바뀌었거나 조건이 모두 확인된 줄은 묻지 않는다.
+ * 담당자가 직접 고르면(selectionSource=admin) 끝난다.
+ */
+export function isBomQuoteBulkVendorChoicePending(item: BomQuoteItemType): boolean {
+  const evidence = item.matchEvidence;
+  if (
+    item.matchStatus !== 'manual'
+    || item.selectionSource !== 'customer'
+    || item.sourceRow?.anyVendorAgreed !== true
+    || evidence === null
+  ) {
+    return false;
+  }
+  return hasReplacementEvidence(evidence)
+    || evidence.selectionMode === 'review'
+    || (Array.isArray(evidence.conflicts) && evidence.conflicts.includes('manufacturer_mismatch'));
+}
+
+/** 지금 고른 것이 엔진의 추천 그대로일 때만, 그보다 훨씬 싼 후보가 있다는 알림을 준다. 사람이 고른 줄에는 다시 알리지 않는다. */
+export function bomQuoteLowerPriceAlternative(
+  item: Pick<BomQuoteItemType, 'matchStatus' | 'matchEvidence' | 'selectedCandidateKey' | 'recommendedCandidateKey'>,
+): BomQuoteLowerPriceAlternativeType | null {
+  return item.matchStatus === 'auto'
+    && item.selectedCandidateKey !== null
+    && item.selectedCandidateKey === item.recommendedCandidateKey
+    ? item.matchEvidence?.lowerPriceAlternative ?? null
+    : null;
+}
+
 const lifecycleNeedsAdminAttention = (item: BomQuoteItemType): boolean => {
   const requested = item.matchEvidence?.requestedLifecycle?.code;
   const selected = item.matchEvidence?.selectedLifecycle?.code;
@@ -263,8 +306,11 @@ export function bomQuoteAdminAttention(item: BomQuoteItemType): BomQuoteAdminAtt
   // 고객·관리자가 후보를 명시 선택해 matchStatus=manual 이 된 행은 그 선택 자체가
   // 기술 검토의 완료 행위다. 엔진의 과거 review/누락/차순위 근거는 감사 정보로
   // 보존하되 관리자 대기열에서 같은 결정을 다시 요구하지 않는다.
-  const explicitTechnicalSelection = item.matchStatus === 'manual';
-  const technicalDecisionAccepted = trustedAutomaticSelection || explicitTechnicalSelection;
+  // 단, 「Any Vendor」로 한꺼번에 바꾼 줄은 줄마다 고른 것이 아니라 여기에 들지 않는다.
+  const bulkVendorChoicePending = isBomQuoteBulkVendorChoicePending(item);
+  const explicitTechnicalSelection = item.matchStatus === 'manual' && !bulkVendorChoicePending;
+  const technicalDecisionAccepted = !bulkVendorChoicePending
+    && (trustedAutomaticSelection || explicitTechnicalSelection);
   const unresolvedRequirementEvidence = (
     conflictCount > 0 || missingRequirementCount > 0
   ) && !technicalDecisionAccepted;
@@ -284,7 +330,14 @@ export function bomQuoteAdminAttention(item: BomQuoteItemType): BomQuoteAdminAtt
   ) {
     reasons.push('selected_stock_short');
   }
+  if (bulkVendorChoicePending) reasons.push('bulk_vendor_choice');
   if (isBomQuoteAlternativePendingReview(item)) reasons.push('replacement_pending');
+  if (
+    Array.isArray(evidence?.decisionReasonCodes)
+    && evidence.decisionReasonCodes.includes('unverified-replacement-withheld')
+  ) {
+    reasons.push('replacement_withheld');
+  }
   if (isBomQuotePendingReview(item)) reasons.push('confirmation_required');
   if (evidence?.selectionMode === 'review') reasons.push('engine_review');
   if (lifecycleNeedsAdminAttention(item)) reasons.push('lifecycle_attention');
@@ -295,6 +348,8 @@ export function bomQuoteAdminAttention(item: BomQuoteItemType): BomQuoteAdminAtt
     reasons.push('supplier_search_limited');
   }
   if (item.catalogInquiry) reasons.push('catalog_inquiry');
+  // 알림일 뿐이라 아래의 확인 대상 판정에는 쓰지 않는다. 화면은 앞의 두 사유만 보이므로 맨 앞에 둔다.
+  if (bomQuoteLowerPriceAlternative(item) !== null) reasons.unshift('lower_price_available');
 
   if (item.quantityState === 'missing' || group === 'unmatched') {
     return { kind: 'blocking', reasons, reviewRequired: true };
@@ -307,6 +362,7 @@ export function bomQuoteAdminAttention(item: BomQuoteItemType): BomQuoteAdminAtt
   }
   if (
     group === 'review'
+    || bulkVendorChoicePending
     || (evidence?.selectionMode === 'review' && !technicalDecisionAccepted)
     || lifecycleNeedsAdminAttention(item)
     || unresolvedRequirementEvidence

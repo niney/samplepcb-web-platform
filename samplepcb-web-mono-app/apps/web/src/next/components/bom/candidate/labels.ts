@@ -4,6 +4,7 @@ import type {
   BomQuoteDecisionReasonType,
   BomQuoteLifecycleCodeType,
   BomQuoteLocalCatalogTraceType,
+  BomQuoteLowerPriceAlternativeType,
   BomQuoteRequirementAssessmentType,
 } from '@sp/api-contract';
 import type { ExtractionCertainty, ExtractionDisplayField } from '@/bom/extraction-display';
@@ -307,6 +308,8 @@ export function reasonLabel(reason: BomQuoteDecisionReasonType): string {
     'engine-procurement-unavailable': '적용 가능한 추천 구매 조건 없음',
     'mass-production-reel-preferred': '양산 모드 · Reel 포장 우선',
     'mass-production-reel-unavailable': '양산 모드 · 구매 가능한 Reel 없음',
+    'mass-production-reel-premium-exceeded': '양산 모드 · Reel 이 훨씬 비싸 다른 포장 선택',
+    'unverified-replacement-withheld': '같은 부품인지 확인되지 않아 고르지 않음 · 후보에서 직접 선택',
     'no-safe-candidate': '안전 자동선정 후보 없음',
   };
   return labels[reason];
@@ -433,6 +436,20 @@ export function requirementStateTone(assessment: BomQuoteRequirementAssessmentTy
 export function fmtWon(value: number | null): string {
   if (value === null) return '가격 확인 필요';
   return `${Math.round(value).toLocaleString('ko-KR')}원`;
+}
+
+/** 「훨씬 싼 후보 있음」 알림의 설명 — 무엇이 얼마나 싸고, 왜 저절로 고르지 않았는가. */
+export function lowerPriceAlternativeText(
+  alternative: BomQuoteLowerPriceAlternativeType,
+  currentLineTotalKrw: number | null,
+): string {
+  const name = alternative.manufacturerName === null
+    ? alternative.mpn
+    : `${alternative.mpn}(${alternative.manufacturerName})`;
+  const saving = currentLineTotalKrw === null
+    ? ''
+    : ` · 지금보다 ${fmtWon(currentLineTotalKrw - alternative.lineTotalKrw)} 저렴`;
+  return `${name} ${fmtWon(alternative.lineTotalKrw)}${saving}. 확인된 조건은 같고, 단종 여부를 알 수 없어 고르지 않았습니다`;
 }
 
 export function candidateHasCatalogInquiry(candidate: BomQuoteCandidateType): boolean {

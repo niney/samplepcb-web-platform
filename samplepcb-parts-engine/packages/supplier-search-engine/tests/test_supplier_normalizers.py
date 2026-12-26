@@ -159,8 +159,9 @@ async def test_digikey_eol_product_includes_supplier_substitutions():
     assert requests == [
         "/products/v4/search/RC0603-10K/productdetails",
         "/products/v4/search/OLD-ND/substitutions",
+        "/products/v4/search/NEW-ND/productdetails",
     ]
-    assert reservations == 2
+    assert reservations == 3
     assert len(products) == 2
     assert products[0].end_of_life is True
     assert products[0].last_buy_date is not None
@@ -169,6 +170,8 @@ async def test_digikey_eol_product_includes_supplier_substitutions():
     assert products[1].replacement_source == "digikey_substitution"
     assert products[1].replacement_type == "Direct"
     assert products[1].offers[0].supplier_sku == "NEW-ND"
+    # 상품 조회가 다른 부품을 돌려주면 값을 비워 둔다. 목록의 0.12 는 달러 · 1개 값이라 쓰지 않는다.
+    assert products[1].offers[0].price_breaks == []
 
 
 async def test_digikey_active_product_can_add_substitutions_after_stock_failure():
@@ -244,12 +247,19 @@ async def test_digikey_active_product_can_add_substitutions_after_stock_failure(
     assert requests == [
         "/products/v4/search/RC0603-10K/productdetails",
         "/products/v4/search/ZERO-ND/substitutions",
+        "/products/v4/search/STOCK-ND/productdetails",
     ]
-    assert reservations == 2
+    assert reservations == 3
     assert len(products) == 2
     assert products[1].manufacturer_part_number == "RC0603-10K-STOCK"
     assert products[1].replacement_source == "digikey_substitution"
-    assert enriched.request_trace[-1].fallback_reason == "stock_unavailable"
+    assert [
+        (attempt.strategy, attempt.fallback_reason)
+        for attempt in enriched.request_trace[-2:]
+    ] == [
+        ("supplier_substitutions", "stock_unavailable"),
+        ("substitute_details", "substitute_price_required"),
+    ]
 
 
 def test_digikey_prefers_ferrite_impedance_over_dc_resistance():

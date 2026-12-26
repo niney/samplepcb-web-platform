@@ -113,6 +113,10 @@ _CRYSTAL_DIMENSION = re.compile(
 )
 _CRYSTAL_SIZE_CODE = re.compile(r"(?<!\d)(1612|2016|2520|3225)(?!\d)")
 _GENERIC_CRYSTAL_SMD = re.compile(r"(?:\d+SMD|SMD\d+)(?:NOLEAD)?")
+_EXPLICIT_METRIC_CHIP_SIZE = re.compile(
+    r"(?<!\d)(0402|0603)(?!\d)[^A-Z0-9가-힣]{0,3}(?:METRIC|미터법)"
+    r"|(?:METRIC|미터법)[^A-Z0-9가-힣]{0,3}(0402|0603)(?!\d)"
+)
 _INTERNAL_CAD_PASSIVE_SIZE = re.compile(
     r"^(?:CAP|RES|IND)[_-](?:C|R|L)?"
     r"(0402|0603|1005|1608|2012|3216|3225|3528|4520|4532|5025|"
@@ -256,6 +260,13 @@ def compact_mpn(value: object) -> str:
 
 def normalize_manufacturer(value: object) -> str:
     text = unicodedata.normalize("NFKC", "" if value is None else str(value)).casefold()
+    # Würth 와 Wurth 처럼 발음 기호만 다른 표기를 같은 이름으로 읽는다. 한글은 풀어 쓰지 않는다.
+    text = "".join(
+        unicodedata.normalize("NFD", character)[0]
+        if "\u00c0" <= character <= "\u024f"
+        else character
+        for character in text
+    )
     text = _CORPORATE_SUFFIXES.sub(" ", text)
     return re.sub(r"[^a-z0-9가-힣]+", "", text)
 
@@ -333,6 +344,11 @@ def normalize_package(value: object, component_type: str | None = None) -> str:
     )
     if pair:
         return pair.group(1)
+
+    # 0402 · 0603 은 인치와 미터법에 모두 있는 숫자다. 「미터법」이라고 적었을 때만 미터법으로 읽는다.
+    explicit_metric = _EXPLICIT_METRIC_CHIP_SIZE.search(text)
+    if explicit_metric:
+        return _METRIC_TO_IMPERIAL[explicit_metric.group(1) or explicit_metric.group(2)]
 
     metric = re.search(
         r"(?:^|[^A-Z0-9])(?:C|R)?(1005|1608|2012|3216|3225|3528|4520|4532|5025|5750|6032|6332|7343)"

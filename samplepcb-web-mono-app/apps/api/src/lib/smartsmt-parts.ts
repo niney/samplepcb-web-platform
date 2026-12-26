@@ -15,7 +15,7 @@ import { loadSmtOldParts } from './smartsmt-old-parts';
 import { SMT_BOM_OWNER_MB_ID } from './smartsmt-part-gate';
 import { smtOrderTitle } from './smartsmt-orders';
 import { readSmtPartsRef } from './smartsmt-parts-bom';
-import { smtBomSetMismatch, smtCloneRowState, smtEnvelopeLineEdits, smtEnvelopePartLines } from './smartsmt-parts-lines';
+import { smtBomSetMismatch, smtCloneRowState, smtCloneSourceRow, smtEnvelopeLineEdits, smtEnvelopePartLines } from './smartsmt-parts-lines';
 import { draftSmtReview } from './smartsmt-pricing';
 import { smtPartLineRefs, smtPartRefsDiffer } from './smartsmt-part-selections';
 import { smtCurrentQuoteOf, smtShopLinkOf, withSmtOrder } from './smartsmt-shop-order';
@@ -811,7 +811,7 @@ async function cloneBomPart(order: PartsOrder, source: PartSource, log: FastifyB
           lineTotalKrw: state?.changed === true ? state.lineTotalKrw : row.lineTotalKrw,
           fulfillment: state?.fulfillment ?? row.fulfillment,
           fulfillmentOn: row.fulfillmentOn,
-          sourceRow: jsonOrDbNull(row.sourceRow),
+          sourceRow: jsonOrDbNull(smtCloneSourceRow(row.sourceRow, lines.get(row.rowIdx)) as Prisma.JsonValue),
           sourceSheetIndex: row.sourceSheetIndex,
           sourceSheetName: row.sourceSheetName,
           };

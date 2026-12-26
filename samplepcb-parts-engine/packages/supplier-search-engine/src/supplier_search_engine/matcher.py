@@ -40,7 +40,6 @@ from .physical import product_diameter_evidence, product_mount_evidence
 
 
 _MANUFACTURER_ALIASES = {
-    "ti": "texasinstruments",
     "texasinstruments": "texasinstruments",
     "texasinstrumentsti": "texasinstruments",
     "stmicro": "stmicroelectronics",
@@ -50,9 +49,6 @@ _MANUFACTURER_ALIASES = {
     "mps": "monolithicpowersystems",
     "monolithicpowersystems": "monolithicpowersystems",
     "monolithicpowersystemsmps": "monolithicpowersystems",
-    "maxim": "maximintegrated",
-    "maximintegrated": "maximintegrated",
-    "analogdevicesmaximintegrated": "maximintegrated",
     "yageo": "yageo",
     "walsin": "walsin",
     "walsintechnology": "walsin",
@@ -68,9 +64,174 @@ _MANUFACTURER_ALIASES = {
     "koaspeer": "koa",
     "koaspeerelectronics": "koa",
     "tdk": "tdk",
+    "tdkinvensense": "tdk",
+    "invensense": "tdk",
+    "epcos": "tdk",
+    "tdkepcos": "tdk",
+    "epcostdk": "tdk",
     "murata": "murata",
     "muratamanufacturing": "murata",
+    # 판매처마다 다르게 적는 같은 회사. 품번까지 같은 후보끼리만 견주므로 별칭이 서로 다른
+    # 부품을 잇는 일은 없다. 인수된 회사의 옛 이름도 지금 이름으로 모은다(BOM 에는 옛 이름이 남는다).
+    "ti": "texasinstruments",
+    "adi": "analogdevices",
+    "analogdevices": "analogdevices",
+    "maxim": "analogdevices",
+    "maximintegrated": "analogdevices",
+    "maximintegratedproducts": "analogdevices",
+    "analogdevicesmaximintegrated": "analogdevices",
+    "lineartechnology": "analogdevices",
+    "lineartechnologyanalogdevices": "analogdevices",
+    "alphaomegasemiconductor": "alphaomegasemiconductor",
+    "alphaandomegasemiconductor": "alphaomegasemiconductor",
+    "aos": "alphaomegasemiconductor",
+    "fairchild": "onsemi",
+    "fairchildsemiconductor": "onsemi",
+    "onsemifairchild": "onsemi",
+    "microchip": "microchip",
+    "microchiptechnology": "microchip",
+    "atmel": "microchip",
+    "microchipatmel": "microchip",
+    "micron": "micron",
+    "microntechnology": "micron",
+    "altera": "altera",
+    "intelaltera": "altera",
+    "alteraintel": "altera",
+    "amd": "amd",
+    "amdxilinx": "amd",
+    "xilinx": "amd",
+    "nxp": "nxp",
+    "nxpusa": "nxp",
+    "nxpsemiconductors": "nxp",
+    "freescale": "nxp",
+    "freescalesemiconductor": "nxp",
+    "avx": "kyoceraavx",
+    "kyoceraavx": "kyoceraavx",
+    "kyoceraavxcomponents": "kyoceraavx",
+    "cyntec": "cyntec",
+    "deltacyntec": "cyntec",
+    "deltaelectronicscyntec": "cyntec",
+    "nsiway": "nsiway",
+    "shenzhennsiwaytech": "nsiway",
+    "issi": "issi",
+    "issiintegratedsiliconsolution": "issi",
+    "integratedsiliconsolution": "issi",
+    "ftdi": "ftdi",
+    "ftdifuturetechnologydevicesinternational": "ftdi",
+    "futuretechnologydevicesinternational": "ftdi",
+    "ndk": "ndk",
+    "ndknihondempakogyo": "ndk",
+    "nihondempakogyo": "ndk",
+    "eaton": "eaton",
+    "eatondivision": "eaton",
+    "jst": "jst",
+    "jstcommercial": "jst",
+    "jstsalesamerica": "jst",
+    "yageoamerica": "yageo",
+    "rohm": "rohm",
+    "rohmsemiconductor": "rohm",
+    "cuidevices": "samesky",
+    "uniohm": "uniroyal",
+    "uniroyalelec": "uniroyal",
+    "st": "stmicroelectronics",
+    "stm": "stmicroelectronics",
+    "texasinst": "texasinstruments",
+    "on": "onsemi",
+    "onsemicon": "onsemi",
+    "avago": "broadcom",
+    "avagotechnologies": "broadcom",
+    "broadcomavago": "broadcom",
+    "fci": "amphenol",
+    "ior": "infineon",
+    "internationalrectifier": "infineon",
+    "ricoh": "nisshinbo",
+    "ricohdevices": "nisshinbo",
+    "nisshinbomicrodevices": "nisshinbo",
+    "newjapanradio": "nisshinbo",
+    "allegro": "allegromicrosystems",
+    "jae": "jae",
+    "japanaviation": "jae",
+    "japanaviationindustry": "jae",
+    "seikoepson": "epson",
+    "microcommercialcomponents": "microcommercial",
+    "microcommercialcomponentsmcc": "microcommercial",
+    "mcc": "microcommercial",
+    "unionsemiconductor": "union",
+    "xkbconnection": "xkb",
+    "xkbconnectivity": "xkb",
+    "xkbenterprise": "xkb",
+    "vikingtech": "viking",
+    "taitec": "taitech",
+    "yj": "yangjie",
+    "brightledelec": "brtled",
+    "htckorea": "htc",
+    "wisnet": "wiznet",
+    # 고객 BOM 에 옛 이름이 남아 있을 만한 인수. 두 회사로 읽힐 수 있는 이름(AMS · Motorola)은 넣지 않는다.
+    "cypress": "infineon",
+    "cypresssemiconductor": "infineon",
+    "spansion": "infineon",
+    "idt": "renesas",
+    "integrateddevicetechnology": "renesas",
+    "intersil": "renesas",
+    "dialogsemiconductor": "renesas",
+    "micrel": "microchip",
+    "microsemi": "microchip",
+    "smsc": "microchip",
+    "supertex": "microchip",
+    "nationalsemiconductor": "texasinstruments",
+    "burrbrown": "texasinstruments",
+    "unitrode": "texasinstruments",
+    "hittite": "analogdevices",
+    "hittitemicrowave": "analogdevices",
+    "dallassemiconductor": "analogdevices",
+    "zetex": "diodes",
+    "diodeszetex": "diodes",
+    "pericom": "diodes",
+    "pericomsemiconductor": "diodes",
+    "ixys": "littelfuse",
+    "ck": "littelfuse",
+    "ckcomponents": "littelfuse",
+    "ckswitches": "littelfuse",
+    "littelfuseck": "littelfuse",
+    "littelfuseixys": "littelfuse",
+    "te": "teconnectivity",
+    "tyco": "teconnectivity",
+    "amp": "teconnectivity",
+    "tycoamp": "teconnectivity",
+    "silabs": "siliconlabs",
+    "siliconlaboratories": "siliconlabs",
+    "rfmd": "qorvo",
+    "rfmicrodevices": "qorvo",
+    "triquint": "qorvo",
+    "triquintsemiconductor": "qorvo",
+    "philipssemiconductors": "nxp",
+    "boschsensortec": "bosch",
+    "muratanorthamerica": "murata",
+    "phycomp": "yageo",
+    "yageophycomp": "yageo",
 }
+
+# 사업부 · 지역 법인 이름이 뒤에 붙는 회사 — 앞 글자가 이렇게 시작하면 같은 회사로 본다.
+# 짧거나 흔한 낱말(micron · ti 등)은 다른 회사와 섞일 수 있어 위 표에만 적는다.
+_MANUFACTURER_FAMILY_PREFIXES = (
+    "vishay",
+    "panasonic",
+    "teconnectivity",
+    "amphenol",
+    "nexperia",
+    "infineon",
+    "espressif",
+    "hirose",
+    "toshiba",
+    "renesas",
+    "richtek",
+    "mornsun",
+    "nordicsemiconductor",
+    "samesky",
+    "meanwell",
+    "aratas",
+    "wurth",
+)
 
 _CATEGORY_POLICY: dict[str, tuple[str, ...]] = {
     "electrolytic": (
@@ -159,9 +320,22 @@ _SOURCE_CONFLICTS = {
 }
 
 
+_MANUFACTURER_ALTERNATIVES = re.compile(r"[/,;|]|또는|\bor\b", re.I)
+
+
 def canonical_manufacturer(value: str | None) -> str:
     normalized = normalize_manufacturer(value)
-    return _MANUFACTURER_ALIASES.get(normalized, normalized)
+    alias = _MANUFACTURER_ALIASES.get(normalized)
+    if alias is not None:
+        return alias
+    return next(
+        (
+            family
+            for family in _MANUFACTURER_FAMILY_PREFIXES
+            if normalized.startswith(family)
+        ),
+        normalized,
+    )
 
 
 def manufacturers_compatible(expected: str | None, actual: str | None) -> bool | None:
@@ -171,7 +345,10 @@ def manufacturers_compatible(expected: str | None, actual: str | None) -> bool |
     right = canonical_manufacturer(actual)
     if not left or not right:
         return None
-    return left == right
+    # 「ON / LRC」처럼 한 칸에 여러 회사를 적은 BOM 은 그중 어느 회사든 된다는 뜻이다.
+    return left == right or right in {
+        canonical_manufacturer(name) for name in _MANUFACTURER_ALTERNATIVES.split(expected)
+    }
 
 
 def _stable_digest(payload: object) -> str:
@@ -244,8 +421,31 @@ def _lifecycle_code(product: SupplierProduct) -> LifecycleCode:
     return LifecycleCode.UNKNOWN
 
 
-def _lifecycle_state(product: SupplierProduct) -> LifecycleState:
-    code = _lifecycle_code(product)
+_LIFECYCLE_CAUTION_CODES = (
+    LifecycleCode.OBSOLETE,
+    LifecycleCode.DISCONTINUED,
+    LifecycleCode.EOL,
+    LifecycleCode.INACTIVE,
+    LifecycleCode.NRND,
+)
+
+
+def _shared_lifecycle_code(candidates: list[CandidateMatch]) -> LifecycleCode:
+    """제조사 · 품번이 같은 후보들이 아는 수명 정보를 하나로 모은다.
+
+    수명은 판매처가 아니라 부품의 성질인데 알려 주는 판매처는 일부뿐이다. 모르는 판매처의
+    조건이 그 까닭만으로 가격 비교에서 빠지지 않게 묶음의 값을 쓴다. 단종 · 신규 설계 비권장을
+    한 곳이라도 알리면 그것을 따른다.
+    """
+
+    codes = {_lifecycle_code(candidate.product) for candidate in candidates}
+    for code in _LIFECYCLE_CAUTION_CODES:
+        if code in codes:
+            return code
+    return LifecycleCode.ACTIVE if LifecycleCode.ACTIVE in codes else LifecycleCode.UNKNOWN
+
+
+def _lifecycle_state(code: LifecycleCode) -> LifecycleState:
     if code == LifecycleCode.ACTIVE:
         return LifecycleState.ACTIVE
     if code == LifecycleCode.UNKNOWN:
@@ -516,13 +716,15 @@ def _candidate_decision(
     reasons: list[str],
     *,
     identity_key: str | None = None,
+    lifecycle_code: LifecycleCode | None = None,
 ) -> CandidateDecision:
     relation = _match_relation(query, product, conflicts, missing, reasons)
     verified, required, category_missing, complete, strict = _requirement_assessment(
         query, product, reasons
     )
-    lifecycle_code = _lifecycle_code(product)
-    lifecycle = _lifecycle_state(product)
+    if lifecycle_code is None:
+        lifecycle_code = _lifecycle_code(product)
+    lifecycle = _lifecycle_state(lifecycle_code)
     conflict_set = set(conflicts)
     requirement_assessments = _build_requirement_assessments(
         query,
@@ -559,6 +761,10 @@ def _candidate_decision(
     ):
         eligibility = SelectionEligibility.BLOCKED
     elif relation == MatchRelation.EXACT and bom_input_conflicts:
+        eligibility = SelectionEligibility.MANUAL_REVIEW
+    elif relation == MatchRelation.EXACT and "manufacturer_mismatch" in conflict_set:
+        # BOM 이 제조사를 지정했는데 같은 품번의 다른 회사 부품이다. 지정한 회사 것이 있으면
+        # 그것이 먼저이고, 없을 때만 담당자 확인을 붙여 임시로 고른다.
         eligibility = SelectionEligibility.MANUAL_REVIEW
     elif relation == MatchRelation.EXACT:
         # An exact manufacturer part number is the strongest identity evidence.
@@ -668,7 +874,7 @@ def _candidate_decision(
 
     candidate_identity_key = identity_key or _identity_key(product)
     evidence_payload = {
-        "decision_policy_version": "supplier-candidate-decision-v3",
+        "decision_policy_version": "supplier-candidate-decision-v4",
         "category_policy_version": "candidate-category-policy-v2",
         "evidence_key_version": "candidate-evidence-key-v1",
         "status": status.value,
@@ -1109,6 +1315,7 @@ def finalize_candidate_decisions(
         candidates_by_mpn.setdefault(mpn, []).append(candidate)
 
     groups: list[_CandidateGroup] = []
+    shared_lifecycle: dict[str, LifecycleCode] = {}
     for mpn in sorted(candidates_by_mpn):
         mpn_candidates = candidates_by_mpn[mpn]
         known_groups: dict[str, list[CandidateMatch]] = {}
@@ -1120,13 +1327,13 @@ def finalize_candidate_decisions(
             else:
                 key = _identity_key(candidate.product)
                 unknown_groups.setdefault(key, []).append(candidate)
-        groups.extend(
-            _CandidateGroup(
-                identity_key=f"ik1:{_stable_digest([mpn, manufacturer])}",
-                candidates=group_candidates,
+        for manufacturer, group_candidates in sorted(known_groups.items()):
+            group_key = f"ik1:{_stable_digest([mpn, manufacturer])}"
+            groups.append(
+                _CandidateGroup(identity_key=group_key, candidates=group_candidates)
             )
-            for manufacturer, group_candidates in sorted(known_groups.items())
-        )
+            # 제조사를 모르는 후보는 같은 부품인지 알 수 없어 나눠 쓰지 않는다.
+            shared_lifecycle[group_key] = _shared_lifecycle_code(group_candidates)
         groups.extend(
             _CandidateGroup(identity_key=key, candidates=group_candidates)
             for key, group_candidates in sorted(unknown_groups.items())
@@ -1179,6 +1386,7 @@ def finalize_candidate_decisions(
                             missing,
                             reasons,
                             identity_key=group.identity_key,
+                            lifecycle_code=shared_lifecycle.get(group.identity_key),
                         ),
                     },
                     deep=True,

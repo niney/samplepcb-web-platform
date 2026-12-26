@@ -39,6 +39,7 @@ import {
   type BomQuoteLifecycleCodeType,
   type BomQuoteLifecycleSummaryType,
   type BomQuoteLocalCatalogTraceType,
+  type BomQuoteLowerPriceAlternativeType,
   type BomQuoteMatchEvidenceType,
   type BomQuotePatchBodyType,
   type BomQuotePrintType,
@@ -62,6 +63,7 @@ import {
 } from '@sp/api-contract';
 import {
   applyQtyToOffer,
+  bomQuoteLowerPriceAlternative,
   computeTotals,
   effectiveRfqReplyQty,
   isBomQuoteAlternativeReviewPending,
@@ -708,6 +710,11 @@ const EngineComponentProcurementDecisionV4 = z
     automatic_offer_key: z.string().regex(/^ok[12]:/).nullish(),
     review_offer_key: z.string().regex(/^ok[12]:/).nullish(),
     recommendation_reason_codes: z.array(z.string()).default([]),
+    /** 고른 것보다 훨씬 싼데 수명 정보만 없는 후보가 있다는 알림. 선정은 바꾸지 않는다. */
+    lower_price_notice: z
+      .object({ offer_key: z.string(), line_total: EnginePositiveDecimal })
+      .passthrough()
+      .nullish(),
   })
   .passthrough();
 
@@ -1018,11 +1025,12 @@ function searchTraceSummary(
   };
 }
 
-export const BOM_ENGINE_SELECTION_POLICY_VERSION = 'engine-procurement-projection-v13';
+export const BOM_ENGINE_SELECTION_POLICY_VERSION = 'engine-procurement-projection-v14';
 const SUPPORTED_ENGINE_CANDIDATE_POLICY_VERSIONS: ReadonlySet<string> = new Set([
   'supplier-candidate-decision-v1',
   'supplier-candidate-decision-v2',
   'supplier-candidate-decision-v3',
+  'supplier-candidate-decision-v4',
 ]);
 const SUPPORTED_ENGINE_LEGACY_CANDIDATE_POLICY_VERSION = 'supplier-candidate-decision-v1';
 const SUPPORTED_ENGINE_CATEGORY_POLICY_VERSIONS: ReadonlySet<string> = new Set([
@@ -2348,7 +2356,34 @@ function massPackagingReasonCodes(
   if (decision.recommendation_reason_codes.includes('mass_production_reel_unavailable')) {
     return ['mass-production-reel-unavailable'];
   }
+  if (decision.recommendation_reason_codes.includes('mass_production_reel_premium_exceeded')) {
+    return ['mass-production-reel-premium-exceeded'];
+  }
   return [];
+}
+
+/** 엔진의 「더 싼 후보」 알림을 그 후보의 품번 · 제조사와 함께 옮긴다. 금액을 다시 견주지 않는다. */
+function lowerPriceAlternativeOf(
+  decision: z.infer<typeof EngineComponentProcurementDecision> | null | undefined,
+  candidates: readonly StoredCandidateType[],
+): BomQuoteLowerPriceAlternativeType | null {
+  if (decision?.selection_application_policy_version !== 'supplier-selection-application-v4') {
+    return null;
+  }
+  const notice = decision.lower_price_notice;
+  if (notice === null || notice === undefined) return null;
+  for (const candidate of candidates) {
+    const offer = candidate.offers.find((entry) => entry.offerKey === notice.offer_key);
+    if (offer === undefined) continue;
+    return {
+      candidateKey: candidate.candidateKey,
+      mpn: candidate.mpn,
+      manufacturerName: candidate.manufacturerName,
+      supplier: offer.supplier,
+      lineTotalKrw: Math.round(notice.line_total * 100) / 100,
+    };
+  }
+  return null;
 }
 
 export interface ProjectEnginePartSearchResult {
@@ -2696,6 +2731,12 @@ function evidenceFromDecision(
             savingsKrw: savings,
             savingsRate,
           },
+    lowerPriceAlternative: pick === null
+      ? null
+      : lowerPriceAlternativeOf(
+          component.procurement_decision,
+          groups.map((group) => group.snapshot),
+        ),
   };
 }
 
@@ -2762,6 +2803,12 @@ export function selectEngineMatch(
         ? ['strict-spec-price-saving'] as const
         : []),
       ...massPackagingReasonCodes(component.procurement_decision),
+      ...(procurement.valid
+        && component.procurement_decision?.recommendation_reason_codes.includes(
+          'unverified_replacement_withheld',
+        ) === true
+        ? ['unverified-replacement-withheld'] as const
+        : []),
     ];
     const recommendedCandidateKey = recommended?.snapshot.candidateKey ?? null;
     const technicalTopPick = procurement.technicalTop === null
@@ -2965,6 +3012,7 @@ export async function applyEngineSupplierResult(
       decision.candidateKey,
       decision.recommendedCandidateKey,
       decision.evidence.technicalPreselectionCandidateKey,
+      decision.evidence.lowerPriceAlternative?.candidateKey,
     ]);
     candidateSnapshots.push(
       ...retainedSnapshots.map((candidate) => ({ rowIdx: item.rowIdx, candidate })),
@@ -3345,6 +3393,7 @@ interface StoredRecommendation {
   technicalTopLineTotalKrw: number | null;
   recommendationType: BomQuoteRecommendationTypeType;
   reasonCodes: BomQuoteDecisionReasonType[];
+  lowerPriceAlternative: BomQuoteLowerPriceAlternativeType | null;
 }
 
 function hasConsistentProcurementDecision(candidates: StoredCandidateType[]): boolean {
@@ -3425,6 +3474,7 @@ function recommendStoredCandidate(
       recommendationType:
         technicalTop.selectionMode === 'spec-compatible' ? 'technical' : 'identity',
       reasonCodes: ['quantity-confirmation-required'],
+      lowerPriceAlternative: null,
     };
   }
   if (
@@ -3520,6 +3570,7 @@ function recommendStoredCandidate(
       technicalTopLineTotalKrw: null,
       recommendationType: 'identity',
       reasonCodes: ['engine-catalog-selection'],
+      lowerPriceAlternative: null,
     };
   }
   const offerKey = automatic
@@ -3562,6 +3613,7 @@ function recommendStoredCandidate(
     technicalTopLineTotalKrw: pickLineTotal(technicalTopPick),
     recommendationType,
     reasonCodes,
+    lowerPriceAlternative: lowerPriceAlternativeOf(componentDecision, candidates),
   };
 }
 
@@ -4015,6 +4067,7 @@ export async function reevaluateQuoteCandidates(
                     confirmationRequired: recommendation?.confirmationRequired ?? false,
                     recommendedCandidateKey,
                     recommendationType: recommendation?.recommendationType ?? 'none',
+                    lowerPriceAlternative: recommendation?.lowerPriceAlternative ?? null,
                     // 앞 수량으로 견준 절감액 · 필요 수량이다 — 지금 수량의 값이 아니라 지운다.
                     priceEvidence: null,
                   } as unknown as Prisma.InputJsonValue,
@@ -4136,6 +4189,7 @@ export async function repriceCandidateSelections(
         confirmationRequired: recommendation?.confirmationRequired ?? false,
         recommendedCandidateKey: item.recommendedCandidateKey,
         recommendationType: recommendation?.recommendationType ?? 'none',
+        lowerPriceAlternative: recommendation?.lowerPriceAlternative ?? null,
       };
     }
     const engineManagedSelection = isEngineManagedQuoteSelection(item);
@@ -4492,6 +4546,7 @@ export async function getQuoteItemCandidates(
     procurementUnavailabilityReason:
       item.matchEvidence?.procurementUnavailabilityReason ?? null,
     decisionReasonCodes: item.matchEvidence?.decisionReasonCodes ?? [],
+    lowerPriceAlternative: bomQuoteLowerPriceAlternative(item),
     localCatalogTrace,
     searchTrace,
     candidates,
