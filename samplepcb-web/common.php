@@ -10,8 +10,10 @@ header('P3P: CP="ALL CURa ADMa DEVa TAIa OUR BUS IND PHY ONL UNI PUR FIN COM NAV
 if (!defined('G5_SET_TIME_LIMIT')) define('G5_SET_TIME_LIMIT', 0);
 @set_time_limit(G5_SET_TIME_LIMIT);
 
-if( version_compare( PHP_VERSION, '5.2.17' , '<' ) ){
-    die(sprintf('PHP 5.2.17 or higher required. Your PHP version is %s', PHP_VERSION));
+// 5.6.45부터 PHP 7.0 문법을 사용하므로, 하위 버전에서는 구문 오류 대신 이 안내를 표시한다.
+// 이 파일과 여기까지의 코드는 PHP 5에서도 해석되도록 유지한다.
+if( version_compare( PHP_VERSION, '7.0.0' , '<' ) ){
+    die(sprintf('PHP 7.0 or higher required. Your PHP version is %s', PHP_VERSION));
 }
 
 //==========================================================================================================================
@@ -60,6 +62,16 @@ $g5_path = g5_path();
 include_once($g5_path['path'].'/config.php');   // 설정 파일
 
 unset($g5_path);
+
+// 제거한 KCB 본인확인(plugin/okname), 네이버 신디케이션(plugin/syndi)과 네이버페이 직접 연동(shop/naverpay) 파일이
+// 기존 사이트에 남아 있어도 실행되지 않게 한다. 세 디렉터리의 _common.php가 이 파일을 불러오므로 패치 ZIP만 덮어쓴 사이트도 막힌다.
+if (isset($_SERVER['SCRIPT_NAME']) && preg_match('~/(?:'.preg_quote(G5_PLUGIN_DIR, '~').'/(?:'.preg_quote(G5_OKNAME_DIR, '~').'|'.preg_quote(G5_SYNDI_DIR, '~').')|shop/naverpay)/~i', str_replace('\\', '/', $_SERVER['SCRIPT_NAME']))) {
+    if (!headers_sent()) {
+        header('HTTP/1.1 410 Gone');
+        header('Content-Type: text/plain; charset=utf-8');
+    }
+    exit('지원을 종료하여 제거된 기능입니다.');
+}
 
 // IIS 에서 SERVER_ADDR 서버변수가 없다면
 if (!isset($_SERVER['SERVER_ADDR'])) {
@@ -125,6 +137,10 @@ $_REQUEST = array_map_deep(G5_ESCAPE_FUNCTION,  $_REQUEST);
 
 // PHP 4.1.0 부터 지원됨
 // php.ini 의 register_globals=off 일 경우
+
+// 관리자 메뉴 코드는 각 스크립트가 직접 지정하므로 요청값이 개입하지 못하게 한다.
+unset($_GET['sub_menu'], $_POST['sub_menu'], $_REQUEST['sub_menu'], $_SERVER['sub_menu']);
+
 @extract($_GET);
 @extract($_POST);
 @extract($_SERVER);
@@ -230,10 +246,20 @@ ini_set("session.gc_maxlifetime", 10800); // session data의 garbage collection 
 ini_set("session.gc_probability", 1); // session.gc_probability는 session.gc_divisor와 연계하여 gc(쓰레기 수거) 루틴의 시작 확률을 관리합니다. 기본값은 1입니다. 자세한 내용은 session.gc_divisor를 참고하십시오.
 ini_set("session.gc_divisor", 100); // session.gc_divisor는 session.gc_probability와 결합하여 각 세션 초기화 시에 gc(쓰레기 수거) 프로세스를 시작할 확률을 정의합니다. 확률은 gc_probability/gc_divisor를 사용하여 계산합니다. 즉, 1/100은 각 요청시에 GC 프로세스를 시작할 확률이 1%입니다. session.gc_divisor의 기본값은 100입니다.
 
-if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] != 'off') {
-    session_set_cookie_params(0, '/', null, true, true);
+// 세션 쿠키의 SameSite 값. 기본 Lax는 다른 사이트에서 보낸 폼(POST)·이미지·iframe 요청에 로그인 세션을 싣지 않는다.
+// 결제·본인인증 업체가 POST로 돌아오는 페이지는 아래 XenoPostToForm이 같은 사이트 요청으로 한 번 더 보내 세션을 이어 준다.
+// 이전 동작(HTTPS에서 SameSite=None)이 필요하면 data/dbconfig.php 또는 config.php에 define('G5_SESSION_COOKIE_SAMESITE', 'None');
+if (!defined('G5_SESSION_COOKIE_SAMESITE')) define('G5_SESSION_COOKIE_SAMESITE', 'Lax');
+$g5_session_cookie_samesite = (is_string(G5_SESSION_COOKIE_SAMESITE) && strcasecmp(G5_SESSION_COOKIE_SAMESITE, 'None') === 0) ? 'None' : 'Lax';
+$g5_session_cookie_secure = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] != 'off';
+
+if ($g5_session_cookie_samesite === 'Lax' && PHP_VERSION_ID < 70300) {
+    // PHP 7.3 미만은 SameSite 설정이 없어 쿠키 경로 뒤에 붙인다. 세션 ID를 새로 만들 때도 같은 값이 쓰인다.
+    session_set_cookie_params(0, '/; SameSite=Lax', null, $g5_session_cookie_secure, true);
 } else {
-    session_set_cookie_params(0, '/', null, false, true);
+    session_set_cookie_params(0, '/', null, $g5_session_cookie_secure, true);
+    if ($g5_session_cookie_samesite === 'Lax')
+        ini_set('session.cookie_samesite', 'Lax');
 }
 
 ini_set("session.cookie_domain", G5_COOKIE_DOMAIN);
@@ -278,7 +304,8 @@ if( ! class_exists('XenoPostToForm') ){
         public static function check() {
             $cookie_session_name = self::g5_session_name(); 
 
-            return !isset($_COOKIE[$cookie_session_name]) && count($_POST) && ((isset($_SERVER['HTTP_REFERER']) && !preg_match('~^https://'.preg_quote($_SERVER['HTTP_HOST'], '~').'/~', $_SERVER['HTTP_REFERER']) || ! isset($_SERVER['HTTP_REFERER']) ));
+            // 같은 사이트에서 온 요청(다시 보낸 요청 포함)은 http·https 모두 다시 보내지 않는다.
+            return !isset($_COOKIE[$cookie_session_name]) && count($_POST) && ((isset($_SERVER['HTTP_REFERER']) && !preg_match('~^https?://'.preg_quote($_SERVER['HTTP_HOST'], '~').'/~i', $_SERVER['HTTP_REFERER']) || ! isset($_SERVER['HTTP_REFERER']) ));
         }
 
         public static function submit($posts) {
@@ -330,9 +357,15 @@ if( !function_exists('shop_check_is_pay_page') ){
             $mobile_dir.'/'.$shop_dir.'/lg/returnurl.php',
             $mobile_dir.'/'.$shop_dir.'/lg/xpay_approval.php',
             $mobile_dir.'/'.$shop_dir.'/kcp/order_approval_form.php',
-            $shop_dir.'/kakaopay/inicis_kk_return.php',     // 이니시스 카카오페이 (SIRK 로 시작하는 아이디 전용)
             $plugin_dir."/inicert/ini_result.php", // 이니시스 간편인증 모듈 2021-09-10 http <-> https 간 세션 공유 문제로 인해 추가
             $plugin_dir."/inicert/ini_find_result.php", // 이니시스 간편인증 모듈 2021-09-10 http <-> https 간 세션 공유 문제로 인해 추가
+            // 세션 쿠키 SameSite=Lax에서 다른 사이트의 POST로 돌아오며 세션을 읽는 페이지
+            $shop_dir.'/inicis/pro/return.php',
+            $mobile_dir.'/'.$shop_dir.'/nicepay/return_url_result.php',
+            $plugin_dir.'/kcpcert/kcpcert_result.php',
+            $plugin_dir.'/kcpcert/find_kcpcert_result.php',
+            $plugin_dir.'/kcpcert_v2/kcpcert_result.php',
+            $plugin_dir.'/kcpcert_v2/find_kcpcert_result.php',
         );
 
         $server_script_name = str_replace('\\', '/', $_SERVER['SCRIPT_NAME']);
@@ -351,6 +384,9 @@ if( !function_exists('shop_check_is_pay_page') ){
 // PG 결제시에 세션이 없으면 내 호출페이지를 다시 호출하여 쿠키 PHPSESSID를 살려내어 세션값을 정상적으로 불러오게 합니다.
 // 위와 같이 코드를 전부 한페이지에 넣은 이유는 이전 버전 사용자들이 패치시 어려울수 있으므로 한페이지에 코드를 다 넣었습니다.
 if(XenoPostToForm::check()) {
+    // 주문별 복귀 토큰(g5_order_state)으로 돌아오는 모바일 KCP도 다시 보낸다. 토큰은 실제 엔드포인트에서 DB 해시로 검증하며,
+    // 세션 쿠키 SameSite=Lax에서 다시 보내지 않으면 새 세션 쿠키가 기존 로그인·장바구니 세션을 덮어쓴다.
+    // 앱 전환처럼 브라우저에 쿠키가 아예 없으면 다시 보낸 요청도 쿠키 없이 그대로 처리된다.
     if ( shop_check_is_pay_page() ){	// PG 결제 리턴페이지에서만 사용
         XenoPostToForm::submit($_POST); // session_start(); 하기 전에
     }
@@ -363,8 +399,9 @@ if(XenoPostToForm::check()) {
 // 기본적으로 사용하는 필드만 얻은 후 상황에 따라 필드를 추가로 얻음
 $config = get_config(true);
 
-// 본인인증 또는 쇼핑몰 사용시에만 secure; SameSite=None 로 설정합니다.
-if( $config['cf_cert_use'] || (defined('G5_YOUNGCART_VER') && G5_YOUNGCART_VER) ) {
+// 세션을 시작한다. SameSite=Lax는 위의 쿠키 설정으로 붙으므로 G5_SESSION_COOKIE_SAMESITE가 None일 때만 이전처럼
+// HTTPS 세션 쿠키 헤더를 secure; SameSite=None으로 고쳐 쓴다(본인인증 또는 쇼핑몰 사용 시, Chrome 80 대응).
+if( $g5_session_cookie_samesite === 'None' && ($config['cf_cert_use'] || (defined('G5_YOUNGCART_VER') && G5_YOUNGCART_VER)) ) {
     // Chrome 80 버전부터 아래 이슈 대응
     // https://developers-kr.googleblog.com/2020/01/developers-get-ready-for-new.html?fbclid=IwAR0wnJFGd6Fg9_WIbQPK3_FxSSpFLqDCr9bjicXdzy--CCLJhJgC9pJe5ss
     if(!function_exists('session_start_samesite')) {
@@ -401,7 +438,15 @@ if( $config['cf_cert_use'] || (defined('G5_YOUNGCART_VER') && G5_YOUNGCART_VER) 
 
     session_start_samesite();
 } else {
-    @session_start();
+    // 로그인·비밀번호 변경 후 세션 ID를 새로 만든 뒤 부르는 코드와 사용자 코드가 그대로 동작하도록 같은 이름을 둔다.
+    if(!function_exists('session_start_samesite')) {
+        function session_start_samesite($options = array())
+        {
+            return @session_start($options);
+        }
+    }
+
+    session_start_samesite();
 }
 //==============================================================================
 
@@ -534,12 +579,14 @@ if (isset($_REQUEST['gr_id'])) {
 if (isset($_SESSION['ss_mb_id']) && $_SESSION['ss_mb_id']) { // 로그인중이라면
     $member = get_member($_SESSION['ss_mb_id']);
 
-    // 차단된 회원이면 ss_mb_id 초기화, 또는 세션에 저장된 회원 토큰값을 비교하여 틀리면 초기화
-    if( ($member['mb_intercept_date'] && $member['mb_intercept_date'] <= date("Ymd", G5_SERVER_TIME)) 
+    // 회원 조회 실패, 차단·탈퇴 또는 인증 토큰 불일치 시 로그인 세션을 해제한다.
+    if( empty($member['mb_id'])
+        || ($member['mb_intercept_date'] && $member['mb_intercept_date'] <= date("Ymd", G5_SERVER_TIME))
         || ($member['mb_leave_date'] && $member['mb_leave_date'] <= date("Ymd", G5_SERVER_TIME))
         || (function_exists('check_auth_session_token') && !check_auth_session_token($member['mb_datetime'])) 
         ) {
         set_session('ss_mb_id', '');
+        set_session('ss_mb_token_key', '');
         $member = array();
     } else {
         // 오늘 처음 로그인 이라면
@@ -827,7 +874,9 @@ if (G5_IS_MOBILE) {
 
 
 // 방문자수의 접속을 남김
-include_once(G5_BBS_PATH.'/visit_insert.inc.php');
+if (!defined('G5_IS_CLI') || !G5_IS_CLI) {
+    include_once(G5_BBS_PATH.'/visit_insert.inc.php');
+}
 
 
 // 일정 기간이 지난 DB 데이터 삭제 및 최적화

@@ -24,6 +24,10 @@ if ($w == '') {
     $sound_only = '<strong class="sound_only"> 필수</strong>';
     $html_title .= ' 생성';
 } elseif ($w == 'u') {
+    if (!admin_group_owner_check($gr_id)) {
+        alert('게시판그룹을 관리할 권한이 없습니다.');
+    }
+
     $gr_id_attr = 'readonly';
     $gr = sql_fetch(" select * from {$g5['group_table']} where gr_id = '$gr_id' ");
     $html_title .= ' 수정';
@@ -31,9 +35,6 @@ if ($w == '') {
     alert('제대로 된 값이 넘어오지 않았습니다.');
 }
 
-if (!isset($group['gr_device'])) {
-    sql_query(" ALTER TABLE `{$g5['group_table']}` ADD `gr_device` ENUM('both','pc','mobile') NOT NULL DEFAULT 'both' AFTER `gr_subject` ", false);
-}
 
 // 접근회원수
 $sql1 = " select count(*) as cnt from {$g5['group_member_table']} where gr_id = '{$gr_id}' ";

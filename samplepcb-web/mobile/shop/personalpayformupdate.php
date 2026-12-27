@@ -1,5 +1,7 @@
 <?php
 include_once('./_common.php');
+include_once(G5_LIB_PATH.'/shop_order_access.lib.php');
+shop_order_state_prepare(true);
 include_once(G5_LIB_PATH.'/mailer.lib.php');
 
 $page_return_url = G5_SHOP_URL.'/personalpayform.php?pp_id='.get_session('ss_personalpay_id');
@@ -23,7 +25,7 @@ if($default['de_pg_service'] == 'kcp' && ($post_tran_cd === '' || $post_enc_info
 if($default['de_pg_service'] == 'lg' && ! $post_lgd_paykey)
     alert('결제등록 요청 후 주문해 주십시오.', $page_return_url);
 
-if($default['de_pg_service'] == 'toss' && ! $paymentKey)
+if($default['de_pg_service'] == 'toss' && $paymentKey === '')
     alert('결제등록 요청 후 주문해 주십시오.', $page_return_url);
 
 if($default['de_pg_service'] == 'inicis' && ! $post_p_hash)
@@ -69,7 +71,10 @@ if ($pp_settle_case == "계좌이체")
             include G5_SHOP_PATH.'/toss/toss_result.php';
             break;
         case 'inicis':
-            include G5_MSHOP_PATH.'/inicis/pay_result.php';
+            if (!empty($_POST['inicis_pro']))
+                include G5_SHOP_PATH.'/inicis/pro/pay_result.php';
+            else
+                include G5_MSHOP_PATH.'/inicis/pay_result.php';
             break;
         case 'nicepay':
             include G5_MSHOP_PATH.'/nicepay/nicepay_result.php';
@@ -97,7 +102,10 @@ else if ($pp_settle_case == "가상계좌")
             include G5_SHOP_PATH.'/toss/toss_result.php';
             break;
         case 'inicis':
-            include G5_MSHOP_PATH.'/inicis/pay_result.php';
+            if (!empty($_POST['inicis_pro']))
+                include G5_SHOP_PATH.'/inicis/pro/pay_result.php';
+            else
+                include G5_MSHOP_PATH.'/inicis/pay_result.php';
             break;
         case 'nicepay':
             include G5_MSHOP_PATH.'/nicepay/nicepay_result.php';
@@ -126,7 +134,10 @@ else if ($pp_settle_case == "휴대폰")
             include G5_SHOP_PATH.'/toss/toss_result.php';
             break;
         case 'inicis':
-            include G5_MSHOP_PATH.'/inicis/pay_result.php';
+            if (!empty($_POST['inicis_pro']))
+                include G5_SHOP_PATH.'/inicis/pro/pay_result.php';
+            else
+                include G5_MSHOP_PATH.'/inicis/pay_result.php';
             break;
         case 'nicepay':
             include G5_MSHOP_PATH.'/nicepay/nicepay_result.php';
@@ -152,7 +163,10 @@ else if ($pp_settle_case == "신용카드")
             include G5_SHOP_PATH.'/toss/toss_result.php';
             break;
         case 'inicis':
-            include G5_MSHOP_PATH.'/inicis/pay_result.php';
+            if (!empty($_POST['inicis_pro']))
+                include G5_SHOP_PATH.'/inicis/pro/pay_result.php';
+            else
+                include G5_MSHOP_PATH.'/inicis/pay_result.php';
             break;
         case 'nicepay':
             include G5_MSHOP_PATH.'/nicepay/nicepay_result.php';
@@ -201,11 +215,19 @@ if((int)$pp['pp_price'] !== (int)$pg_price) {
 }
 
 $pp_pg = $default['de_pg_service'];
+// KCP 통보는 결제 당시 사용한 상점코드와 대조한다.
+$pp_kcp_site_cd = ($pp_pg === 'kcp' && isset($g_conf_site_cd))
+    ? sql_escape_string($g_conf_site_cd) : '';
+// LG 통보는 결제 당시 서버에서 구성한 운영/테스트 MID와 대조한다.
+$pp_lg_mid = ($pp_pg === 'lg' && isset($LGD_MID))
+    ? sql_escape_string($LGD_MID) : '';
 
 // 결제정보 입력
 $sql = " update {$g5['g5_shop_personalpay_table']}
             set pp_pg               = '$pp_pg',
-                pp_tno              = '$pp_tno',
+                pp_kcp_site_cd    = '$pp_kcp_site_cd',
+                pp_lg_mid         = '$pp_lg_mid',
+                pp_tno              = '".sql_real_escape_string($pp_tno)."',
                 pp_app_no           = '$app_no',
                 pp_receipt_price    = '$pp_receipt_price',
                 pp_settle_case      = '$pp_settle_case',
@@ -217,6 +239,7 @@ $sql = " update {$g5['g5_shop_personalpay_table']}
                 pp_cash_no          = '{$pg_receipt_infos['od_cash_no']}',
                 pp_cash_info        = '{$pg_receipt_infos['od_cash_info']}'
             where pp_id = '{$pp['pp_id']}' ";
+shop_order_state_finalizing();
 $result = sql_query($sql, false);
 
 // 결제정보 입력 오류시 결제 취소
@@ -232,12 +255,20 @@ if(!$result) {
         case 'inicis':
             include G5_SHOP_PATH.'/inicis/inipay_cancel.php';
             break;
+        case 'nicepay':
+            $od_id = $pp['pp_id'];
+            $tno = $pp_tno;
+            $cancelAmt = (int)$pg_price;
+            $partialCancelCode = 0;
+            include G5_SHOP_PATH.'/nicepay/cancel_process.php';
+            break;
         default:
             include G5_SHOP_PATH.'/kcp/pp_ax_hub_cancel.php';
             break;
     }
 
-    die("<p>$sql<p>" . sql_error_info() . "<p>error file : {$_SERVER['SCRIPT_NAME']}");
+    if(function_exists('add_order_post_log')) add_order_post_log($cancel_msg);
+    die('개인결제 정보를 처리하는 중 오류가 발생했습니다. 결제 취소 여부를 관리자에게 문의해 주십시오.');
 }
 
 // 주문번호가 있으면 결제정보 반영
@@ -250,7 +281,7 @@ if($pp_receipt_price > 0 && $pp['pp_id'] && $pp['od_id']) {
                 set od_receipt_price    = od_receipt_price + '$pp_receipt_price',
                     od_receipt_time     = '$pp_receipt_time',
                     od_pg               = '$pp_pg',
-                    od_tno              = '$pp_tno',
+                    od_tno              = '".sql_real_escape_string($pp_tno)."',
                     od_app_no           = '$app_no',
                     od_escrow           = '$od_escrow',
                     od_settle_case      = '$pp_settle_case',
@@ -276,12 +307,20 @@ if($pp_receipt_price > 0 && $pp['pp_id'] && $pp['od_id']) {
             case 'inicis':
                 include G5_SHOP_PATH.'/inicis/inipay_cancel.php';
                 break;
+            case 'nicepay':
+                $od_id = $pp['pp_id'];
+                $tno = $pp_tno;
+                $cancelAmt = (int)$pg_price;
+                $partialCancelCode = 0;
+                include G5_SHOP_PATH.'/nicepay/cancel_process.php';
+                break;
             default:
                 include G5_SHOP_PATH.'/kcp/pp_ax_hub_cancel.php';
                 break;
         }
 
-        die("<p>$sql<p>" . sql_error_info() . "<p>error file : {$_SERVER['SCRIPT_NAME']}");
+        if(function_exists('add_order_post_log')) add_order_post_log($cancel_msg);
+        die('주문 결제정보를 처리하는 중 오류가 발생했습니다. 결제 취소 여부를 관리자에게 문의해 주십시오.');
     }
 
     // 미수금 정보 업데이트
@@ -304,10 +343,15 @@ if($pp_receipt_price > 0 && $pp['pp_id'] && $pp['od_id']) {
 }
 
 // 주문 정보 임시 데이터 삭제
+if (!empty($_POST['inicis_pro']) && function_exists('inicis_pro_audit_order_saved'))
+    inicis_pro_audit_order_saved($pp['pp_id'], $pp_tno, 'personal', 'mobile');
+
 $sql = " delete from {$g5['g5_shop_order_data_table']} where od_id = '{$pp['pp_id']}' and dt_pg = '$pp_pg' ";
 sql_query($sql);
 
 // 개인결제번호제거
+include_once(G5_LIB_PATH.'/shop_order_access.lib.php');
+shop_order_access_forget((string)$pp['pp_id']);
 set_session('ss_personalpay_id', '');
 set_session('ss_personalpay_hash', '');
 

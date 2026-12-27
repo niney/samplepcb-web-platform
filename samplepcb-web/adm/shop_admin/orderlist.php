@@ -140,12 +140,6 @@ $qstr = "$qstr1&amp;sort1=$sort1&amp;sort2=$sort2&amp;page=$page";
 $listall = '<a href="'.$_SERVER['SCRIPT_NAME'].'" class="ov_listall">전체목록</a>';
 
 // 주문삭제 히스토리 테이블 필드 추가
-if(!sql_query(" select mb_id from {$g5['g5_shop_order_delete_table']} limit 1 ", false)) {
-    sql_query(" ALTER TABLE `{$g5['g5_shop_order_delete_table']}`
-                    ADD `mb_id` varchar(20) NOT NULL DEFAULT '' AFTER `de_data`,
-                    ADD `de_ip` varchar(255) NOT NULL DEFAULT '' AFTER `mb_id`,
-                    ADD `de_datetime` datetime NOT NULL DEFAULT '0000-00-00 00:00:00' AFTER `de_ip` ", true);
-}
 
 if( function_exists('pg_setting_check') ){
 	pg_setting_check(true);
@@ -305,7 +299,7 @@ if( function_exists('pg_setting_check') ){
         $s_receipt_way = $s_br = "";
         if ($row['od_settle_case'])
         {
-            $s_receipt_way = check_pay_name_replace($row['od_settle_case'], $row);
+            $s_receipt_way = get_text(check_pay_name_replace($row['od_settle_case'], $row));
             $s_br = '<br />';
         }
         else
@@ -402,14 +396,14 @@ if( function_exists('pg_setting_check') ){
             <?php echo $row['od_status']; ?>
         </td>
         <td headers="odrpay" class="odrpay">
-            <input type="hidden" name="current_settle_case[<?php echo $i ?>]" value="<?php echo $row['od_settle_case'] ?>">
+            <input type="hidden" name="current_settle_case[<?php echo $i ?>]" value="<?php echo get_text($row['od_settle_case']) ?>">
             <?php echo $s_receipt_way; ?>
         </td>
         <td headers="delino" class="delino">
             <?php if ($od_status == '준비') { ?>
-                <input type="text" name="od_invoice[<?php echo $i; ?>]" value="<?php echo $row['od_invoice']; ?>" class="frm_input" size="10">
+                <input type="text" name="od_invoice[<?php echo $i; ?>]" value="<?php echo get_text($row['od_invoice']); ?>" class="frm_input" size="10">
             <?php } else {
-                echo ($row['od_invoice'] ? $row['od_invoice'] : '-');
+                echo ($row['od_invoice'] ? get_text($row['od_invoice']) : '-');
             } ?>
         </td>
         <td headers="delicom">
@@ -418,7 +412,7 @@ if( function_exists('pg_setting_check') ){
                     <?php echo get_delivery_company($delivery_company); ?>
                 </select>
             <?php } else {
-                echo ($row['od_delivery_company'] ? $row['od_delivery_company'] : '-');
+                echo ($row['od_delivery_company'] ? get_text($row['od_delivery_company']) : '-');
             } ?>
         </td>
         <td headers="delidate">

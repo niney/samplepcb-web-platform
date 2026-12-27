@@ -54,30 +54,18 @@ if($popup == 'yes') { // 팝업창일 때
 else { // 현재페이지일 때
     include_once (G5_ADMIN_PATH.'/admin.head.php');
 }
+
+require_once G5_LIB_PATH.'/kcp_cash.lib.php';
+$cash_review_notice = kcp_cash_pending_notice(isset($pp['pp_cash_info']) ? $pp['pp_cash_info'] : '');
+if ($cash_review_notice !== '') echo '<div class="local_desc01 local_desc"><p>'.$cash_review_notice.'</p></div>';
 $pg_anchor = '<ul class="anchor">
 <li><a href="#anc_spp_info">주문 정보</a></li>
 <li><a href="#anc_spp_pay">결제 정보</a></li>
 </ul>';
 
 // pg 설정 필드 추가
-if(!sql_query(" select pp_pg from {$g5['g5_shop_personalpay_table']} limit 1 ", false)) {
-    sql_query(" ALTER TABLE `{$g5['g5_shop_personalpay_table']}`
-                    ADD `pp_pg` varchar(255) NOT NULL DEFAULT '' AFTER `pp_price` ", true);
-
-    // 개인결제 PG kcp로 설정
-    sql_query(" update {$g5['g5_shop_personalpay_table']} set pp_pg = 'kcp' ");
-}
 
 // 현금영수증 필드 추가
-if(!sql_query(" select pp_cash from {$g5['g5_shop_personalpay_table']} limit 1 ", false)) {
-    sql_query(" ALTER TABLE `{$g5['g5_shop_personalpay_table']}`
-                    ADD `pp_cash` tinyint(4) NOT NULL DEFAULT '0' AFTER `pp_shop_memo`,
-                    ADD `pp_cash_no` varchar(255) NOT NULL DEFAULT '' AFTER `pp_cash`,
-                    ADD `pp_cash_info` text NOT NULL AFTER `pp_cash_no`,
-                    ADD `pp_email` varchar(255) NOT NULL DEFAULT '' AFTER `pp_name`,
-                    ADD `pp_hp` varchar(255) NOT NULL DEFAULT '' AFTER `pp_email`,
-                    ADD `pp_casseqno` varchar(255) NOT NULL DEFAULT '' AFTER `pp_app_no` ", true);
-}
 ?>
 
 <form name="fpersonalpayform" action="./personalpayformupdate.php" method="post" onsubmit="return form_check(this);">
@@ -194,7 +182,9 @@ if(!sql_query(" select pp_cash from {$g5['g5_shop_personalpay_table']} limit 1 "
                 <th scope="row">현금영수증</th>
                 <td>
                 <?php
-                if ($pp['pp_cash']) {
+                if ($cash_review_notice !== '') {
+                    echo '처리 확인 필요 (상단 안내 참고)';
+                } else if ($pp['pp_cash']) {
                     if($pp['pp_pg'] == 'lg') {
                         require G5_SHOP_PATH.'/settle_lg.inc.php';
 

@@ -1,4 +1,6 @@
 <?php
+include_once(dirname(__FILE__).'/shop.cartvalidate.lib.php');
+include_once(dirname(__FILE__).'/shop.visibility.lib.php');
 //==============================================================================
 // 쇼핑몰 라이브러리 모음 시작
 //==============================================================================
@@ -27,10 +29,50 @@ function get_shop_uid($type, $id, $time, $ip)
 }
 
 /**
+ * 상품 목록 정렬 요청을 허용된 DB 컬럼과 방향으로 변환한다.
+ *
+ * @param mixed $sort    외부 정렬 키
+ * @param mixed $sortodr 외부 정렬 방향
+ * @return array 검증된 정렬 컬럼과 방향. 잘못된 입력이면 모두 빈 문자열
+ */
+function get_shop_item_sort($sort, $sortodr)
+{
+    $sort_columns = array(
+        'it_name'        => 'it_name',
+        'it_sum_qty'     => 'it_sum_qty',
+        'it_price'       => 'it_price',
+        'it_use_avg'     => 'it_use_avg',
+        'it_use_cnt'     => 'it_use_cnt',
+        'it_update_time' => 'it_update_time',
+    );
+
+    if (!is_string($sort) || !isset($sort_columns[$sort])) {
+        return array('', '');
+    }
+
+    if (!is_string($sortodr)) {
+        return array('', '');
+    }
+
+    $sortodr = strtolower($sortodr);
+    if (!in_array($sortodr, array('asc', 'desc'), true)) {
+        return array('', '');
+    }
+
+    return array($sort_columns[$sort], $sortodr);
+}
+
+// 쇼핑몰 리소스 소유자 또는 최고관리자인지 확인
+function is_shop_resource_owner_or_super_admin($owner_id, $member_id, $admin_type)
+{
+    return $admin_type === 'super' || ($member_id !== '' && $owner_id === $member_id);
+}
+
+/**
  * 현금영수증 발급 또는 조회에 대한 검증
  *
  * 다음 셋 중 하나여야 접근 허용:
- *   1. 관리자
+ *   1. 최고관리자 (게시판/그룹 관리자 권한은 제외)
  *   2. 본인 주문/개인결제 (로그인 회원이고 mb_id 일치)
  *   3. 비회원이지만 정당한 세션 uid 보유 (orderinquiry.php에서 비밀번호 검증 통과 후
  *      또는 주문 완료 직후 세션에 저장된 ss_orderview_uid / ss_personalpay_uid가
@@ -48,8 +90,9 @@ function is_shop_order_owner($od, $type = 'order')
         return false;
     }
 
-    // 관리자
-    if ($is_admin) {
+    // 최고관리자만 전체 주문/개인결제 접근 허용
+    // (요청 bo_table 로 좌우되는 게시판/그룹 관리자 문맥은 인정하지 않음)
+    if ($is_admin === 'super') {
         return true;
     }
 
@@ -332,9 +375,9 @@ class item_list
 
         if ($this->query) {
 
-            $sql = $this->query;
-            $result = sql_query($sql);
-            $this->total_count = @sql_num_rows($result);
+            // 외부 쿼리는 한 번만 실행하여 원래 행과 순서를 보존한다.
+            $result = shop_visible_item_result(sql_query($this->query));
+            $this->total_count = sql_num_rows($result);
 
         } else {
 
@@ -373,6 +416,7 @@ class item_list
                 $sql_select = " select {$this->fields} ";
                 $sql_common = " from `{$g5['g5_shop_item_table']}` ";
             }
+            $where[] = shop_item_visibility_sql($this->event ? 'b' : '');
             $sql_where = " where " . implode(" and ", $where);
             $sql_limit = " limit " . $this->from_record . " , " . ($this->list_mod * $this->list_row);
 
@@ -603,6 +647,46 @@ function get_it_imageurl($it_id)
     return $str;
 }
 
+
+// 주문 확정(장바구니 상태를 주문으로 바꾸는 시점)에서 재고 확인과 상태 변경을 묶는 잠금 이름.
+// 잠금 이름은 DB 서버 전체에서 공유되므로 DB·테이블 이름을 넣는다. 오래된 MySQL은 연결당 잠금 하나만
+// 유지하므로 상품별로 여러 개를 잡지 않고 쇼핑몰 단위 하나만 쓴다.
+function shop_stock_lock_name()
+{
+    global $g5;
+
+    return 'g5_stock_'.md5((defined('G5_MYSQL_DB') ? G5_MYSQL_DB : '').'.'.$g5['g5_shop_cart_table']);
+}
+
+// 장바구니에서 선택한 상품 수량을 지금 재고와 다시 비교한다. 부족한 항목의 안내 문구를 돌려준다(없으면 빈 문자열).
+function shop_cart_stock_shortage($cart_id)
+{
+    global $g5;
+
+    $cart_id = preg_replace('/[^0-9]/', '', (string) $cart_id);
+    $sql = " select it_id, io_id, io_type, MAX(ct_option) as ct_option, SUM(ct_qty) as qty
+               from {$g5['g5_shop_cart_table']}
+              where od_id = '$cart_id'
+                and ct_select = '1'
+              group by it_id, io_id, io_type ";
+    $result = sql_query($sql);
+
+    $error = '';
+    while ($row = sql_fetch_array($result)) {
+        $it_id = sql_escape_string($row['it_id']);
+        if ($row['io_id'] !== '') {
+            $stock = (int) get_option_stock_qty($it_id, sql_escape_string($row['io_id']), (int) $row['io_type']);
+        } else {
+            $stock = (int) get_it_stock_qty($it_id);
+        }
+
+        if ((int) $row['qty'] > $stock) {
+            $error .= $row['ct_option'].' 의 재고수량이 부족합니다. 현재고수량 : '.max(0, $stock)." 개\\n\\n";
+        }
+    }
+
+    return $error;
+}
 
 // 상품의 재고 (창고재고수량 - 주문대기수량)
 function get_it_stock_qty($it_id)
@@ -1021,7 +1105,7 @@ function session_check()
     global $g5;
 
     if (!trim(get_session('ss_uniqid')))
-        gotourl(G5_SHOP_URL);
+        goto_url(G5_SHOP_URL);
 }
 
 // 상품 선택옵션
@@ -1353,14 +1437,16 @@ function get_list_skin_options($pattern, $dirname='./', $sval='')
 {
     $str = '<option value="">선택</option>'.PHP_EOL;
 
-    unset($arr);
-    $handle = opendir($dirname);
-    while ($file = readdir($handle)) {
-        if (preg_match("/$pattern/", $file, $matches)) {
-            $arr[] = $matches[0];
+    $arr = array();
+    $handle = @opendir($dirname);
+    if ($handle !== false) {
+        while (false !== ($file = readdir($handle))) {
+            if (preg_match("/$pattern/", $file, $matches)) {
+                $arr[] = $matches[0];
+            }
         }
+        closedir($handle);
     }
-    closedir($handle);
 
     sort($arr);
     foreach($arr as $value) {
@@ -1631,17 +1717,32 @@ function get_coupon_id()
 {
     $len = 16;
     $chars = "ABCDEFGHJKLMNPQRSTUVWXYZ123456789";
-
-    srand((double)microtime()*1000000);
-
-    $i = 0;
+    $chars_len = strlen($chars);
     $str = '';
 
-    while ($i < $len) {
-        $num = rand() % strlen($chars);
-        $tmp = substr($chars, $num, 1);
-        $str .= $tmp;
-        $i++;
+    if (function_exists('get_random_token_string')) {
+        // 문자 종류 수로 나누어 떨어지는 구간만 사용하여 특정 문자에 치우치지 않도록 한다.
+        $limit = 256 - (256 % $chars_len);
+        $round = 0;
+
+        while (strlen($str) < $len && $round < 8) {
+            $bytes = pack('H*', get_random_token_string($len + 8));
+            $bytes_len = strlen($bytes);
+
+            for ($i = 0; $i < $bytes_len && strlen($str) < $len; $i++) {
+                $num = ord($bytes[$i]);
+                if ($num >= $limit)
+                    continue;
+
+                $str .= substr($chars, $num % $chars_len, 1);
+            }
+
+            $round++;
+        }
+    }
+
+    while (strlen($str) < $len) {
+        $str .= substr($chars, mt_rand(0, $chars_len - 1), 1);
     }
 
     $str = preg_replace("/([0-9A-Z]{4})([0-9A-Z]{4})([0-9A-Z]{4})([0-9A-Z]{4})/", "\\1-\\2-\\3-\\4", $str);
@@ -1649,6 +1750,14 @@ function get_coupon_id()
     return $str;
 }
 
+
+// 부분취소는 초과 수납액과 아직 PG에서 환불할 수 있는 금액 양쪽을 넘을 수 없다.
+function shop_order_partial_refund_limit($order)
+{
+    $overpaid = -(int)$order['od_misu'];
+    $balance = (int)$order['od_receipt_price'] - (int)$order['od_refund_price'];
+    return max(0, min($overpaid, $balance));
+}
 
 // 주문의 금액, 배송비 과세금액 등의 정보를 가져옴
 function get_order_info($od_id)
@@ -2076,7 +2185,7 @@ function check_itemuse_write($it_id, $mb_id, $close=true)
 {
     global $g5, $default, $is_admin;
 
-    if(!$is_admin && $default['de_item_use_write'])
+    if($is_admin !== 'super' && $default['de_item_use_write'])
     {
         $sql = " select count(*) as cnt
                     from {$g5['g5_shop_cart_table']}
@@ -2102,15 +2211,15 @@ function shop_member_cert_check($id, $type)
     global $g5, $member;
 
     $msg = '';
+    $return_url = G5_SHOP_URL.($type === 'item' ? '/item.php?it_id=' : '/list.php?ca_id=').urlencode($id);
 
     switch($type)
     {
         case 'item':
             $it = get_shop_item($id, true);
 
-            $seq = '';
-            for($i=0; $i<3; $i++) {
-                $ca_id = $it['ca_id'.$seq];
+            foreach (array('ca_id', 'ca_id2', 'ca_id3') as $category_field) {
+                $ca_id = $it[$category_field];
 
                 if(!$ca_id)
                     continue;
@@ -2118,12 +2227,12 @@ function shop_member_cert_check($id, $type)
                 $sql = " select ca_cert_use, ca_adult_use from {$g5['g5_shop_category_table']} where ca_id = '$ca_id' ";
                 $row = sql_fetch($sql);
 
-                if (($row['ca_cert_use'] || $row['ca_adult_use']) && strlen($member['mb_dupinfo']) == 64 && $member['mb_certify']) { // 본인 인증 된 계정 중에서 di로 저장 되었을 경우에만
-                    goto_url(G5_BBS_URL."/member_cert_refresh.php?url=".urlencode(get_pretty_url($bo_table, $wr_id, $qstr)));
+                if (($row['ca_cert_use'] || $row['ca_adult_use']) && strlen((string)($member['mb_dupinfo'] ?? '')) == 64 && !empty($member['mb_certify'])) { // 본인 인증 된 계정 중에서 di로 저장 되었을 경우에만
+                    goto_url(G5_BBS_URL."/member_cert_refresh.php?url=".urlencode($return_url));
                 }
 
                 // 본인확인체크
-                if($row['ca_cert_use'] && !$member['mb_certify']) {
+                if($row['ca_cert_use'] && empty($member['mb_certify'])) {
                     if($member['mb_id'])
                         $msg = '회원정보 수정에서 본인확인 후 이용해 주십시오.';
                     else
@@ -2133,7 +2242,7 @@ function shop_member_cert_check($id, $type)
                 }
 
                 // 성인인증체크
-                if($row['ca_adult_use'] && !$member['mb_adult']) {
+                if($row['ca_adult_use'] && empty($member['mb_adult'])) {
                     if($member['mb_id'])
                         $msg = '본인확인으로 성인인증된 회원만 이용할 수 있습니다.\\n회원정보 수정에서 본인확인을 해주십시오.';
                     else
@@ -2142,9 +2251,6 @@ function shop_member_cert_check($id, $type)
                     break;
                 }
 
-                if($i == 0)
-                    $seq = 1;
-                $seq++;
             }
 
             break;
@@ -2152,13 +2258,13 @@ function shop_member_cert_check($id, $type)
             $sql = " select * from {$g5['g5_shop_category_table']} where ca_id = '$id' ";
             $ca = sql_fetch($sql);
 
-            if (($ca['ca_cert_use'] || $ca['ca_adult_use']) && strlen($member['mb_dupinfo']) == 64 && $member['mb_certify']) { // 본인 인증 된 계정 중에서 di로 저장 되었을 경우에만
-                goto_url(G5_BBS_URL."/member_cert_refresh.php?url=".urlencode(get_pretty_url($bo_table, $wr_id, $qstr)));
+            if (($ca['ca_cert_use'] || $ca['ca_adult_use']) && strlen((string)($member['mb_dupinfo'] ?? '')) == 64 && !empty($member['mb_certify'])) { // 본인 인증 된 계정 중에서 di로 저장 되었을 경우에만
+                goto_url(G5_BBS_URL."/member_cert_refresh.php?url=".urlencode($return_url));
             
             }
 
             // 본인확인체크
-            if($ca['ca_cert_use'] && !$member['mb_certify']) {
+            if($ca['ca_cert_use'] && empty($member['mb_certify'])) {
                 if($member['mb_id'])
                     $msg = '회원정보 수정에서 본인확인 후 이용해 주십시오.';
                 else
@@ -2166,7 +2272,7 @@ function shop_member_cert_check($id, $type)
             }
 
             // 성인인증체크
-            if($ca['ca_adult_use'] && !$member['mb_adult']) {
+            if($ca['ca_adult_use'] && empty($member['mb_adult'])) {
                 if($member['mb_id'])
                     $msg = '본인확인으로 성인인증된 회원만 이용할 수 있습니다.\\n회원정보 수정에서 본인확인을 해주십시오.';
                 else
@@ -2200,9 +2306,10 @@ function get_delivery_inquiry($company, $invoice, $class='')
 
     $str = '';
     if(isset($com) && $com && isset($url) && $url) {
-        $str .= '<a href="'.$url.$invoice.'" target="_blank"';
+        // 운송장번호는 URL 인코딩하고, 주소 전체는 속성 값으로 인코딩한다.
+        $str .= '<a href="'.htmlspecialchars($url.urlencode($invoice), ENT_QUOTES, 'UTF-8').'" target="_blank"';
         if($class)
-            $str .= ' class="'.$class.'"';
+            $str .= ' class="'.htmlspecialchars($class, ENT_QUOTES, 'UTF-8').'"';
         $str .='>배송조회</a>';
         if($tel)
             $str .= ' (문의전화: '.$tel.')';
@@ -2243,9 +2350,8 @@ function get_view_today_items($is_cache=false)
 
     static $cache = array();
 
-    if( $is_cache && !empty($cache) ){
-        return $cache;
-    }
+    // 같은 요청에서도 인증 상태 변경 후 과거 상품을 재사용하지 않는다.
+    $cache = array();
 
     for ($i=1;$i<=$tv_idx;$i++){
 
@@ -2253,7 +2359,7 @@ function get_view_today_items($is_cache=false)
         $tv_it_id = get_session("ss_tv[$tv_it_idx]");
 
         $rowx = get_shop_item($tv_it_id, true);
-        if(!$rowx['it_id'])
+        if(empty($rowx['it_id']) || !shop_item_visible($rowx['it_id']))
             continue;
         
         $key = $rowx['it_id'];
@@ -2285,15 +2391,14 @@ function get_boxcart_datas($is_cache=false)
 
     static $cache = array();
 
-    if( $is_cache && !empty($cache) ){
-        return $cache;
-    }
+    $cache = array();
 
     $sql  = " select * from {$g5['g5_shop_cart_table']} ";
     $sql .= " where od_id = '".$cart_id."' group by it_id ";
     $result = sql_query($sql);
     for ($i=0; $row=sql_fetch_array($result); $i++)
     {
+        if (!shop_item_visible($row['it_id'])) continue;
         $key = $row['it_id'];
         $cache[$key] = $row;
     }
@@ -2322,13 +2427,10 @@ function get_wishlist_datas($mb_id, $is_cache=false)
 
     static $cache = array();
 
-    if( $is_cache && isset($cache[$mb_id]) ){
-        return $cache[$mb_id];
-    }
-
     $cache[$mb_id] = array();
+    $visibility_sql = shop_item_visibility_sql('b');
     $sql  = " select a.it_id, b.it_name from {$g5['g5_shop_wish_table']} a, {$g5['g5_shop_item_table']} b ";
-    $sql .= " where a.mb_id = '".$mb_id."' and a.it_id  = b.it_id order by a.wi_id desc ";
+    $sql .= " where a.mb_id = '".$mb_id."' and a.it_id  = b.it_id and {$visibility_sql} order by a.wi_id desc ";
     $result = sql_query($sql);
     for ($i=0; $row=sql_fetch_array($result); $i++)
     {
@@ -2374,21 +2476,50 @@ function get_shop_order_data($od_id, $type='item')
 {
     global $g5;
     
-    $od_id = preg_replace('/[^0-9a-z_-]/i', '', clean_xss_tags($od_id));
+    // 주문번호·개인결제번호는 숫자다. 숫자 외 문자를 붙여 쿼리를 실패시키거나 다른 번호와 같게 비교되지 않도록 숫자만 남기고 따옴표로 감싼다.
+    $od_id = preg_replace('/[^0-9]/', '', (string) $od_id);
 
     if( $type == 'personal' ){
-        $row = sql_fetch("select * from {$g5['g5_shop_personalpay_table']} where pp_id = $od_id ", false);
+        $row = sql_fetch("select * from {$g5['g5_shop_personalpay_table']} where pp_id = '$od_id' ", false);
     } else {
-        $row = sql_fetch("select * from {$g5['g5_shop_order_table']} where od_id = $od_id ", false);
+        $row = sql_fetch("select * from {$g5['g5_shop_order_table']} where od_id = '$od_id' ", false);
     }
 
     return $row;
+}
+
+// 결제 거래번호(TID)가 이미 주문 또는 개인결제에 저장되어 있는지 확인한다.
+function inicis_tno_is_used($tno)
+{
+    global $g5;
+
+    $tno = trim((string) $tno);
+    if ($tno === '') {
+        return false;
+    }
+
+    $tno = sql_escape_string($tno);
+
+    $row = sql_fetch(" select od_id from {$g5['g5_shop_order_table']} where od_tno = '$tno' limit 1 ", false);
+    if (!empty($row['od_id'])) {
+        return true;
+    }
+
+    $row = sql_fetch(" select pp_id from {$g5['g5_shop_personalpay_table']} where pp_tno = '$tno' limit 1 ", false);
+
+    return !empty($row['pp_id']);
 }
 
 function is_use_easypay($payname=''){
     global $default;
 
     $de_easy_pay_service_array = (isset($default['de_easy_pay_services']) && $default['de_easy_pay_services']) ? explode(',', $default['de_easy_pay_services']) : array();
+
+    // 기본 PG에서 계약·사용 설정한 네이버페이를 우선한다.
+    $pg_easypay_catalog = shop_easypay_catalog($default['de_pg_service']);
+    if ($payname === 'global_nhnkcp' && isset($pg_easypay_catalog[$default['de_pg_service'].'_naverpay']) && shop_easypay_enabled($default['de_pg_service'].'_naverpay')) {
+        return false;
+    }
 
     if($payname === 'global_nhnkcp' && $de_easy_pay_service_array && ('kcp' !== $default['de_pg_service'])){      // NHN_KCP 외 타PG 사용시
         if( in_array('global_nhnkcp_naverpay', $de_easy_pay_service_array) && ($default['de_card_test'] || (!$default['de_card_test'] && $default['de_kcp_mid'] && $default['de_kcp_site_key']) ) ){
@@ -2436,17 +2567,33 @@ function exists_inicis_shop_order($oid, $pp=array(), $od_time='', $od_ip='')
     return '';
 }
 
+// 상태 변경 UPDATE에서 ct_status를 대입하기 전에 사용한다.
+// 완료 상태에서 다시 저장하면 최초 완료 시각을 유지하고, 완료 해제 시 초기화한다.
+function get_cart_complete_time_sql($ct_status)
+{
+    if ($ct_status != '완료') {
+        return 'NULL';
+    }
+
+    return "CASE WHEN ct_status = '완료' THEN ct_complete_time ELSE '".G5_TIME_YMDHIS."' END";
+}
+
 //------------------------------------------------------------------------------
 // 주문포인트를 적립한다.
-// 설정일이 지난 포인트 부여되지 않은 배송완료된 장바구니 자료에 포인트 부여
-// 설정일이 0 이면 주문서 완료 설정 시점에서 포인트를 바로 부여합니다.
+// 배송완료 시각(ct_complete_time)부터 설정일이 지난 미적립 상품에 포인트 부여
+// 설정일이 0 이면 배송완료 처리 시 포인트를 바로 부여합니다.
 //------------------------------------------------------------------------------
 function save_order_point($ct_status="완료")
 {
     global $g5, $default;
 
+    // 완료 시각이 없는 기존 상품에만 종전의 장바구니 생성 시각 기준을 유지한다.
     $beforedays = date("Y-m-d H:i:s", ( time() - (86400 * (int)$default['de_point_days']) ) ); // 86400초는 하루
-    $sql = " select * from {$g5['g5_shop_cart_table']} where ct_status = '$ct_status' and ct_point_use = '0' and ct_time <= '$beforedays' ";
+    $sql = " select * from {$g5['g5_shop_cart_table']}
+              where ct_status = '$ct_status'
+                and ct_point_use = '0'
+                and ((ct_complete_time is not null and ct_complete_time <= '$beforedays')
+                     or (ct_complete_time is null and ct_time <= '$beforedays')) ";
     $result = sql_query($sql);
     for ($i=0; $row=sql_fetch_array($result); $i++) {
         // 회원 ID 를 얻는다.
@@ -2614,7 +2761,7 @@ function before_check_cart_price($s_cart_id, $is_ct_select_condition=false, $is_
         }
 
         if( $row['io_id'] ){
-            $io_sql = " select * from {$g5['g5_shop_item_option_table']} where it_id = '{$it['it_id']}' and io_id = '{$row['io_id']}' ";
+            $io_sql = " select * from {$g5['g5_shop_item_option_table']} where it_id = '{$it['it_id']}' and io_id = '{$row['io_id']}' and io_type = '{$row['io_type']}' and io_use = '1' ";
             $io_infos = sql_fetch( $io_sql );
 
             if( $io_infos['io_type'] ){
@@ -2713,7 +2860,16 @@ function cart_item_clean()
 }
 
 // 임시주문 데이터로 주문 필드 생성
-function make_order_field($data, $exclude)
+// 저장된 주문 데이터는 common.php에서 SQL 이스케이프된 값이다.
+// HTML로 출력할 때만 한 번 복원하고, 원본 데이터와 SQL 처리 경로는 유지한다.
+// onclick 속성 안에서 실행되는 XPay 영수증 호출: JS 인자와 HTML 속성을 각각 인코딩한다.
+function shop_lg_receipt_onclick($mid, $tid, $hash)
+{
+    $args = array_map('json_encode', array($mid, $tid, $hash));
+    return htmlspecialchars('showReceiptByTID('.implode(',', $args).');', ENT_QUOTES, 'UTF-8');
+}
+
+function make_order_field($data, $exclude, $strip_slashes = false)
 {
     $field = '';
 
@@ -2723,10 +2879,15 @@ function make_order_field($data, $exclude)
 
         if(is_array($value)) {
             foreach($value as $k=>$v) {
-                $field .= '<input type="hidden" name="'.get_text($key.'['.$k.']').'" value="'.get_text($v).'">'.PHP_EOL;
+                // get_text()는 0을 빈 문자열로 변환하므로 주문 필드에서는 보존한다.
+                if ($strip_slashes && is_string($v)) $v = stripslashes($v);
+                $text = (string)$v === '0' ? '0' : get_text($v);
+                $field .= '<input type="hidden" name="'.get_text($key.'['.$k.']').'" value="'.$text.'">'.PHP_EOL;
             }
         } else {
-            $field .= '<input type="hidden" name="'.get_text($key).'" value="'.get_text($value).'">'.PHP_EOL;
+            if ($strip_slashes && is_string($value)) $value = stripslashes($value);
+            $text = (string)$value === '0' ? '0' : get_text($value);
+            $field .= '<input type="hidden" name="'.get_text($key).'" value="'.$text.'">'.PHP_EOL;
         }
     }
 
@@ -2748,24 +2909,14 @@ function add_order_post_log($msg='', $code='error'){
     
     if( empty($_POST) ) return;
 
-    $post_data = base64_encode(serialize($_POST));
+    $log_data = $_POST;
+    unset($log_data['od_pwd'], $log_data['g5_order_state'], $log_data['g5_checkout_nonce']);
+    $post_data = base64_encode(serialize($log_data));
     $od_id = get_session('ss_order_id');
 
     if( $code === 'delete' ){
         sql_query(" delete from {$g5['g5_shop_post_log_table']} where (oid = '$od_id' and mb_id = '{$member['mb_id']}' and ol_code != 'error') OR ol_datetime < '".date('Y-m-d H:i:s', strtotime('-15 day', G5_SERVER_TIME))."' ", false);
         return;
-    }
-
-    if ( $code === 'error' ) {
-        $result = sql_query("describe `{$g5['g5_shop_post_log_table']}`");
-        while ($row = sql_fetch_array($result)){
-            if( $row['Field'] === 'ol_msg' && $row['Type'] === 'varchar(255)' ){
-                sql_query("ALTER TABLE `{$g5['g5_shop_post_log_table']}` MODIFY ol_msg TEXT NOT NULL;", false);
-                sql_query("ALTER TABLE `{$g5['g5_shop_post_log_table']}` DROP PRIMARY KEY;", false);
-                sql_query("ALTER TABLE `{$g5['g5_shop_post_log_table']}` ADD `log_id` int(11) NOT NULL AUTO_INCREMENT, ADD PRIMARY KEY (`log_id`);", false);
-                break;
-            }
-        }
     }
 
     $sql = "insert into `{$g5['g5_shop_post_log_table']}`
@@ -2779,20 +2930,6 @@ function add_order_post_log($msg='', $code='error'){
 
     if( $result = sql_query($sql, false) ){
         sql_query(" delete from {$g5['g5_shop_post_log_table']} where ol_datetime < '".date('Y-m-d H:i:s', strtotime('-15 day', G5_SERVER_TIME))."' ", false);
-    } else {
-        if(!sql_query(" DESC {$g5['g5_shop_post_log_table']} ", false)) {
-            sql_query(" CREATE TABLE IF NOT EXISTS `{$g5['g5_shop_post_log_table']}` (
-                          `log_id` int(11) NOT NULL AUTO_INCREMENT,
-                          `oid` bigint(20) unsigned NOT NULL,
-                          `mb_id` varchar(255) NOT NULL DEFAULT '',
-                          `post_data` text NOT NULL,
-                          `ol_code` varchar(255) NOT NULL DEFAULT '',
-                          `ol_msg` text NOT NULL,
-                          `ol_datetime` datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
-                          `ol_ip` varchar(25) NOT NULL DEFAULT '',
-                          PRIMARY KEY (`log_id`)
-                        ) ENGINE=MyISAM DEFAULT CHARSET=utf8; ", false);
-        }
     }
 }
 
@@ -2976,6 +3113,57 @@ function is_coupon_downloaded($mb_id, $cz_id)
     $row = sql_fetch($sql);
 
     return ($row['cnt'] > 0);
+}
+
+// 주문 완료 문자의 발송 빈도를 제한한다. 주문서에 입력한 번호로 문자가 가므로,
+// 비회원 무통장 주문을 반복해 임의 번호로 문자를 계속 보내게 하는 것을 막는다.
+// 제한에 걸린 문자만 빼고 돌려준다. 주문 자체는 막지 않는다.
+// $customer_hp: 주문서의 휴대폰 번호(숫자만). 이 번호로 가는 문자에 수신번호 단위 제한을 더한다.
+function shop_order_sms_rate_filter($messages, $customer_hp)
+{
+    if (!is_array($messages) || !$messages) {
+        return array();
+    }
+
+    include_once(G5_LIB_PATH.'/abuse_rate.lib.php');
+
+    $ip = isset($_SERVER['REMOTE_ADDR']) ? (string) $_SERVER['REMOTE_ADDR'] : '';
+    $customer_hp = preg_replace('/[^0-9]/', '', (string) $customer_hp);
+
+    // 같은 접속(IP)에서 주문 완료 문자는 연속 10회, 이후 6분에 1회. 수신번호별로는 연속 3회, 이후 20분에 1회.
+    $limits = array(
+        'ip' => array('scope' => 'shop_order_sms_ip', 'identity' => $ip, 'interval' => 360, 'burst' => 10),
+        'hp' => array('scope' => 'shop_order_sms_hp', 'identity' => $customer_hp, 'interval' => 1200, 'burst' => 3),
+    );
+    $limits = run_replace('shop_order_sms_rate_limits', $limits, $messages, $customer_hp);
+
+    $use = array();
+    if (!empty($limits['ip']) && $ip !== '') {
+        $use[] = $limits['ip'];
+    }
+    $has_customer = false;
+    foreach ($messages as $message) {
+        if ($customer_hp !== '' && isset($message['recv']) && $message['recv'] === $customer_hp) {
+            $has_customer = true;
+        }
+    }
+    if ($has_customer && !empty($limits['hp'])) {
+        $use[] = $limits['hp'];
+    }
+    if (!$use) {
+        return $messages;
+    }
+
+    // false: 한도 초과. 저장소 오류(null)는 주문 안내가 빠지지 않도록 그대로 보낸다.
+    if (g5_abuse_rate_allow_many($use) !== false) {
+        return $messages;
+    }
+
+    if (function_exists('add_order_post_log')) {
+        add_order_post_log('주문 완료 문자 발송 빈도 제한으로 문자를 보내지 않음');
+    }
+
+    return array();
 }
 
 //==============================================================================

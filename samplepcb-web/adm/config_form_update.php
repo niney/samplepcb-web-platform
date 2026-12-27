@@ -24,9 +24,24 @@ if (!(isset($mb['mb_id']) && $mb['mb_id'])) {
 
 check_admin_token();
 
+// 정책 전용 컬럼은 DB업그레이드로만 추가한다. 구형 관리자 폼의 저장은 기존 정책을 보존한다.
+$password_lost_policy_sql = '';
+if (isset($ori_config['cf_password_lost_policy']) && (isset($_POST['password_lost_policy']) || !empty($_POST['password_lost_policy_reset']))) {
+    require_once G5_LIB_PATH.'/abuse_rate.lib.php';
+    $policy = !empty($_POST['password_lost_policy_reset']) ? g5_password_lost_rate_defaults() : $_POST['password_lost_policy'];
+    if (!g5_password_lost_policy_valid($policy) || (int)$policy['recipient']['burst'] !== 1) {
+        alert('비밀번호 찾기 회복 간격은 1~86400초, 연속 허용량은 1~10000회로 입력해 주세요. 수신자 연속 허용량은 1회입니다.');
+    }
+    $normalized_policy = array();
+    foreach (g5_password_lost_rate_defaults() as $kind=>$defaults) {
+        $normalized_policy[$kind] = array('interval'=>(int)$policy[$kind]['interval'], 'burst'=>(int)$policy[$kind]['burst']);
+    }
+    $password_lost_policy_sql = ", cf_password_lost_policy = '".sql_real_escape_string(json_encode($normalized_policy))."'";
+}
+
 $cf_social_servicelist = !empty($_POST['cf_social_servicelist']) ? implode(',', $_POST['cf_social_servicelist']) : '';
 
-$check_keys = array('cf_cert_kcb_cd', 'cf_cert_kcp_cd', 'cf_cert_kcp_enckey', 'cf_editor', 'cf_recaptcha_site_key', 'cf_recaptcha_secret_key', 'cf_naver_clientid', 'cf_naver_secret', 'cf_facebook_appid', 'cf_facebook_secret', 'cf_twitter_key', 'cf_twitter_secret', 'cf_google_clientid', 'cf_google_secret', 'cf_googl_shorturl_apikey', 'cf_kakao_rest_key', 'cf_kakao_client_secret', 'cf_kakao_js_apikey', 'cf_payco_clientid', 'cf_payco_secret', 'cf_cert_kg_cd', 'cf_cert_kg_mid');
+$check_keys = array('cf_cert_kcp_cd', 'cf_cert_kcp_enckey', 'cf_editor', 'cf_recaptcha_site_key', 'cf_recaptcha_secret_key', 'cf_naver_clientid', 'cf_naver_secret', 'cf_facebook_appid', 'cf_facebook_secret', 'cf_twitter_key', 'cf_twitter_secret', 'cf_google_clientid', 'cf_google_secret', 'cf_googl_shorturl_apikey', 'cf_kakao_rest_key', 'cf_kakao_client_secret', 'cf_kakao_js_apikey', 'cf_payco_clientid', 'cf_payco_secret', 'cf_cert_kg_cd', 'cf_cert_kg_mid');
 
 foreach ($check_keys as $key) {
     if (isset($_POST[$key]) && $_POST[$key]) {
@@ -56,6 +71,7 @@ if (isset($_POST['cf_intercept_ip']) && $_POST['cf_intercept_ip']) {
 
 $check_keys = array(
     'cf_use_email_certify' => 'int',
+    'cf_email_certify_minutes' => 'int',
     'cf_use_homepage' => 'int',
     'cf_req_homepage' => 'int',
     'cf_use_tel' => 'int',
@@ -156,9 +172,7 @@ $check_keys = array(
     'cf_icode_id' => 'char',
     'cf_icode_pw' => 'char',
     'cf_icode_server_ip' => 'char',
-    'cf_captcha' => 'char',
-    'cf_syndi_token' => '',
-    'cf_syndi_except' => ''
+    'cf_captcha' => 'char'
 );
 
 for ($i = 1; $i <= 10; $i++) {
@@ -178,9 +192,17 @@ foreach ($check_keys as $k => $v) {
     }
 }
 
-// 본인확인을 사용할 경우 아이핀, 휴대폰인증 중 하나는 선택되어야 함
-if ($_POST['cf_cert_use'] && !$_POST['cf_cert_ipin'] && !$_POST['cf_cert_hp'] && !$_POST['cf_cert_simple']) {
-    alert('본인확인을 위해 아이핀, 휴대폰 본인확인, KG이니시스 간편인증 서비스 중 하나 이상 선택해 주십시오.');
+$_POST['cf_email_certify_minutes'] = max(0, $_POST['cf_email_certify_minutes']);
+
+// KCB 휴대폰·아이핀 본인확인은 제거했으므로 저장하지 않는다.
+$_POST['cf_cert_ipin'] = '';
+if (!in_array($_POST['cf_cert_hp'], array('', 'kcp', 'kcp_v2'), true)) {
+    $_POST['cf_cert_hp'] = '';
+}
+
+// 본인확인을 사용할 경우 휴대폰 본인확인, 간편인증 중 하나는 선택되어야 함
+if ($_POST['cf_cert_use'] && !$_POST['cf_cert_hp'] && !$_POST['cf_cert_simple']) {
+    alert('본인확인을 위해 휴대폰 본인확인, KG이니시스 간편인증 서비스 중 하나 이상 선택해 주십시오.');
 }
 
 if (!$_POST['cf_cert_use']) {
@@ -217,7 +239,7 @@ if ($check_captcha) {
 }
 
 $sql = " update {$g5['config_table']}
-            set cf_title = '{$cf_title}',
+            set cf_title = '{$cf_title}' {$password_lost_policy_sql},
                 cf_admin = '{$cf_admin}',
                 cf_admin_email = '{$_POST['cf_admin_email']}',
                 cf_admin_email_name = '{$_POST['cf_admin_email_name']}',
@@ -226,6 +248,7 @@ $sql = " update {$g5['config_table']}
                 cf_point_term = '{$_POST['cf_point_term']}',
                 cf_use_copy_log = '{$_POST['cf_use_copy_log']}',
                 cf_use_email_certify = '{$_POST['cf_use_email_certify']}',
+                cf_email_certify_minutes = '{$_POST['cf_email_certify_minutes']}',
                 cf_login_point = '{$_POST['cf_login_point']}',
                 cf_cut_name = '{$_POST['cf_cut_name']}',
                 cf_nick_modify = '{$_POST['cf_nick_modify']}',
@@ -247,8 +270,6 @@ $sql = " update {$g5['config_table']}
                 cf_intercept_ip = '" . trim($_POST['cf_intercept_ip']) . "',
                 cf_analytics = '{$_POST['cf_analytics']}',
                 cf_add_meta = '{$_POST['cf_add_meta']}',
-                cf_syndi_token = '{$_POST['cf_syndi_token']}',
-                cf_syndi_except = '{$_POST['cf_syndi_except']}',
                 cf_bbs_rewrite = '{$_POST['cf_bbs_rewrite']}',
                 cf_member_skin = '{$_POST['cf_member_skin']}',
                 cf_use_homepage = '{$_POST['cf_use_homepage']}',
@@ -319,7 +340,6 @@ $sql = " update {$g5['config_table']}
                 cf_cert_use_seed = '".(int)$_POST['cf_cert_use_seed']."',
                 cf_cert_kg_cd = '{$_POST['cf_cert_kg_cd']}',
                 cf_cert_kg_mid = '" . trim($_POST['cf_cert_kg_mid']) . "',
-                cf_cert_kcb_cd = '{$_POST['cf_cert_kcb_cd']}',
                 cf_cert_kcp_cd = '{$_POST['cf_cert_kcp_cd']}',
                 cf_cert_kcp_enckey = '{$_POST['cf_cert_kcp_enckey']}',
                 cf_cert_limit = '{$_POST['cf_cert_limit']}',

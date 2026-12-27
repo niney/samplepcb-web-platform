@@ -7,7 +7,14 @@ set_session('P_TID',  '');
 set_session('P_AMT',  '');
 set_session('P_HASH', '');
 
-$oid = isset($_REQUEST['oid']) ? preg_replace('/[^0-9a-z_\-]/i', '', $_REQUEST['oid']) : '';
+$oid_raw = isset($_REQUEST['oid']) ? trim((string) $_REQUEST['oid']) : '';
+$oid = preg_match('/^[0-9]+$/', $oid_raw) ? $oid_raw : '';
+
+// 결제 복귀는 이 브라우저에서 결제를 시작한 주문(개인결제)만 처리한다.
+// 다른 주문번호로 결제 기록(TID·금액)을 세션에 가져오지 못하게 한다.
+if ($oid === '' || ($oid !== (string) get_session('ss_order_id') && $oid !== (string) get_session('ss_personalpay_id'))) {
+    alert('결제 정보가 일치하지 않습니다.\\n\\n올바른 방법으로 이용해 주십시오.', G5_SHOP_URL);
+}
 
 $sql = " select * from {$g5['g5_shop_order_data_table']} where od_id = '$oid' ";
 $row = sql_fetch($sql);
@@ -66,7 +73,7 @@ $exclude = array('res_cd', 'P_HASH', 'P_TYPE', 'P_AUTH_DT', 'P_VACT_BANK', 'P_AU
 
 echo '<form name="forderform" method="post" action="'.$order_action_url.'" autocomplete="off">'.PHP_EOL;
 
-echo make_order_field($data, $exclude);
+echo make_order_field($data, $exclude, true);
 
 echo '<input type="hidden" name="res_cd"      value="'.$PAY['P_STATUS'].'">'.PHP_EOL;
 echo '<input type="hidden" name="P_HASH"      value="'.$hash.'">'.PHP_EOL;

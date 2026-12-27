@@ -150,62 +150,21 @@ $mb_marketing_agree_no      = !$mb['mb_marketing_agree'] ? 'checked="checked"' :
 $mb_thirdparty_agree_yes    =  $mb['mb_thirdparty_agree'] ? 'checked="checked"' : '';
 $mb_thirdparty_agree_no     = !$mb['mb_thirdparty_agree'] ? 'checked="checked"' : '';
 
-if (isset($mb['mb_certify'])) {
-    // 날짜시간형이라면 drop 시킴
-    if (preg_match("/-/", $mb['mb_certify'])) {
-        sql_query(" ALTER TABLE `{$g5['member_table']}` DROP `mb_certify` ", false);
-    }
-} else {
-    sql_query(" ALTER TABLE `{$g5['member_table']}` ADD `mb_certify` TINYINT(4) NOT NULL DEFAULT '0' AFTER `mb_hp` ", false);
-}
 
-if (isset($mb['mb_adult'])) {
-    sql_query(" ALTER TABLE `{$g5['member_table']}` CHANGE `mb_adult` `mb_adult` TINYINT(4) NOT NULL DEFAULT '0' ", false);
-} else {
-    sql_query(" ALTER TABLE `{$g5['member_table']}` ADD `mb_adult` TINYINT NOT NULL DEFAULT '0' AFTER `mb_certify` ", false);
-}
 
 // 지번주소 필드추가
-if (!isset($mb['mb_addr_jibeon'])) {
-    sql_query(" ALTER TABLE {$g5['member_table']} ADD `mb_addr_jibeon` varchar(255) NOT NULL DEFAULT '' AFTER `mb_addr2` ", false);
-}
 
 // 건물명필드추가
-if (!isset($mb['mb_addr3'])) {
-    sql_query(" ALTER TABLE {$g5['member_table']} ADD `mb_addr3` varchar(255) NOT NULL DEFAULT '' AFTER `mb_addr2` ", false);
-}
 
 // 중복가입 확인필드 추가
-if (!isset($mb['mb_dupinfo'])) {
-    sql_query(" ALTER TABLE {$g5['member_table']} ADD `mb_dupinfo` varchar(255) NOT NULL DEFAULT '' AFTER `mb_adult` ", false);
-}
 
 // 이메일인증 체크 필드추가
-if (!isset($mb['mb_email_certify2'])) {
-    sql_query(" ALTER TABLE {$g5['member_table']} ADD `mb_email_certify2` varchar(255) NOT NULL DEFAULT '' AFTER `mb_email_certify` ", false);
-}
 
 // 본인인증 내역 테이블 정보가 dbconfig에 없으면 소셜 테이블 정의
 if (!isset($g5['member_cert_history'])) {
     $g5['member_cert_history_table'] = G5_TABLE_PREFIX . 'member_cert_history';
 }
 // 멤버 본인인증 정보 변경 내역 테이블 없을 경우 생성
-if (isset($g5['member_cert_history_table']) && !sql_query(" DESC {$g5['member_cert_history_table']} ", false)) {
-    sql_query(
-        " CREATE TABLE IF NOT EXISTS `{$g5['member_cert_history_table']}` (
-                    `ch_id` int(11) NOT NULL auto_increment,
-                    `mb_id` varchar(20) NOT NULL DEFAULT '',
-                    `ch_name` varchar(255) NOT NULL DEFAULT '',
-                    `ch_hp` varchar(255) NOT NULL DEFAULT '',
-                    `ch_birth` varchar(255) NOT NULL DEFAULT '',
-                    `ch_type` varchar(20) NOT NULL DEFAULT '',
-                    `ch_datetime` datetime NOT NULL default '0000-00-00 00:00:00',
-                    PRIMARY KEY (`ch_id`),
-                    KEY `mb_id` (`mb_id`)
-                ) ",
-        true
-    );
-}
 
 $mb_cert_history = '';
 if (isset($mb_id) && $mb_id) {
@@ -247,13 +206,13 @@ add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
                 <tr>
                     <th scope="row"><label for="mb_id">아이디<?php echo $sound_only ?></label></th>
                     <td>
-                        <input type="text" name="mb_id" value="<?php echo $mb['mb_id'] ?>" id="mb_id" <?php echo $required_mb_id ?> class="frm_input <?php echo $required_mb_id_class ?>" size="15" maxlength="20">
+                        <input type="text" name="mb_id" value="<?php echo $mb['mb_id'] ?>" id="mb_id" <?php echo $required_mb_id ?> class="frm_input <?php echo $required_mb_id_class ?>" size="15" maxlength="20" autocomplete="off">
                         <?php if ($w == 'u') { ?><a href="./boardgroupmember_form.php?mb_id=<?php echo $mb['mb_id'] ?>" class="btn_frmline">접근가능그룹보기</a><?php } ?>
                     </td>
                     <th scope="row"><label for="mb_password">비밀번호<?php echo $sound_only ?></label></th>
                     <td>
                         <div>
-                        <input type="password" name="mb_password" id="mb_password" <?php echo $required_mb_password ?> class="frm_input <?php echo $required_mb_password ?>" size="15" maxlength="20">
+                        <input type="password" name="mb_password" id="mb_password" <?php echo $required_mb_password ?> class="frm_input <?php echo $required_mb_password ?>" size="15" maxlength="20" autocomplete="new-password">
                         </div>
                         <div id="mb_password_captcha_wrap" style="display:none">
                             <?php
@@ -479,6 +438,20 @@ add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
                         <?php if ($cnt == 0) { ?>
                             본인인증 내역이 없습니다.
                         <?php } ?>
+                        <?php
+                        $has_certification_data = $cnt > 0 || !empty($mb['mb_dupinfo']) || !empty($mb['mb_certify'])
+                            || !empty($mb['mb_adult']) || !empty($mb['mb_birth']) || !empty($mb['mb_sex']);
+                        if ($w === 'u' && !$has_certification_data) {
+                            $cert_request = sql_fetch("select count(*) as cnt from {$g5['cert_history_table']} where mb_id = '".sql_real_escape_string($mb['mb_id'])."'");
+                            $has_certification_data = !empty($cert_request['cnt']);
+                        }
+                        $can_cleanup_certification = $w === 'u' && $has_certification_data
+                            && ($is_admin === 'super' || (isset($auth[$sub_menu]) && strpos($auth[$sub_menu], 'd') !== false));
+                        ?>
+                        <?php if ($can_cleanup_certification) { ?>
+                            <p>본인확인 ‘아니오’는 인증 상태만 변경합니다. 정보 삭제는 CI/DI 관련 식별값, 본인확인·성인인증 상태, 생년월일·성별 및 본인인증 내역을 삭제합니다. 회원 이름과 연락처는 유지합니다.</p>
+                            <button type="submit" form="fmembercertcleanup" class="btn btn_02">본인확인 정보 삭제</button>
+                        <?php } ?>
                     </td>
                 </tr>
 
@@ -590,7 +563,8 @@ add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
                                                 type: 'POST',
                                                 data: {
                                                     'mp_no': mp_no,
-                                                    'mb_id': mb_id
+                                                    'mb_id': mb_id,
+                                                    'nonce': <?php echo get_js_safe_string(function_exists('social_nonce_create') ? social_nonce_create('admin_unlink', session_id()) : ''); ?>
                                                 },
                                                 dataType: 'json',
                                                 async: false,
@@ -625,7 +599,7 @@ add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
                 <?php for ($i = 1; $i <= 10; $i++) { ?>
                     <tr>
                         <th scope="row"><label for="mb_<?php echo $i ?>">여분 필드 <?php echo $i ?></label></th>
-                        <td colspan="3"><input type="text" name="mb_<?php echo $i ?>" value="<?php echo $mb['mb_' . $i] ?>" id="mb_<?php echo $i ?>" class="frm_input" size="30" maxlength="255"></td>
+                        <td colspan="3"><input type="text" name="mb_<?php echo $i ?>" value="<?php echo get_sanitize_input($mb['mb_' . $i]); ?>" id="mb_<?php echo $i ?>" class="frm_input" size="30" maxlength="255"></td>
                     </tr>
                 <?php } ?>
 
@@ -638,6 +612,13 @@ add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
         <input type="submit" value="확인" class="btn_submit btn" accesskey='s'>
     </div>
 </form>
+
+<?php if ($can_cleanup_certification) { ?>
+<form id="fmembercertcleanup" method="post" action="./member_cert_cleanup.php" onsubmit="return confirm('본인확인 정보와 인증 내역을 삭제하시겠습니까? 삭제 후 복구할 수 없으며, 회원정보의 다른 수정사항은 저장하지 않습니다.');">
+    <input type="hidden" name="mb_id" value="<?php echo get_text($mb['mb_id']); ?>">
+    <input type="hidden" name="token" value="">
+</form>
+<?php } ?>
 
 <script>
     function fmember_submit(f) {

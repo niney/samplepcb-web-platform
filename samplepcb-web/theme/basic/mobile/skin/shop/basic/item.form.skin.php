@@ -11,7 +11,7 @@ add_javascript('<script src="'.G5_JS_URL.'/jquery.bxslider.js"></script>', 10);
 <script>
 var kakao_javascript_apikey = "<?php echo $config['cf_kakao_js_apikey']; ?>";
 </script>
-<script src="<?php echo G5_JS_URL; ?>/kakaolink.js?ver=<?php echo G5_JS_VER; ?>"></script>
+<script src="<?php echo get_versioned_asset_url(G5_JS_URL.'/kakaolink.js'); ?>"></script>
 <?php } ?>
 
 <form name="fitem" action="<?php echo $action_url; ?>" method="post" onsubmit="return fitem_submit(this);">
@@ -53,7 +53,7 @@ var kakao_javascript_apikey = "<?php echo $config['cf_kakao_js_apikey']; ?>";
     <section id="sit_ov" class="2017_renewal_itemform">
         <h2>상품간략정보 및 구매기능</h2>
         <div class="sit_ov_wr">
-            <strong id="sit_title"><?php echo stripslashes($it['it_name']); ?></strong>
+            <strong id="sit_title"><?php echo get_text(stripslashes($it['it_name'])); ?></strong>
             <?php if($it['it_basic']) { ?><p id="sit_desc"><?php echo $it['it_basic']; ?></p><?php } ?>
             <?php if($is_orderable) { ?>
             <p id="sit_opt_info">상품 선택옵션 <?php echo $option_count; ?> 개, 추가옵션 <?php echo $supply_count; ?> 개</p>
@@ -285,11 +285,11 @@ var kakao_javascript_apikey = "<?php echo $config['cf_kakao_js_apikey']; ?>";
                 <li class="sit_opt_list">
                     <input type="hidden" name="io_type[<?php echo $it_id; ?>][]" value="0">
                     <input type="hidden" name="io_id[<?php echo $it_id; ?>][]" value="">
-                    <input type="hidden" name="io_value[<?php echo $it_id; ?>][]" value="<?php echo $it['it_name']; ?>">
+                    <input type="hidden" name="io_value[<?php echo $it_id; ?>][]" value="<?php echo get_text($it['it_name']); ?>">
                     <input type="hidden" class="io_price" value="0">
                     <input type="hidden" class="io_stock" value="<?php echo $it['it_stock_qty']; ?>">
                     <div class="opt_name">
-                        <span class="sit_opt_subj"><?php echo $it['it_name']; ?></span>
+                        <span class="sit_opt_subj"><?php echo get_text($it['it_name']); ?></span>
                     </div>
                     <div class="opt_count">
                         <label for="ct_qty_<?php echo $i; ?>" class="sound_only">수량</label>
@@ -323,9 +323,6 @@ var kakao_javascript_apikey = "<?php echo $config['cf_kakao_js_apikey']; ?>";
             <a href="javascript:popup_stocksms('<?php echo $it['it_id']; ?>');" id="sit_btn_phone">재입고알림</a>
             <?php } ?>
             <a href="javascript:item_wish(document.fitem, '<?php echo $it['it_id']; ?>');" id="sit_btn_wish"><span class="sound_only">위시리스트</span><i class="fa fa-heart-o" aria-hidden="true"></i></a>
-            <?php if ($naverpay_button_js) { ?>
-            <div class="naverpay-item"><?php echo $naverpay_request_js.$naverpay_button_js; ?></div>
-            <?php } ?>
         </div>
     </div>
     <button type="button" class="btn_close"><span class="sound_only">닫기</span><i class="fa fa-chevron-down" aria-hidden="true"></i></button>
@@ -457,7 +454,8 @@ $(function (){
         if(!is_file($rel_skin_file))
             $rel_skin_file = G5_MSHOP_SKIN_PATH.'/'.$default['de_mobile_rel_list_skin'];
 
-        $sql = " select b.* from {$g5['g5_shop_item_relation_table']} a left join {$g5['g5_shop_item_table']} b on (a.it_id2=b.it_id) where a.it_id = '{$it['it_id']}' and b.it_use='1' ";
+        $visibility_sql = shop_item_visibility_sql('b');
+    $sql = " select b.* from {$g5['g5_shop_item_relation_table']} a left join {$g5['g5_shop_item_table']} b on (a.it_id2=b.it_id) where a.it_id = '{$it['it_id']}' and b.it_use='1' and {$visibility_sql} ";
         $list = new item_list($rel_skin_file, $default['de_mobile_rel_list_mod'], 0, $default['de_mobile_rel_img_width'], $default['de_mobile_rel_img_height']);
         $list->set_query($sql);
         echo $list->run();

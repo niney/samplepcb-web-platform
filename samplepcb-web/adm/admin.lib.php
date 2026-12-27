@@ -314,6 +314,74 @@ function auth_check($auth, $attr, $return = false)
     }
 }
 
+// 게시판그룹 소유자 검사: 최고관리자가 아니면 DB에 저장된 그룹 관리자(gr_admin)가 현재 회원일 때만 참
+function admin_group_owner_check($gr_id)
+{
+    global $g5, $is_admin, $member;
+
+    if ($is_admin === 'super') {
+        return true;
+    }
+
+    if (!is_string($gr_id)) {
+        return false;
+    }
+
+    $gr_id = preg_replace('/[^a-z0-9_]/i', '', $gr_id);
+    $mb_id = isset($member['mb_id']) ? (string)$member['mb_id'] : '';
+    if ($gr_id === '' || $mb_id === '') {
+        return false;
+    }
+
+    $row = sql_fetch(" select gr_admin from {$g5['group_table']} where gr_id = '".sql_real_escape_string($gr_id)."' ");
+
+    return isset($row['gr_admin']) && (string)$row['gr_admin'] !== '' && (string)$row['gr_admin'] === $mb_id;
+}
+
+// 게시판 소유자 검사: DB에서 다시 조회한 게시판의 소속 그룹(gr_id)으로 그룹 소유자를 확인한다.
+function admin_board_owner_check($bo_table)
+{
+    global $g5, $is_admin;
+
+    if ($is_admin === 'super') {
+        return true;
+    }
+
+    if (!is_string($bo_table)) {
+        return false;
+    }
+
+    $bo_table = preg_replace('/[^a-z0-9_]/i', '', $bo_table);
+    if ($bo_table === '') {
+        return false;
+    }
+
+    $row = sql_fetch(" select gr_id from {$g5['board_table']} where bo_table = '".sql_real_escape_string($bo_table)."' ");
+    if (!isset($row['gr_id'])) {
+        return false;
+    }
+
+    return admin_group_owner_check((string)$row['gr_id']);
+}
+
+// 최고관리자가 아닐 때 게시판 UPDATE에 붙이는 소유 그룹 조건
+function admin_owned_board_group_sql($column = 'gr_id')
+{
+    global $g5, $is_admin, $member;
+
+    if ($is_admin === 'super') {
+        return '';
+    }
+
+    $column = preg_replace('/[^a-z0-9_\.]/i', '', $column);
+    $mb_id = isset($member['mb_id']) ? (string)$member['mb_id'] : '';
+    if ($mb_id === '') {
+        return ' and 0 ';
+    }
+
+    return " and {$column} in ( select gr_id from {$g5['group_table']} where gr_admin = '".sql_real_escape_string($mb_id)."' ) ";
+}
+
 
 // 작업아이콘 출력
 function icon($act, $link = '', $target = '_parent')
@@ -478,6 +546,54 @@ function check_log_folder($log_path, $is_delete = true)
     }
 }
 
+// 회원 본인확인 식별값과 인증 이력만 정리한다. 호출부에서 관리자 권한을 검증한다.
+function admin_clear_member_certification($mb_id)
+{
+    global $g5;
+
+    $esc_mb_id = sql_real_escape_string($mb_id);
+    $history_table = isset($g5['member_cert_history_table']) ? $g5['member_cert_history_table'] : G5_TABLE_PREFIX.'member_cert_history';
+
+    // 일반 회원정보(이름·연락처)와 이메일 인증 상태는 유지한다.
+    if (!sql_query(" update {$g5['member_table']}
+                        set mb_certify = '', mb_adult = 0, mb_dupinfo = '', mb_birth = '', mb_sex = ''
+                      where mb_id = '{$esc_mb_id}' ", false)) {
+        return false;
+    }
+    if (!sql_query(" delete from {$history_table} where mb_id = '{$esc_mb_id}' ", false)) {
+        return false;
+    }
+    if (!sql_query(" delete from {$g5['cert_history_table']} where mb_id = '{$esc_mb_id}' ", false)) {
+        return false;
+    }
+
+    return true;
+}
+
+// 관리자 이미지 업로드 필드를 저장 전에 검사한다. 하나라도 이미지가 아니면 아무것도 저장하지 않고 중단한다. (KVE-2026-3495)
+// 반환값: 업로드된 필드별 확장자(gif, jpg, png, bmp, webp) 배열
+function admin_check_upload_images($fields, $msg = '')
+{
+    $exts = array();
+
+    foreach ((array) $fields as $field) {
+        if (empty($_FILES[$field]['name'])) {
+            continue;
+        }
+
+        $tmp_file = isset($_FILES[$field]['tmp_name']) ? $_FILES[$field]['tmp_name'] : '';
+        $ext = (is_string($tmp_file) && $tmp_file !== '' && is_uploaded_file($tmp_file)) ? get_admin_upload_image_ext($tmp_file) : '';
+
+        if ($ext === '') {
+            alert($msg ? $msg : '이미지 파일(GIF, JPG, PNG, BMP, WEBP)만 등록할 수 있습니다.');
+        }
+
+        $exts[$field] = $ext;
+    }
+
+    return $exts;
+}
+
 // POST로 넘어온 토큰과 세션에 저장된 토큰 비교
 function check_admin_token()
 {
@@ -489,6 +605,39 @@ function check_admin_token()
     }
 
     return true;
+}
+
+// 요청 방식이 POST인지 확인한다.
+function admin_is_post_request()
+{
+    $method = isset($_SERVER['REQUEST_METHOD']) ? strtoupper($_SERVER['REQUEST_METHOD']) : '';
+
+    return $method === 'POST';
+}
+
+// 상태를 바꾸는 관리자 처리기는 POST로만 받는다.
+// 외부 페이지의 링크·이미지·리디렉트(GET)로 관리자 권한 작업이 실행되는 CSRF를 막는다.
+function admin_require_post_request()
+{
+    if (!admin_is_post_request()) {
+        // 외부 사이트에서 온 요청이면 Referer로 돌아가지 않도록 관리자 첫 화면으로 보낸다.
+        alert('올바른 방법으로 이용해 주십시오.', G5_ADMIN_URL);
+    }
+
+    return true;
+}
+
+// GET으로 열린 일괄삭제 등의 화면에서 실행 여부를 묻는 POST 폼을 만든다.
+// 토큰은 admin.js가 제출 버튼을 누를 때 채운다. action을 비워 현재 주소(쿼리 포함)로 보낸다.
+function admin_post_confirm_form($message, $button = '실행')
+{
+    $html  = '<form method="post" action="" class="admin_post_confirm">'.PHP_EOL;
+    $html .= '<input type="hidden" name="token" value="">'.PHP_EOL;
+    $html .= '<div class="local_desc01 local_desc"><p>'.get_text($message).'</p></div>'.PHP_EOL;
+    $html .= '<div class="btn_confirm01 btn_confirm"><input type="submit" value="'.get_text($button).'" class="btn_submit btn"></div>'.PHP_EOL;
+    $html .= '</form>'.PHP_EOL;
+
+    return $html;
 }
 
 function admin_csrf_token_key($is_must=0){

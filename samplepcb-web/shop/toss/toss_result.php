@@ -5,22 +5,16 @@ if (!defined("_GNUBOARD_")) exit; // 개별 페이지 접근 불가
 require_once(G5_SHOP_PATH.'/toss/toss.inc.php');
 
 $orderId = isset($_REQUEST['orderId']) ? $_REQUEST['orderId'] : '';
-$paymentKey = isset($_POST['paymentKey']) ? $_POST['paymentKey'] : '';
 
-if (empty($orderId) || empty($paymentKey)) {
-    alert('주문정보가 올바르지 않습니다.', G5_SHOP_URL);
-}
-
-$sql = " select * from {$g5['g5_shop_order_data_table']} where od_id = '$orderId' limit 1 ";
-$row = sql_fetch($sql);
-
-$data = isset($row['dt_data']) ? unserialize(base64_decode($row['dt_data'])) : array();
-
+include_once(G5_LIB_PATH.'/shop_order_access.lib.php');
+$paymentKey = shop_toss_request_payment_key(true);
+$data = shop_order_access_payment($orderId, $paymentKey);
+$is_personal = !empty($data['pp_id']);
+if ($is_personal !== !empty($_POST['pp_id']) ||
+    ($is_personal && (string)$_POST['pp_id'] !== $orderId)) shop_order_access_fail();
 $amount = isset($data['amountValue']) ? (int)$data['amountValue'] : 0;
-
-if ($amount <= 0 || $amount !== (int)$order_price) {
-    alert('결제금액이 올바르지 않습니다.', G5_SHOP_URL);
-}
+$expected_amount = $is_personal ? (int)$pp['pp_price'] : (int)$order_price;
+if ($amount <= 0 || $amount !== $expected_amount) shop_order_access_fail();
 
 $toss = new TossPayments(
     $config['cf_toss_client_key'],
@@ -37,9 +31,12 @@ $toss->setPaymentData(array(
 $toss->setPaymentHeader();
 
 // 결제승인 요청
-$result = $toss->approvePayment();
+$result = shop_order_toss_approve($toss, $orderId, $paymentKey, $expected_amount);
 
 if ($result) {
+    if (!isset($toss->responseData['orderId'], $toss->responseData['paymentKey'], $toss->responseData['totalAmount']) ||
+        $toss->responseData['orderId'] !== $orderId || $toss->responseData['paymentKey'] !== $paymentKey ||
+        (int)$toss->responseData['totalAmount'] !== $expected_amount) shop_order_access_fail();
     // 결제승인 성공시 처리
     $status = isset($toss->responseData['status']) ? $toss->responseData['status'] : '';
     $method = isset($toss->responseData['method']) ? $toss->responseData['method'] : '';
@@ -56,7 +53,7 @@ if ($result) {
         if ($method === '카드') {
             // 카드
             $app_no = $od_app_no = isset($toss->responseData['card']['approveNo']) ? $toss->responseData['card']['approveNo'] : '00000000';
-            $card_name = isset($toss->cardCode[$toss->responseData['card']['issuerCode']]) ? $toss->cardCode[$toss->responseData['card']['issuerCode']] : '';            
+            $card_name = isset($toss->cardCode[$toss->responseData['card']['issuerCode']]) ? $toss->cardCode[$toss->responseData['card']['issuerCode']] : '';
         } else if ($method === '가상계좌') {
             // 가상계좌
             $bank_name = $bankname = isset($toss->bankCode[$toss->responseData['virtualAccount']['bankCode']]) ? $toss->bankCode[$toss->responseData['virtualAccount']['bankCode']] : '';
@@ -66,6 +63,16 @@ if ($result) {
             // 계좌이체
             $bank_name = isset($toss->bankCode[$toss->responseData['transfer']['bankCode']]) ? $toss->bankCode[$toss->responseData['transfer']['bankCode']] : '';
 
+        } else if ($method === '휴대폰') {
+            // 휴대폰
+            $mobile_no = isset($toss->responseData['mobilePhone']['customerMobilePhone']) ? $toss->responseData['mobilePhone']['customerMobilePhone'] : '';
+        } else if ($method === '간편결제') {
+            // 카드가 없는 전액 머니·포인트 결제도 승인번호 없이 정상 처리한다.
+            $app_no = $od_app_no = isset($toss->responseData['card']['approveNo']) ? $toss->responseData['card']['approveNo'] : '';
+            $provider = isset($toss->responseData['easyPay']['provider']) ? $toss->responseData['easyPay']['provider'] : '';
+            $card_name = isset($toss->easyPayCode[$provider]) ? $toss->easyPayCode[$provider] : $provider;
+        }
+        if (!empty($toss->responseData['cashReceipt'])) {
             // 현금영수증 데이터 처리
             $cashReceiptType = isset($toss->responseData['cashReceipt']['type']) ? $toss->responseData['cashReceipt']['type'] : '';
             $RcptType = $cashReceiptType === '소득공제' ? '1' : ($cashReceiptType === '지출증빙' ? '2' : '0');
@@ -79,14 +86,8 @@ if ($result) {
                 $pg_receipt_infos['od_cash_no'] = $RcptAuthCode;    // 현금영수증 승인번호
                 $pg_receipt_infos['od_cash_info'] = serialize(array('TID'=>$RcptTID, 'ApplNum'=>$RcptAuthCode, 'receiptUrl'=>$RcptReceiptUrl));
             }
-        } else if ($method === '휴대폰') {
-            // 휴대폰
-            $mobile_no = isset($toss->responseData['mobilePhone']['customerMobilePhone']) ? $toss->responseData['mobilePhone']['customerMobilePhone'] : '';            
-        } else if ($method === '간편결제') {
-            // 간편결제
-            $provider = isset($toss->responseData['easyPay']['provider']) ? $toss->responseData['easyPay']['provider'] : '';
-            $card_name = isset($toss->easyPayCode[$provider]) ? $toss->easyPayCode[$provider] : $provider;
         }
+
     } else {
 
         if(G5_IS_MOBILE) {

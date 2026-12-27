@@ -6,7 +6,6 @@ auth_check_menu($auth, $sub_menu, 'r');
 
 $sql_common = " from {$g5['member_table']} ";
 
-// $sfl 화이트리스트 검증 (KVE-2026-0340)
 $allowed_sfl = array('mb_id', 'mb_nick', 'mb_name', 'mb_level', 'mb_email', 'mb_tel', 'mb_hp', 'mb_point', 'mb_datetime', 'mb_ip', 'mb_recommend');
 if (!in_array($sfl, $allowed_sfl)) {
     $sfl = 'mb_id';
@@ -276,6 +275,8 @@ $colspan = 16;
                             <?php
                             if ($leave_msg || $intercept_msg) {
                                 echo $leave_msg . ' ' . $intercept_msg;
+                            } else if ($config['cf_use_email_certify'] && !preg_match('/[1-9]/', $row['mb_email_certify'])) {
+                                echo '<span class="txt_false">메일 미인증</span>';
                             } else {
                                 echo "정상";
                             }
@@ -327,7 +328,9 @@ $colspan = 16;
 
     <div class="btn_fixed_top">
         <input type="submit" name="act_button" value="선택수정" onclick="document.pressed=this.value" class="btn btn_02">
-        <input type="submit" name="act_button" value="선택삭제" onclick="document.pressed=this.value" class="btn btn_02">
+        <?php if (!auth_check_menu($auth, $sub_menu, 'd', true)) { ?>
+            <input type="submit" name="act_button" value="선택삭제" onclick="document.pressed=this.value" class="btn btn_02">
+        <?php } ?>
         <?php if ($is_admin == 'super') { ?>
             <a href="./member_form.php" id="member_add" class="btn btn_01">회원추가</a>
         <?php } ?>

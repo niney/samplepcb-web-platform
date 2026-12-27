@@ -2,6 +2,8 @@
 /.htaccess
 data/
 test/
+/tests/
+/bin/
 sirgle/
 test.php
 *.key
@@ -29,3 +31,6 @@ initests01/
 SIRsoft000/
 config.php
 pma/
+
+/dist/
+/extend/demo_pg.extend.php

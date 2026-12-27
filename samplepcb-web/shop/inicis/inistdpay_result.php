@@ -4,12 +4,14 @@ include_once(G5_SHOP_PATH.'/settle_inicis.inc.php');
 require_once(G5_SHOP_PATH.'/inicis/libs/HttpClient.php');
 require_once(G5_SHOP_PATH.'/inicis/libs/json_lib.php');
 require_once(G5_SHOP_PATH.'/inicis/libs/properties.php');
+require_once(G5_SHOP_PATH.'/inicis/libs/response.lib.php');
 
 $inicis_pay_result = false;
 
 $prop = new properties();
 
 try {
+    $_REQUEST = inicis_response_fields($_REQUEST, array('resultCode'));
 
     //#############################
     // 인증결과 파라미터 일괄 수신
@@ -20,6 +22,7 @@ try {
     // 인증이 성공일 경우만
     //#####################
     if (isset($_REQUEST['resultCode']) && strcmp('0000', $_REQUEST['resultCode']) == 0) {
+        inicis_response_fields($_REQUEST, array('authToken', 'authUrl', 'netCancelUrl', 'idc_name'));
 
         //############################################
         // 1.전문 필드 값 설정(***가맹점 개발수정***)
@@ -44,10 +47,10 @@ try {
         // 승인요청 API url (authUrl) 리스트 는 properties 에 세팅하여 사용합니다.
         // idc_name 으로 수신 받은 센터 네임을 properties 에서 include 하여 승인요청하시면 됩니다.
         //##########################################################################
-        $idc_name 	= $_REQUEST["idc_name"];
+        $idc_name = isset($_REQUEST["idc_name"]) && is_string($_REQUEST["idc_name"]) ? $_REQUEST["idc_name"] : "";
         $authUrl    = $prop->getAuthUrl($idc_name);
         
-        if (strcmp($authUrl, $_REQUEST["authUrl"]) != 0) {
+        if ($authUrl === "" || !isset($_REQUEST["authUrl"]) || $authUrl !== $_REQUEST["authUrl"]) {
             
             die("authUrl check Fail\n");
         }
@@ -67,6 +70,7 @@ try {
         $authMap['mid'] = $mid;   // 필수
         $authMap['authToken'] = $authToken; // 필수
         $authMap['signature'] = $signature; // 필수
+        $authMap['verification'] = hash('sha256', 'authToken='.$authToken.'&signKey='.$signKey.'&timestamp='.$timestamp);
         $authMap['timestamp'] = $timestamp; // 필수
         $authMap['charset'] = $charset;  // default=UTF-8
         $authMap['format'] = $format;  // default=XML
@@ -97,7 +101,16 @@ try {
             //5.API 통신결과 처리(***가맹점 개발수정***)
             //############################################################
 
-            $resultMap = json_decode($authResultString, true);
+            $resultMap = inicis_response_fields(json_decode($authResultString, true), array('resultCode'));
+            if ($resultMap['resultCode'] !== '0000')
+                throw new Exception('KG이니시스 결제 승인이 실패했습니다.');
+            $resultMap = inicis_response_fields($resultMap, array('tid', 'MOID', 'TotPrice', 'authSignature', 'applDate', 'applTime', 'payMethod'));
+            if (!ctype_digit($resultMap['TotPrice']) || !isset($PAY_METHOD[$resultMap['payMethod']]))
+                throw new Exception('KG이니시스 승인 금액 또는 결제수단이 올바르지 않습니다.');
+            if ($PAY_METHOD[$resultMap['payMethod']] === '가상계좌')
+                inicis_response_fields($resultMap, array('VACT_BankCode', 'VACT_Num', 'VACT_Name'));
+            if ($PAY_METHOD[$resultMap['payMethod']] === '계좌이체')
+                inicis_response_fields($resultMap, array('ACCT_BankCode'));
 
             $tid = $resultMap['tid'];
             $oid = preg_replace('/[^A-Za-z0-9\-_]/', '', $resultMap['MOID']);
@@ -134,6 +147,8 @@ try {
                  * **************************************************************************** */
 
                 //최종결제요청 결과 성공 DB처리
+                require_once(G5_LIB_PATH.'/shop_pg_approval.lib.php');
+                shop_pg_approval_log('inicis_pc', $oid, $resultMap['tid'], $resultMap['TotPrice'], $resultMap['resultCode'], $resultMap);
                 $tno        = $resultMap['tid'];
                 $amount     = $resultMap['TotPrice'];
                 $app_time   = $resultMap['applDate'].$resultMap['applTime'];
@@ -164,7 +179,7 @@ try {
                 $inicis_pay_result = true;
 
             } else {
-                $s = '(오류코드:'.$resultMap['resultCode'].') '.$resultMap['resultMsg'];
+                $s = '(오류코드:'.$resultMap['resultCode'].') '.(isset($resultMap['resultMsg']) ? $resultMap['resultMsg'] : '승인 결과 검증에 실패했습니다.');
                 alert($s, $page_return_url);
             }
 
@@ -189,7 +204,7 @@ try {
             $netcancelResultString = ""; // 망취소 요청 API url(고정, 임의 세팅 금지)
             $netCancel    = $prop->getNetCancel($idc_name);
             
-            if (strcmp($netCancel, $_REQUEST["netCancelUrl"]) == 0) {
+            if ($netCancel !== "" && isset($_REQUEST["netCancelUrl"]) && $netCancel === $_REQUEST["netCancelUrl"]) {
                 
                 if ($httpUtil->processHTTP($netCancel, $authMap)) {
                     $netcancelResultString = $httpUtil->body;

@@ -4,20 +4,17 @@ require_once './_common.php';
 
 auth_check_menu($auth, $sub_menu, 'r');
 
-if (!isset($group['gr_device'])) {
-    // 게시판 그룹 사용 필드 추가
-    // both : pc, mobile 둘다 사용
-    // pc : pc 전용 사용
-    // mobile : mobile 전용 사용
-    // none : 사용 안함
-    sql_query(" ALTER TABLE  `{$g5['group_table']}` ADD  `gr_device` ENUM(  'both',  'pc',  'mobile' ) NOT NULL DEFAULT  'both' AFTER  `gr_subject` ", false);
-}
 
 $sql_common = " from {$g5['group_table']} ";
 
 $sql_search = " where (1) ";
 if ($is_admin != 'super') {
     $sql_search .= " and (gr_admin = '{$member['mb_id']}') ";
+}
+
+$allowed_sfl = array('gr_subject', 'gr_id', 'gr_admin');
+if (!in_array($sfl, $allowed_sfl)) {
+    $sfl = 'gr_subject';
 }
 
 if ($stx) {
@@ -177,7 +174,9 @@ $colspan = 10;
 
     <div class="btn_fixed_top">
         <input type="submit" name="act_button" onclick="document.pressed=this.value" value="선택수정" class="btn btn_02">
-        <input type="submit" name="act_button" onclick="document.pressed=this.value" value="선택삭제" class="btn btn_02">
+        <?php if ($is_admin == 'super') { ?>
+            <input type="submit" name="act_button" onclick="document.pressed=this.value" value="선택삭제" class="btn btn_02">
+        <?php } ?>
         <a href="./boardgroup_form.php" class="btn btn_01">게시판그룹 추가</a>
     </div>
 </form>

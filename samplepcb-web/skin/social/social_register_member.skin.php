@@ -8,11 +8,11 @@ if (!$config['cf_social_login_use']) {     //소셜 로그인을 사용하지 �
 // add_stylesheet('css 구문', 출력순서); 숫자가 작을 수록 먼저 출력됨
 add_stylesheet('<link rel="stylesheet" href="'.G5_JS_URL.'/remodal/remodal.css">', 11);
 add_stylesheet('<link rel="stylesheet" href="'.G5_JS_URL.'/remodal/remodal-default-theme.css">', 12);
-add_stylesheet('<link rel="stylesheet" href="'.get_social_skin_url().'/style.css?ver='.G5_CSS_VER.'">', 13);
+add_stylesheet('<link rel="stylesheet" href="'.get_social_skin_url().'/style.css">', 13);
 add_javascript('<script src="'.G5_JS_URL.'/remodal/remodal.js"></script>', 10);
 add_javascript('<script src="'.G5_JS_URL.'/jquery.register_form.js"></script>', 14);
-if ($config['cf_cert_use'] && ($config['cf_cert_simple'] || $config['cf_cert_ipin'] || $config['cf_cert_hp']))
-    add_javascript('<script src="'.G5_JS_URL.'/certify.js?v='.G5_JS_VER.'"></script>', 15);
+if ($config['cf_cert_use'] && ($config['cf_cert_simple'] || $config['cf_cert_hp']))
+    add_javascript('<script src="'.G5_JS_URL.'/certify.js"></script>', 15);
 
 $email_msg = $is_exists_email ? '등록할 이메일이 중복되었습니다.다른 이메일을 입력해 주세요.' : ''; 
 ?>
@@ -83,13 +83,6 @@ $email_msg = $is_exists_email ? '등록할 이메일이 중복되었습니다.�
         <?php if ($config["cf_cert_use"]) { ?>
             <input type="hidden" id="reg_mb_name" name="mb_name" value="<?php echo $user_name ? $user_name : $user_nick ?>">
         <?php } ?>
-        <?php if ($config['cf_use_hp'] || ($config["cf_cert_use"] && ($config['cf_cert_hp'] || $config['cf_cert_simple']))) {  ?>
-            <input type="hidden" name="mb_hp" value="<?php echo get_text($user_phone); ?>" id="reg_mb_hp">
-            <?php if ($config['cf_cert_use'] && ($config['cf_cert_hp'] || $config['cf_cert_simple'])) { ?>
-                <input type="hidden" name="old_mb_hp" value="<?php echo get_text($user_phone); ?>">
-            <?php } ?>
-        <?php }  ?>
-
         <div id="register_form" class="form_01">
             <div class="tbl_frm01 tbl_wrap register_form_inner">
                 <h2>개인정보 입력</h2>
@@ -102,8 +95,6 @@ $email_msg = $is_exists_email ? '등록할 이메일이 중복되었습니다.�
                             }
                             if ($config['cf_cert_hp'])
                                 echo '<button type="button" id="win_hp_cert" class="btn_frmline">휴대폰 본인확인</button>' . PHP_EOL;
-                            if ($config['cf_cert_ipin'])
-                                echo '<button type="button" id="win_ipin_cert" class="btn_frmline">아이핀 본인확인</button>' . PHP_EOL;
 
                             echo '<span class="cert_req">(필수)</span>';
                             echo '<noscript>본인확인을 위해서는 자바스크립트 사용이 가능해야합니다.</noscript>' . PHP_EOL;
@@ -142,6 +133,15 @@ $email_msg = $is_exists_email ? '등록할 이메일이 중복되었습니다.�
                         <input type="text" name="mb_email" value="<?php echo isset($user_email) ? $user_email : ''; ?>" id="reg_mb_email" required <?php echo (isset($user_email) && $user_email != '' && !$is_exists_email)? "readonly":''; ?> class="frm_input email full_input required" size="70" maxlength="100" placeholder="E-mail">
                         <div class="check"><?php echo $email_msg; ?></div>
                     </li>
+                    <?php if ($config['cf_use_hp'] || $config['cf_req_hp'] || ($config['cf_cert_use'] && ($config['cf_cert_hp'] || $config['cf_cert_simple']))) { ?>
+                        <li>
+                            <label for="reg_mb_hp">휴대폰번호<?php echo $config['cf_req_hp'] ? ' (필수)' : ''; ?></label>
+                            <input type="tel" name="mb_hp" value="<?php echo get_text($user_phone); ?>" id="reg_mb_hp" <?php echo $config['cf_req_hp'] ? 'required' : ''; ?> class="frm_input full_input <?php echo $config['cf_req_hp'] ? 'required' : ''; ?>" maxlength="20" placeholder="휴대폰번호">
+                            <?php if ($config['cf_cert_use'] && ($config['cf_cert_hp'] || $config['cf_cert_simple'])) { ?>
+                                <input type="hidden" name="old_mb_hp" value="<?php echo get_text($user_phone); ?>">
+                            <?php } ?>
+                        </li>
+                    <?php } ?>
                 </ul>
             </div>
 
@@ -326,18 +326,6 @@ $email_msg = $is_exists_email ? '등록할 이메일이 중복되었습니다.�
                 call_sa(request_url);
             });
         <?php } ?>
-        <?php if ($config['cf_cert_use'] && $config['cf_cert_ipin']) { ?>
-            // 아이핀인증
-            var params = "";
-            $("#win_ipin_cert").click(function() {
-                if (!cert_confirm()) return false;
-                params = "?" + pageTypeParam;
-                var url = "<?php echo G5_OKNAME_URL; ?>/ipin1.php" + params;
-                certify_win_open('kcb-ipin', url);
-                return;
-            });
-
-        <?php } ?>
         <?php if ($config['cf_cert_use'] && $config['cf_cert_hp']) { ?>
             // 휴대폰인증
             var params = "";
@@ -346,10 +334,6 @@ $email_msg = $is_exists_email ? '등록할 이메일이 중복되었습니다.�
                 params = "?" + pageTypeParam;
                 <?php
                 switch ($config['cf_cert_hp']) {
-                    case 'kcb':
-                        $cert_url = G5_OKNAME_URL.'/hpcert1.php';
-                        $cert_type = 'kcb-hp';
-                        break;
                     case 'kcp':
                         $cert_url = G5_KCPCERT_URL.'/kcpcert_form.php';
                         $cert_type = 'kcp-hp';

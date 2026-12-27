@@ -36,8 +36,8 @@ $result = sql_query($sql);
 $cart_count = sql_num_rows($result);
 ?>
 
-<script src="<?php echo G5_JS_URL; ?>/shop.js?ver=<?php echo G5_JS_VER; ?>"></script>
-<script src="<?php echo G5_JS_URL; ?>/shop.override.js?ver=<?php echo G5_JS_VER; ?>"></script>
+<script src="<?php echo get_versioned_asset_url(G5_JS_URL.'/shop.js'); ?>"></script>
+<script src="<?php echo get_versioned_asset_url(G5_JS_URL.'/shop.override.js'); ?>"></script>
 
 <div id="sod_bsk">
 
@@ -184,9 +184,6 @@ $cart_count = sql_num_rows($result);
         </div>
     </div>
     <?php } ?>
-        <?php if ($naverpay_button_js) { ?>
-        <div class="naverpay-cart"><?php echo $naverpay_request_js.$naverpay_button_js; ?></div>
-        <?php } ?>
     </form>
 </div>
 

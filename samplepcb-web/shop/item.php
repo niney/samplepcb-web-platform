@@ -14,6 +14,8 @@ $it = get_shop_item_with_category($it_id, $it_seo_title);
 if (! (isset($it['it_id']) && $it['it_id']))
     alert('자료가 없습니다.');
 
+$item_visibility_sql = shop_item_visibility_sql();
+$item_relation_visibility_sql = shop_item_visibility_sql('b');
 $it_id = $_REQUEST['it_id'] = $it['it_id'];
 
 if( isset($row['it_seo_title']) && ! $row['it_seo_title'] ){
@@ -107,7 +109,8 @@ define('G5_SHOP_CSS_URL', str_replace(G5_PATH, G5_URL, $skin_dir));
 $g5['title'] = $it['it_name'].' &gt; '.$it['ca_name'];
 
 // 분류 상단 코드가 있으면 출력하고 없으면 기본 상단 코드 출력
-if ($ca['ca_include_head'] && is_include_path_check($ca['ca_include_head']))
+if ($ca['ca_include_head'] && is_include_path_check($ca['ca_include_head'])
+    && (!function_exists('is_content_include_allowed') || is_content_include_allowed($ca['ca_include_head'])))
     @include_once($ca['ca_include_head']);
 else
     include_once(G5_SHOP_PATH.'/_head.php');
@@ -146,7 +149,7 @@ else
 
 
 // 이전 상품보기
-$sql = " select it_id, it_name from {$g5['g5_shop_item_table']} where it_id > '$it_id' and SUBSTRING(ca_id,1,4) = '".substr($it['ca_id'],0,4)."' and it_use = '1' order by it_id asc limit 1 ";
+$sql = " select it_id, it_name from {$g5['g5_shop_item_table']} where it_id > '$it_id' and SUBSTRING(ca_id,1,4) = '".substr($it['ca_id'],0,4)."' and it_use = '1' and {$item_visibility_sql} order by it_id asc limit 1 ";
 $row = sql_fetch($sql);
 if (isset($row['it_id']) && $row['it_id']) {
     $prev_title = '이전상품<span class="sound_only"> '.$row['it_name'].'</span>';
@@ -159,7 +162,7 @@ if (isset($row['it_id']) && $row['it_id']) {
 }
 
 // 다음 상품보기
-$sql = " select it_id, it_name from {$g5['g5_shop_item_table']} where it_id < '$it_id' and SUBSTRING(ca_id,1,4) = '".substr($it['ca_id'],0,4)."' and it_use = '1' order by it_id desc limit 1 ";
+$sql = " select it_id, it_name from {$g5['g5_shop_item_table']} where it_id < '$it_id' and SUBSTRING(ca_id,1,4) = '".substr($it['ca_id'],0,4)."' and it_use = '1' and {$item_visibility_sql} order by it_id desc limit 1 ";
 $row = sql_fetch($sql);
 if (isset($row['it_id']) && $row['it_id']) {
     $next_title = '다음 상품<span class="sound_only"> '.$row['it_name'].'</span>';
@@ -186,7 +189,7 @@ $item_qa_count = $row['cnt'];
 
 // 관련상품의 개수를 얻음
 if($default['de_rel_list_use']) {
-    $sql = " select count(*) as cnt from {$g5['g5_shop_item_relation_table']} a left join {$g5['g5_shop_item_table']} b on (a.it_id2=b.it_id) where a.it_id = '{$it['it_id']}' and  b.it_use='1' ";
+    $sql = " select count(*) as cnt from {$g5['g5_shop_item_relation_table']} a left join {$g5['g5_shop_item_table']} b on (a.it_id2=b.it_id) where a.it_id = '{$it['it_id']}' and  b.it_use='1' and {$item_relation_visibility_sql} ";
     $row = sql_fetch($sql);
     $item_relation_count = $row['cnt'];
 }
@@ -249,12 +252,12 @@ function pg_anchor($anc_id) {
 <?php
 }
 
-$naverpay_button_js = '';
-include_once(G5_SHOP_PATH.'/settle_naverpay.inc.php');
+// 네이버페이 직접 연동을 제거했다. 이 변수를 출력하는 사용자 스킨 호환을 위해 빈 값으로 둔다.
+$naverpay_button_js = $naverpay_request_js = '';
 ?>
 
 <?php if($is_orderable) { ?>
-<script src="<?php echo G5_JS_URL; ?>/shop.js?ver=<?php echo G5_JS_VER; ?>"></script>
+<script src="<?php echo get_versioned_asset_url(G5_JS_URL.'/shop.js'); ?>"></script>
 <?php } ?>
 
 <div id="sit">
@@ -280,7 +283,8 @@ echo run_replace('shop_it_tail_html', conv_content($it['it_tail_html'], 1), $it)
 ?>
 
 <?php
-if ($ca['ca_include_tail'] && is_include_path_check($ca['ca_include_tail']))
+if ($ca['ca_include_tail'] && is_include_path_check($ca['ca_include_tail'])
+    && (!function_exists('is_content_include_allowed') || is_content_include_allowed($ca['ca_include_tail'])))
     @include_once($ca['ca_include_tail']);
 else
     include_once(G5_SHOP_PATH.'/_tail.php');

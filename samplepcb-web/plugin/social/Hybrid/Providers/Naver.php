@@ -26,7 +26,7 @@ class Hybrid_Providers_Naver extends Hybrid_Provider_Model_OAuth2
       parent::initialize();
 
 		// Provider API end-points
-      $this->api->api_base_url  = "https://apis.naver.com/nidlogin/";
+      $this->api->api_base_url  = "https://openapi.naver.com/v1/";
       $this->api->authorize_url = "https://nid.naver.com/oauth2.0/authorize";
       $this->api->token_url     = "https://nid.naver.com/oauth2.0/token";
 
@@ -41,7 +41,7 @@ class Hybrid_Providers_Naver extends Hybrid_Provider_Model_OAuth2
     */
     function loginBegin()
     {
-        $token = $this->generate_state_token();
+        $token = $this->createAuthState();
         Hybrid_Auth::storage()->set("naver_state_token", $token);
         
         $parameters = array(
@@ -59,6 +59,8 @@ class Hybrid_Providers_Naver extends Hybrid_Provider_Model_OAuth2
     */
     function loginFinish()
     {
+        $this->checkAuthState();
+
         $error = (array_key_exists('error', $_REQUEST)) ? $_REQUEST['error'] : "";
         // check for errors
         if ( $error ){
@@ -102,17 +104,17 @@ class Hybrid_Providers_Naver extends Hybrid_Provider_Model_OAuth2
     //https://developers.naver.com/docs/login/profile/
 	function getUserProfile()
 	{
-        $response = $this->profile("nid/getUserProfile.xml");
+        $response = $this->profile("nid/me");
+        $profile = json_decode($response, true);
 
-        $xml = @ new SimpleXMLElement($response);
-        $data = array();
-        if ( $xml->result[0]->resultcode == '00' ) {
-            foreach ($xml->response->children() as $response => $k) {
-                $data[(string)$response] = (string) $k;
-            }
-        } else {
+        if (!is_array($profile) || !isset($profile['resultcode']) || $profile['resultcode'] !== '00'
+            || !isset($profile['response']) || !is_array($profile['response'])
+            || !isset($profile['response']['id']) || !is_string($profile['response']['id'])
+            || $profile['response']['id'] === '') {
             throw new Exception("User profile request failed! {$this->providerId} returned an invalid response.", 6);
         }
+
+        $data = $profile['response'];
 
         # store the user profile.
         //$this->user->profile->identifier    = (array_key_exists('enc_id',$data))?$data['enc_id']:"";
@@ -139,6 +141,7 @@ class Hybrid_Providers_Naver extends Hybrid_Provider_Model_OAuth2
         }
         $this->user->profile->email         = (array_key_exists('email',$data))?$data['email']:"";
         $this->user->profile->emailVerified = (array_key_exists('email',$data))?$data['email']:"";
+        $this->user->profile->phone         = (array_key_exists('mobile', $data)) ? $data['mobile'] : '';
         $this->user->profile->gender        = (array_key_exists('gender',$data))?(($data['gender'] == "M")?"male":"female"):"";
         $this->user->profile->photoURL      = (array_key_exists('profile_image',$data))?$data['profile_image']:"";
 
@@ -161,9 +164,13 @@ class Hybrid_Providers_Naver extends Hybrid_Provider_Model_OAuth2
         Hybrid_Auth::storage()->set("naver_state_token", null);
 
         $response = $this->request($this->api->token_url, $params, $this->api->curl_authenticate_method);
+        // 전송 오류·HTTP 2xx 아님이면 응답 본문을 쓰지 않습니다.
+        if ($response === false || (int) $this->http_code < 200 || (int) $this->http_code > 299) {
+            throw new Exception("The Authorization Service request failed. " . (int) $this->http_code);
+        }
         $response = $this->parseRequestResult($response);
-        if ( ! $response || ! isset($response->access_token) ) {
-            throw new Exception("The Authorization Service has return: " . $response->error);
+        if ( ! $response || ! isset($response->access_token) || ! is_string($response->access_token) || $response->access_token === '' ) {
+            throw new Exception("The Authorization Service has return an invalid response.");
         }
         if ( isset($response->access_token) )  $this->api->access_token            = $response->access_token;
         if ( isset($response->refresh_token) ) $this->api->refresh_token           = $response->refresh_token;
@@ -191,7 +198,12 @@ class Hybrid_Providers_Naver extends Hybrid_Provider_Model_OAuth2
         curl_setopt($ch, CURLOPT_TIMEOUT       , $this->api->curl_time_out);
         curl_setopt($ch, CURLOPT_USERAGENT     , $this->api->curl_useragent);
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, $this->api->curl_connect_time_out);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, $this->api->curl_ssl_verifypeer);
+        if (function_exists('g5_curl_tls_verify')) {
+            g5_curl_tls_verify($ch);
+        } else {
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
+        }
         curl_setopt($ch, CURLOPT_HTTPHEADER    , $this->api->curl_header);
 
         if ( $this->api->curl_proxy ) {
@@ -203,6 +215,9 @@ class Hybrid_Providers_Naver extends Hybrid_Provider_Model_OAuth2
         }
 
         $response = curl_exec($ch);
+        if (curl_errno($ch)) {
+            $response = false;
+        }
         if(Class_exists('Hybrid_Logger')){
             Hybrid_Logger::debug( "OAuth2Client::request(). dump request info: ", serialize(curl_getinfo($ch)) );
             Hybrid_Logger::debug( "OAuth2Client::request(). dump request result: ", serialize($response ));

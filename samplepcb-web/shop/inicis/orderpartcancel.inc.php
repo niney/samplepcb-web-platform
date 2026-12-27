@@ -18,6 +18,8 @@ $taxfree       = (int)$free_mny;                                                
 $args = array(
     'paymethod' => get_type_inicis_paymethod($od['od_settle_case']),
     'tid' => $od['od_tno'],
+    'audit_oid' => $od['od_id'],
+    'audit_source' => 'admin',
     'msg' => $od['od_id'].' '.$mod_memo,
     'price' => $price,
     'confirmPrice' => $confirm_price,
@@ -30,14 +32,13 @@ $result = json_decode($response, true);
 
  if(isset($result['resultCode']) && $result['resultCode'] == '00') {
      // 환불금액기록
-    $tno      = $result['prtcTid'];
-    $re_price = $result['prtcPrice'];
+    $re_price = (int) $result['prtcPrice'];
 
     $sql = " update {$g5['g5_shop_order_table']}
                 set od_refund_price = od_refund_price + '$re_price',
                     od_shop_memo = concat(od_shop_memo, \"$mod_memo\")
                 where od_id = '{$od['od_id']}'
-                  and od_tno = '$tno' ";
+                  and od_tno = '{$od['od_tno']}' ";
     sql_query($sql);
 
     // 미수금 등의 정보 업데이트
@@ -51,6 +52,9 @@ $result = json_decode($response, true);
                 where od_id = '$od_id' ";
     sql_query($sql);
  } else {
+     // 응답을 받지 못했으면(통신 실패) KG이니시스가 이미 처리했을 수 있다. 다시 요청하지 않도록 안내한다.
+     if ((!isset($result['resultCode']) || $result['resultCode'] === 'COMMUNICATION_FAILED') && function_exists('shop_pg_part_cancel_unconfirmed'))
+         shop_pg_part_cancel_unconfirmed($od, (int) $tax_mny + (int) $free_mny, isset($result['resultMsg']) ? $result['resultMsg'] : 'curl 오류');
      if (isset($result['resultCode'])){
          alert($result['resultMsg'].' 코드 : '.$result['resultCode']);
      } else {

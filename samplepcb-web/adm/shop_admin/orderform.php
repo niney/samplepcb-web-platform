@@ -44,6 +44,9 @@ $od['mb_id'] = $od['mb_id'] ? $od['mb_id'] : "비회원";
 //------------------------------------------------------------------------------
 
 
+require_once G5_LIB_PATH.'/kcp_cash.lib.php';
+$cash_review_notice = kcp_cash_pending_notice(isset($od['od_cash_info']) ? $od['od_cash_info'] : '');
+if ($cash_review_notice !== '') echo '<div class="local_desc01 local_desc"><p>'.$cash_review_notice.'</p></div>';
 $pg_anchor = '<ul class="anchor">
 <li><a href="#anc_sodr_list">주문상품 목록</a></li>
 <li><a href="#anc_sodr_pay">주문결제 내역</a></li>
@@ -76,27 +79,10 @@ $sql = " select it_id,
 $result = sql_query($sql);
 
 // 주소 참고항목 필드추가
-if(!isset($od['od_addr3'])) {
-    sql_query(" ALTER TABLE `{$g5['g5_shop_order_table']}`
-                    ADD `od_addr3` varchar(255) NOT NULL DEFAULT '' AFTER `od_addr2`,
-                    ADD `od_b_addr3` varchar(255) NOT NULL DEFAULT '' AFTER `od_b_addr2` ", true);
-}
 
 // 배송목록에 참고항목 필드추가
-if(!sql_query(" select ad_addr3 from {$g5['g5_shop_order_address_table']} limit 1", false)) {
-    sql_query(" ALTER TABLE `{$g5['g5_shop_order_address_table']}`
-                    ADD `ad_addr3` varchar(255) NOT NULL DEFAULT '' AFTER `ad_addr2` ", true);
-}
 
 // 결제 PG 필드 추가
-if(!sql_query(" select od_pg from {$g5['g5_shop_order_table']} limit 1 ", false)) {
-    sql_query(" ALTER TABLE `{$g5['g5_shop_order_table']}`
-                    ADD `od_pg` varchar(255) NOT NULL DEFAULT '' AFTER `od_mobile`,
-                    ADD `od_casseqno` varchar(255) NOT NULL DEFAULT '' AFTER `od_escrow` ", true);
-
-    // 주문 결제 PG kcp로 설정
-    sql_query(" update {$g5['g5_shop_order_table']} set od_pg = 'kcp' ");
-}
 
 // LG 현금영수증 JS
 if($od['od_pg'] == 'lg') {
@@ -113,8 +99,120 @@ if ($od['od_pg'] === 'nicepay' && $od['od_settle_case'] === '가상계좌' && $o
     $print_od_deposit_name .= '_NICE';
 }
 
+if (!function_exists('shop_admin_get_nicepay_status')) {
+    function shop_admin_get_nicepay_status($tid, $default)
+    {
+        $result = array(
+            'data' => array(),
+            'error' => ''
+        );
+
+        if (!function_exists('curl_init')) {
+            $result['error'] = 'cURL 모듈이 설치되어 있지 않아 나이스페이 거래 상태를 조회할 수 없습니다.';
+            return $result;
+        }
+
+        $tid = preg_replace('/[^0-9a-zA-Z]/', '', (string) $tid);
+        if ($tid === '') {
+            $result['error'] = '거래 ID가 없어 나이스페이 거래 상태를 조회할 수 없습니다.';
+            return $result;
+        }
+
+        if (!empty($default['de_card_test'])) {
+            $mid = 'nicepay00m';
+            $merchantKey = 'EYzu8jGGMfqaDEp76gSckuvnaHHu+bC4opsSN6lHv3b2lurNYkVXrZ7Z1AoqQnXI3eLuaUFyoRNC6FkrzVjceg==';
+        } else {
+            $mid = 'SR'.$default['de_nicepay_mid'];
+            $merchantKey = $default['de_nicepay_key'];
+        }
+
+        if ($mid === 'SR' || $merchantKey === '') {
+            $result['error'] = '나이스페이 MID 또는 KEY가 설정되어 있지 않아 거래 상태를 조회할 수 없습니다.';
+            return $result;
+        }
+
+        $ediDate = preg_replace('/[^0-9]/', '', G5_TIME_YMDHIS);
+        $signData = bin2hex(hash('sha256', $tid.$mid.$ediDate.$merchantKey, true));
+        $postUrl = 'https://webapi.nicepay.co.kr/webapi/inquery/trans_status.jsp';
+        $data = array(
+            'TID' => $tid,
+            'MID' => $mid,
+            'EdiDate' => $ediDate,
+            'SignData' => $signData,
+            'CharSet' => 'utf-8',
+            'EdiType' => 'JSON'
+        );
+
+        $ch = curl_init();
+        curl_setopt($ch, CURLOPT_URL, $postUrl);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 15);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 25);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($data));
+        curl_setopt($ch, CURLOPT_POST, true);
+        $response = curl_exec($ch);
+        $curl_error = curl_error($ch);
+        curl_close($ch);
+
+        if ($response === false || $response === '') {
+            $result['error'] = '나이스페이 거래 상태 조회 응답이 없습니다.'.($curl_error ? ' '.$curl_error : '');
+            return $result;
+        }
+
+        $responseData = json_decode($response, true);
+        if (!is_array($responseData)) {
+            $utf8_response = @iconv('EUC-KR', 'UTF-8//IGNORE', $response);
+            if ($utf8_response) {
+                $responseData = json_decode($utf8_response, true);
+            }
+        }
+
+        if (!is_array($responseData)) {
+            $result['error'] = '나이스페이 거래 상태 조회 응답을 해석할 수 없습니다.';
+            return $result;
+        }
+
+        $result['data'] = $responseData;
+        return $result;
+    }
+}
+
+if (!function_exists('shop_admin_format_nicepay_auth_date')) {
+    function shop_admin_format_nicepay_auth_date($auth_date)
+    {
+        $auth_date = preg_replace('/[^0-9]/', '', (string) $auth_date);
+
+        if (strlen($auth_date) === 12) {
+            return '20'.substr($auth_date, 0, 2).'-'.substr($auth_date, 2, 2).'-'.substr($auth_date, 4, 2).' '.substr($auth_date, 6, 2).':'.substr($auth_date, 8, 2).':'.substr($auth_date, 10, 2);
+        }
+
+        if (strlen($auth_date) === 14) {
+            return substr($auth_date, 0, 4).'-'.substr($auth_date, 4, 2).'-'.substr($auth_date, 6, 2).' '.substr($auth_date, 8, 2).':'.substr($auth_date, 10, 2).':'.substr($auth_date, 12, 2);
+        }
+
+        return $auth_date;
+    }
+}
+
+$nicepay_status_result = array();
+$nicepay_status_error = '';
+if ($od['od_pg'] === 'nicepay') {
+    $nicepay_status = shop_admin_get_nicepay_status($od['od_tno'], $default);
+    $nicepay_status_result = $nicepay_status['data'];
+    $nicepay_status_error = $nicepay_status['error'];
+}
+
 // add_javascript('js 구문', 출력순서); 숫자가 작을 수록 먼저 출력됨
 add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
+
+$is_nicepay_vbank_pg_cancel = ($od['od_pg'] === 'nicepay' && $od['od_settle_case'] === '가상계좌' && is_cancel_shop_pg_order($od));
+if ($is_nicepay_vbank_pg_cancel) {
+    add_stylesheet('<link rel="stylesheet" href="'.G5_JS_URL.'/remodal/remodal.css">', 11);
+    add_stylesheet('<link rel="stylesheet" href="'.G5_JS_URL.'/remodal/remodal-default-theme.css">', 12);
+    add_javascript('<script src="'.G5_JS_URL.'/remodal/remodal.js"></script>', 10);
+}
 ?>
 
 <section id="anc_sodr_list">
@@ -144,6 +242,20 @@ add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
     <input type="hidden" name="search" value="<?php echo $search; ?>">
     <input type="hidden" name="page" value="<?php echo $page;?>">
     <input type="hidden" name="pg_cancel" value="0">
+    <?php if ($od['od_pg'] === 'KAKAOPAY') { ?>
+    <div class="local_desc01 local_desc">
+        <p>SIRK 전용 카카오페이의 자동 취소 지원이 종료되었습니다. <a href="https://iniweb.inicis.com/" target="_blank" rel="noopener noreferrer">이니시스 상점관리자</a>에서 전체·부분취소를 처리한 뒤 주문 상태와 환불금액을 정리해 주십시오. 이 화면의 상태 변경은 PG 취소를 수행하지 않습니다.</p>
+        <p>기존 이용 고객 지원: 김민섭 <a href="mailto:minsup@sir.kr">minsup@sir.kr</a></p>
+        <label><input type="checkbox" name="sirk_cancel_confirmed" value="1"> 이니시스에서 실제 취소 여부와 금액을 확인했습니다. 선택한 상품의 주문 상태만 변경합니다.</label>
+    </div>
+    <?php } ?>
+    <input type="hidden" name="submit_ct_status" value="">
+    <?php if ($is_nicepay_vbank_pg_cancel) { ?>
+    <input type="hidden" name="RefundAcctNo" value="">
+    <input type="hidden" name="RefundBankCd" value="">
+    <input type="hidden" name="RefundAcctNm" value="">
+    <input type="hidden" name="nicepay_vbank_refund_confirmed" value="0">
+    <?php } ?>
 
     <div class="tbl_head01 tbl_wrap">
         <table>
@@ -311,6 +423,52 @@ add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
 }   //end if
 ?>
 
+<?php if ($od['od_pg'] === 'nicepay') { ?>
+<section id="anc_sodr_nicepay_status">
+    <h2 class="h2_frm">나이스페이 결제 조회</h2>
+    <?php if ($nicepay_status_error) { ?>
+    <div class="local_desc01 local_desc">
+        <p><?php echo get_text($nicepay_status_error); ?></p>
+    </div>
+    <?php } else {
+        $nicepay_status_map = array(
+            '0' => '승인 상태',
+            '1' => '취소 상태',
+            '9' => '승인 거래 없음'
+        );
+        $nicepay_status_code = isset($nicepay_status_result['Status']) ? (string) $nicepay_status_result['Status'] : '';
+        $nicepay_status_text = isset($nicepay_status_map[$nicepay_status_code]) ? $nicepay_status_map[$nicepay_status_code] : '';
+        $nicepay_auth_date = isset($nicepay_status_result['AuthDate']) ? shop_admin_format_nicepay_auth_date($nicepay_status_result['AuthDate']) : '';
+    ?>
+    <div class="tbl_head01 tbl_wrap">
+        <table>
+        <caption>나이스페이 결제 조회</caption>
+        <thead>
+        <tr>
+            <th scope="col">결과코드</th>
+            <th scope="col">결과 메시지</th>
+            <th scope="col">거래 ID</th>
+            <th scope="col">거래 상태</th>
+            <th scope="col">승인번호</th>
+            <th scope="col">승인일시</th>
+        </tr>
+        </thead>
+        <tbody>
+        <tr>
+            <td><?php echo isset($nicepay_status_result['ResultCode']) ? get_text($nicepay_status_result['ResultCode']) : '-'; ?></td>
+            <td><?php echo isset($nicepay_status_result['ResultMsg']) ? get_text($nicepay_status_result['ResultMsg']) : '-'; ?></td>
+            <td><?php echo isset($nicepay_status_result['TID']) ? get_text($nicepay_status_result['TID']) : get_text($od['od_tno']); ?></td>
+            <td><?php echo $nicepay_status_code !== '' ? get_text($nicepay_status_code.($nicepay_status_text ? ' ('.$nicepay_status_text.')' : '')) : '-'; ?></td>
+            <td><?php echo isset($nicepay_status_result['AuthCode']) && $nicepay_status_result['AuthCode'] !== '' ? get_text($nicepay_status_result['AuthCode']) : '-'; ?></td>
+            <td><?php echo $nicepay_auth_date !== '' ? get_text($nicepay_auth_date) : '-'; ?></td>
+        </tr>
+        </tbody>
+        </table>
+    </div>
+    <?php } ?>
+</section>
+<?php } ?>
+
 <section id="anc_sodr_pay">
     <h2 class="h2_frm">주문결제 내역</h2>
     <?php echo $pg_anchor; ?>
@@ -332,7 +490,7 @@ add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
     //$amount['미수'] = $amount['order'] - $amount['receipt'] - $amount['coupon'];
 
     // 결제방법
-    $s_receipt_way = check_pay_name_replace($od['od_settle_case'], $od);
+    $s_receipt_way = get_text(check_pay_name_replace($od['od_settle_case'], $od));
 
     if ($od['od_receipt_point'] > 0)
         $s_receipt_way .= "+포인트";
@@ -371,6 +529,8 @@ add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
     </div>
 </section>
 
+<?php include_once('./pgapproval.inc.php'); ?>
+
 <section class="">
     <h2 class="h2_frm">결제상세정보</h2>
     <?php echo $pg_anchor; ?>
@@ -384,7 +544,7 @@ add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
     <input type="hidden" name="page" value="<?php echo $page; ?>">
     <input type="hidden" name="od_name" value="<?php echo get_text($od['od_name']); ?>">
     <input type="hidden" name="od_hp" value="<?php echo get_text($od['od_hp']); ?>">
-    <input type="hidden" name="od_tno" value="<?php echo $od['od_tno']; ?>">
+    <input type="hidden" name="od_tno" value="<?php echo htmlspecialchars($od['od_tno'], ENT_QUOTES, 'UTF-8'); ?>">
     <input type="hidden" name="od_escrow" value="<?php echo $od['od_escrow']; ?>">
     <input type="hidden" name="od_pg" value="<?php echo $od['od_pg']; ?>">
 
@@ -409,7 +569,7 @@ add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
                 </tr>
                 <?php } ?>
                 <tr>
-                    <th scope="row"><?php echo $od['od_settle_case']; ?> 입금액</th>
+                    <th scope="row"><?php echo get_text($od['od_settle_case']); ?> 입금액</th>
                     <td><?php echo display_price($od['od_receipt_price']); ?></td>
                 </tr>
                 <tr>
@@ -432,7 +592,7 @@ add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
                     <td><?php echo get_text($od['od_bank_account']); ?></td>
                     </tr>
                 <tr>
-                    <th scope="row"><?php echo $od['od_settle_case']; ?> 결제액</th>
+                    <th scope="row"><?php echo get_text($od['od_settle_case']); ?> 결제액</th>
                     <td><?php echo display_price($od['od_receipt_price']); ?></td>
                 </tr>
                 <tr>
@@ -576,11 +736,11 @@ add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
                 <?php if ($od['od_invoice']) { ?>
                 <tr>
                     <th scope="row">배송회사</th>
-                    <td><?php echo $od['od_delivery_company']; ?> <?php echo get_delivery_inquiry($od['od_delivery_company'], $od['od_invoice'], 'dvr_link'); ?></td>
+                    <td><?php echo get_text($od['od_delivery_company']); ?> <?php echo get_delivery_inquiry($od['od_delivery_company'], $od['od_invoice'], 'dvr_link'); ?></td>
                 </tr>
                 <tr>
                     <th scope="row">운송장번호</th>
-                    <td><?php echo $od['od_invoice']; ?></td>
+                    <td><?php echo get_text($od['od_invoice']); ?></td>
                 </tr>
                 <tr>
                     <th scope="row">배송일시</th>
@@ -612,7 +772,9 @@ add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
                     <th scope="row">현금영수증</th>
                     <td>
                     <?php
-                    if ($od['od_cash']) {
+                    if ($cash_review_notice !== '') {
+                        echo '처리 확인 필요 (상단 안내 참고)';
+                    } else if ($od['od_cash']) {
                         if($od['od_pg'] == 'lg') {
                             require G5_SHOP_PATH.'/settle_lg.inc.php';
 
@@ -705,7 +867,7 @@ add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
                 <?php } ?>
 
                 <tr>
-                    <th scope="row"><label for="od_receipt_price"><?php echo $od['od_settle_case']; ?> 입금액</label></th>
+                    <th scope="row"><label for="od_receipt_price"><?php echo get_text($od['od_settle_case']); ?> 입금액</label></th>
                     <td>
                         <?php echo $html_receipt_chk; ?>
                         <input type="text" name="od_receipt_price" value="<?php echo $od['od_receipt_price']; ?>" id="od_receipt_price" class="frm_input"> 원
@@ -739,7 +901,7 @@ add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
                     <td><?php echo get_text($od['od_bank_account']); ?></td>
                 </tr>
                 <tr>
-                    <th scope="row"><label for="od_receipt_price"><?php echo $od['od_settle_case']; ?> 결제액</label></th>
+                    <th scope="row"><label for="od_receipt_price"><?php echo get_text($od['od_settle_case']); ?> 결제액</label></th>
                     <td>
                         <?php echo $html_receipt_chk; ?>
                         <input type="text" name="od_receipt_price" value="<?php echo $od['od_receipt_price']; ?>" id="od_receipt_price" class="frm_input"> 원
@@ -828,7 +990,7 @@ add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
                         <br>
                         <?php } ?>
 
-                        <input type="text" name="od_invoice" value="<?php echo $od['od_invoice']; ?>" id="od_invoice" class="frm_input">
+                        <input type="text" name="od_invoice" value="<?php echo get_text($od['od_invoice']); ?>" id="od_invoice" class="frm_input">
                     </td>
                 </tr>
                 <tr>
@@ -836,7 +998,7 @@ add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
                     <td>
                         <input type="checkbox" id="od_delivery_chk" value="<?php echo $default['de_delivery_company']; ?>" onclick="chk_delivery_company()">
                         <label for="od_delivery_chk">기본 배송회사로 설정</label><br>
-                        <input type="text" name="od_delivery_company" id="od_delivery_company" value="<?php echo $od['od_delivery_company']; ?>" class="frm_input">
+                        <input type="text" name="od_delivery_company" id="od_delivery_company" value="<?php echo get_text($od['od_delivery_company']); ?>" class="frm_input">
                     </td>
                 </tr>
                 <tr>
@@ -870,8 +1032,8 @@ add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
         <?php if($od['od_status'] == '주문' && $od['od_misu'] > 0) { ?>
         <a href="./personalpayform.php?popup=yes&amp;od_id=<?php echo $od_id; ?>" id="personalpay_add" class="btn btn_02">개인결제추가</a>
         <?php } ?>
-        <?php if($od['od_misu'] < 0 && ($od['od_receipt_price'] - $od['od_refund_price']) > 0 && ($od['od_settle_case'] == '신용카드' || $od['od_settle_case'] == '계좌이체' || $od['od_settle_case'] == 'KAKAOPAY')) { ?>
-        <a href="./orderpartcancel.php?od_id=<?php echo $od_id; ?>" id="orderpartcancel" class="btn btn_02"><?php echo $od['od_settle_case']; ?> 부분취소</a>
+        <?php if($od['od_pg'] !== 'KAKAOPAY' && shop_order_partial_refund_limit($od) > 0 && ($od['od_settle_case'] == '신용카드' || $od['od_settle_case'] == '계좌이체' || $od['od_settle_case'] == 'KAKAOPAY' || ($od['od_pg'] == 'nicepay' && $od['od_settle_case'] == '간편결제'))) { ?>
+        <a href="./orderpartcancel.php?od_id=<?php echo $od_id; ?>" id="orderpartcancel" class="btn btn_02"><?php echo get_text($od['od_settle_case']); ?> 부분취소</a>
         <?php } ?>
         <a href="./orderlist.php?<?php echo $qstr; ?>" class="btn btn_02">목록</a>
     </div>
@@ -1044,7 +1206,157 @@ add_javascript(G5_POSTCODE_JS, 0);    //다음 주소 js
     </form>
 </section>
 
+<?php if ($is_nicepay_vbank_pg_cancel) {
+    $nicepay_refund_bank_codes = array(
+        '은행/기관' => array(
+            '001' => '한국은행',
+            '002' => '산업은행',
+            '003' => '기업은행',
+            '004' => '국민은행',
+            '005' => '외환은행',
+            '007' => '수협은행',
+            '008' => '수출입은행',
+            '011' => 'NH농협은행',
+            '012' => '농협중앙회(지역농축협)',
+            '020' => '우리은행',
+            '023' => 'SC제일은행',
+            '026' => '서울은행',
+            '027' => '한국씨티은행',
+            '030' => '수협중앙회',
+            '031' => 'iM뱅크(대구)',
+            '032' => '부산은행',
+            '034' => '광주은행',
+            '035' => '제주은행',
+            '037' => '전북은행',
+            '039' => '경남은행',
+            '045' => '새마을금고',
+            '048' => '신협',
+            '050' => '저축은행',
+            '051' => '기타 외국계은행',
+            '052' => '모건스탠리은행',
+            '054' => 'HSBC은행',
+            '055' => '도이치은행',
+            '056' => '알비에스피엘씨은행',
+            '057' => '제이피모간체이스은행',
+            '058' => '미즈호은행',
+            '059' => '엠유에프지은행',
+            '060' => 'BOA은행',
+            '061' => '비엔피파리바은행',
+            '062' => '중국공상은행',
+            '063' => '중국은행',
+            '064' => '산림조합중앙회',
+            '065' => '대화은행',
+            '071' => '우체국',
+            '076' => '신용보증기금',
+            '077' => '기술보증기금',
+            '081' => '하나은행',
+            '088' => '신한은행',
+            '089' => '케이뱅크',
+            '090' => '카카오뱅크',
+            '092' => '토스뱅크',
+            '093' => '한국주택금융공사',
+            '094' => '서울보증보험',
+            '095' => '경찰청',
+            '099' => '금융결제원'
+        ),
+        '증권사' => array(
+            '209' => '유안타증권',
+            '218' => 'KB증권',
+            '238' => '미래에셋증권',
+            '240' => '삼성증권',
+            '243' => '한국투자증권',
+            '247' => 'NH투자증권',
+            '261' => '교보증권',
+            '262' => 'iM증권',
+            '263' => '현대차증권',
+            '264' => '키움증권',
+            '265' => 'LS증권',
+            '266' => '에스케이증권',
+            '267' => '대신증권',
+            '269' => '한화투자증권',
+            '270' => '하나증권',
+            '271' => '토스증권',
+            '278' => '신한투자증권',
+            '279' => 'DB증권',
+            '280' => '유진투자증권',
+            '287' => '메리츠증권',
+            '288' => '카카오페이증권',
+            '289' => '엔에이치투자증권',
+            '290' => '부국증권',
+            '291' => '신영증권',
+            '292' => '케이프투자증권'
+        )
+    );
+?>
+<div class="remodal" data-remodal-id="nicepay-vbank-refund" data-remodal-options="hashTracking:false, closeOnOutsideClick:false">
+    <button data-remodal-action="close" class="remodal-close"></button>
+    <h3>나이스페이 가상계좌 환불 정보</h3>
+    <p>입금 후 환불 건은 환불계좌 정보를 입력해야 합니다. 입금 전 발급취소 건은 비워두고 진행할 수 있습니다.</p>
+    <div class="tbl_frm01 tbl_wrap">
+        <table>
+        <caption>나이스페이 가상계좌 환불 정보 입력</caption>
+        <colgroup>
+            <col class="grid_4">
+            <col>
+        </colgroup>
+        <tbody>
+        <tr>
+            <th scope="row"><label for="nicepay_refund_acct_no">환불계좌번호</label></th>
+            <td><input type="text" id="nicepay_refund_acct_no" class="frm_input" size="22" maxlength="16" inputmode="numeric" autocomplete="off"> 숫자만 입력</td>
+        </tr>
+        <tr>
+            <th scope="row"><label for="nicepay_refund_bank_cd">환불은행</label></th>
+            <td>
+                <select id="nicepay_refund_bank_cd" class="frm_input">
+                    <option value="">은행을 선택해 주세요</option>
+                    <?php foreach ($nicepay_refund_bank_codes as $bank_group => $bank_codes) { ?>
+                    <optgroup label="<?php echo $bank_group; ?>">
+                        <?php foreach ($bank_codes as $bank_code => $bank_name) { ?>
+                        <option value="<?php echo $bank_code; ?>"><?php echo $bank_name; ?> (<?php echo $bank_code; ?>)</option>
+                        <?php } ?>
+                    </optgroup>
+                    <?php } ?>
+                </select>
+            </td>
+        </tr>
+        <tr>
+            <th scope="row"><label for="nicepay_refund_acct_nm">환불계좌주명</label></th>
+            <td><input type="text" id="nicepay_refund_acct_nm" class="frm_input" size="18" maxlength="10" autocomplete="off"> 10 byte 이하</td>
+        </tr>
+        </tbody>
+        </table>
+    </div>
+    <br>
+    <button type="button" class="remodal-cancel" data-remodal-action="cancel">취소</button>
+    <button type="button" class="remodal-confirm" id="nicepay_vbank_refund_submit">확인</button>
+</div>
+<?php } ?>
+
 <script>
+<?php if ($is_nicepay_vbank_pg_cancel) { ?>
+var nicepayVbankCancel = true;
+var nicepayVbankRefundRequired = <?php echo ((int) $od['od_receipt_price'] > 0) ? 'true' : 'false'; ?>;
+<?php } else { ?>
+var nicepayVbankCancel = false;
+var nicepayVbankRefundRequired = false;
+<?php } ?>
+
+function nicepay_submit_orderform(f)
+{
+    var status = document.pressed || (f.submit_ct_status ? f.submit_ct_status.value : "");
+    var statusInput = f.querySelector("input[type=hidden][name=ct_status]");
+
+    if (!statusInput) {
+        statusInput = document.createElement("input");
+        statusInput.type = "hidden";
+        statusInput.name = "ct_status";
+        f.appendChild(statusInput);
+    }
+
+    statusInput.value = status;
+    f.submit();
+}
+
 $(function() {
     // 전체 옵션선택
     $("#sit_select_all").click(function() {
@@ -1080,12 +1392,70 @@ $(function() {
         window.open(href, "partcancelwin", "left=100, top=100, width=600, height=350, scrollbars=yes");
         return false;
     });
+
+    $("#nicepay_refund_acct_no").on("input", function() {
+        this.value = this.value.replace(/[^0-9]/g, "");
+    });
+
+    $("#nicepay_vbank_refund_submit").on("click", function() {
+        var f = document.frmorderform;
+        var acctNo = $.trim($("#nicepay_refund_acct_no").val()).replace(/[^0-9]/g, "");
+        var bankCd = $.trim($("#nicepay_refund_bank_cd").val()).replace(/[^0-9]/g, "");
+        var acctNm = $.trim($("#nicepay_refund_acct_nm").val());
+        var hasRefundInfo = (acctNo !== "" || bankCd !== "" || acctNm !== "");
+
+        if (!nicepayVbankRefundRequired && !hasRefundInfo) {
+            f.RefundAcctNo.value = "";
+            f.RefundBankCd.value = "";
+            f.RefundAcctNm.value = "";
+            f.nicepay_vbank_refund_confirmed.value = 1;
+
+            if (form_submit(f)) {
+                nicepay_submit_orderform(f);
+            }
+
+            return false;
+        }
+
+        if (acctNo === "" || acctNo.length > 16) {
+            alert("환불계좌번호를 숫자 16자리 이하로 입력해 주십시오.");
+            $("#nicepay_refund_acct_no").focus();
+            return false;
+        }
+
+        if (!/^[0-9]{3}$/.test(bankCd)) {
+            alert("환불은행을 선택해 주십시오.");
+            $("#nicepay_refund_bank_cd").focus();
+            return false;
+        }
+
+        if (acctNm === "") {
+            alert("환불계좌주명을 입력해 주십시오.");
+            $("#nicepay_refund_acct_nm").focus();
+            return false;
+        }
+
+        f.RefundAcctNo.value = acctNo;
+        f.RefundBankCd.value = bankCd;
+        f.RefundAcctNm.value = acctNm;
+        f.nicepay_vbank_refund_confirmed.value = 1;
+
+        if (form_submit(f)) {
+            nicepay_submit_orderform(f);
+        }
+
+        return false;
+    });
 });
 
 function form_submit(f)
 {
     var check = false;
-    var status = document.pressed;
+    var status = document.pressed || (f.submit_ct_status ? f.submit_ct_status.value : "");
+
+    if (f.submit_ct_status) {
+        f.submit_ct_status.value = status;
+    }
 
     for (i=0; i<f.chk_cnt.value; i++) {
         if (document.getElementById('ct_chk_'+i).checked == true)
@@ -1099,21 +1469,31 @@ function form_submit(f)
 
     var msg = "";
 
-    <?php if (is_cancel_shop_pg_order($od)) { ?>
+    <?php if ($od['od_pg'] !== 'KAKAOPAY' && is_cancel_shop_pg_order($od)) { ?>
     if(status == "취소" || status == "반품" || status == "품절") {
         var $ct_chk = $("input[name^=ct_chk]");
         var chk_cnt = $ct_chk.length;
         var chked_cnt = $ct_chk.filter(":checked").length;
-        <?php if($od['od_pg'] == 'KAKAOPAY') { ?>
-        var cancel_pg = "카카오페이";
-        <?php } else { ?>
-        var cancel_pg = "PG사의 <?php echo $od['od_settle_case']; ?>";
-        <?php } ?>
+        var cancel_pg = "PG사의 <?php echo get_text($od['od_settle_case']); ?>";
 
-        if(chk_cnt == chked_cnt) {
-            if(confirm(cancel_pg+" 결제를 함께 취소하시겠습니까?\n\n한번 취소한 결제는 다시 복구할 수 없습니다.")) {
+
+        // 체크하지 않은 나머지 품목이 모두 취소류 상태이면 이번 처리로 주문 전체가 취소된다.
+        var remain_active_cnt = $ct_chk.not(":checked").filter(function() {
+            var row_status = $.trim($(this).closest("tr").find("td.td_mngsmall").first().text());
+            return row_status != "취소" && row_status != "반품" && row_status != "품절";
+        }).length;
+
+        if(chked_cnt > 0 && remain_active_cnt == 0) {
+            if(nicepayVbankCancel && f.nicepay_vbank_refund_confirmed.value == "1") {
                 f.pg_cancel.value = 1;
                 msg = cancel_pg+" 결제 취소와 함께 ";
+            } else if(confirm(cancel_pg+" 결제를 함께 취소하시겠습니까?\n\n한번 취소한 결제는 다시 복구할 수 없습니다.")) {
+                f.pg_cancel.value = 1;
+                msg = cancel_pg+" 결제 취소와 함께 ";
+                if (nicepayVbankCancel && f.nicepay_vbank_refund_confirmed.value != "1") {
+                    $('[data-remodal-id=nicepay-vbank-refund]').remodal().open();
+                    return false;
+                }
             } else {
                 f.pg_cancel.value = 0;
                 msg = "";
@@ -1125,6 +1505,9 @@ function form_submit(f)
     if (confirm(msg+"\'" + status + "\' 상태를 선택하셨습니다.\n\n선택하신대로 처리하시겠습니까?")) {
         return true;
     } else {
+        if (nicepayVbankCancel && f.nicepay_vbank_refund_confirmed) {
+            f.nicepay_vbank_refund_confirmed.value = 0;
+        }
         return false;
     }
 }

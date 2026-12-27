@@ -108,6 +108,18 @@ if ($table_check_error) {
     install_fail_page('기존 테이블 존재 여부를 확인하지 못했습니다. DB 계정 권한을 확인해 주십시오.', $dblink, $install_table_prefixes);
 }
 
+// 기존 테이블을 보존하거나 재사용하는 설치는 DB 업그레이드에서 실제 상태를 검사한다.
+$install_record_baseline = $is_install === false;
+$existing_tables = install_query_or_fail('SHOW TABLES', $dblink, '신규 설치 여부를 확인하지 못했습니다.', $install_table_prefixes);
+while ($existing_table = sql_fetch_array($existing_tables)) {
+    $existing_table_name = reset($existing_table);
+    foreach (array($table_prefix, $g5_shop_prefix, $table_prefix . 'shop_') as $existing_prefix) {
+        if (strpos($existing_table_name, $existing_prefix) === 0) {
+            $install_record_baseline = false;
+        }
+    }
+}
+
 // 그누보드5 재설치에 체크하였거나 그누보드5가 설치되어 있지 않다면
 if ($g5_install || $is_install === false) {
     // 테이블 생성 ------------------------------------
@@ -140,6 +152,21 @@ if($g5_shop_install) {
         <li>전체 테이블 생성 완료</li>
 
 <?php
+// InnoDB를 쓸 수 없는 DB는 요청 제한 저장소가 기본 엔진(MyISAM·Aria)으로 대체된다.
+// 두 엔진은 이름 잠금 방식으로 동작하므로 설치는 계속하고 동작 방식만 알린다.
+if ($g5_install || $is_install === false) {
+    $abuse_rate_status = sql_fetch(" SHOW TABLE STATUS LIKE '".str_replace('_', '\\_', $table_prefix)."abuse\\_rate' ", false, $dblink);
+    $abuse_rate_engine = isset($abuse_rate_status['Engine']) ? strtolower($abuse_rate_status['Engine']) : '';
+    if ($abuse_rate_engine === 'myisam' || $abuse_rate_engine === 'aria') {
+?>
+        <li>비밀번호 찾기 요청 제한 저장소: DB 서버에서 InnoDB를 사용할 수 없어 <?php echo htmlspecialchars($abuse_rate_status['Engine'], ENT_QUOTES, 'UTF-8'); ?>(으)로 생성했습니다. 이름 잠금 방식으로 정상 동작합니다.</li>
+<?php
+    } elseif ($abuse_rate_engine !== 'innodb') {
+?>
+        <li>비밀번호 찾기 요청 제한 저장소의 저장 엔진을 확인하지 못했습니다. 설치 후 관리자 &gt; 환경설정 &gt; DB 업그레이드의 저장소 점검을 확인해 주세요.</li>
+<?php
+    }
+}
 $read_point = 0;
 $write_point = 0;
 $comment_point = 0;
@@ -580,6 +607,16 @@ if($g5_shop_install) {
 <?php
 //-------------------------------------------------------------------------------------------------
 
+// 최신 기본 스키마를 생성한 설치에서만 배포 시점의 이력을 등록한다.
+// 실패하면 dbconfig.php를 만들지 않아 설치 완료로 취급하지 않는다.
+if ($install_record_baseline) {
+    include_once('../lib/migration.lib.php');
+    $migration_error = install_record_migrations($table_prefix);
+    if ($migration_error !== '') {
+        install_fail_page($migration_error, $dblink, $install_table_prefixes);
+    }
+}
+
 // DB 설정 파일 생성
 $file = '../'.G5_DATA_DIR.'/'.G5_DBCONFIG_FILE;
 $install_file_write_error = false;
@@ -655,11 +692,17 @@ if($g5_shop_install) {
     install_file_write($f, "\$g5['g5_shop_coupon_log_table'] = G5_SHOP_TABLE_PREFIX.'coupon_log'; // 쿠폰사용정보 테이블\n");
     install_file_write($f, "\$g5['g5_shop_sendcost_table'] = G5_SHOP_TABLE_PREFIX.'sendcost'; // 추가배송비 테이블\n");
     install_file_write($f, "\$g5['g5_shop_personalpay_table'] = G5_SHOP_TABLE_PREFIX.'personalpay'; // 개인결제 정보 테이블\n");
+    install_file_write($f, "\$g5['g5_shop_kcp_noti_table'] = G5_SHOP_TABLE_PREFIX.'kcp_noti'; // KCP 통보 처리 이력 테이블\n");
+    install_file_write($f, "\$g5['g5_shop_lg_noti_table'] = G5_SHOP_TABLE_PREFIX.'lg_noti'; // LG 통보 처리 이력 테이블\n");
     install_file_write($f, "\$g5['g5_shop_order_address_table'] = G5_SHOP_TABLE_PREFIX.'order_address'; // 배송지이력 정보 테이블\n");
     install_file_write($f, "\$g5['g5_shop_item_stocksms_table'] = G5_SHOP_TABLE_PREFIX.'item_stocksms'; // 재입고SMS 알림 정보 테이블\n");
     install_file_write($f, "\$g5['g5_shop_post_log_table'] = G5_SHOP_TABLE_PREFIX.'order_post_log'; // 주문요청 로그 테이블\n");
     install_file_write($f, "\$g5['g5_shop_order_data_table'] = G5_SHOP_TABLE_PREFIX.'order_data'; // 모바일 결제정보 임시저장 테이블\n");
+    install_file_write($f, "\$g5['g5_shop_order_access_table'] = G5_SHOP_TABLE_PREFIX.'order_access'; // 주문 복귀 인증 및 승인 상태 테이블\n");
     install_file_write($f, "\$g5['g5_shop_inicis_log_table'] = G5_SHOP_TABLE_PREFIX.'inicis_log'; // 이니시스 모바일 계좌이체 로그 테이블\n");
+    install_file_write($f, "\$g5['g5_shop_inicis_pay_table'] = G5_SHOP_TABLE_PREFIX.'inicis_pay'; // 이니시스 결제 처리 현황 테이블\n");
+    install_file_write($f, "\$g5['g5_shop_inicis_pay_event_table'] = G5_SHOP_TABLE_PREFIX.'inicis_pay_event'; // 이니시스 결제 처리 이력 테이블\n");
+    install_file_write($f, "\$g5['g5_shop_order_cancel_log_table'] = G5_SHOP_TABLE_PREFIX.'order_cancel_log'; // 주문 취소·환불 이력 테이블\n");
 }
 
 install_file_write($f, "?>");
@@ -675,6 +718,7 @@ if ($install_file_write_error || !$install_file_closed) {
 
 <?php
 // data 디렉토리 및 하위 디렉토리에서는 .htaccess .htpasswd .php .phtml .html .htm .inc .cgi .pl .phar 파일을 실행할수 없게함.
+// 확장자 없는 업로드 파일을 브라우저가 문서로 추측하지 않도록 nosniff 헤더를 붙인다(mod_headers 사용 시, KVE-2026-3495).
 $htaccess_file = $data_path.'/.htaccess';
 $install_file_write_error = false;
 $f = @fopen($htaccess_file, 'w');
@@ -688,6 +732,9 @@ $str = <<<EOD
 Order allow,deny
 Deny from all
 </FilesMatch>
+<IfModule mod_headers.c>
+Header set X-Content-Type-Options "nosniff"
+</IfModule>
 RedirectMatch 403 /session/.*
 EOD;
 install_file_write($f, $str);

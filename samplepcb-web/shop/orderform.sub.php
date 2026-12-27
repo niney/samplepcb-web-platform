@@ -1,10 +1,11 @@
 <?php
+include_once(G5_LIB_PATH.'/kcp_rest.lib.php');
 if (!defined('_GNUBOARD_')) exit; // 개별 페이지 접근 불가
+include_once(G5_LIB_PATH.'/shop_order_access.lib.php');
 
 require_once(G5_SHOP_PATH.'/settle_'.$default['de_pg_service'].'.inc.php');
-require_once(G5_SHOP_PATH.'/settle_kakaopay.inc.php');
 
-if( $default['de_inicis_lpay_use'] || $default['de_inicis_kakaopay_use'] ){   //이니시스 Lpay 또는 이니시스 카카오페이 사용시
+if( empty($inicis_pro_use) && ($default['de_inicis_lpay_use'] || $default['de_inicis_kakaopay_use']) ){   //이니시스 Lpay 또는 이니시스 카카오페이 사용시
     require_once(G5_SHOP_PATH.'/inicis/lpay_common.php');
 }
 
@@ -15,7 +16,7 @@ if(function_exists('is_use_easypay') && is_use_easypay('global_nhnkcp')){  // �
 // 결제대행사별 코드 include (스크립트 등)
 require_once(G5_SHOP_PATH.'/'.$default['de_pg_service'].'/orderform.1.php');
 
-if( $default['de_inicis_lpay_use'] || $default['de_inicis_kakaopay_use'] ){   //이니시스 L.pay 사용시
+if( empty($inicis_pro_use) && ($default['de_inicis_lpay_use'] || $default['de_inicis_kakaopay_use']) ){   //이니시스 L.pay 사용시
     require_once(G5_SHOP_PATH.'/inicis/lpay_form.1.php');
 }
 
@@ -23,12 +24,11 @@ if(function_exists('is_use_easypay') && is_use_easypay('global_nhnkcp')){  // �
     require_once(G5_SHOP_PATH.'/kcp/global_nhn_kcp_form.1.php');
 }
 
-if($is_kakaopay_use) {
-    require_once(G5_SHOP_PATH.'/kakaopay/orderform.1.php');
-}
 ?>
 
+<script src="<?php echo G5_JS_URL; ?>/shop.order-state.js"></script>
 <form name="forderform" id="forderform" method="post" action="<?php echo $order_action_url; ?>" autocomplete="off">
+<?php echo shop_order_checkout_fields((string)$od_id, false); ?>
 <div id="sod_frm" class="sod_frm_pc">
     <!-- 주문상품 확인 시작 { -->
     <div class="tbl_head03 tbl_wrap od_prd_list">
@@ -38,6 +38,7 @@ if($is_kakaopay_use) {
             <th scope="col">상품명</th>
             <th scope="col">총수량</th>
             <th scope="col">판매가</th>
+            <th scope="col">옵션가</th>
             <th scope="col">소계</th>
             <th scope="col">포인트</th>
             <th scope="col">배송비</th>
@@ -97,6 +98,7 @@ if($is_kakaopay_use) {
             // 스톡은 선택이 it_id 단위 전량(cartupdate)이라 이 필터가 있어도 동작 동일.
             // 상세: extend/sp_quote_cart.extend.php
             $sql = " select SUM(IF(io_type = 1, (io_price * ct_qty), ((ct_price + io_price) * ct_qty))) as price,
+                            SUM(io_price * ct_qty) as option_price,
                             SUM(ct_point * ct_qty) as point,
                             SUM(ct_qty) as qty
                         from {$g5['g5_shop_cart_table']}
@@ -109,7 +111,8 @@ if($is_kakaopay_use) {
             {
                 //$goods = addslashes($row[it_name]);
                 //$goods = get_text($row[it_name]);
-                $goods = preg_replace("/\'|\"|\||\,|\&|\;/", "", $row['it_name']);
+                // 토스 v2 상품명은 원문을 보존하고 출력 위치에서 이스케이프한다.
+                $goods = $default['de_pg_service'] === 'toss' ? $row['it_name'] : preg_replace("/\'|\"|\||\,|\&|\;/", "", $row['it_name']);
                 $goods_it_id = $row['it_id'];
             }
             $goods_count++;
@@ -231,6 +234,7 @@ if($is_kakaopay_use) {
             </td>
             <td class="td_num"><?php echo number_format($sum['qty']); ?></td>
             <td class="td_numbig  text_right"><?php echo number_format($row['ct_price']); ?></td>
+            <td class="td_numbig  text_right"><?php echo number_format($sum['option_price']); ?></td>
             <td class="td_numbig  text_right"><span class="total_price"><?php echo number_format($sell_price); ?></span></td>
             <td class="td_numbig  text_right"><?php echo number_format($point); ?></td>
             <td class="td_dvr"><?php echo $ct_send_cost; ?></td>
@@ -414,15 +418,12 @@ if($is_kakaopay_use) {
         <input type="hidden" name="item_coupon" value="0">
         <input type="hidden" name="od_coupon" value="0">
         <input type="hidden" name="od_send_coupon" value="0">
-        <input type="hidden" name="od_goods_name" value="<?php echo $goods; ?>">
+        <input type="hidden" name="od_goods_name" value="<?php echo get_text($goods); ?>">
 
         <?php
         // 결제대행사별 코드 include (결제대행사 정보 필드)
         require_once(G5_SHOP_PATH.'/'.$default['de_pg_service'].'/orderform.2.php');
 
-        if($is_kakaopay_use) {
-            require_once(G5_SHOP_PATH.'/kakaopay/orderform.2.php');
-        }
         ?>
 
         <!-- 주문하시는 분 입력 시작 { -->
@@ -736,17 +737,11 @@ if($is_kakaopay_use) {
                     $escrow_title = "에스크로<br>";
                 }
 
-                if ($is_kakaopay_use || $default['de_bank_use'] || $default['de_vbank_use'] || $default['de_iche_use'] || $default['de_card_use'] || $default['de_hp_use'] || $default['de_easy_pay_use'] || $default['de_inicis_lpay_use'] || $default['de_inicis_kakaopay_use']) {
+                if ($default['de_bank_use'] || $default['de_vbank_use'] || $default['de_iche_use'] || $default['de_card_use'] || $default['de_hp_use'] || $default['de_easy_pay_use'] || is_use_easypay('global_nhnkcp') || (empty($inicis_pro_use) && ($default['de_inicis_lpay_use'] || $default['de_inicis_kakaopay_use'])) || (!empty($inicis_pro_use) && is_inicis_simple_pay())) {
                     echo '<fieldset id="sod_frm_paysel">';
                     echo '<legend>결제방법 선택</legend>';
                 }
 
-                // 카카오페이
-                if($is_kakaopay_use) {
-                    $multi_settle++;
-                    echo '<input type="radio" id="od_settle_kakaopay" name="od_settle_case" value="KAKAOPAY" '.$checked.'> <label for="od_settle_kakaopay" class="kakaopay_icon lb_icon">KAKAOPAY</label>'.PHP_EOL;
-                    $checked = '';
-                }
 
                 // 무통장입금 사용
                 if ($default['de_bank_use']) {
@@ -784,100 +779,10 @@ if($is_kakaopay_use) {
                     $checked = '';
                 }
                 
-                $easypay_prints = array();
-
-                // PG 간편결제
-                if($default['de_easy_pay_use']) {
-                    switch($default['de_pg_service']) {
-                        case 'lg':
-                            $pg_easy_pay_name = 'PAYNOW';
-                            break;
-                        case 'inicis':
-                            $pg_easy_pay_name = 'KPAY';
-                            break;
-                        default:
-                            $pg_easy_pay_name = 'PAYCO';
-                            break;
-                    }
-
-                    $multi_settle++;
-
-                    if(in_array($default['de_pg_service'], array('kcp', 'nicepay')) && isset($default['de_easy_pay_services']) && $default['de_easy_pay_services']) {
-                        $de_easy_pay_service_array = explode(',', $default['de_easy_pay_services']);
-
-                        if ($default['de_pg_service'] === 'kcp') {
-                            if( in_array('nhnkcp_payco', $de_easy_pay_service_array) ){
-                                $easypay_prints['nhnkcp_payco'] = '<input type="radio" id="od_settle_nhnkcp_payco" name="od_settle_case" data-pay="payco" value="간편결제"> <label for="od_settle_nhnkcp_payco" class="PAYCO nhnkcp_payco lb_icon" title="NHN_KCP - PAYCO">PAYCO</label>';
-                            }
-                            if( in_array('nhnkcp_naverpay', $de_easy_pay_service_array) ){
-                                
-                                if(isset($default['de_easy_pay_services']) && in_array('used_nhnkcp_naverpay_point', explode(',', $default['de_easy_pay_services'])) ){
-                                    $easypay_prints['nhnkcp_naverpay_card'] = '<input type="radio" id="od_settle_nhnkcp_naverpay" name="od_settle_case" data-pay="naverpay" value="간편결제" > <label for="od_settle_nhnkcp_naverpay" class="naverpay_icon nhnkcp_naverpay lb_icon nhnkcp_icon nhnkcp_card" title="NHN_KCP - 네이버페이 카드결제">네이버페이 카드결제</label>';
-                                    
-                                    $easypay_prints['nhnkcp_naverpay_money'] = '<input type="radio" id="od_settle_nhnkcp_naverpay_money" name="od_settle_case" data-pay="naverpay" data-money="1" value="간편결제" > <label for="od_settle_nhnkcp_naverpay_money" class="naverpay_icon nhnkcp_naverpay lb_icon nhnkcp_icon nhnkcp_money" title="NHN_KCP - 네이버페이 머니/포인트 결제">네이버페이 머니/포인트</label>';
-                                } else {
-                                    $easypay_prints['nhnkcp_naverpay_card'] = '<input type="radio" id="od_settle_nhnkcp_naverpay" name="od_settle_case" data-pay="naverpay" value="간편결제" > <label for="od_settle_nhnkcp_naverpay" class="naverpay_icon nhnkcp_naverpay lb_icon" title="NHN_KCP - 네이버페이 카드결제">네이버페이 카드결제</label>';
-                                }
-                                
-                            }
-                            if( in_array('nhnkcp_kakaopay', $de_easy_pay_service_array) ){
-                                $easypay_prints['nhnkcp_kakaopay'] = '<input type="radio" id="od_settle_nhnkcp_kakaopay" name="od_settle_case" data-pay="kakaopay" value="간편결제" > <label for="od_settle_nhnkcp_kakaopay" class="kakaopay_icon nhnkcp_kakaopay lb_icon" title="NHN_KCP - 카카오페이">카카오페이</label>';
-                            }
-                        } else if ($default['de_pg_service'] === 'nicepay') {
-                            if( in_array('nicepay_samsungpay', $de_easy_pay_service_array) ){
-                                $easypay_prints['nicepay_samsungpay'] = '<input type="radio" id="od_settle_nicepay_samsungpay" name="od_settle_case" data-pay="nice_samsungpay" value="간편결제"> <label for="od_settle_nicepay_samsungpay" class="samsungpay_icon nicepay_samsungpay lb_icon" title="NICEPAY - 삼성페이">삼성페이</label>';
-                            }
-                            if( in_array('nicepay_naverpay', $de_easy_pay_service_array) ){
-                                $easypay_prints['nicepay_naverpay'] = '<input type="radio" id="od_settle_nicepay_naverpay" name="od_settle_case" data-pay="nice_naverpay" value="간편결제" > <label for="od_settle_nicepay_naverpay" class="naverpay_icon nicepay_naverpay lb_icon" title="NICEPAY - 네이버페이">네이버페이</label>';
-                            }
-                            if( in_array('nicepay_kakaopay', $de_easy_pay_service_array) ){
-                                $easypay_prints['nicepay_kakaopay'] = '<input type="radio" id="od_settle_nicepay_kakaopay" name="od_settle_case" data-pay="nice_kakaopay" value="간편결제" > <label for="od_settle_nicepay_kakaopay" class="kakaopay_icon nicepay_kakaopay lb_icon" title="NICEPAY - 카카오페이">카카오페이</label>';
-                            }
-                            if( in_array('nicepay_paycopay', $de_easy_pay_service_array) ){
-                                $easypay_prints['nicepay_paycopay'] = '<input type="radio" id="od_settle_nicepay_paycopay" name="od_settle_case" data-pay="nice_paycopay" value="간편결제" > <label for="od_settle_nicepay_paycopay" class="paycopay_icon nicepay_paycopay lb_icon" title="NICEPAY - 페이코">페이코</label>';
-                            }
-                            if( in_array('nicepay_skpay', $de_easy_pay_service_array) ){
-                                $easypay_prints['nicepay_skpay'] = '<input type="radio" id="od_settle_nicepay_skpay" name="od_settle_case" data-pay="nice_skpay" value="간편결제" > <label for="od_settle_nicepay_skpay" class="skpay_icon nicepay_skpay lb_icon" title="NICEPAY - SK페이">SK페이</label>';
-                            }
-                            if( in_array('nicepay_ssgpay', $de_easy_pay_service_array) ){
-                                $easypay_prints['nicepay_ssgpay'] = '<input type="radio" id="od_settle_nicepay_ssgpay" name="od_settle_case" data-pay="nice_ssgpay" value="간편결제" > <label for="od_settle_nicepay_ssgpay" class="ssgpay_icon nicepay_ssgpay lb_icon" title="NICEPAY - SSGPAY">SSGPAY</label>';
-                            }
-                            if( in_array('nicepay_lpay', $de_easy_pay_service_array) ){
-                                $easypay_prints['nicepay_lpay'] = '<input type="radio" id="od_settle_nicepay_lpay" name="od_settle_case" data-pay="nice_lpay" value="간편결제" > <label for="od_settle_nicepay_lpay" class="lpay_icon nicepay_lpay lb_icon" title="NICEPAY - LPAY">LPAY</label>';
-                            }
-                        }
-                    } else {
-                        $easypay_prints[strtolower($pg_easy_pay_name)] = '<input type="radio" id="od_settle_easy_pay" name="od_settle_case" value="간편결제"> <label for="od_settle_easy_pay" class="'.$pg_easy_pay_name.' lb_icon">'.$pg_easy_pay_name.'</label>';
-                    }
-
-                }
-
-                if( ! isset($easypay_prints['nhnkcp_naverpay']) && function_exists('is_use_easypay') && is_use_easypay('global_nhnkcp') ){
-                    
-                    if(isset($default['de_easy_pay_services']) && in_array('used_nhnkcp_naverpay_point', explode(',', $default['de_easy_pay_services'])) ){
-                        $easypay_prints['nhnkcp_naverpay_card'] = '<input type="radio" id="od_settle_nhnkcp_naverpay" name="od_settle_case" data-pay="naverpay" value="간편결제" > <label for="od_settle_nhnkcp_naverpay" class="naverpay_icon nhnkcp_naverpay lb_icon nhnkcp_icon nhnkcp_card" title="NHN_KCP - 네이버페이 카드결제">네이버페이 카드결제</label>';
-                        
-                        $easypay_prints['nhnkcp_naverpay_money'] = '<input type="radio" id="od_settle_nhnkcp_naverpay_money" name="od_settle_case" data-pay="naverpay" data-money="1" value="간편결제" > <label for="od_settle_nhnkcp_naverpay_money" class="naverpay_icon nhnkcp_naverpay lb_icon nhnkcp_icon nhnkcp_money" title="NHN_KCP - 네이버페이 머니/포인트 결제">네이버페이 머니/포인트</label>';
-                    } else {
-                        $easypay_prints['nhnkcp_naverpay'] = '<input type="radio" id="od_settle_nhnkcp_naverpay" name="od_settle_case" data-pay="naverpay" value="간편결제" > <label for="od_settle_nhnkcp_naverpay" class="naverpay_icon nhnkcp_naverpay lb_icon" title="NHN_KCP - 네이버페이">네이버페이</label>';
-                    }
-                }
-
-                if($easypay_prints) {
-                    $multi_settle++;
+                $easypay_prints = shop_easypay_buttons(false);
+                if ($easypay_prints) {
+                    $multi_settle += count($easypay_prints);
                     echo run_replace('shop_orderform_easypay_buttons', implode(PHP_EOL, $easypay_prints), $easypay_prints, $multi_settle);
-                }
-
-                //이니시스 Lpay
-                if($default['de_inicis_lpay_use']) {
-                    echo '<input type="radio" id="od_settle_inicislpay" data-case="lpay" name="od_settle_case" value="lpay" '.$checked.'> <label for="od_settle_inicislpay" class="inicis_lpay lb_icon">L.pay</label>'.PHP_EOL;
-                    $checked = '';
-                }
-
-                //이니시스 카카오페이 
-                if(isset($default['de_inicis_kakaopay_use']) && $default['de_inicis_kakaopay_use']) {
-                    echo '<input type="radio" id="od_settle_inicis_kakaopay" data-case="inicis_kakaopay" name="od_settle_case" value="inicis_kakaopay" '.$checked.' title="KG 이니시스 카카오페이"> <label for="od_settle_inicis_kakaopay" class="inicis_kakaopay lb_icon">KG 이니시스 카카오페이<em></em></label>'.PHP_EOL;
-                    $checked = '';
                 }
 
                 $temp_point = 0;
@@ -943,7 +848,7 @@ if($is_kakaopay_use) {
                     echo '</div>';
                 }
 
-                if ($is_kakaopay_use || $default['de_bank_use'] || $default['de_vbank_use'] || $default['de_iche_use'] || $default['de_card_use'] || $default['de_hp_use'] || $default['de_easy_pay_use'] || $default['de_inicis_lpay_use'] || $default['de_inicis_kakaopay_use'] ) {
+                if ($default['de_bank_use'] || $default['de_vbank_use'] || $default['de_iche_use'] || $default['de_card_use'] || $default['de_hp_use'] || $default['de_easy_pay_use'] || is_use_easypay('global_nhnkcp') || (empty($inicis_pro_use) && ($default['de_inicis_lpay_use'] || $default['de_inicis_kakaopay_use'])) || (!empty($inicis_pro_use) && is_inicis_simple_pay())) {
                     echo '</fieldset>';
                 }
 
@@ -958,9 +863,6 @@ if($is_kakaopay_use) {
         // 결제대행사별 코드 include (주문버튼)
         require_once(G5_SHOP_PATH.'/'.$default['de_pg_service'].'/orderform.3.php');
 
-        if($is_kakaopay_use) {
-            require_once(G5_SHOP_PATH.'/kakaopay/orderform.3.php');
-        }
         ?>
 
         <?php
@@ -975,7 +877,7 @@ if($is_kakaopay_use) {
 </form>
 
 <?php
-if( $default['de_inicis_lpay_use'] || $default['de_inicis_kakaopay_use'] ){   //이니시스 L.pay 또는 이니시스 카카오페이 사용시
+if( empty($inicis_pro_use) && ($default['de_inicis_lpay_use'] || $default['de_inicis_kakaopay_use']) ){   //이니시스 L.pay 또는 이니시스 카카오페이 사용시
     require_once(G5_SHOP_PATH.'/inicis/lpay_order.script.php');
 }
 if(function_exists('is_use_easypay') && is_use_easypay('global_nhnkcp')){  // 타 PG 사용시 NHN KCP 네이버페이 사용이 설정되어 있다면
@@ -1117,9 +1019,18 @@ $(function() {
             return false;
         }
 
+        // 현재 주문금액이 쿠폰 최소 주문금액보다 적으면 적용하지 않는다 (orderformupdate.php 와 같은 기준)
+        var cp_min = parseInt($el.find("input[name='o_cp_min[]']").val() || 0);
+        if(cp_min > 0 && od_price < cp_min) {
+            alert(subj+" 쿠폰은 "+number_format(String(cp_min))+"원 이상 주문할 때 사용할 수 있습니다.\n쿠폰을 다시 선택해 주세요.");
+            return false;
+        }
+
+        // 배송비 쿠폰 목록은 열 때의 주문금액 기준이므로 주문 쿠폰이 바뀌면 닫는다
         $("input[name=sc_cp_id]").val("");
         $("#sc_coupon_btn").text("쿠폰적용");
         $("#sc_coupon_cancel").remove();
+        $("#sc_coupon_frm").remove();
 
         $("input[name=od_price]").val(od_price - price);
         $("input[name=od_cp_id]").val(cp_id);
@@ -1163,6 +1074,7 @@ $(function() {
         $(this).remove();
         $("#sc_coupon_btn").text("쿠폰적용");
         $("#sc_coupon_cancel").remove();
+        $("#sc_coupon_frm").remove();
     });
 
     $("#sc_coupon_btn").click(function() {
@@ -1185,6 +1097,14 @@ $(function() {
         var price = parseInt($el.find("input[name='s_cp_prc[]']").val());
         var subj = $el.find("input[name='s_cp_subj[]']").val();
         var send_cost = parseInt($("input[name=od_send_cost]").val());
+        var od_price = parseInt($("input[name=od_price]").val());
+
+        // 현재 주문금액(주문 쿠폰 적용 후)이 쿠폰 최소 주문금액보다 적으면 적용하지 않는다 (orderformupdate.php 와 같은 기준)
+        var cp_min = parseInt($el.find("input[name='s_cp_min[]']").val() || 0);
+        if(cp_min > 0 && od_price < cp_min) {
+            alert(subj+" 쿠폰은 "+number_format(String(cp_min))+"원 이상 주문할 때 사용할 수 있습니다.\n쿠폰을 다시 선택해 주세요.");
+            return false;
+        }
 
         if(parseInt(price) == 0) {
             if(!confirm(subj+"쿠폰의 할인 금액은 "+price+"원입니다.\n쿠폰을 적용하시겠습니까?")) {
@@ -1235,7 +1155,7 @@ $(function() {
         $("#settle_bank").show();
     });
 
-    $("#od_settle_iche,#od_settle_card,#od_settle_vbank,#od_settle_hp,#od_settle_easy_pay,#od_settle_kakaopay,#od_settle_nhnkcp_payco,#od_settle_nhnkcp_naverpay,#od_settle_nhnkcp_naverpay_money,#od_settle_nhnkcp_kakaopay,#od_settle_inicislpay,#od_settle_inicis_kakaopay").bind("click", function() {
+    $("input[name=od_settle_case]:not(#od_settle_bank):not(#od_settle_point)").on("click", function() {
         $("#settle_bank").hide();
     });
 
@@ -1336,6 +1256,9 @@ function calculate_total_price()
     }
     <?php } ?>
     $("input[name=od_temp_point]").val(0);
+    // 주문, 배송비 쿠폰 목록은 열 때의 금액 기준이므로 상품 쿠폰이 바뀌면 닫는다
+    $("#od_coupon_frm").closest(".od_coupon_wrap").remove();
+    $("#od_coupon_frm, #sc_coupon_frm").remove();
     <?php if($temp_point > 0 && $is_member) { ?>
     calculate_temp_point();
     <?php } ?>
@@ -1602,19 +1525,10 @@ function forderform_check(f)
     }
     <?php } ?>
 
-    // 카카오페이 지불
-    if(settle_method == "KAKAOPAY") {
-        <?php if($default['de_tax_flag_use']) { ?>
-        f.SupplyAmt.value = parseInt(f.comm_tax_mny.value) + parseInt(f.comm_free_mny.value);
-        f.GoodsVat.value  = parseInt(f.comm_vat_mny.value);
-        <?php } ?>
-        getTxnId(f);
-        return false;
-    }
 
     var form_order_method = '';
 
-    if( settle_method == "lpay" || settle_method == "inicis_kakaopay" ){      //이니시스 L.pay 또는 이니시스 카카오페이 이면 ( 이니시스의 삼성페이는 모바일에서만 단독실행 가능함 )
+    if( (settle_method == "lpay" || settle_method == "inicis_kakaopay") && <?php echo !empty($inicis_pro_use) ? 'false' : 'true'; ?> ){      //이니시스 L.pay 또는 이니시스 카카오페이 이면 ( 이니시스의 삼성페이는 모바일에서만 단독실행 가능함 )
         form_order_method = 'samsungpay';
     } else if(settle_method == "간편결제") {
         if(jQuery("input[name='od_settle_case']:checked" ).attr("data-pay") === "naverpay"){
@@ -1664,7 +1578,7 @@ function forderform_check(f)
                     if(typeof f.kakaopay_direct !== "undefined") f.kakaopay_direct.value = "Y";
                 } else {
                     if(typeof f.payco_direct !== "undefined") f.payco_direct.value = "Y";
-                    <?php if($default['de_card_test']) { ?>
+                    <?php if($default['de_card_test'] && !(kcp_rest_enabled())) { ?>
                     f.site_cd.value      = "S6729";
                     <?php } ?>
                 }
@@ -1735,6 +1649,7 @@ function forderform_check(f)
                     break;
             }
         <?php } else if($default['de_pg_service'] == 'inicis') { ?>
+        f.acceptmethod.value = f.acceptmethod.value.replace(/:cardonly/g, '');
         switch(settle_method)
         {
             case "계좌이체":
@@ -1747,6 +1662,10 @@ function forderform_check(f)
                 f.gopaymethod.value = "HPP";
                 break;
             case "신용카드":
+                f.gopaymethod.value = "Card";
+                f.acceptmethod.value = f.acceptmethod.value.replace(":useescrow", "");
+                break;
+            case "삼성페이":
                 f.gopaymethod.value = "Card";
                 f.acceptmethod.value = f.acceptmethod.value.replace(":useescrow", "");
                 break;
@@ -1872,7 +1791,7 @@ function forderform_check(f)
         <?php if($default['de_pg_service'] == 'toss') { ?>
 
         f.orderId.value = '<?=$od_id?>';
-        f.orderName.value = '<?=$goods?>';
+        f.orderName.value = <?php echo json_encode($goods, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
 
         f.customerName.value = f.od_name.value;
         f.customerEmail.value = f.od_email.value;
@@ -1886,11 +1805,20 @@ function forderform_check(f)
 
         <?php if($default['de_escrow_use']) { ?>
         f.cardUseEscrow.value = 'true';
-        f.escrowProducts.value = JSON.stringify(<?php echo json_encode($escrow_products, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); ?>);
+        f.escrowProducts.value = JSON.stringify(<?php echo json_encode($escrow_products); ?>);
         <?php } ?>
         
+        f.cardflowMode.value = 'DEFAULT';
+        f.cardeasyPay.value = '';
         if(settle_method == "간편결제") {
+            var provider = $("input[name=od_settle_case]:checked").attr("data-pay");
+            var providers = <?php echo json_encode(shop_order_toss_providers()); ?>;
+            if (providers.indexOf(provider) === -1) {
+                alert('간편결제 수단을 다시 선택해 주세요.');
+                return false;
+            }
             f.cardflowMode.value = 'DIRECT';
+            f.cardeasyPay.value = provider;
         }
 
         f.amountCurrency.value = 'KRW';
@@ -1903,15 +1831,15 @@ function forderform_check(f)
         if(f.method.value != "무통장") {
             // 주문정보 임시저장
             var order_data = $(f).serialize();
-            var save_result = "";
+            var save_result = "결제 요청을 저장하지 못했습니다.";
             $.ajax({
                 type: "POST",
                 data: order_data,
                 url: g5_url+"/shop/ajax.orderdatasave.php",
                 cache: false,
                 async: false,
-                success: function(data) {
-                    save_result = data;
+                success: function(data, textStatus, xhr) {
+                    save_result = data || g5_order_state_accept(xhr);
                 }
             });
 
@@ -1942,15 +1870,15 @@ function forderform_check(f)
         if(f.gopaymethod.value != "무통장") {
             // 주문정보 임시저장
             var order_data = $(f).serialize();
-            var save_result = "";
+            var save_result = "결제 요청을 저장하지 못했습니다.";
             $.ajax({
                 type: "POST",
                 data: order_data,
                 url: g5_url+"/shop/ajax.orderdatasave.php",
                 cache: false,
                 async: false,
-                success: function(data) {
-                    save_result = data;
+                success: function(data, textStatus, xhr) {
+                    save_result = data || g5_order_state_accept(xhr);
                 }
             });
 
@@ -1959,10 +1887,14 @@ function forderform_check(f)
                 return false;
             }
 
+            <?php if (!empty($inicis_pro_use)) { ?>
+            return inicis_pro_pay("<?php echo $od_id; ?>", "WEB");
+            <?php } else { ?>
             if(!make_signature(f))
                 return false;
-            
+
             paybtn(f);
+            <?php } ?>
         } else {
             f.submit();
         }
@@ -1981,15 +1913,15 @@ function forderform_check(f)
         if(f.PayMethod.value != "무통장") {
             // 주문정보 임시저장
             var order_data = $(f).serialize();
-            var save_result = "";
+            var save_result = "결제 요청을 저장하지 못했습니다.";
             $.ajax({
                 type: "POST",
                 data: order_data,
                 url: g5_url+"/shop/ajax.orderdatasave.php",
                 cache: false,
                 async: false,
-                success: function(data) {
-                    save_result = data;
+                success: function(data, textStatus, xhr) {
+                    save_result = data || g5_order_state_accept(xhr);
                 }
             });
 

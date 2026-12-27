@@ -5,14 +5,14 @@ if (!defined("_GNUBOARD_")) exit; // 개별 페이지 접근 불가
 <form name="sm_form" method="POST" action="<?php echo G5_MSHOP_URL; ?>/toss/toss_approval.php">
 <input type="hidden" name="method"    value="">
 <input type="hidden" name="orderId"    value="<?php echo isset($od_id) ? $od_id : ''; ?>">
-<input type="hidden" name="orderName"    value="<?php echo isset($goods) ? $goods : ''; ?>">
+<input type="hidden" name="orderName"    value="<?php echo isset($goods) ? get_text($goods) : ''; ?>">
 <input type="hidden" name="customerName"    value="<?php echo isset($od_name) ? get_text($od_name) : ''; ?>">
 <input type="hidden" name="customerEmail"    value="<?php echo isset($od_email) ? $od_email : ''; ?>">
 <input type="hidden" name="customerMobilePhone"    value="<?php echo isset($od_hp) ? $od_hp : ''; ?>">
 <input type="hidden" name="cardUseEscrow"    value="false">
 <input type="hidden" name="escrowProducts"    value=''>
 <input type="hidden" name="cardflowMode"    value="DEFAULT">
-<input type="hidden" name="cardeasyPay"    value="PAYCO">
+<input type="hidden" name="cardeasyPay"    value="">
 <input type="hidden" name="cardUseCardPoint"    value="false">
 <input type="hidden" name="cardUseAppCardOnly"    value="false">
 <input type="hidden" name="amountCurrency"    value="KRW">

@@ -2,6 +2,9 @@
 if (!defined('_GNUBOARD_')) exit;
 
 include_once(dirname(__FILE__) .'/pbkdf2.compat.php');
+include_once(dirname(__FILE__) .'/attachment.lib.php');
+include_once(dirname(__FILE__) .'/board_access.lib.php');
+include_once(dirname(__FILE__) .'/sql_rows.lib.php');
 
 /*************************************************************************
 **
@@ -17,6 +20,13 @@ include_once(dirname(__FILE__) .'/pbkdf2.compat.php');
 function get_microtime()
 {
     return microtime(true);
+}
+
+
+// 게시판/그룹 관리자 문맥을 제외하고 최고관리자 권한만 반환
+function get_super_admin_type($admin_type)
+{
+    return $admin_type === 'super' ? 'super' : '';
 }
 
 
@@ -108,6 +118,12 @@ function goto_url($url)
 
     $url = str_replace("&amp;", "&", $url);
     //echo "<script> location.replace('$url'); </script>";
+
+    // 이동 주소에 제어문자(C0·DEL)가 남으면 브라우저가 앞쪽 제어문자를 무시하고 외부 주소로 해석할 수 있으므로
+    // 그 주소로 보내지 않고 사이트 첫 화면으로 보낸다. 정상 이동 주소에는 제어문자가 없다. (KVE-2026-3383)
+    if (preg_match('/[\x00-\x1F\x7F]/', $url)) {
+        $url = (defined('G5_URL') && G5_URL) ? G5_URL : '/';
+    }
 
     if (!headers_sent())
         header('Location: '.$url);
@@ -234,6 +250,30 @@ if (!function_exists('csv_safe_cell')) {
     }
 }
 
+// CSV 셀 하나를 출력용 문자열로 만든다. csv_safe_cell()로 수식 시작 문자를 중화한 뒤
+// 값 안의 큰따옴표를 ""로 바꾸고 큰따옴표로 감싸 셀 경계를 지킨다(RFC 4180).
+// 쉼표·줄바꿈은 따옴표 안에서 그대로 두므로 셀 안 줄바꿈 뒤의 = 등은 같은 셀의 문자열로 남는다.
+// fputcsv()는 PHP 7.4 미만에서 escape 문자(\)를 끌 수 없어 \" 다음 경계가 깨질 수 있으므로 쓰지 않는다.
+// 문자셋 변환(EUC-KR 등)은 호출 쪽에서 셀 값마다 먼저 한다. EUC-KR/UHC 다바이트 문자에는 0x22·0x2C 바이트가 없다.
+if (!function_exists('csv_quote_cell')) {
+    function csv_quote_cell($v)
+    {
+        return '"' . str_replace('"', '""', (string)csv_safe_cell($v)) . '"';
+    }
+}
+
+// 셀 배열을 CSV 한 행으로 만든다. 모든 셀에 csv_quote_cell()을 적용한다.
+if (!function_exists('csv_build_row')) {
+    function csv_build_row($cells, $eol = "\n")
+    {
+        $out = array();
+        foreach ((array)$cells as $v) {
+            $out[] = csv_quote_cell($v);
+        }
+        return implode(',', $out) . $eol;
+    }
+}
+
 
 // 경고메세지를 경고창으로
 function alert($msg='', $url='', $error=true, $post=false)
@@ -339,15 +379,38 @@ function url_auto_link($str)
 
     $attr_nofollow = (function_exists('check_html_link_nofollow') && check_html_link_nofollow('url_auto_link')) ? ' rel="nofollow"' : '';
     $str = str_replace(array("&lt;", "&gt;", "&amp;", "&quot;", "&nbsp;", "&#039;"), array("\t_lt_\t", "\t_gt_\t", "&", "\"", "\t_nbsp_\t", "'"), $str);
-    //$str = preg_replace("`(?:(?:(?:href|src)\s*=\s*(?:\"|'|)){0})((http|https|ftp|telnet|news|mms)://[^\"'\s()]+)`", "<A HREF=\"\\1\" TARGET='{$config['cf_link_target']}'>\\1</A>", $str);
+
+    // 주소·www·이메일 규칙을 하나의 정규식으로 한 번만 치환한다.
+    // 규칙을 차례로 적용하면 앞 규칙이 만든 링크의 HREF 값 안을 다음 규칙이 다시 바꿔
+    // 따옴표가 속성을 닫고 나머지 글자가 이벤트 속성이 되는 문제가 있었다.
+    $patterns = array();
     if ($has_url_scheme) {
-        $str = preg_replace("/([^(href=\"?'?)|(src=\"?'?)]|\(|^)((http|https|ftp|telnet|news|mms):\/\/[a-zA-Z0-9\.-]+\.[가-힣\xA1-\xFEa-zA-Z0-9\.:&#!=_\?\/~\+%@;\-\|\,\(\)]+)/i", "\\1<A HREF=\"\\2\" TARGET=\"{$config['cf_link_target']}\" $attr_nofollow>\\2</A>", $str);
+        $patterns[] = "(?P<url_prefix>[^(href=\"?'?)|(src=\"?'?)]|\(|^)(?P<url>(?:http|https|ftp|telnet|news|mms):\/\/[a-zA-Z0-9\.-]+\.[가-힣\xA1-\xFEa-zA-Z0-9\.:&#!=_\?\/~\+%@;\-\|\,\(\)]+)";
     }
     if ($has_www) {
-        $str = preg_replace("/(^|[\"'\s(])(www\.[^\"'\s()]+)/i", "\\1<A HREF=\"http://\\2\" TARGET=\"{$config['cf_link_target']}\" $attr_nofollow>\\2</A>", $str);
+        $patterns[] = "(?P<www_prefix>^|[\"'\s(])(?P<www>www\.[^\"'\s()]+)";
     }
     if ($has_at) {
-        $str = preg_replace("/[0-9a-z_-]+@[a-z0-9._-]{4,}/i", "<a href=\"mailto:\\0\" $attr_nofollow>\\0</a>", $str);
+        $patterns[] = "(?P<email>[0-9a-z_-]+@[a-z0-9._-]{4,})";
+    }
+
+    if ($patterns) {
+        $link_target = htmlspecialchars((string) $config['cf_link_target'], ENT_QUOTES, 'UTF-8');
+        $str = preg_replace_callback('/'.implode('|', $patterns).'/i', function ($m) use ($link_target, $attr_nofollow) {
+            if (isset($m['url']) && $m['url'] !== '') {
+                $url = url_auto_link_escape($m['url']);
+                return $m['url_prefix'].'<A HREF="'.$url.'" TARGET="'.$link_target.'" '.$attr_nofollow.'>'.$url.'</A>';
+            }
+            if (isset($m['www']) && $m['www'] !== '') {
+                $url = url_auto_link_escape($m['www']);
+                return $m['www_prefix'].'<A HREF="http://'.$url.'" TARGET="'.$link_target.'" '.$attr_nofollow.'>'.$url.'</A>';
+            }
+            if (isset($m['email']) && $m['email'] !== '') {
+                $email = url_auto_link_escape($m['email']);
+                return '<a href="mailto:'.$email.'" '.$attr_nofollow.'>'.$email.'</a>';
+            }
+            return $m[0];
+        }, $str);
     }
     $str = str_replace(array("\t_nbsp_\t", "\t_lt_\t", "\t_gt_\t", "'"), array("&nbsp;", "&lt;", "&gt;", "&#039;"), $str);
 
@@ -373,6 +436,13 @@ function url_auto_link($str)
     */
 
     return run_replace('url_auto_link', $str, $ori_str);
+}
+
+// 자동 링크의 주소·글자를 속성과 본문에 안전하게 넣는다.
+// 본문에 입력한 문자 참조(&#x28; 등)는 기존처럼 그대로 두고, 따옴표·꺾쇠는 문자 참조로 바꾼다.
+function url_auto_link_escape($str)
+{
+    return htmlspecialchars((string) $str, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', false);
 }
 
 
@@ -818,7 +888,36 @@ function html_purifier($html)
 
 
 // 검색 구문을 얻는다.
-function get_sql_search($search_ca_name, $search_field, $search_text, $search_operator='and')
+// 게시판 검색에서 제목 외 컬럼으로 찾을 때 비밀글과 비밀 원글의 댓글을 빼는 조건. (KVE-2026-3438)
+// 관리자(최고·그룹·게시판)는 빼지 않고, 로그인 회원은 본인이 쓴 글을 찾을 수 있다.
+// $write_table을 주면 원글이 비밀인 댓글도 뺀다(원글 작성자 본인은 제외). 빈 문자열이면 조건이 필요 없다.
+function g5_search_secret_sql($write_table = '')
+{
+    global $is_admin, $member;
+
+    if ($is_admin) return '';
+
+    $mb_id = (isset($member['mb_id']) && $member['mb_id'] !== '') ? sql_real_escape_string($member['mb_id']) : '';
+    $own = $mb_id !== '' ? " OR mb_id = '{$mb_id}'" : '';
+    $sql = "(wr_option NOT LIKE '%secret%'{$own})";
+    if ($write_table !== '') {
+        $parent_own = $mb_id !== '' ? " AND g5_secret_parent.mb_id <> '{$mb_id}'" : '';
+        $sql .= " AND (wr_is_comment = 0{$own} OR wr_parent NOT IN (SELECT g5_secret_parent.wr_id FROM {$write_table} g5_secret_parent"
+              ." WHERE g5_secret_parent.wr_is_comment = 0 AND g5_secret_parent.wr_option LIKE '%secret%'{$parent_own}))";
+    }
+    return $sql;
+}
+
+// 게시판 목록 검색에 쓸 수 있는 컬럼. 화면에 공개되는 항목과 기존 숫자 비교 항목만 허용한다. (KVE-2026-3438)
+// 사용자 스킨이 여분필드 등을 공개 검색 항목으로 쓰면 get_sql_search_allowed_fields 훅으로 추가한다.
+function get_sql_search_allowed_fields($search_field = '')
+{
+    $fields = array('wr_subject', 'wr_content', 'mb_id', 'wr_name', 'wr_hit', 'wr_good', 'wr_nogood', 'wr_num', 'ca_name');
+    $fields = run_replace('get_sql_search_allowed_fields', $fields, $search_field);
+    return is_array($fields) ? array_values(array_diff(array_map('strtolower', $fields), array('wr_ip', 'wr_password'))) : array();
+}
+
+function get_sql_search($search_ca_name, $search_field, $search_text, $search_operator='and', $write_table='')
 {
     global $g5;
 
@@ -855,6 +954,14 @@ function get_sql_search($search_ca_name, $search_field, $search_text, $search_op
     if (isset($tmp[1]))
         $not_comment = $tmp[1];
 
+    // 허용하지 않은 컬럼은 항상 거짓으로 둔다. 제목·분류 외 컬럼은 비밀글을 뺀다. (KVE-2026-3438)
+    $allowed_fields = get_sql_search_allowed_fields($search_field);
+    $is_allowed_search = true;
+    foreach ($field as $f) {
+        if (!in_array(strtolower(trim($f)), $allowed_fields, true)) $is_allowed_search = false;
+    }
+    $secret_sql = g5_search_secret_sql($write_table);
+
     $str .= "(";
     $s_cnt = count($s);
     $field_cnt = count($field);
@@ -863,8 +970,8 @@ function get_sql_search($search_ca_name, $search_field, $search_text, $search_op
         $search_str = trim($s[$i]);
         if ($search_str == "") continue;
 
-        // 인기검색어
-        insert_popular($field, $search_str);
+        // 인기검색어 (허용한 컬럼 검색만 기록한다)
+        if ($is_allowed_search) insert_popular($field, $search_str);
 
         $str .= $op1;
         $str .= "(";
@@ -877,6 +984,11 @@ function get_sql_search($search_ca_name, $search_field, $search_text, $search_op
             $field[$k] = preg_match("/^[\w\,\|]+$/", $field[$k]) ? strtolower($field[$k]) : "wr_subject";
 
             $str .= $op2;
+            if (!in_array($field[$k], $allowed_fields, true)) {
+                $str .= "1=0"; // 허용하지 않은 컬럼 (KVE-2026-3438)
+                $op2 = " or ";
+                continue;
+            }
             switch ($field[$k]) {
                 case "mb_id" :
                 case "wr_name" :
@@ -898,9 +1010,13 @@ function get_sql_search($search_ca_name, $search_field, $search_text, $search_op
                 // LIKE 보다 INSTR 속도가 빠름
                 default :
                     if (preg_match("/[a-zA-Z]/", $search_str))
-                        $str .= "INSTR(LOWER($field[$k]), LOWER('$search_str'))";
+                        $cond = "INSTR(LOWER($field[$k]), LOWER('$search_str'))";
                     else
-                        $str .= "INSTR($field[$k], '$search_str')";
+                        $cond = "INSTR($field[$k], '$search_str')";
+                    // 목록에 공개되는 제목·분류 외 컬럼은 비밀글을 검색 대상에서 뺀다. (KVE-2026-3438)
+                    if ($secret_sql !== '' && $field[$k] !== 'wr_subject' && $field[$k] !== 'ca_name')
+                        $cond = "({$cond} AND {$secret_sql})";
+                    $str .= $cond;
                     break;
             }
             $op2 = " or ";
@@ -923,6 +1039,8 @@ function get_sql_search($search_ca_name, $search_field, $search_text, $search_op
 function get_write($write_table, $wr_id, $is_cache=false)
 {
     global $g5, $g5_object;
+
+    $wr_id = (int) $wr_id;
 
     $wr_bo_table = preg_replace('/^'.preg_quote($g5['write_prefix']).'/i', '', $write_table);
 
@@ -1140,9 +1258,14 @@ function get_group_select($name, $selected='', $event='')
     global $g5, $is_admin, $member;
 
     $sql = " select gr_id, gr_subject from {$g5['group_table']} a ";
-    if ($is_admin == "group") {
-        $sql .= " left join {$g5['member_table']} b on (b.mb_id = a.gr_admin)
-                  where b.mb_id = '{$member['mb_id']}' ";
+    // 최고관리자가 아니면 본인이 그룹 관리자인 그룹만 보여 준다.
+    if ($is_admin != "super") {
+        $mb_id = isset($member['mb_id']) ? (string)$member['mb_id'] : '';
+        if ($mb_id === '') {
+            $sql .= " where 0 ";
+        } else {
+            $sql .= " where a.gr_admin = '".sql_real_escape_string($mb_id)."' ";
+        }
     }
     $sql .= " order by a.gr_id ";
 
@@ -1183,8 +1306,17 @@ function get_yn_select($name, $selected='1', $event='')
 }
 
 
+// 포인트 차감. 회원 단위 잠금 안에서 잔액을 다시 확인해 모자라면 차감하지 않는다(KVE-2026-3948).
+// 반환: 1 차감(적립), -1 이미 처리한 내역, -2 잔액 부족 또는 차감 중 잠금 실패, 0 포인트 미사용 등 처리 안 함
+// 적립(양수)은 잔액과 무관하므로 잠금을 얻지 못해도 기존 insert_point처럼 기록한다.
+function insert_point_if_enough($mb_id, $point, $content='', $rel_table='', $rel_id='', $rel_action='', $expire=0)
+{
+    return insert_point($mb_id, $point, $content, $rel_table, $rel_id, $rel_action, $expire, true);
+}
+
 // 포인트 부여
-function insert_point($mb_id, $point, $content='', $rel_table='', $rel_id='', $rel_action='', $expire=0)
+// $require_enough: true면 차감 후 잔액이 음수가 되는 경우 차감하지 않고 -2를 돌려준다.
+function insert_point($mb_id, $point, $content='', $rel_table='', $rel_id='', $rel_action='', $expire=0, $require_enough=false)
 {
     global $config;
     global $g5;
@@ -1201,18 +1333,19 @@ function insert_point($mb_id, $point, $content='', $rel_table='', $rel_id='', $r
     $mb = sql_fetch(" select mb_id from {$g5['member_table']} where mb_id = '$mb_id' ");
     if (!$mb['mb_id']) { return 0; }
 
-    // 회원포인트
-    $mb_point = get_point_sum($mb_id);
+    // 레이스 컨디션 방지: MyISAM은 트랜잭션을 지원하지 않으므로 MySQL named lock(GET_LOCK)으로
+    // 중복 확인·잔액 조회·INSERT·회원 포인트 갱신 구간을 회원 단위로 직렬화한다(KVE-2026-3948).
+    // 글별 잠금이면 서로 다른 글의 동시 차감이 모두 잔액 확인을 통과하고 mb_point 갱신이 덮어써진다.
+    $point_lock_name = 'g5pt_m_' . md5($mb_id);
+    $lock_row = sql_fetch(" select get_lock('$point_lock_name', 5) as got_lock ");
+    // 차감일 때만 잠금 실패를 거부한다. 적립 게시판(글읽기·다운로드 포인트 양수)까지 막지 않는다.
+    if ($require_enough && $point < 0 && empty($lock_row['got_lock'])) {
+        return -2;
+    }
 
     // 이미 등록된 내역이라면 건너뜀
-    // 레이스 컨디션 방지: MyISAM은 트랜잭션을 지원하지 않으므로 MySQL named lock(GET_LOCK)으로
-    // 검증/INSERT 구간을 직렬화한다. rel 키가 없는 일반 포인트 지급은 락 대상이 아니다.
-    $point_lock_name = '';
     if ($rel_table || $rel_id || $rel_action)
     {
-        $point_lock_name = 'g5pt_' . md5($mb_id.'|'.$rel_table.'|'.$rel_id.'|'.$rel_action);
-        sql_fetch(" select get_lock('$point_lock_name', 5) as got_lock ");
-
         $sql = " select count(*) as cnt from {$g5['point_table']}
                   where mb_id = '$mb_id'
                     and po_rel_table = '$rel_table'
@@ -1223,6 +1356,13 @@ function insert_point($mb_id, $point, $content='', $rel_table='', $rel_id='', $r
             sql_query(" select release_lock('$point_lock_name') ");
             return -1;
         }
+    }
+
+    // 회원포인트(잠금 안에서 조회)
+    $mb_point = get_point_sum($mb_id);
+    if ($require_enough && $point < 0 && $mb_point + $point < 0) {
+        sql_query(" select release_lock('$point_lock_name') ");
+        return -2;
     }
 
     // 포인트 건별 생성
@@ -1265,9 +1405,7 @@ function insert_point($mb_id, $point, $content='', $rel_table='', $rel_id='', $r
     sql_query($sql);
 
     // named lock 해제
-    if ($point_lock_name) {
-        sql_query(" select release_lock('$point_lock_name') ");
-    }
+    sql_query(" select release_lock('$point_lock_name') ");
 
     return 1;
 }
@@ -1636,8 +1774,14 @@ function get_sideview($mb_id, $name='', $email='', $homepage='')
         return $cache['id:' . $mb_id];
     }
 
-    $email = get_string_encrypt($email);
-    $email = get_text($email);
+    // KVE-2026-3787: 메일보내기 링크에 이메일(복호화 가능한 암호문 포함)을 넣지 않는다.
+    // 회원은 아이디만 넣고 수신 주소는 formmail.php가 DB에서 조회한다.
+    // 비회원 글쓴이·주문자는 서버 비밀키로 인증한 일회 암호문(무작위 IV)만 넣는다.
+    $email_link = '';
+    if ($email) {
+        $email_link = $mb_id ? 'mb_id=' . urlencode($mb_id) : g5_formmail_recipient_encode('e', $email);
+        $email_link = $email_link === '' ? '' : ($mb_id ? $email_link : 'email=' . $email_link);
+    }
 
     $homepage = set_http(clean_xss_tags($homepage));
     $homepage = get_text($homepage);
@@ -1694,8 +1838,8 @@ function get_sideview($mb_id, $name='', $email='', $homepage='')
         $menus['memo'] = '<a href="' . G5_BBS_URL . '/memo_form.php?me_recv_mb_id=' . $mb_id . '" rel="nofollow" onclick="win_memo(this.href); return false;">쪽지보내기</a>';
     }
 
-    if ($email) {
-        $menus['email'] = '<a href="' . G5_BBS_URL . '/formmail.php?mb_id=' . $mb_id . '&amp;name=' . urlencode($name) . '&amp;email=' . $email . '" onclick="win_email(this.href); return false;" rel="nofollow">메일보내기</a>';
+    if ($email_link) {
+        $menus['email'] = '<a href="' . G5_BBS_URL . '/formmail.php?' . $email_link . '&amp;name=' . urlencode($name) . '" onclick="win_email(this.href); return false;" rel="nofollow">메일보내기</a>';
     }
 
     if ($homepage) {
@@ -1910,19 +2054,17 @@ function sql_connect($host, $user, $pass, $db=G5_MYSQL_DB)
 {
     global $g5;
 
-    if(function_exists('mysqli_connect') && G5_MYSQLI_USE) {
-        mysqli_report(MYSQLI_REPORT_OFF);
-        $link = @mysqli_connect($host, $user, $pass, $db) or die('MySQL Host, User, Password, DB 정보에 오류가 있습니다.');
+    // G5_MYSQLI_USE 상수는 호환을 위해 선언만 남아 있으며, 값과 관계없이 mysqli를 사용한다.
+    if (!function_exists('mysqli_connect')) {
+        die('PHP mysqli 확장이 설치되어 있지 않아 DB에 연결할 수 없습니다.');
+    }
 
-        // 연결 오류 발생 시 스크립트 종료
-        if (mysqli_connect_errno()) {
-            die('Connect Error: '.mysqli_connect_error());
-        }
-    } else {
-        if (!function_exists('mysql_connect')) {
-            die('MySQL이 설치되지 않아 mysql_connect 함수를 사용할 수 없습니다.');
-        }
-        $link = mysql_connect($host, $user, $pass) or die('MySQL Host, User, Password 정보에 오류가 있습니다.');
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $link = @mysqli_connect($host, $user, $pass, $db) or die('MySQL Host, User, Password, DB 정보에 오류가 있습니다.');
+
+    // 연결 오류 발생 시 스크립트 종료
+    if (mysqli_connect_errno()) {
+        die('Connect Error: '.mysqli_connect_error());
     }
 
     return $link;
@@ -1934,10 +2076,7 @@ function sql_select_db($db, $connect)
 {
     global $g5;
 
-    if(function_exists('mysqli_select_db') && G5_MYSQLI_USE)
-        return @mysqli_select_db($connect, $db);
-    else
-        return @mysql_select_db($db, $connect);
+    return @mysqli_select_db($connect, $db);
 }
 
 
@@ -1948,20 +2087,15 @@ function sql_set_charset($charset, $link=null)
     if(!$link)
         $link = $g5['connect_db'];
 
-    if(function_exists('mysqli_set_charset') && G5_MYSQLI_USE)
-        mysqli_set_charset($link, $charset);
-    else
-        mysql_query(" set names {$charset} ", $link);
+    mysqli_set_charset($link, $charset);
 }
 
 function sql_data_seek($result, $offset=0)
 {
+    if ($result instanceof G5_sql_rows) return $result->seek($offset);
     if ( ! $result ) return;
 
-    if(function_exists('mysqli_set_charset') && G5_MYSQLI_USE)
-        mysqli_data_seek($result, $offset);
-    else
-        mysql_data_seek($result, $offset);
+    mysqli_data_seek($result, $offset);
 }
 
 // mysqli_query 와 mysqli_error 를 한꺼번에 처리
@@ -1986,52 +2120,30 @@ function sql_query($sql, $error=G5_DISPLAY_SQL_ERROR, $link=null)
     
     $start_time = ($is_debug || G5_COLLECT_QUERY) ? get_microtime() : 0;
 
-    if(function_exists('mysqli_query') && G5_MYSQLI_USE) {
-        if ($error) {
-            $result = @mysqli_query($link, $sql);
-            if (!$result) {
-                $err_no   = mysqli_errno($link);
-                $err_msg  = mysqli_error($link);
-                $err_file = isset($_SERVER['SCRIPT_NAME']) ? $_SERVER['SCRIPT_NAME'] : '';
+    if ($error) {
+        $result = @mysqli_query($link, $sql);
+        if (!$result) {
+            $err_no   = mysqli_errno($link);
+            $err_msg  = mysqli_error($link);
+            $err_file = isset($_SERVER['SCRIPT_NAME']) ? $_SERVER['SCRIPT_NAME'] : '';
 
-                // 서버 로그에는 항상 상세 기록 (운영자가 추적 가능하도록)
-                @error_log("[g5 sql_query] {$err_no}: {$err_msg} | SQL: {$sql} | file: {$err_file}");
+            // 서버 로그에는 항상 상세 기록 (운영자가 추적 가능하도록)
+            @error_log("[g5 sql_query] {$err_no}: {$err_msg} | SQL: {$sql} | file: {$err_file}");
 
-                if ($is_debug) {
-                    // 디버그 모드: 상세 표시 (XSS 방지를 위해 escape)
-                    die("<p>" . htmlspecialchars($sql, ENT_QUOTES, 'UTF-8')
-                        . "<p>" . (int)$err_no . " : " . htmlspecialchars($err_msg, ENT_QUOTES, 'UTF-8')
-                        . "<p>error file : " . htmlspecialchars($err_file, ENT_QUOTES, 'UTF-8'));
-                }
-                // 운영 환경: 일반 메시지로만 처리하여 DB 구조/경로 정보 노출 방지
-                die('데이터베이스 처리 중 오류가 발생했습니다.');
+            if ($is_debug) {
+                // 디버그 모드: 상세 표시 (XSS 방지를 위해 escape)
+                die("<p>" . htmlspecialchars($sql, ENT_QUOTES, 'UTF-8')
+                    . "<p>" . (int)$err_no . " : " . htmlspecialchars($err_msg, ENT_QUOTES, 'UTF-8')
+                    . "<p>error file : " . htmlspecialchars($err_file, ENT_QUOTES, 'UTF-8'));
             }
-        } else {
-            try {
-                $result = @mysqli_query($link, $sql);
-            } catch (Exception $e) {
-                $result = null;
-            }
+            // 운영 환경: 일반 메시지로만 처리하여 DB 구조/경로 정보 노출 방지
+            die('데이터베이스 처리 중 오류가 발생했습니다.');
         }
     } else {
-        if ($error) {
-            $result = @mysql_query($sql, $link);
-            if (!$result) {
-                $err_no   = mysql_errno();
-                $err_msg  = mysql_error();
-                $err_file = isset($_SERVER['SCRIPT_NAME']) ? $_SERVER['SCRIPT_NAME'] : '';
-
-                @error_log("[g5 sql_query] {$err_no}: {$err_msg} | SQL: {$sql} | file: {$err_file}");
-
-                if ($is_debug) {
-                    die("<p>" . htmlspecialchars($sql, ENT_QUOTES, 'UTF-8')
-                        . "<p>" . (int)$err_no . " : " . htmlspecialchars($err_msg, ENT_QUOTES, 'UTF-8')
-                        . "<p>error file : " . htmlspecialchars($err_file, ENT_QUOTES, 'UTF-8'));
-                }
-                die('데이터베이스 처리 중 오류가 발생했습니다.');
-            }
-        } else {
-            $result = @mysql_query($sql, $link);
+        try {
+            $result = @mysqli_query($link, $sql);
+        } catch (Exception $e) {
+            $result = null;
         }
     }
 
@@ -2040,17 +2152,10 @@ function sql_query($sql, $error=G5_DISPLAY_SQL_ERROR, $link=null)
     $error = null;
     $source = array();
     if ($is_debug || G5_COLLECT_QUERY) {
-        if(function_exists('mysqli_error') && G5_MYSQLI_USE) {
-            $error = array(
-                'error_code' => mysqli_errno($link),
-                'error_message' => mysqli_error($link),
-            );
-        } else {
-            $error = array(
-                'error_code' => mysql_errno($link),
-                'error_message' => mysql_error($link),
-            );
-        }
+        $error = array(
+            'error_code' => mysqli_errno($link),
+            'error_message' => mysqli_error($link),
+        );
 
         $stack = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS);
         $found = false;
@@ -2120,16 +2225,14 @@ function sql_fetch($sql, $error=G5_DISPLAY_SQL_ERROR, $link=null)
 // 결과값에서 한행 연관배열(이름으로)로 얻는다.
 function sql_fetch_array($result)
 {
+    if ($result instanceof G5_sql_rows) return $result->fetch();
     if( ! $result) return array();
 
-    if(function_exists('mysqli_fetch_assoc') && G5_MYSQLI_USE)
-        try {
-            $row = @mysqli_fetch_assoc($result);
-        } catch (Exception $e) {
-            $row = null;
-        }
-    else
-        $row = @mysql_fetch_assoc($result);
+    try {
+        $row = @mysqli_fetch_assoc($result);
+    } catch (Exception $e) {
+        $row = null;
+    }
 
     return $row;
 }
@@ -2140,12 +2243,14 @@ function sql_fetch_array($result)
 // 단, 결과 값은 스크립트(script) 실행부가 종료되면서 메모리에서 자동적으로 지워진다.
 function sql_free_result($result)
 {
-    if(!is_resource($result)) return;
+    if ($result instanceof G5_sql_rows) return $result->free();
+    if ( ! ($result instanceof mysqli_result)) return;
 
-    if(function_exists('mysqli_free_result') && G5_MYSQLI_USE)
-        return mysqli_free_result($result);
-    else
-        return mysql_free_result($result);
+    try {
+        @mysqli_free_result($result);
+    } catch (Throwable $e) {
+        // 이미 해제한 결과를 다시 넘겨도 PHP 8에서 중단되지 않게 한다.
+    }
 }
 
 
@@ -2177,19 +2282,14 @@ function sql_insert_id($link=null)
     if(!$link)
         $link = $g5['connect_db'];
 
-    if(function_exists('mysqli_insert_id') && G5_MYSQLI_USE)
-        return mysqli_insert_id($link);
-    else
-        return mysql_insert_id($link);
+    return mysqli_insert_id($link);
 }
 
 
 function sql_num_rows($result)
 {
-    if(function_exists('mysqli_num_rows') && G5_MYSQLI_USE)
-        return mysqli_num_rows($result);
-    else
-        return mysql_num_rows($result);
+    if ($result instanceof G5_sql_rows) return $result->count();
+    return mysqli_num_rows($result);
 }
 
 
@@ -2205,18 +2305,8 @@ function sql_field_names($table, $link=null)
     $sql = " select * from `$table` limit 1 ";
     $result = sql_query($sql, $link);
 
-    if(function_exists('mysqli_fetch_field') && G5_MYSQLI_USE) {
-        while($field = mysqli_fetch_field($result)) {
-            $columns[] = $field->name;
-        }
-    } else {
-        $i = 0;
-        $cnt = mysql_num_fields($result);
-        while($i < $cnt) {
-            $field = mysql_fetch_field($result, $i);
-            $columns[] = $field->name;
-            $i++;
-        }
+    while($field = mysqli_fetch_field($result)) {
+        $columns[] = $field->name;
     }
 
     return $columns;
@@ -2230,11 +2320,7 @@ function sql_error_info($link=null)
     if(!$link)
         $link = $g5['connect_db'];
 
-    if(function_exists('mysqli_error') && G5_MYSQLI_USE) {
-        return mysqli_errno($link) . ' : ' . mysqli_error($link);
-    } else {
-        return mysql_errno($link) . ' : ' . mysql_error($link);
-    }
+    return mysqli_errno($link) . ' : ' . mysqli_error($link);
 }
 
 
@@ -2588,16 +2674,15 @@ function get_token()
 }
 
 
-// POST로 넘어온 토큰의 HMAC 및 만료 시간 검증
-// 기본 만료: 7200초(2시간)
-function check_token($expire = 7200)
+// get_token() 값의 HMAC 및 만료 시간을 검증하고 오류 메시지를 반환한다. 통과하면 빈 문자열.
+// alert()를 쓸 수 없는 JSON 응답 엔드포인트에서 사용한다.
+function get_token_error($token, $expire = 7200)
 {
-    $token = isset($_POST['token']) ? $_POST['token'] : '';
+    $token = is_string($token) ? $token : '';
 
     $dot = strpos($token, '.');
-    if (!$token || $dot === false) {
-        alert('올바른 방법으로 이용해 주십시오.');
-        return false;
+    if ($token === '' || $dot === false) {
+        return '올바른 방법으로 이용해 주십시오.';
     }
 
     $time = (int)substr($token, 0, $dot);
@@ -2605,8 +2690,7 @@ function check_token($expire = 7200)
 
     // 만료 검증
     if (abs(time() - $time) > $expire) {
-        alert('토큰이 만료되었습니다. 페이지를 새로고침 해주십시오.');
-        return false;
+        return '토큰이 만료되었습니다. 페이지를 새로고침 해주십시오.';
     }
 
     // HMAC 검증
@@ -2614,8 +2698,21 @@ function check_token($expire = 7200)
     $secret = _get_token_secret();
     $expected = hash_hmac('sha256', $secret . '|csrf_token|' . $time, $key);
 
-    if ($hmac !== $expected) {
-        alert('올바른 방법으로 이용해 주십시오.');
+    if (!slow_equals($expected, $hmac)) {
+        return '올바른 방법으로 이용해 주십시오.';
+    }
+
+    return '';
+}
+
+
+// POST로 넘어온 토큰의 HMAC 및 만료 시간 검증
+// 기본 만료: 7200초(2시간)
+function check_token($expire = 7200)
+{
+    $error = get_token_error(isset($_POST['token']) ? $_POST['token'] : '', $expire);
+    if ($error !== '') {
+        alert($error);
         return false;
     }
 
@@ -2671,6 +2768,131 @@ function check_rate_limit($key, $max = 30, $window = 60)
     return $data['count'] <= $max;
 }
 
+// 본인인증 비밀번호 찾기 완료 상태의 유효 시간(초). (KVE-2026-3199)
+if (!defined('G5_CERT_FIND_TTL')) define('G5_CERT_FIND_TTL', 600);
+
+// 본인인증 비밀번호 찾기 결과로 찾은 회원을 세션에 기록한다. 인증 시각을 함께 남겨 만료를 판정한다.
+function g5_set_cert_find_member($mb_id)
+{
+    set_session('ss_cert_mb_id', $mb_id);
+    set_session('ss_cert_find_time', G5_SERVER_TIME);
+}
+
+// 본인인증 비밀번호 찾기 완료 상태와 재설정 토큰을 비운다.
+function g5_clear_cert_find()
+{
+    set_session('ss_cert_mb_id', '');
+    set_session('ss_cert_dupinfo', '');
+    set_session('ss_cert_find_time', '');
+    set_session('ss_password_reset_token', '');
+}
+
+// 최고관리자 계정은 본인인증 비밀번호 재설정 대상에서 제외한다.
+function g5_is_cert_find_excluded($mb_id)
+{
+    global $config;
+    $admin = isset($config['cf_admin']) ? (string)$config['cf_admin'] : '';
+    return $admin !== '' && strtolower(trim((string)$mb_id)) === strtolower(trim($admin));
+}
+
+// 유효한 본인인증 비밀번호 찾기 완료 세션의 회원 ID. 없거나 만료되었거나 제외 대상이면 상태를 비우고 빈 문자열을 반환한다.
+function g5_cert_find_member_id()
+{
+    $mb_id = get_session('ss_cert_mb_id');
+    $mb_id = is_string($mb_id) ? trim($mb_id) : '';
+    $time = (int)get_session('ss_cert_find_time');
+    if ($mb_id === '' || $time <= 0 || abs(G5_SERVER_TIME - $time) > G5_CERT_FIND_TTL || g5_is_cert_find_excluded($mb_id)) {
+        if ($mb_id !== '') g5_clear_cert_find();
+        return '';
+    }
+    return $mb_id;
+}
+
+// 비밀번호 재설정 폼에 넣을 1회용 토큰을 발급한다. 회원 ID와 발급 시각을 세션에 함께 저장한다.
+function g5_get_password_reset_token($mb_id)
+{
+    $token = bin2hex(get_random_token_string(32));
+    set_session('ss_password_reset_token', array('token' => $token, 'mb_id' => (string)$mb_id, 'time' => G5_SERVER_TIME));
+    return $token;
+}
+
+// 제출된 재설정 토큰을 검증한다. 결과와 관계없이 토큰은 한 번 쓰면 폐기한다.
+function g5_check_password_reset_token($mb_id, $token)
+{
+    $saved = get_session('ss_password_reset_token');
+    set_session('ss_password_reset_token', '');
+    if (!is_array($saved) || !isset($saved['token'], $saved['mb_id'], $saved['time'])) return false;
+    if (!is_string($token) || $token === '' || !is_string($saved['token']) || $saved['token'] === '') return false;
+    if ((string)$mb_id === '' || $saved['mb_id'] !== (string)$mb_id) return false;
+    if (abs(G5_SERVER_TIME - (int)$saved['time']) > G5_CERT_FIND_TTL) return false;
+    return slow_equals($saved['token'], $token);
+}
+
+// 화면에서 발급해 같은 회원의 처리 요청에서 한 번만 쓰는 용도별 토큰.
+// $bind에 회원 ID 등 대상 값을 묶어 다른 대상의 요청에 쓰지 못하게 한다. (KVE-2026-3201, KVE-2026-3202, KVE-2026-3203)
+function g5_get_form_token($name, $bind)
+{
+    $token = get_random_token_string(32);
+    set_session('ss_form_token_'.$name, array('token' => $token, 'bind' => (string)$bind, 'time' => G5_SERVER_TIME));
+    return $token;
+}
+
+// 제출된 용도별 토큰을 검증한다. 결과와 관계없이 한 번 쓰면 폐기한다.
+function g5_check_form_token($name, $bind, $token, $ttl = 1800)
+{
+    $key = 'ss_form_token_'.$name;
+    $saved = get_session($key);
+    set_session($key, '');
+    if (!is_array($saved) || !isset($saved['token'], $saved['bind'], $saved['time'])) return false;
+    if (!is_string($token) || $token === '' || !is_string($saved['token']) || $saved['token'] === '') return false;
+    if ((string)$bind === '' || $saved['bind'] !== (string)$bind) return false;
+    if (abs(G5_SERVER_TIME - (int)$saved['time']) > $ttl) return false;
+    return slow_equals($saved['token'], $token);
+}
+
+// 용도별 토큰을 폐기하지 않고 미리 확인한다. 입력값 검증 실패로 폼에 되돌아가도 같은 토큰으로
+// 다시 제출할 수 있게 하고, 실제 변경 직전에 g5_check_form_token()으로 소모한다. (KVE-2026-3252)
+function g5_peek_form_token($name, $bind, $token, $ttl = 1800)
+{
+    $saved = get_session('ss_form_token_'.$name);
+    if (!is_array($saved) || !isset($saved['token'], $saved['bind'], $saved['time'])) return false;
+    if (!is_string($token) || $token === '' || !is_string($saved['token']) || $saved['token'] === '') return false;
+    if ((string)$bind === '' || $saved['bind'] !== (string)$bind) return false;
+    if (abs(G5_SERVER_TIME - (int)$saved['time']) > $ttl) return false;
+    return slow_equals($saved['token'], $token);
+}
+
+// 회원정보 수정 화면에서 현재 비밀번호(소셜 회원은 소셜 재인증)를 확인한 회원과 시각을 남긴다. (KVE-2026-3252)
+function g5_set_member_reconfirm($mb_id)
+{
+    set_session('ss_member_reconfirm', array('mb_id' => (string)$mb_id, 'time' => G5_SERVER_TIME));
+}
+
+// 같은 회원이 $ttl초 안에 재확인을 통과했는지 확인한다. 비밀번호·이메일 변경에 쓴다. (KVE-2026-3252)
+function g5_check_member_reconfirm($mb_id, $ttl = 600)
+{
+    $saved = get_session('ss_member_reconfirm');
+    if (!is_array($saved) || !isset($saved['mb_id'], $saved['time'])) return false;
+    if ((string)$mb_id === '' || $saved['mb_id'] !== (string)$mb_id) return false;
+    $age = G5_SERVER_TIME - (int)$saved['time'];
+    return $age >= 0 && $age <= $ttl;
+}
+
+// MySQL 이름 잠금(GET_LOCK). MySQL 5.7 미만은 연결당 잠금을 하나만 유지하므로,
+// 다른 잠금을 얻는 함수(insert_point 등)를 부르기 전에 풀어야 한다.
+function g5_get_named_lock($name, $timeout = 5)
+{
+    $name = sql_escape_string(substr((string)$name, 0, 64));
+    $row = sql_fetch(" select get_lock('{$name}', ".(int)$timeout.") as got_lock ");
+    return !empty($row['got_lock']);
+}
+
+function g5_release_named_lock($name)
+{
+    $name = sql_escape_string(substr((string)$name, 0, 64));
+    sql_query(" do release_lock('{$name}') ", false);
+}
+
 /**
  * 이메일 미인증 회원의 메일주소 변경 페이지 접근 토큰을 생성한다.
  *
@@ -2688,6 +2910,121 @@ function get_email_cert_key($mb_id, $mb_datetime)
     $payload = 'email_cert|' . $mb_id . '|' . $mb_datetime;
 
     return hash_hmac('sha256', $payload, $key);
+}
+
+// 보안 메일은 요청 헤더가 아닌 운영자가 지정한 공개 URL만 사용한다.
+function g5_security_mail_base_url($domain = null)
+{
+    if ($domain === null) {
+        $domain = defined('G5_DOMAIN') ? G5_DOMAIN : '';
+    }
+    if (!is_string($domain) || $domain === '' || preg_match('/[\x00-\x20\x7f\\\\<>"\']/', $domain)) {
+        return false;
+    }
+    $parts = @parse_url($domain);
+    if (!$parts || empty($parts['scheme']) || !in_array(strtolower($parts['scheme']), array('http', 'https'), true)
+        || empty($parts['host']) || isset($parts['user']) || isset($parts['pass'])
+        || isset($parts['query']) || isset($parts['fragment'])) {
+        return false;
+    }
+    // 호스트에는 포트 구분용 IPv6 대괄호 외의 URL 구문을 허용하지 않는다.
+    $host = $parts['host'];
+    if ($host[0] === '[') {
+        if (substr($host, -1) !== ']' || !filter_var(substr($host, 1, -1), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) return false;
+    } elseif (!preg_match('/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9.])?$/i', $host)) {
+        return false;
+    }
+    if ($host[0] !== '[') {
+        if (strlen($host) > 254) return false;
+        $hostname = substr($host, -1) === '.' ? substr($host, 0, -1) : $host;
+        foreach (explode('.', $hostname) as $label) {
+            if (!preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i', $label)) return false;
+        }
+    }
+    if (isset($parts['port']) && ($parts['port'] < 1 || $parts['port'] > 65535)) return false;
+    if (isset($parts['path']) && (preg_match('/%(?:0[0-9a-f]|1[0-9a-f]|7f|2f|5c)/i', $parts['path'])
+        || preg_match('~(?:^|/)(?:\.|%2e){1,2}(?:/|$)~i', $parts['path']))) return false;
+
+    return rtrim($domain, '/');
+}
+
+function g5_require_security_mail_url()
+{
+    $url = g5_security_mail_base_url();
+    if ($url === false) {
+        error_log('[g5 security mail] Valid G5_DOMAIN is required.');
+        alert('메일 인증을 위한 사이트 주소가 설정되지 않았습니다. 사이트 관리자에게 문의해 주십시오.');
+    }
+    return $url;
+}
+
+// 발급 시각을 포함한 메일 인증용 일회용 토큰을 생성한다.
+function get_email_certify_token()
+{
+    return get_random_token_string(16) . '.' . G5_SERVER_TIME;
+}
+
+// 기존 형식 또는 폐기된 토큰은 회원가입 시각을 기준으로 한다.
+function get_email_certify_issued_at($stored_token, $mb_datetime)
+{
+    if (preg_match('/\.([0-9]{10})$/', $stored_token, $matches)) {
+        return (int) $matches[1];
+    }
+
+    return strtotime($mb_datetime);
+}
+
+/**
+ * 메일 인증 토큰의 일치 여부와 유효시간을 확인한다.
+ *
+ * 발급 시각이 없는 기존 토큰은 회원가입 시각을 기준으로 만료 여부를 확인한다.
+ *
+ * @param string $token
+ * @param string $stored_token
+ * @param string $mb_datetime
+ * @param int $valid_minutes
+ * @param int|null $now
+ * @return bool
+ */
+function is_valid_email_certify_token($token, $stored_token, $mb_datetime, $valid_minutes, $now = null)
+{
+    if (!$token || !$stored_token || !slow_equals((string) $stored_token, (string) $token)) {
+        return false;
+    }
+
+    $valid_minutes = (int) $valid_minutes;
+    if ($valid_minutes < 1) {
+        return true;
+    }
+
+    $issued_at = get_email_certify_issued_at($stored_token, $mb_datetime);
+
+    if (!$issued_at) {
+        return false;
+    }
+
+    $now = $now === null ? G5_SERVER_TIME : (int) $now;
+
+    return $issued_at + ($valid_minutes * 60) >= $now;
+}
+
+// 인증 완료·탈퇴·삭제 회원과 만료시간을 사용하지 않는 사이트는 제외한다.
+function is_expired_email_certify_member($mb, $now = null)
+{
+    global $config;
+
+    $valid_minutes = isset($config['cf_email_certify_minutes']) ? (int) $config['cf_email_certify_minutes'] : 60;
+    if (!$config['cf_use_email_certify'] || $valid_minutes < 1 || empty($mb['mb_id'])
+        || $mb['mb_id'] === $config['cf_admin'] || !empty($mb['mb_leave_date'])
+        || preg_match('/[1-9]/', $mb['mb_email_certify'])
+        || preg_match('#^[0-9]{8}.*삭제함#', $mb['mb_memo'])) {
+        return false;
+    }
+
+    $issued_at = get_email_certify_issued_at($mb['mb_email_certify2'], $mb['mb_datetime']);
+    $now = $now === null ? G5_SERVER_TIME : (int) $now;
+
+    return $issued_at > 0 && $issued_at + ($valid_minutes * 60) < $now;
 }
 
 /**
@@ -2891,11 +3228,7 @@ function sql_real_escape_string($str, $link=null)
     if(!$link)
         $link = $g5['connect_db'];
     
-    if(function_exists('mysqli_connect') && G5_MYSQLI_USE) {
-        return mysqli_real_escape_string($link, $str);
-    }
-
-    return mysql_real_escape_string($str, $link);
+    return mysqli_real_escape_string($link, $str);
 }
 
 function escape_trim($field)
@@ -3081,15 +3414,26 @@ function delete_editor_thumbnail($contents)
     for($i=0; $i<$matchs_cnt; $i++) {
         // 이미지 path 구함
         $imgurl = @parse_url($matchs[1][$i]);
-        // $srcfile = dirname(G5_PATH).$imgurl['path'];
-        $srcfile = (G5_PATH).$imgurl['path'];
+        if(empty($imgurl['path'])) continue;
+
+        // 하위 폴더에 설치한 경우 썸네일 생성(get_view_thumbnail)과 같은 방식으로 설치 폴더 경로를 제외
+        $data_path = $imgurl['path'];
+        if(strpos($data_path, '/'.G5_DATA_DIR.'/') != 0)
+            $data_path = preg_replace('/^\/.*\/'.G5_DATA_DIR.'/', '/'.G5_DATA_DIR, $data_path);
+
+        $srcfile = G5_PATH.$data_path;
         if(!preg_match('/(\.jpe?g|\.gif|\.png|\.webp)$/i', $srcfile)) continue;
         $filename = preg_replace("/\.[^\.]+$/i", "", basename($srcfile));
         $filepath = dirname($srcfile);
-        $files = glob($filepath.'/thumb-'.$filename.'*');
+        $thumb_prefix = $filepath.'/thumb-'.$filename.'_';
+
+        // 본문에 입력된 경로이므로 glob 특수문자를 일반 문자로 처리하고, 이 이미지의 썸네일(thumb-파일명_가로x세로.확장자)만 삭제
+        $files = glob(preg_replace('/[*?\[]/', '[$0]', $thumb_prefix).'*');
         if (is_array($files)) {
-            foreach($files as $filename)
-                unlink($filename);
+            foreach($files as $file) {
+                if(preg_match('/^[\d.]*x[\d.]*\.(jpe?g|gif|png|webp)$/i', substr($file, strlen($thumb_prefix))))
+                    unlink($file);
+            }
         }
     }
 
@@ -3242,6 +3586,90 @@ function add_javascript($javascript, $order=0)
         get_html_process_cls()->merge_javascript($javascript, $order);
 }
 
+// 로컬 정적 자산 URL에 파일 수정시간을 버전으로 추가
+function get_versioned_asset_url($url)
+{
+    if (!is_string($url) || $url === '' || !defined('G5_PATH') || G5_PATH === '') {
+        return $url;
+    }
+
+    $asset_url = preg_replace('/[?#].*$/', '', $url);
+    $g5_url = defined('G5_URL') ? rtrim(G5_URL, '/') : '';
+    $relative_path = '';
+
+    if ($g5_url !== '' && strpos($asset_url, $g5_url.'/') === 0) {
+        $relative_path = substr($asset_url, strlen($g5_url) + 1);
+    } else {
+        if (preg_match('#^[a-z][a-z0-9+.-]*://#i', $asset_url) || strpos($asset_url, '//') === 0 || substr($asset_url, 0, 1) !== '/') {
+            return $url;
+        }
+
+        $g5_url_path = $g5_url !== '' ? parse_url($g5_url, PHP_URL_PATH) : '';
+        $g5_url_path = rtrim((string) $g5_url_path, '/');
+
+        if ($g5_url_path !== '') {
+            if (strpos($asset_url, $g5_url_path.'/') !== 0) {
+                return $url;
+            }
+
+            $relative_path = substr($asset_url, strlen($g5_url_path) + 1);
+        } else {
+            $relative_path = ltrim($asset_url, '/');
+        }
+    }
+
+    $relative_path = str_replace('\\', '/', rawurldecode($relative_path));
+    if ($relative_path === '' || strpos($relative_path, "\0") !== false) {
+        return $url;
+    }
+
+    $root_path = @realpath(G5_PATH);
+    $file_path = @realpath(G5_PATH.'/'.$relative_path);
+    if ($root_path === false || $file_path === false || !is_file($file_path)) {
+        return $url;
+    }
+
+    $root_path = rtrim(str_replace('\\', '/', $root_path), '/');
+    $file_path = str_replace('\\', '/', $file_path);
+    if (strpos($file_path, $root_path.'/') !== 0) {
+        return $url;
+    }
+
+    $filetime = @filemtime($file_path);
+    if ($filetime === false) {
+        return $url;
+    }
+
+    $fragment = '';
+    $fragment_pos = strpos($url, '#');
+    if ($fragment_pos !== false) {
+        $fragment = substr($url, $fragment_pos);
+        $url = substr($url, 0, $fragment_pos);
+    }
+
+    if (preg_match('/([?&](?:amp;)?)ver=[^&#]*/i', $url)) {
+        $url = preg_replace('/([?&](?:amp;)?)ver=[^&#]*/i', '${1}ver='.$filetime, $url, 1);
+    } else {
+        $url .= (strpos($url, '?') === false ? '?' : '&').'ver='.$filetime;
+    }
+
+    return $url.$fragment;
+}
+
+function _callback_version_asset_url($matches)
+{
+    return $matches[1].get_versioned_asset_url($matches[2]).$matches[3];
+}
+
+function add_filetime_version_to_html($html)
+{
+    return preg_replace_callback(
+        '~(<(?:script|link)\b[^>]*\b(?:src|href)\s*=\s*[\'"])([^\'"]+?\.(?:js|css)(?:[?#][^\'"]*)?)([\'"])~i',
+        '_callback_version_asset_url',
+        $html
+    );
+}
+
 class html_process {
     protected static $id = '0';
     private static $instances = array();
@@ -3299,10 +3727,12 @@ class html_process {
         self::$is_end = 1;
 
         // 현재접속자 처리
+        // 접속자 수 집계만 하며 위치(lo_location)와 주소(lo_url)는 기록하지 않는다. (KVE-2026-3200)
+        // 테마의 head.sub.php가 값을 채워도 저장하지 않도록 여기서 비운다.
+        $g5['lo_location'] = '';
+        $g5['lo_url'] = '';
         $tmp_sql = " select count(*) as cnt from {$g5['login_table']} where lo_ip = '{$_SERVER['REMOTE_ADDR']}' ";
         $tmp_row = sql_fetch($tmp_sql);
-        $http_host = isset($_SERVER['HTTP_HOST']) ? $_SERVER['HTTP_HOST'] : $_SERVER['SERVER_NAME']; 
-        
         if (!isset($member['mb_id'])) {
             $member['mb_id'] = '';
         }
@@ -3343,7 +3773,7 @@ class html_process {
                 if(!trim($link[1]))
                     continue;
 
-                $link[1] = preg_replace('#\.css([\'\"]?>)$#i', '.css?ver='.G5_CSS_VER.'$1', $link[1]);
+                $link[1] = add_filetime_version_to_html($link[1]);
 
                 $stylesheet .= PHP_EOL.$link[1];
             }
@@ -3370,9 +3800,8 @@ class html_process {
             foreach($scripts as $js) {
                 if(!trim($js[1]))
                     continue;
-                
-                $add_version_str = (stripos($js[1], $http_host) !== false) ? '?ver='.G5_JS_VER : '';
-                $js[1] = preg_replace('#\.js([\'\"]?>)<\/script>$#i', '.js'.$add_version_str.'$1</script>', $js[1]);
+
+                $js[1] = add_filetime_version_to_html($js[1]);
 
                 $javascript .= $php_eol.$js[1];
                 $php_eol = PHP_EOL;
@@ -3528,21 +3957,6 @@ function insert_member_cert_history($mb_id, $name, $hp, $birth, $type)
         $g5['member_cert_history_table'] = G5_TABLE_PREFIX.'member_cert_history';
     }
     
-    // 멤버 본인인증 정보 변경 내역 테이블 없을 경우 생성
-    if(isset($g5['member_cert_history_table']) && !sql_query(" DESC {$g5['member_cert_history_table']} ", false)) {
-        sql_query(" CREATE TABLE IF NOT EXISTS `{$g5['member_cert_history_table']}` (
-                        `ch_id` int(11) NOT NULL auto_increment,
-                        `mb_id` varchar(20) NOT NULL DEFAULT '',
-                        `ch_name` varchar(255) NOT NULL DEFAULT '',
-                        `ch_hp` varchar(255) NOT NULL DEFAULT '',
-                        `ch_birth` varchar(255) NOT NULL DEFAULT '',
-                        `ch_type` varchar(20) NOT NULL DEFAULT '',
-                        `ch_datetime` datetime NOT NULL default '0000-00-00 00:00:00',
-                        PRIMARY KEY (`ch_id`),
-                        KEY `mb_id` (`mb_id`)
-                    ) ", true);
-    }
-
     $sql = " insert into {$g5['member_cert_history_table']}
                 set mb_id = '{$mb_id}',
                     ch_name = '{$name}',
@@ -3677,12 +4091,12 @@ function module_exec_check($exe, $type)
                 $error = $exe.'\n파일의 실행권한이 없습니다.\n\n'.basename($exe).' 파일에 실행권한을 부여해 주십시오.';
         } else {
             // 바이너리 파일인지
-            if($is_linux) {
-
-                if ( !function_exists('exec') ) {
-                    alert('exec 함수실행이 불가능하므로 사용할수 없습니다.');
-                }
-
+            if($is_linux && !function_exists('exec')) {
+                // 설정 화면을 종료하거나 이전 페이지로 이동시키지 않고 경고를 반환한다.
+                $error = $type === 'pp_cli'
+                    ? "서버에서 PHP exec 함수가 차단되어 NHN KCP 결제 모듈 (기본)을 사용할 수 없습니다.\n서버 관리자에게 exec 함수 허용을 요청하거나, 서비스 인증서와 개인키를 설정한 뒤 KCP REST API를 선택해 주세요."
+                    : '서버에서 PHP exec 함수가 차단되어 인증 모듈을 사용할 수 없습니다. 서버 관리자에게 exec 함수 허용을 요청해 주세요.';
+            } else if($is_linux) {
                 $search = false;
                 $isbinary = true;
                 $executable = true;
@@ -3715,22 +4129,6 @@ function module_exec_check($exe, $type)
                         $out_cnt = count($out);
                         for($i=0; $i<$out_cnt; $i++) {
                             if(strpos($out[$i], 'CLIENT') !== false) {
-                                $search = true;
-                                break;
-                            }
-                        }
-                        break;
-                    case 'okname':
-                        exec($exe.' D 2>&1', $out, $return_var);
-
-                        if($return_var == 139) {
-                            $isbinary = false;
-                            break;
-                        }
-
-                        $out_cnt = count($out);
-                        for($i=0; $i<$out_cnt; $i++) {
-                            if(strpos(strtolower($out[$i]), 'ret code') !== false) {
                                 $search = true;
                                 break;
                             }
@@ -3929,6 +4327,50 @@ function conv_unescape_nl($str)
     return str_replace($search, $replace, $str);
 }
 
+// 자진 탈퇴와 메일 미인증 만료 정리에서 동일한 탈퇴 처리를 사용한다.
+function g5_leave_member($mb_id, $expired_email_only = false)
+{
+    global $config, $g5;
+
+    $mb = get_member($mb_id);
+    if (empty($mb['mb_id']) || $mb['mb_id'] === $config['cf_admin'] || !empty($mb['mb_leave_date'])
+        || preg_match('#^[0-9]{8}.*삭제함#', $mb['mb_memo'])) {
+        return false;
+    }
+
+    $condition = '';
+    if ($expired_email_only) {
+        if (!is_expired_email_certify_member($mb)) {
+            return false;
+        }
+
+        // 조회 이후 인증 완료·재발송·회원정보 변경이 있었다면 탈퇴시키지 않는다.
+        foreach (array('mb_email_certify', 'mb_email_certify2', 'mb_datetime', 'mb_email') as $field) {
+            $condition .= " and {$field} = '".sql_real_escape_string($mb[$field])."'";
+        }
+    }
+
+    $date = date('Ymd', G5_SERVER_TIME);
+    $memo = $date . ($expired_email_only ? ' 메일 미인증 만료로 탈퇴함' : ' 탈퇴함') . "\n";
+    $esc_mb_id = sql_real_escape_string($mb['mb_id']);
+    $sql = " update {$g5['member_table']}
+                set mb_leave_date = '{$date}',
+                    mb_memo = CONCAT('".sql_real_escape_string($memo)."', IFNULL(mb_memo, '')),
+                    mb_certify = '', mb_adult = 0, mb_dupinfo = '',
+                    mb_email_certify2 = '', mb_lost_certify = ''
+              where mb_id = '{$esc_mb_id}' and mb_leave_date = '' {$condition} ";
+    if (!sql_query($sql) || get_sql_affected_rows() < 1) {
+        return false;
+    }
+
+    run_event('member_leave', $mb);
+    if (function_exists('social_member_link_delete')) {
+        social_member_link_delete($mb['mb_id']);
+    }
+
+    return true;
+}
+
 // 회원 삭제
 function member_delete($mb_id)
 {
@@ -4003,6 +4445,87 @@ function get_safe_filename($name)
     $name = preg_replace($pattern, '', $name);
 
     return $name;
+}
+
+// 브라우저에서 실행될 수 있는 첨부 확장자를 저장 전에 거부한다.
+function is_disallowed_active_filename($filename)
+{
+    if (!is_string($filename)) return true;
+    if (preg_match('/[\x00-\x1f\x7f]/', $filename)) return true;
+    $filename = basename(str_replace('\\', '/', $filename));
+    $filename = rtrim($filename, ' .');
+    // 다중 확장자 및 Windows 대체 데이터 스트림 표기도 차단한다.
+    return (bool) preg_match('/\.(?:svgz?|xhtml|xht|xml|xsl|xslt|mht|mhtml|htc)(?:[. :]|$)/i', $filename);
+}
+
+// 관리자 화면의 이미지 슬롯 업로드를 검사하고, 허용된 이미지면 확장자를 돌려준다(아니면 빈 문자열).
+// FAQ·내용·이벤트·배너·로고 이미지는 확장자 없는 이름으로 data/에 저장되어 웹 서버가 Content-Type을 붙이지 않으므로,
+// 파일 앞부분이 실제 이미지 서명인지와 브라우저·PHP가 실행할 수 있는 태그가 없는지를 함께 확인한다. (KVE-2026-3495)
+function get_admin_upload_image_ext($tmp_file)
+{
+    if (!is_string($tmp_file) || $tmp_file === '' || !@is_file($tmp_file) || @filesize($tmp_file) < 12) {
+        return '';
+    }
+
+    $size = @getimagesize($tmp_file);
+    if (!is_array($size) || empty($size[2])) {
+        return '';
+    }
+
+    // 기존 배너·쿠폰 이미지가 BMP를 받아 왔으므로 호환을 위해 BMP도 허용한다.
+    $allowed = array(IMAGETYPE_GIF => 'gif', IMAGETYPE_JPEG => 'jpg', IMAGETYPE_PNG => 'png', IMAGETYPE_BMP => 'bmp');
+    if (defined('IMAGETYPE_WEBP')) {
+        $allowed[IMAGETYPE_WEBP] = 'webp';
+    }
+    if (!isset($allowed[$size[2]])) {
+        return '';
+    }
+
+    $head = @file_get_contents($tmp_file, false, null, 0, 8192);
+    if (!is_string($head) || strlen($head) < 12) {
+        return '';
+    }
+
+    // getimagesize()와 별개로 파일 첫 바이트가 형식 서명과 일치해야 브라우저가 문서로 해석하지 않는다.
+    $signatures = array(
+        'gif' => '/^GIF8[79]a/',
+        'jpg' => '/^\xFF\xD8\xFF/',
+        'png' => '/^\x89PNG\r\n\x1A\n/',
+        'bmp' => '/^BM/',
+        'webp' => '/^RIFF.{4}WEBP/s',
+    );
+    $ext = $allowed[$size[2]];
+    if (!preg_match($signatures[$ext], $head)) {
+        return '';
+    }
+
+    // 이미지 헤더 안팎에 문서·스크립트 태그를 섞은 파일(폴리글랏)도 거부한다.
+    // 압축된 이미지 자료에서 우연히 나올 수 있는 두 글자 '<?'는 오탐이 잦아 검사하지 않는다.
+    if (preg_match('/<\?php|<\?=|<script|<html|<body|<svg|<iframe|<!doctype|<\?xml-stylesheet/i', $head)) {
+        return '';
+    }
+
+    return $ext;
+}
+
+// 기존 스킨 및 플러그인과의 호환을 위한 SVG 검사 함수
+function is_disallowed_svg_filename($filename)
+{
+    if (!is_string($filename) || $filename === '') {
+        return false;
+    }
+
+    $filename = str_replace(array("\0", '\\'), array('', '/'), $filename);
+    $filename = basename($filename);
+    $filename = rtrim($filename, " .\t\n\r\0\x0B");
+
+    if ($filename === '') {
+        return false;
+    }
+
+    $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+
+    return in_array($extension, array('svg', 'svgz'), true);
 }
 
 // 파일명 치환
@@ -4080,21 +4603,6 @@ function login_password_check($mb, $pass, $hash)
     if(!$mb_id)
         return false;
 
-    if(G5_STRING_ENCRYPT_FUNCTION === 'create_hash' && (strlen($hash) === G5_MYSQL_PASSWORD_LENGTH || strlen($hash) === 16)) {
-        if( sql_password($pass) === $hash ){
-
-            if( ! isset($mb['mb_password2']) ){
-                $sql = "ALTER TABLE `{$g5['member_table']}` ADD `mb_password2` varchar(255) NOT NULL default '' AFTER `mb_password`";
-                sql_query($sql);
-            }
-            
-            $new_password = create_hash($pass);
-            $sql = " update {$g5['member_table']} set mb_password = '$new_password', mb_password2 = '$hash' where mb_id = '$mb_id' ";
-            sql_query($sql);
-            return true;
-        }
-    }
-
     return check_password($pass, $hash);
 }
 
@@ -4103,6 +4611,29 @@ function safe_filter_url_host($url) {
     $regex = run_replace('safe_filter_url_regex', '\\', $url);
 
     return $regex ? preg_replace('#'. preg_quote($regex, '#') .'#iu', '', $url) : '';
+}
+
+// 브라우저가 해석할 URL과 parse_url() 결과가 어긋나는 절대 URL인지 확인한다. (KVE-2026-3246)
+// 상대 경로(/bbs/..., ./..., board.php?...)는 대상이 아니다. 브라우저처럼 탭·개행을 지우고
+// 앞쪽 제어문자·공백을 무시하며 역슬래시를 슬래시로 본 값이 프로토콜 상대(//) 또는 scheme:으로
+// 시작하는데 호스트가 없거나, 포트가 숫자 5자리 이하가 아니거나, 호스트가 parse_url() 결과와 다르면 참이다.
+function g5_is_malformed_url_host($url, $p)
+{
+    $s = preg_replace('/[\t\r\n]+/', '', (string)$url);
+    $s = str_replace('\\', '/', ltrim($s, "\x00..\x20"));
+    if (!preg_match('#^[a-z][a-z0-9+.\-]*:#i', $s) && substr($s, 0, 2) !== '//') return false;
+    if (!is_array($p) || !isset($p['host']) || $p['host'] === '') return true;
+    if (!preg_match('#^(?:[a-z][a-z0-9+.\-]*:)?//([^/?\#]*)#i', $s, $m)) return true;
+    $authority = $m[1];
+    $at = strrpos($authority, '@');
+    if ($at !== false) $authority = substr($authority, $at + 1);
+    $colon = strrpos($authority, ':');
+    $bracket = strrpos($authority, ']');
+    if ($colon !== false && ($bracket === false || $colon > $bracket)) {
+        if (!preg_match('/^[0-9]{0,5}$/', substr($authority, $colon + 1))) return true;
+        $authority = substr($authority, 0, $colon);
+    }
+    return strtolower($authority) !== strtolower($p['host']);
 }
 
 // 동일한 host url 인지
@@ -4131,6 +4662,12 @@ function check_url_host($url, $msg='', $return_url=G5_URL, $is_redirect=false)
     $p = @parse_url(trim(str_replace('\\', '', $url)));
     $host = preg_replace('/:[0-9]+$/', '', $_SERVER['HTTP_HOST']);
     $is_host_check = false;
+
+    // parse_url()이 해석하지 못한 값(예: 0을 채운 6자리 이상 포트)은 브라우저가 외부 주소로 이동할 수 있으므로 거부한다. (KVE-2026-3246)
+    if (!is_array($p)) {
+        $p = array();
+        $is_host_check = true;
+    }
     
     // url을 urlencode 를 2번이상하면 parse_url 에서 scheme와 host 값을 가져올수 없는 취약점이 존재함
     if ( $is_redirect && !isset($p['host']) && urldecode($url) != $url ){
@@ -4143,6 +4680,10 @@ function check_url_host($url, $msg='', $return_url=G5_URL, $is_redirect=false)
 
         if( urldecode($url) == $url ){
             $p = @parse_url($url);
+            if (!is_array($p)) {
+                $p = array();
+                $is_host_check = true;
+            }
         } else {
             $is_host_check = true;
         }
@@ -4170,9 +4711,19 @@ function check_url_host($url, $msg='', $return_url=G5_URL, $is_redirect=false)
         }
     }
 
+    if (!$is_host_check && g5_is_malformed_url_host($url, $p)) {
+        $is_host_check = true;
+    }
+
+    // 디코드한 주소에 제어문자(C0·DEL)가 있으면 거부한다. 브라우저는 앞쪽 제어문자를 무시해 "\x01//외부"를
+    // 외부 주소로 해석하지만 parse_url()은 호스트를 찾지 못한다. 역슬래시와 섞은 형태도 막는다. (KVE-2026-3383)
+    if (!$is_host_check && preg_match('/[\x00-\x1F\x7F]/', $url)) {
+        $is_host_check = true;
+    }
+
     if ((isset($p['scheme']) && $p['scheme']) || (isset($p['host']) && $p['host']) || $is_host_check) {
         //if ($p['host'].(isset($p['port']) ? ':'.$p['port'] : '') != $_SERVER['HTTP_HOST']) {
-        if (run_replace('check_same_url_host', (($p['host'] != $host) || $is_host_check), $p, $host, $is_host_check, $return_url, $is_redirect)) {
+        if (run_replace('check_same_url_host', (((isset($p['host']) ? $p['host'] : '') != $host) || $is_host_check), $p, $host, $is_host_check, $return_url, $is_redirect)) {
             $js_replace = array('\\' => '\\\\', '"' => '\\"', "'" => '\\u0027', '/' => '\\/', "\r" => '\\r', "\n" => '\\n', "\t" => '\\t', '<' => '\\u003C', '>' => '\\u003E', '&' => '\\u0026', "\xE2\x80\xA8" => '\\u2028', "\xE2\x80\xA9" => '\\u2029');
             $js_return_url = function_exists('get_js_safe_string') ? get_js_safe_string($return_url) : '"'.strtr((string)$return_url, $js_replace).'"';
             $html_return_url = htmlspecialchars($return_url, ENT_QUOTES);
@@ -4386,6 +4937,83 @@ function check_vaild_callback($callback){
    }
 }
 
+// KVE-2026-3787: 폼메일 수신자 암호문. 고정 키 덧셈 방식(str_encrypt)은 평문을 아는 암호문 하나로
+// 키가 드러나므로, 서버 비밀키에서 나눈 키로 AES-256-CBC(무작위 IV) 암호화 후 HMAC-SHA256으로 인증한다.
+// $type은 'm'(회원 아이디) 또는 'e'(비회원 이메일). 비밀키나 openssl이 없으면 만들지 않는다.
+function g5_formmail_recipient_keys()
+{
+    $secret = (defined('G5_TOKEN_ENCRYPTION_KEY') && G5_TOKEN_ENCRYPTION_KEY) ? G5_TOKEN_ENCRYPTION_KEY
+        : ((defined('G5_MYSQL_PASSWORD') && G5_MYSQL_PASSWORD) ? G5_MYSQL_PASSWORD : '');
+    if ($secret === '' || !function_exists('openssl_encrypt') || !function_exists('random_bytes')) {
+        return false;
+    }
+    return array(
+        hash_hmac('sha256', 'g5_formmail_recipient_enc', $secret, true),
+        hash_hmac('sha256', 'g5_formmail_recipient_mac', $secret, true),
+    );
+}
+
+function g5_formmail_recipient_encode($type, $value)
+{
+    $keys = g5_formmail_recipient_keys();
+    if (!$keys || !in_array($type, array('m', 'e'), true) || !is_string($value) || $value === '') {
+        return '';
+    }
+    try {
+        $iv = random_bytes(16);
+    } catch (Exception $e) {
+        return '';
+    }
+    $cipher = openssl_encrypt($type . ':' . $value, 'aes-256-cbc', $keys[0], OPENSSL_RAW_DATA, $iv);
+    if ($cipher === false) {
+        return '';
+    }
+    $mac = hash_hmac('sha256', $iv . $cipher, $keys[1], true);
+    return rtrim(strtr(base64_encode($iv . $mac . $cipher), '+/', '-_'), '=');
+}
+
+// 인증에 성공하면 array(type, value), 아니면 false
+function g5_formmail_recipient_decode($token)
+{
+    $keys = g5_formmail_recipient_keys();
+    if (!$keys || !is_string($token) || $token === '' || strlen($token) > 1024 || !preg_match('/\A[A-Za-z0-9_-]+\z/', $token)) {
+        return false;
+    }
+    $raw = base64_decode(strtr($token, '-_', '+/'), true);
+    if ($raw === false || strlen($raw) < 64 || (strlen($raw) - 48) % 16 !== 0) {
+        return false;
+    }
+    $iv = substr($raw, 0, 16);
+    $mac = substr($raw, 16, 32);
+    $cipher = substr($raw, 48);
+    if (!hash_equals(hash_hmac('sha256', $iv . $cipher, $keys[1], true), $mac)) {
+        return false;
+    }
+    $plain = openssl_decrypt($cipher, 'aes-256-cbc', $keys[0], OPENSSL_RAW_DATA, $iv);
+    if (!is_string($plain) || !preg_match('/\A([me]):(.+)\z/s', $plain, $m)) {
+        return false;
+    }
+    return array($m[1], $m[2]);
+}
+
+// 폼메일 수신 회원을 확인한다. 보낼 수 있으면 회원 정보, 아니면 오류 문구.
+function g5_formmail_recipient_member($mb_id)
+{
+    global $is_admin;
+
+    $mb = get_member($mb_id);
+    if (empty($mb['mb_id'])) {
+        return '회원정보가 존재하지 않습니다.\\n\\n탈퇴한 회원일 수 있습니다.';
+    }
+    if ($is_admin != 'super' && (!$mb['mb_open'] || $mb['mb_leave_date'] || $mb['mb_intercept_date'])) {
+        return '정보공개를 하지 않았거나 메일을 받을 수 없는 회원입니다.';
+    }
+    if (!get_email_address($mb['mb_email'])) {
+        return '이메일이 올바르지 않습니다.';
+    }
+    return $mb;
+}
+
 // 문자열 암복호화
 class str_encrypt
 {
@@ -4448,14 +5076,32 @@ function get_sql_affected_rows($link=null)
         $link = $g5['connect_db'];
     }
 
-    if (function_exists('mysqli_affected_rows') && G5_MYSQLI_USE) {
-        return @mysqli_affected_rows($link);
-    } else {
-        return @mysql_affected_rows($link);
-    }
+    return @mysqli_affected_rows($link);
 }
 
-// 불법접근을 막도록 토큰을 생성하면서 토큰값을 리턴
+// 비회원의 기존 비밀번호 확인 이력을 게시판과 게시물에 결합한다.
+function g5_write_edit_auth_key($bo_table, $wr_id)
+{
+    return 'ss_write_edit_'.hash('sha256', $bo_table.':'.(int)$wr_id);
+}
+
+function g5_grant_write_edit_auth($bo_table, $write)
+{
+    set_session(g5_write_edit_auth_key($bo_table, $write['wr_id']), array(
+        'expires' => G5_SERVER_TIME + 1800,
+        'password' => hash('sha256', $write['wr_password'])
+    ));
+}
+
+function g5_has_write_edit_auth($bo_table, $write)
+{
+    $auth = get_session(g5_write_edit_auth_key($bo_table, $write['wr_id']));
+    return empty($write['mb_id']) && is_array($auth) && isset($auth['expires'], $auth['password'])
+        && $auth['expires'] >= G5_SERVER_TIME
+        && slow_equals(hash('sha256', $write['wr_password']), $auth['password']);
+}
+
+// 글쓰기 요청의 CSRF 토큰을 발급한다. 수정 권한은 별도로 확인한다.
 function get_write_token($bo_table)
 {
     $token = get_random_token_string(16);
@@ -4474,7 +5120,8 @@ function check_write_token($bo_table)
     $token = get_session('ss_write_'.$bo_table.'_token');
     set_session('ss_write_'.$bo_table.'_token', '');
 
-    if(!$token || !$_REQUEST['token'] || $token != $_REQUEST['token'])
+    if (!is_string($token) || !$token || !isset($_POST['token']) || !is_string($_POST['token'])
+        || !slow_equals($token, $_POST['token']))
         alert('올바른 방법으로 이용해 주십시오.', G5_URL);
 
     return true;
@@ -4665,6 +5312,9 @@ function g5_check_data_htaccess($data_path='')
 Order allow,deny
 Deny from all
 </FilesMatch>
+<IfModule mod_headers.c>
+Header set X-Content-Type-Options "nosniff"
+</IfModule>
 RedirectMatch 403 /session/.*
 EOD;
 
@@ -4772,14 +5422,107 @@ function is_include_path_check($path='', $is_input='')
     return true;
 }
 
-function is_inicis_url_return($url){
-    $url_data = parse_url($url);
-
+function is_inicis_url_return($url, $allowed_hosts=null){
     // KG 이니시스 url이 맞는지 체크하여 맞으면 url을 리턴하고 틀리면 '' 빈값을 리턴합니다.
-    if (isset($url_data['host']) && preg_match('#\.inicis\.com$#i', $url_data['host'])) {
-        return $url;
+    // https만 허용하고 포트·사용자 정보가 있는 주소는 거부합니다. $allowed_hosts를 주면 호스트가 그중 하나와 정확히 같아야 합니다.
+    if (!is_string($url) || $url === '' || preg_match('/[\x00-\x20\x7f\\\\]/', $url)) {
+        return '';
+    }
+    $url_data = @parse_url($url);
+    if (!is_array($url_data) || !isset($url_data['scheme'], $url_data['host']) || strtolower($url_data['scheme']) !== 'https') {
+        return '';
+    }
+    if (isset($url_data['port']) || isset($url_data['user']) || isset($url_data['pass'])) {
+        return '';
+    }
+    $host = strtolower($url_data['host']);
+    if (is_array($allowed_hosts)) {
+        if (!in_array($host, array_map('strtolower', $allowed_hosts), true)) {
+            return '';
+        }
+    } else if (!preg_match('#^(?:[a-z0-9-]+\.)+inicis\.com$#', $host)) {
+        return '';
+    }
+    // parse_url이 다르게 해석할 수 있는 주소를 막기 위해 원문이 https://호스트/ 로 시작하는지 다시 확인합니다.
+    if (strcasecmp($url, 'https://'.$host) !== 0 && stripos($url, 'https://'.$host.'/') !== 0) {
+        return '';
+    }
+    return $url;
+}
+
+// 서버 간 HTTPS 통신에 쓸 CA 묶음 파일. 서버 설정 상수(G5_TLS_CA_FILE)로만 지정하며 요청 값은 쓰지 않습니다.
+function g5_tls_ca_file()
+{
+    if (defined('G5_TLS_CA_FILE') && is_string(G5_TLS_CA_FILE) && G5_TLS_CA_FILE !== '' && is_file(G5_TLS_CA_FILE) && is_readable(G5_TLS_CA_FILE)) {
+        return G5_TLS_CA_FILE;
     }
     return '';
+}
+
+// cURL 요청에 서버 인증서·호스트명 검증을 켭니다. 검증 실패 시 검증을 끄고 다시 시도하지 않습니다.
+function g5_curl_tls_verify($ch)
+{
+    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
+    $ca_file = g5_tls_ca_file();
+    if ($ca_file !== '') {
+        curl_setopt($ch, CURLOPT_CAINFO, $ca_file);
+    }
+    return $ch;
+}
+
+// fsockopen/stream_socket_client('ssl://') 연결에 쓸 인증서·호스트명 검증 컨텍스트 옵션
+function g5_stream_tls_context_options($host)
+{
+    $ssl = array(
+        'verify_peer' => true,
+        'verify_peer_name' => true,
+        'allow_self_signed' => false,
+        'peer_name' => (string) $host,
+        'SNI_enabled' => true,
+    );
+    $ca_file = g5_tls_ca_file();
+    if (version_compare(PHP_VERSION, '5.6.0', '<')) {
+        // PHP 5.6 미만은 기본 CA와 호스트명 검사가 없으므로 CA 파일과 CN_match를 직접 지정합니다.
+        if ($ca_file === '' && ini_get('curl.cainfo')) {
+            $ca_file = (string) ini_get('curl.cainfo');
+        }
+        $ssl['CN_match'] = (string) $host;
+        $ssl['SNI_server_name'] = (string) $host;
+    }
+    if ($ca_file !== '') {
+        $ssl['cafile'] = $ca_file;
+    }
+    return array('ssl' => $ssl);
+}
+
+// 인증서를 검증하는 HTTPS POST. 전송 오류·HTTP 2xx가 아닌 응답이면 false를 반환합니다.
+function g5_tls_http_post($url, $body, $headers=array(), $connect_timeout=10, $timeout=30)
+{
+    if (!function_exists('curl_init') || !is_string($url) || stripos($url, 'https://') !== 0) {
+        return false;
+    }
+    $ch = curl_init();
+    curl_setopt($ch, CURLOPT_URL, $url);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, (int) $connect_timeout);
+    curl_setopt($ch, CURLOPT_TIMEOUT, (int) $timeout);
+    curl_setopt($ch, CURLOPT_POST, 1);
+    curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+    curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+    curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
+    if (defined('CURLOPT_PROTOCOLS') && defined('CURLPROTO_HTTPS')) {
+        curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);
+    }
+    g5_curl_tls_verify($ch);
+    $response = curl_exec($ch);
+    $errno = curl_errno($ch);
+    $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    if ($response === false || $errno || $status < 200 || $status > 299) {
+        return false;
+    }
+    return (string) $response;
 }
 
 function check_auth_session_token($str=''){
@@ -4852,6 +5595,33 @@ function get_random_token_string($length=6)
 
 function filter_input_include_path($path){
     return str_replace('//', '/', strip_tags($path));
+}
+
+// 콘텐츠 상단/하단 include 대상이 템플릿 파일인지 실행 직전 재확인한다.
+// 승인 확장자만 허용하고, 업로드가 저장되는 data 디렉터리로 귀결되는 경로는 거부한다.
+function is_content_include_allowed($path){
+    if( !is_string($path) || $path === '' ){
+        return false;
+    }
+
+    $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+    if( !in_array($ext, array('php', 'htm', 'html')) ){
+        return false;
+    }
+
+    $real = @realpath($path);
+    if( $real !== false && defined('G5_DATA_PATH') ){
+        $data_real = @realpath(G5_DATA_PATH);
+        if( $data_real !== false ){
+            $real_norm = str_replace('\\', '/', $real);
+            $data_norm = rtrim(str_replace('\\', '/', $data_real), '/').'/';
+            if( strpos($real_norm, $data_norm) === 0 ){
+                return false;
+            }
+        }
+    }
+
+    return true;
 }
 
 function option_array_checked($option, $arr=array()){

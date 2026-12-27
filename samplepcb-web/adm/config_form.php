@@ -10,442 +10,14 @@ if ($is_admin != 'super') {
 
 // https://github.com/gnuboard/gnuboard5/issues/296 이슈처리
 $sql = " select * from {$g5['config_table']} limit 1";
-$config = sql_fetch($sql);
+$config = g5_remove_unsupported_cert_config(sql_fetch($sql));
+require_once G5_LIB_PATH.'/abuse_rate.lib.php';
+$password_lost_policy = g5_password_lost_rate_policy();
+if ($password_lost_policy === false) $password_lost_policy = g5_password_lost_rate_defaults();
 
-if (!isset($config['cf_add_script'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_add_script` TEXT NOT NULL AFTER `cf_admin_email_name` ",
-        true
-    );
+if (!isset($config['cf_email_certify_minutes'])) {
+    alert('DB 업그레이드가 필요합니다.', G5_ADMIN_URL . '/dbupgrade.php');
 }
-
-if (!isset($config['cf_mobile_new_skin'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_mobile_new_skin` VARCHAR(255) NOT NULL AFTER `cf_memo_send_point`,
-                    ADD `cf_mobile_search_skin` VARCHAR(255) NOT NULL AFTER `cf_mobile_new_skin`,
-                    ADD `cf_mobile_connect_skin` VARCHAR(255) NOT NULL AFTER `cf_mobile_search_skin`,
-                    ADD `cf_mobile_member_skin` VARCHAR(255) NOT NULL AFTER `cf_mobile_connect_skin` ",
-        true
-    );
-}
-
-if (isset($config['cf_gcaptcha_mp3'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    CHANGE `cf_gcaptcha_mp3` `cf_captcha_mp3` VARCHAR(255) NOT NULL DEFAULT '' ",
-        true
-    );
-} elseif (!isset($config['cf_captcha_mp3'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_captcha_mp3` VARCHAR(255) NOT NULL DEFAULT '' AFTER `cf_mobile_member_skin` ",
-        true
-    );
-}
-
-if (!isset($config['cf_editor'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_editor` VARCHAR(255) NOT NULL DEFAULT '' AFTER `cf_captcha_mp3` ",
-        true
-    );
-}
-
-if (!isset($config['cf_googl_shorturl_apikey'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_googl_shorturl_apikey` VARCHAR(255) NOT NULL DEFAULT '' AFTER `cf_captcha_mp3` ",
-        true
-    );
-}
-
-if (!isset($config['cf_mobile_pages'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_mobile_pages` INT(11) NOT NULL DEFAULT '0' AFTER `cf_write_pages` ",
-        true
-    );
-    sql_query(" UPDATE `{$g5['config_table']}` SET cf_mobile_pages = '5' ", true);
-}
-
-if (!isset($config['cf_facebook_appid'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_facebook_appid` VARCHAR(255) NOT NULL AFTER `cf_googl_shorturl_apikey`,
-                    ADD `cf_facebook_secret` VARCHAR(255) NOT NULL AFTER `cf_facebook_appid`,
-                    ADD `cf_twitter_key` VARCHAR(255) NOT NULL AFTER `cf_facebook_secret`,
-                    ADD `cf_twitter_secret` VARCHAR(255) NOT NULL AFTER `cf_twitter_key` ",
-        true
-    );
-}
-
-// uniqid 테이블이 없을 경우 생성
-if (!sql_query(" DESC {$g5['uniqid_table']} ", false)) {
-    sql_query(
-        " CREATE TABLE IF NOT EXISTS `{$g5['uniqid_table']}` (
-                  `uq_id` bigint(20) unsigned NOT NULL,
-                  `uq_ip` varchar(255) NOT NULL,
-                  PRIMARY KEY (`uq_id`)
-                ) ",
-        false
-    );
-}
-
-if (!sql_query(" SELECT uq_ip from {$g5['uniqid_table']} limit 1 ", false)) {
-    sql_query(" ALTER TABLE {$g5['uniqid_table']} ADD `uq_ip` VARCHAR(255) NOT NULL ");
-}
-
-// 임시저장 테이블이 없을 경우 생성
-if (!sql_query(" DESC {$g5['autosave_table']} ", false)) {
-    sql_query(
-        " CREATE TABLE IF NOT EXISTS `{$g5['autosave_table']}` (
-                  `as_id` int(11) NOT NULL AUTO_INCREMENT,
-                  `mb_id` varchar(20) NOT NULL,
-                  `as_uid` bigint(20) unsigned NOT NULL,
-                  `as_subject` varchar(255) NOT NULL,
-                  `as_content` text NOT NULL,
-                  `as_datetime` datetime NOT NULL,
-                  PRIMARY KEY (`as_id`),
-                  UNIQUE KEY `as_uid` (`as_uid`),
-                  KEY `mb_id` (`mb_id`)
-                ) ",
-        false
-    );
-}
-
-if (!isset($config['cf_admin_email'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_admin_email` VARCHAR(255) NOT NULL AFTER `cf_admin` ",
-        true
-    );
-}
-
-if (!isset($config['cf_admin_email_name'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_admin_email_name` VARCHAR(255) NOT NULL AFTER `cf_admin_email` ",
-        true
-    );
-}
-
-if (!isset($config['cf_cert_use'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_cert_use` TINYINT(4) NOT NULL DEFAULT '0' AFTER `cf_editor`,
-                    ADD `cf_cert_ipin` VARCHAR(255) NOT NULL DEFAULT '' AFTER `cf_cert_use`,
-                    ADD `cf_cert_hp` VARCHAR(255) NOT NULL DEFAULT '' AFTER `cf_cert_ipin`,
-                    ADD `cf_cert_kcb_cd` VARCHAR(255) NOT NULL DEFAULT '' AFTER `cf_cert_hp`,
-                    ADD `cf_cert_kcp_cd` VARCHAR(255) NOT NULL DEFAULT '' AFTER `cf_cert_kcb_cd`,
-                    ADD `cf_cert_limit` INT(11) NOT NULL DEFAULT '0' AFTER `cf_cert_kcp_cd` ",
-        true
-    );
-    sql_query(
-        " ALTER TABLE `{$g5['member_table']}`
-                    CHANGE `mb_hp_certify` `mb_certify` VARCHAR(20) NOT NULL DEFAULT '' ",
-        true
-    );
-    sql_query(" update {$g5['member_table']} set mb_certify = 'hp' where mb_certify = '1' ");
-    sql_query(" update {$g5['member_table']} set mb_certify = '' where mb_certify = '0' ");
-    sql_query(
-        " CREATE TABLE IF NOT EXISTS `{$g5['cert_history_table']}` (
-                  `cr_id` int(11) NOT NULL auto_increment,
-                  `mb_id` varchar(255) NOT NULL DEFAULT '',
-                  `cr_company` varchar(255) NOT NULL DEFAULT '',
-                  `cr_method` varchar(255) NOT NULL DEFAULT '',
-                  `cr_ip` varchar(255) NOT NULL DEFAULT '',
-                  `cr_date` date NOT NULL DEFAULT '0000-00-00',
-                  `cr_time` time NOT NULL DEFAULT '00:00:00',
-                  PRIMARY KEY (`cr_id`),
-                  KEY `mb_id` (`mb_id`)
-                )",
-        true
-    );
-}
-
-if (!isset($config['cf_analytics'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_analytics` TEXT NOT NULL AFTER `cf_intercept_ip` ",
-        true
-    );
-}
-
-if (!isset($config['cf_add_meta'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_add_meta` TEXT NOT NULL AFTER `cf_analytics` ",
-        true
-    );
-}
-
-if (!isset($config['cf_syndi_token'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_syndi_token` VARCHAR(255) NOT NULL AFTER `cf_add_meta` ",
-        true
-    );
-}
-
-if (!isset($config['cf_syndi_except'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_syndi_except` TEXT NOT NULL AFTER `cf_syndi_token` ",
-        true
-    );
-}
-
-if (!isset($config['cf_sms_use'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_sms_use` varchar(255) NOT NULL DEFAULT '' AFTER `cf_cert_limit`,
-                    ADD `cf_icode_id` varchar(255) NOT NULL DEFAULT '' AFTER `cf_sms_use`,
-                    ADD `cf_icode_pw` varchar(255) NOT NULL DEFAULT '' AFTER `cf_icode_id`,
-                    ADD `cf_icode_server_ip` varchar(255) NOT NULL DEFAULT '' AFTER `cf_icode_pw`,
-                    ADD `cf_icode_server_port` varchar(255) NOT NULL DEFAULT '' AFTER `cf_icode_server_ip` ",
-        true
-    );
-}
-
-if (!isset($config['cf_mobile_page_rows'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_mobile_page_rows` int(11) NOT NULL DEFAULT '0' AFTER `cf_page_rows` ",
-        true
-    );
-}
-
-if (!isset($config['cf_cert_req'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_cert_req` tinyint(4) NOT NULL DEFAULT '0' AFTER `cf_cert_limit` ",
-        true
-    );
-}
-
-if (!isset($config['cf_faq_skin'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_faq_skin` varchar(255) NOT NULL DEFAULT '' AFTER `cf_connect_skin`,
-                    ADD `cf_mobile_faq_skin` varchar(255) NOT NULL DEFAULT '' AFTER `cf_mobile_connect_skin` ",
-        true
-    );
-}
-
-// LG유플러스 본인확인 필드 추가
-if (!isset($config['cf_lg_mid'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_lg_mid` varchar(255) NOT NULL DEFAULT '' AFTER `cf_cert_kcp_cd`,
-                    ADD `cf_lg_mert_key` varchar(255) NOT NULL DEFAULT '' AFTER `cf_lg_mid` ",
-        true
-    );
-}
-
-if (!isset($config['cf_optimize_date'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_optimize_date` date NOT NULL default '0000-00-00' AFTER `cf_popular_del` ",
-        true
-    );
-}
-
-// 카카오톡링크 api 키
-if (!isset($config['cf_kakao_js_apikey'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_kakao_js_apikey` varchar(255) NOT NULL DEFAULT '' AFTER `cf_googl_shorturl_apikey` ",
-        true
-    );
-}
-
-// SMS 전송유형 필드 추가
-if (!isset($config['cf_sms_type'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_sms_type` varchar(10) NOT NULL DEFAULT '' AFTER `cf_sms_use` ",
-        true
-    );
-}
-
-// 접속자 정보 필드 추가
-if (!sql_query(" select vi_browser from {$g5['visit_table']} limit 1 ")) {
-    sql_query(
-        " ALTER TABLE `{$g5['visit_table']}`
-                    ADD `vi_browser` varchar(255) NOT NULL DEFAULT '' AFTER `vi_agent`,
-                    ADD `vi_os` varchar(255) NOT NULL DEFAULT '' AFTER `vi_browser`,
-                    ADD `vi_device` varchar(255) NOT NULL DEFAULT '' AFTER `vi_os` ",
-        true
-    );
-}
-
-//소셜 로그인 관련 필드 및 구글 리챕챠 필드 추가
-if (!isset($config['cf_social_login_use'])) {
-    sql_query(
-        "ALTER TABLE `{$g5['config_table']}`
-                ADD `cf_social_login_use` tinyint(4) NOT NULL DEFAULT '0' AFTER `cf_googl_shorturl_apikey`,
-                ADD `cf_google_clientid` varchar(100) NOT NULL DEFAULT '' AFTER `cf_twitter_secret`,
-                ADD `cf_google_secret` varchar(100) NOT NULL DEFAULT '' AFTER `cf_google_clientid`,
-                ADD `cf_naver_clientid` varchar(100) NOT NULL DEFAULT '' AFTER `cf_google_secret`,
-                ADD `cf_naver_secret` varchar(100) NOT NULL DEFAULT '' AFTER `cf_naver_clientid`,
-                ADD `cf_kakao_rest_key` varchar(100) NOT NULL DEFAULT '' AFTER `cf_naver_secret`,
-                ADD `cf_social_servicelist` varchar(255) NOT NULL DEFAULT '' AFTER `cf_social_login_use`,
-                ADD `cf_payco_clientid` varchar(100) NOT NULL DEFAULT '' AFTER `cf_social_servicelist`,
-                ADD `cf_payco_secret` varchar(100) NOT NULL DEFAULT '' AFTER `cf_payco_clientid`,
-                ADD `cf_captcha` varchar(100) NOT NULL DEFAULT '' AFTER `cf_kakao_js_apikey`,
-                ADD `cf_recaptcha_site_key` varchar(100) NOT NULL DEFAULT '' AFTER `cf_captcha`,
-                ADD `cf_recaptcha_secret_key` varchar(100) NOT NULL DEFAULT '' AFTER `cf_recaptcha_site_key`
-    ",
-        true
-    );
-}
-
-//소셜 로그인 관련 필드 카카오 클라이언트 시크릿 추가
-if (!isset($config['cf_kakao_client_secret'])) {
-    sql_query(
-        "ALTER TABLE `{$g5['config_table']}`
-                ADD `cf_kakao_client_secret` varchar(100) NOT NULL DEFAULT '' AFTER `cf_kakao_rest_key`
-    ",
-        true
-    );
-}
-
-// 회원 이미지 관련 필드 추가
-if (!isset($config['cf_member_img_size'])) {
-    sql_query(
-        "ALTER TABLE `{$g5['config_table']}`
-                ADD `cf_member_img_size` int(11) NOT NULL DEFAULT '0' AFTER `cf_member_icon_height`,
-                ADD `cf_member_img_width` int(11) NOT NULL DEFAULT '0' AFTER `cf_member_img_size`,
-                ADD `cf_member_img_height` int(11) NOT NULL DEFAULT '0' AFTER `cf_member_img_width`
-    ",
-        true
-    );
-
-    $sql = " update {$g5['config_table']} set cf_member_img_size = 50000, cf_member_img_width = 60, cf_member_img_height = 60 ";
-    sql_query($sql, false);
-
-    $config['cf_member_img_size'] = 50000;
-    $config['cf_member_img_width'] = 60;
-    $config['cf_member_img_height'] = 60;
-}
-
-// 소셜 로그인 관리 테이블 없을 경우 생성
-if (!sql_query(" DESC {$g5['social_profile_table']} ", false)) {
-    sql_query(
-        " CREATE TABLE IF NOT EXISTS `{$g5['social_profile_table']}` (
-                  `mp_no` int(11) NOT NULL AUTO_INCREMENT,
-                  `mb_id` varchar(255) NOT NULL DEFAULT '',
-                  `provider` varchar(50) NOT NULL DEFAULT '',
-                  `object_sha` varchar(45) NOT NULL DEFAULT '',
-                  `identifier` varchar(255) NOT NULL DEFAULT '',
-                  `profileurl` varchar(255) NOT NULL DEFAULT '',
-                  `photourl` varchar(255) NOT NULL DEFAULT '',
-                  `displayname` varchar(150) NOT NULL DEFAULT '',
-                  `description` varchar(255) NOT NULL DEFAULT '',
-                  `mp_register_day` datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
-                  `mp_latest_day` datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
-                  UNIQUE KEY `mp_no` (`mp_no`),
-                  KEY `mb_id` (`mb_id`),
-                  KEY `provider` (`provider`)
-                ) ",
-        true
-    );
-}
-
-// 짧은 URL 주소를 사용 여부 필드 추가
-if (!isset($config['cf_bbs_rewrite'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-                    ADD `cf_bbs_rewrite` tinyint(4) NOT NULL DEFAULT '0' AFTER `cf_link_target` ",
-        true
-    );
-}
-
-// 읽지 않은 메모 수 칼럼 추가
-if (!isset($member['mb_memo_cnt'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['member_table']}`
-                ADD `mb_memo_cnt` int(11) NOT NULL DEFAULT '0' AFTER `mb_memo_call`",
-        true
-    );
-}
-
-// 스크랩 읽은 수 추가
-if (!isset($member['mb_scrap_cnt'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['member_table']}`
-                ADD `mb_scrap_cnt` int(11) NOT NULL DEFAULT '0' AFTER `mb_memo_cnt`",
-        true
-    );
-}
-
-// 아이코드 토큰키 추가
-if (!isset($config['cf_icode_token_key'])) {
-    $sql = "ALTER TABLE `{$g5['config_table']}` 
-            ADD COLUMN `cf_icode_token_key` VARCHAR(100) NOT NULL DEFAULT '' AFTER `cf_icode_server_port`; ";
-    sql_query($sql, false);
-}
-// 아이디/비밀번호 찾기에 본인확인 사용 여부 필드 추가
-if (!isset($config['cf_cert_find'])) {
-    $sql = "ALTER TABLE `{$g5['config_table']}` 
-            ADD COLUMN `cf_cert_find` TINYINT(4) NOT NULL DEFAULT '0' AFTER `cf_cert_use`; ";
-    sql_query($sql, false);
-}
-// 간편인증 필드 추가
-if (!isset($config['cf_cert_simple'])) {
-    $sql = "ALTER TABLE `{$g5['config_table']}` 
-            ADD COLUMN `cf_cert_simple` VARCHAR(255) NOT NULL DEFAULT '' AFTER `cf_cert_hp`; ";
-    sql_query($sql, false);
-}
-if (!isset($config['cf_cert_kg_cd'])) {
-    $sql = "ALTER TABLE `{$g5['config_table']}`
-            ADD COLUMN `cf_cert_kg_cd` VARCHAR(255) NOT NULL DEFAULT '' AFTER `cf_cert_simple`; ";
-    sql_query($sql, false);
-}
-if (!isset($config['cf_cert_kg_mid'])) {
-    $sql = "ALTER TABLE `{$g5['config_table']}`
-            ADD COLUMN `cf_cert_kg_mid` VARCHAR(255) NOT NULL DEFAULT '' AFTER `cf_cert_kg_cd`; ";
-    sql_query($sql, false);
-}
-if (!isset($config['cf_cert_use_seed'])) {
-    $sql = "ALTER TABLE `{$g5['config_table']}` 
-            ADD COLUMN `cf_cert_use_seed` TINYINT(4) NOT NULL DEFAULT '1' AFTER `cf_cert_kg_mid`; ";
-    sql_query($sql, false);
-}
-if (!isset($config['cf_cert_kcp_enckey'])) {
-    $sql = "ALTER TABLE `{$g5['config_table']}`
-            ADD COLUMN `cf_cert_kcp_enckey` VARCHAR(100) NOT NULL DEFAULT '' AFTER `cf_cert_kcp_cd`; ";
-    sql_query($sql, false);
-
-    $config['cf_cert_kcp_enckey'] = '';
-}
-
-// 광고성 정보 수신 동의 사용 필드 추가
-if (!isset($config['cf_use_promotion'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['config_table']}`
-            ADD `cf_use_promotion` tinyint(1) NOT NULL DEFAULT '0' AFTER `cf_privacy` ",
-        true
-    );
-}
-
-// 광고성 정보 수신 동의 여부 필드 추가 + 메일 / SMS 수신 일자 추가
-if (!isset($member['mb_marketing_agree'])) {
-    sql_query(
-        " ALTER TABLE `{$g5['member_table']}`
-                ADD `mb_marketing_agree` tinyint(1) NOT NULL DEFAULT '0' AFTER  `mb_scrap_cnt`,
-                ADD `mb_marketing_date` datetime NOT NULL DEFAULT '0000-00-00 00:00:00' AFTER `mb_marketing_agree`,
-                ADD `mb_thirdparty_agree` tinyint(1) NOT NULL DEFAULT '0' AFTER  `mb_marketing_date`,
-                ADD `mb_thirdparty_date` datetime NOT NULL DEFAULT '0000-00-00 00:00:00' AFTER `mb_thirdparty_agree`,
-                ADD `mb_agree_log` TEXT NOT NULL AFTER `mb_thirdparty_date`,
-                ADD `mb_mailling_date` datetime NOT NULL DEFAULT '0000-00-00 00:00:00' AFTER `mb_mailling`,
-                ADD `mb_sms_date` datetime NOT NULL DEFAULT '0000-00-00 00:00:00' AFTER `mb_sms` ",
-        true
-    );
-}
-
 if (!$config['cf_faq_skin']) {
     $config['cf_faq_skin'] = "basic";
 }
@@ -583,7 +155,7 @@ if ($config['cf_sms_use'] && $config['cf_icode_id'] && $config['cf_icode_pw']) {
                     <tr>
                         <th scope="row"><label for="cf_login_minutes">현재 접속자</label></th>
                         <td>
-                            <?php echo help('설정값 이내의 접속자를 현재 접속자로 인정') ?>
+                            <?php echo help('설정값 이내의 접속자를 접속자 수에 포함') ?>
                             <input type="text" name="cf_login_minutes" value="<?php echo (int) $config['cf_login_minutes'] ?>" id="cf_login_minutes" class="frm_input" size="3"> 분
                         </td>
                         <th scope="row"><label for="cf_new_rows">최근게시물 라인수</label></th>
@@ -676,6 +248,7 @@ if ($config['cf_sms_use'] && $config['cf_icode_id'] && $config['cf_icode_pw']) {
                                 <option value="recaptcha" <?php echo get_selected($config['cf_captcha'], 'recaptcha'); ?>>reCAPTCHA V2</option>
                                 <option value="recaptcha_inv" <?php echo get_selected($config['cf_captcha'], 'recaptcha_inv'); ?>>Invisible reCAPTCHA</option>
                             </select>
+                            <?php echo help('기본 Kcaptcha는 음성 정답이 자동 복원될 수 있습니다. reCAPTCHA V2 또는 Invisible reCAPTCHA 사용을 권장하며, 운영 도메인과 유형에 맞는 키를 설정한 뒤 PC·모바일에서 확인해 주세요.') ?>
                         </td>
                     </tr>
                     <tr class="kcaptcha_mp3">
@@ -746,23 +319,6 @@ if ($config['cf_sms_use'] && $config['cf_icode_id'] && $config['cf_icode_pw']) {
                         <td colspan="3">
                             <?php echo help('추가로 사용하실 meta 태그를 입력합니다.<br>관리자 페이지에서는 이 코드를 사용하지 않습니다.'); ?>
                             <textarea name="cf_add_meta" id="cf_add_meta"><?php echo get_text($config['cf_add_meta']); ?></textarea>
-                        </td>
-                    </tr>
-                    <tr>
-                        <th scope="row"><label for="cf_syndi_token">네이버 신디케이션 연동키</label></th>
-                        <td colspan="3">
-                            <?php if (!function_exists('curl_init')) {
-                                echo help('<b>경고) curl이 지원되지 않아 네이버 신디케이션을 사용할수 없습니다.</b>');
-                            } ?>
-                            <?php echo help('네이버 신디케이션 연동키(token)을 입력하면 네이버 신디케이션을 사용할 수 있습니다.<br>연동키는 <a href="http://webmastertool.naver.com/" target="_blank"><u>네이버 웹마스터도구</u></a> -> 네이버 신디케이션에서 발급할 수 있습니다.') ?>
-                            <input type="text" name="cf_syndi_token" value="<?php echo isset($config['cf_syndi_token']) ? get_sanitize_input($config['cf_syndi_token']) : ''; ?>" id="cf_syndi_token" class="frm_input" size="70">
-                        </td>
-                    </tr>
-                    <tr>
-                        <th scope="row"><label for="cf_syndi_except">네이버 신디케이션 제외게시판</label></th>
-                        <td colspan="3">
-                            <?php echo help('네이버 신디케이션 수집에서 제외할 게시판 아이디를 | 로 구분하여 입력하십시오. 예) notice|adult<br>참고로 그룹접근사용 게시판, 글읽기 권한 2 이상 게시판, 비밀글은 신디케이션 수집에서 제외됩니다.') ?>
-                            <input type="text" name="cf_syndi_except" value="<?php echo isset($config['cf_syndi_except']) ? get_sanitize_input($config['cf_syndi_except']) : ''; ?>" id="cf_syndi_except" class="frm_input" size="70">
                         </td>
                     </tr>
                 </tbody>
@@ -1032,12 +588,18 @@ if ($config['cf_sms_use'] && $config['cf_icode_id'] && $config['cf_icode_pw']) {
                                 <?php echo option_selected("1", $config['cf_cert_use'], "테스트"); ?>
                                 <?php echo option_selected("2", $config['cf_cert_use'], "실서비스"); ?>
                             </select>
+                            <?php if ($config['cf_cert_use'] && !$config['cf_cert_hp'] && !$config['cf_cert_simple']) { ?>
+                            <div style="margin-top:8px; padding:10px 12px; background:#fdecea; border:1px solid #f5c2c0;">
+                                <strong>사용할 수 있는 본인확인 서비스가 없습니다.</strong> 코리아크레딧뷰로(KCB) 휴대폰·아이핀 본인확인은 지원을 종료하여 제거되었습니다.<br>
+                                KG이니시스 통합인증(간편인증) 또는 NHN KCP 휴대폰 본인확인(api_v2)을 설정하거나 본인확인을 사용안함으로 바꿔 주십시오. 본인확인 필수를 켠 상태에서는 회원가입과 본인확인이 필요한 화면을 이용할 수 없습니다.
+                            </div>
+                            <?php } ?>
                         </td>
                     </tr>
                     <tr>
                         <th scope="row" class="cf_cert_service"><label for="cf_cert_find">회원정보찾기</label></th>
                         <td class="cf_cert_service">
-                            <?php echo help('휴대폰/아이핀 본인확인을 이용하시다가 간편인증을 이용하시는 경우, 기존 회원은 아이디/비밀번호 찾기에 사용할 수 없을 수 있습니다.') ?>
+                            <?php echo help('휴대폰 본인확인을 이용하시다가 간편인증을 이용하시는 경우, 기존 회원은 아이디/비밀번호 찾기에 사용할 수 없을 수 있습니다.') ?>
                             <input type="checkbox" name="cf_cert_find" id="cf_cert_find" value="1" <?php if (isset($config['cf_cert_find']) && $config['cf_cert_find'] == 1) { echo "checked"; } ?>><label for="cf_cert_find"> 아이디/비밀번호 찾기에 사용하기</label>
                         </td>
                     </tr>
@@ -1066,7 +628,6 @@ if ($config['cf_sms_use'] && $config['cf_icode_id'] && $config['cf_icode_pw']) {
                         <td class="cf_cert_service">
                             <select name="cf_cert_hp" id="cf_cert_hp">
                                 <?php echo option_selected("", $config['cf_cert_hp'], "사용안함"); ?>
-                                <?php echo option_selected("kcb", $config['cf_cert_hp'], "코리아크레딧뷰로(KCB) 휴대폰 본인확인"); ?>
                                 <?php echo option_selected("kcp", $config['cf_cert_hp'], "NHN KCP 휴대폰 본인확인"); ?>
                                 <?php echo option_selected("kcp_v2", $config['cf_cert_hp'], "NHN KCP 휴대폰 본인확인(api_v2)"); ?>
                             </select>
@@ -1075,26 +636,23 @@ if ($config['cf_sms_use'] && $config['cf_icode_id'] && $config['cf_icode_pw']) {
                                 NHN KCP 상점관리자 &gt; 부가서비스 &gt; 휴대폰본인확인 &gt; 연동방식 설정 에서 <strong>신규 연동방식(V2) 사용여부를 &lsquo;사용&rsquo;</strong> 으로 변경해야 정상 동작합니다.<br>
                                 PHP 7.0 이상 환경에서만 동작하며, PHP 7.0 미만에서는 사용할 수 없습니다.
                             </div>
+                            <div id="cf_cert_hp_kcp_v1_notice" style="display:<?php echo ($config['cf_cert_hp'] == 'kcp') ? 'block' : 'none'; ?>; margin-top:8px; padding:10px 12px; background:#fdecea; border:1px solid #f5a6a0; border-radius:4px; color:#611a15; line-height:1.5;">
+                                <strong>기존 NHN KCP 휴대폰 본인확인</strong>은 결과를 브라우저가 전달한 값으로만 확인하는 구형 방식입니다. 서버 간 결과 조회를 하는 <strong>NHN KCP 휴대폰 본인확인(api_v2)</strong>으로 전환할 것을 권장합니다.
+                                <span id="cf_cert_hp_kcp_test_notice" style="display:<?php echo ((int)$config['cf_cert_use'] === 1) ? 'inline' : 'none'; ?>;"><br><strong>테스트 모드</strong>는 모든 설치가 같은 사이트코드·키를 쓰므로 다른 테스트 사이트의 인증 결과도 통과할 수 있습니다. 운영 중인 사이트에서는 테스트 모드를 쓰지 마십시오.</span>
+                            </div>
                             <script>
                             jQuery(function($){
                                 function toggle_kcp_v2_notice() {
                                     var is_kcp_v2 = $('#cf_cert_hp').val() === 'kcp_v2';
                                     $('#cf_cert_hp_kcp_v2_notice').toggle(is_kcp_v2);
+                                    $('#cf_cert_hp_kcp_v1_notice').toggle($('#cf_cert_hp').val() === 'kcp');
+                                    $('#cf_cert_hp_kcp_test_notice').toggle($('#cf_cert_use').val() === '1');
                                 }
 
-                                $('#cf_cert_hp').on('change', toggle_kcp_v2_notice);
+                                $('#cf_cert_hp, #cf_cert_use').on('change', toggle_kcp_v2_notice);
                                 toggle_kcp_v2_notice();
                             });
                             </script>
-                        </td>
-                    </tr>
-                    <tr>
-                        <th scope="row" class="cf_cert_service"><label for="cf_cert_ipin">아이핀 본인확인</label></th>
-                        <td class="cf_cert_service">
-                            <select name="cf_cert_ipin" id="cf_cert_ipin">
-                                <?php echo option_selected("", $config['cf_cert_ipin'], "사용안함"); ?>
-                                <?php echo option_selected("kcb", $config['cf_cert_ipin'], "코리아크레딧뷰로(KCB) 아이핀"); ?>
-                            </select>
                         </td>
                     </tr>
                     <tr>
@@ -1109,13 +667,6 @@ if ($config['cf_sms_use'] && $config['cf_icode_id'] && $config['cf_icode_pw']) {
                         <th scope="row" class="cf_cert_service"><label for="cf_cert_kg_cd">KG이니시스 간편인증 API KEY</label></th>
                         <td class="cf_cert_service">
                             <input type="text" name="cf_cert_kg_cd" value="<?php echo get_sanitize_input($config['cf_cert_kg_cd']); ?>" id="cf_cert_kg_cd" class="frm_input" size="40" minlength="32" maxlength="32">
-                        </td>
-                    </tr>
-                    <tr>
-                        <th scope="row" class="cf_cert_service"><label for="cf_cert_kcb_cd">코리아크레딧뷰로<br>KCB 회원사ID</label></th>
-                        <td class="cf_cert_service">
-                            <?php echo help('KCB 회원사ID를 입력해 주십시오.<br>서비스에 가입되어 있지 않다면, KCB와 계약체결 후 회원사ID를 발급 받으실 수 있습니다.<br>이용하시려는 서비스에 대한 계약을 아이핀, 휴대폰 본인확인 각각 체결해주셔야 합니다.<br>아이핀 본인확인 테스트의 경우에는 KCB 회원사ID가 필요 없으나,<br>휴대폰 본인확인 테스트의 경우 KCB 에서 따로 발급 받으셔야 합니다.') ?>
-                            <input type="text" name="cf_cert_kcb_cd" value="<?php echo get_sanitize_input($config['cf_cert_kcb_cd']); ?>" id="cf_cert_kcb_cd" class="frm_input" size="20">
                         </td>
                     </tr>
                     <tr>
@@ -1142,7 +693,7 @@ if ($config['cf_sms_use'] && $config['cf_icode_id'] && $config['cf_icode_pw']) {
                     <tr>
                         <th scope="row" class="cf_cert_service"><label for="cf_cert_limit">본인확인 이용제한</label></th>
                         <td class="cf_cert_service">
-                            <?php echo help('1일 단위 본인인증을 시도할 수 있는 최대횟수를 지정합니다. (0으로 설정 시 무한으로 인증시도 가능)<br>아이핀/휴대폰/간편인증에서 개별 적용됩니다.)'); ?>
+                            <?php echo help('1일 단위 본인인증을 시도할 수 있는 최대횟수를 지정합니다. (0으로 설정 시 무한으로 인증시도 가능)<br>휴대폰/간편인증에서 개별 적용됩니다.)'); ?>
                             <input type="text" name="cf_cert_limit" value="<?php echo (int) $config['cf_cert_limit']; ?>" id="cf_cert_limit" class="frm_input" size="3"> 회
                         </td>
                     </tr>
@@ -1182,11 +733,43 @@ if ($config['cf_sms_use'] && $config['cf_icode_id'] && $config['cf_icode_pw']) {
                         </td>
                     </tr>
                     <tr>
+                        <th scope="row">비밀번호 찾기 요청 제한</th>
+                        <td>
+                            <?php if (!isset($config['cf_password_lost_policy'])) { ?>
+                            정책을 변경하려면 <a href="./dbupgrade.php">DB업그레이드</a>를 실행해 주세요. 업그레이드 전에는 기본값을 사용합니다.
+                            <?php } else { ?>
+                            <?php echo help('기본값으로 바로 사용할 수 있으며 외부 서비스나 이용 통계 수집이 필요하지 않습니다. IP 제한은 오답을 포함한 요청에, 수신자·전체 제한은 비밀번호 찾기 메일 발송 시도에 적용됩니다.<br>연속 허용량을 사용한 뒤에는 회복 간격마다 1회분이 회복됩니다. 공유 IP 사용자는 IP 한도를 함께 사용합니다. 다른 기능의 메일에는 적용되지 않습니다.') ?>
+                            <?php foreach (array('ip'=>'IP별 요청', 'recipient'=>'수신자별 발송', 'global'=>'전체 발송') as $kind=>$label) { ?>
+                            <div style="margin-bottom:8px">
+                                <strong><?php echo $label; ?></strong>
+                                <label for="password_lost_<?php echo $kind; ?>_interval">회복 간격</label>
+                                <input type="number" class="frm_input" id="password_lost_<?php echo $kind; ?>_interval" name="password_lost_policy[<?php echo $kind; ?>][interval]" min="1" max="86400" required value="<?php echo (int)$password_lost_policy[$kind]['interval']; ?>"> 초
+                                <?php if ($kind === 'recipient') { ?>
+                                <input type="hidden" name="password_lost_policy[recipient][burst]" value="1"> 연속 허용량 1회
+                                <?php } else { ?>
+                                <label for="password_lost_<?php echo $kind; ?>_burst">연속 허용량</label>
+                                <input type="number" class="frm_input" id="password_lost_<?php echo $kind; ?>_burst" name="password_lost_policy[<?php echo $kind; ?>][burst]" min="1" max="10000" required value="<?php echo (int)$password_lost_policy[$kind]['burst']; ?>"> 회
+                                <?php } ?>
+                            </div>
+                            <?php } ?>
+                            <label><input type="checkbox" name="password_lost_policy_reset" value="1"> 저장 시 기본값 복원 (IP 6초·10회 / 수신자 300초·1회 / 전체 1초·30회)</label>
+                            <?php echo help('값은 0으로 끌 수 없습니다. 메일 전송 실패가 확인되면 기존 링크를 복원하고, 해당 수신자의 재시도 대기를 최대 60초로 줄입니다. IP·전체 시도 한도는 유지합니다.<br>정책 변경 직후에는 이전 사용량의 대기가 남을 수 있습니다. 확장 파일의 password_lost_rate_policy 훅이 있으면 설정을 재정의할 수 있습니다.') ?>
+                            <?php } ?>
+                        </td>
+                    </tr>
+                    <tr>
                         <th scope="row"><label for="cf_use_email_certify">메일인증 사용</label></th>
                         <td>
                             <?php $tmp = !(defined('G5_SOCIAL_CERTIFY_MAIL') && G5_SOCIAL_CERTIFY_MAIL) ? '<br>( SNS를 이용한 소셜로그인 한 회원은 회원메일인증을 하지 않습니다. 일반회원에게만 해당됩니다. )' : ''; ?>
                             <?php echo help('메일에 배달된 인증 주소를 클릭하여야 회원으로 인정합니다.' . $tmp); ?>
                             <input type="checkbox" name="cf_use_email_certify" value="1" id="cf_use_email_certify" <?php echo $config['cf_use_email_certify'] ? 'checked' : ''; ?>> 사용
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="cf_email_certify_minutes">메일인증 유효시간</label></th>
+                        <td>
+                            <?php echo help('인증메일 발송 후 링크를 사용할 수 있는 시간을 분 단위로 설정합니다. 0은 만료시간과 미인증 만료 정리를 적용하지 않습니다.<br>만료된 미인증 회원은 최고관리자 접속 시 하루 한 번 실행되는 정리에서 탈퇴 처리하며, 본인확인 정보와 소셜 연결을 해제합니다. 나머지 회원자료는 회원탈퇴후 삭제일 설정에 따라 정리합니다.') ?>
+                            <input type="number" name="cf_email_certify_minutes" value="<?php echo isset($config['cf_email_certify_minutes']) ? (int) $config['cf_email_certify_minutes'] : 60; ?>" id="cf_email_certify_minutes" class="frm_input" min="0"> 분
                         </td>
                     </tr>
                     <tr>
@@ -1409,7 +992,7 @@ if ($config['cf_sms_use'] && $config['cf_icode_id'] && $config['cf_icode_pw']) {
                     <tr>
                         <th scope="row"><label for="cf_twitter_key">트위터 컨슈머 Key</label></th>
                         <td>
-                            <input type="text" name="cf_twitter_key" value="<?php echo get_sanitize_input($config['cf_twitter_key']); ?>" id="cf_twitter_key" class="frm_input" size="40"> <a href="https://developer.twitter.com/en/apps" target="_blank" class="btn_frmline">앱 등록하기</a>
+                            <input type="text" name="cf_twitter_key" value="<?php echo get_sanitize_input($config['cf_twitter_key']); ?>" id="cf_twitter_key" class="frm_input" size="40"> <a href="https://console.x.com/" target="_blank" class="btn_frmline">앱 등록하기</a>
                         </td>
                         <th scope="row"><label for="cf_twitter_secret">트위터 컨슈머 Secret</label></th>
                         <td>
@@ -1419,7 +1002,7 @@ if ($config['cf_sms_use'] && $config['cf_icode_id'] && $config['cf_icode_pw']) {
                     <tr>
                         <th scope="row"><label for="cf_google_clientid">구글 Client ID</label></th>
                         <td>
-                            <input type="text" name="cf_google_clientid" value="<?php echo get_sanitize_input($config['cf_google_clientid']); ?>" id="cf_google_clientid" class="frm_input" size="40"> <a href="https://console.developers.google.com" target="_blank" class="btn_frmline">앱 등록하기</a>
+                            <input type="text" name="cf_google_clientid" value="<?php echo get_sanitize_input($config['cf_google_clientid']); ?>" id="cf_google_clientid" class="frm_input" size="40"> <a href="https://console.cloud.google.com/auth/clients" target="_blank" class="btn_frmline">앱 등록하기</a>
                         </td>
                         <th scope="row"><label for="cf_google_secret">구글 Client Secret</label></th>
                         <td>
@@ -1435,7 +1018,7 @@ if ($config['cf_sms_use'] && $config['cf_icode_id'] && $config['cf_icode_pw']) {
                     <tr>
                         <th scope="row"><label for="cf_kakao_rest_key">카카오 REST API 키</label></th>
                         <td>
-                            <input type="text" name="cf_kakao_rest_key" value="<?php echo get_sanitize_input($config['cf_kakao_rest_key']); ?>" id="cf_kakao_rest_key" class="frm_input" size="40"> <a href="https://developers.kakao.com/product/kakaoLogin" target="_blank" class="btn_frmline">앱 등록하기</a>
+                            <input type="text" name="cf_kakao_rest_key" value="<?php echo get_sanitize_input($config['cf_kakao_rest_key']); ?>" id="cf_kakao_rest_key" class="frm_input" size="40"> <a href="https://developers.kakao.com/console/app" target="_blank" class="btn_frmline">앱 등록하기</a>
                         </td>
                         <th scope="row"><label for="cf_kakao_client_secret">카카오 Client Secret</label></th>
                         <td>
@@ -1451,7 +1034,7 @@ if ($config['cf_sms_use'] && $config['cf_icode_id'] && $config['cf_icode_pw']) {
                     <tr>
                         <th scope="row"><label for="cf_payco_clientid">페이코 Client ID</label></th>
                         <td>
-                            <input type="text" name="cf_payco_clientid" value="<?php echo get_sanitize_input($config['cf_payco_clientid']); ?>" id="cf_payco_clientid" class="frm_input" size="40"> <a href="https://developers.payco.com/guide" target="_blank" class="btn_frmline">앱 등록하기</a>
+                            <input type="text" name="cf_payco_clientid" value="<?php echo get_sanitize_input($config['cf_payco_clientid']); ?>" id="cf_payco_clientid" class="frm_input" size="40"> <a href="https://developers.payco.com/application/registView" target="_blank" class="btn_frmline">앱 등록하기</a>
                         </td>
                         <th scope="row"><label for="cf_payco_secret">페이코 Secret</label></th>
                         <td>
@@ -1527,14 +1110,14 @@ if ($config['cf_sms_use'] && $config['cf_icode_id'] && $config['cf_icode_pw']) {
                         <th scope="row"><label for="cf_icode_id">아이코드 회원아이디<br>(구버전)</label></th>
                         <td>
                             <?php echo help("아이코드에서 사용하시는 회원아이디를 입력합니다."); ?>
-                            <input type="text" name="cf_icode_id" value="<?php echo get_sanitize_input($config['cf_icode_id']); ?>" id="cf_icode_id" class="frm_input" size="20">
+                            <input type="text" name="cf_icode_id" value="<?php echo get_sanitize_input($config['cf_icode_id']); ?>" id="cf_icode_id" class="frm_input" size="20" autocomplete="off">
                         </td>
                     </tr>
                     <tr class="icode_old_version">
                         <th scope="row"><label for="cf_icode_pw">아이코드 비밀번호<br>(구버전)</label></th>
                         <td>
                             <?php echo help("아이코드에서 사용하시는 비밀번호를 입력합니다."); ?>
-                            <input type="password" name="cf_icode_pw" value="<?php echo get_sanitize_input($config['cf_icode_pw']); ?>" id="cf_icode_pw" class="frm_input">
+                            <input type="password" name="cf_icode_pw" value="<?php echo get_sanitize_input($config['cf_icode_pw']); ?>" id="cf_icode_pw" class="frm_input" autocomplete="new-password">
                         </td>
                     </tr>
                     <tr class="icode_old_version <?php if (!(isset($userinfo['payment']) && $userinfo['payment'])) { echo 'cf_tr_hide'; } ?>">
@@ -1560,7 +1143,7 @@ if ($config['cf_sms_use'] && $config['cf_icode_id'] && $config['cf_icode_pw']) {
                             <th scope="row">충전 잔액<br>(구버전)</th>
                             <td>
                                 <?php echo number_format($userinfo['coin']); ?> 원.
-                                <a href="http://www.icodekorea.com/smsbiz/credit_card_amt.php?icode_id=<?php echo get_text($config['cf_icode_id']); ?>&amp;icode_passwd=<?php echo get_text($config['cf_icode_pw']); ?>" target="_blank" class="btn_frmline">충전하기</a>
+                                <a href="http://www.icodekorea.com/smsbiz/credit_card_amt.php?icode_id=<?php echo urlencode($config['cf_icode_id']); ?>&amp;icode_passwd=<?php echo urlencode($config['cf_icode_pw']); ?>" target="_blank" class="btn_frmline">충전하기</a>
                             </td>
                         </tr>
                     <?php } ?>
@@ -1616,17 +1199,24 @@ if ($config['cf_sms_use'] && $config['cf_icode_id'] && $config['cf_icode_pw']) {
         </div>
     </section>
     
-    <div id="config_captcha_wrap" style="display:none">
-        <h2>캡챠입력</h2>
-        <?php
-        require_once G5_CAPTCHA_PATH . '/captcha.lib.php';
-        $captcha_html = captcha_html();
-        $captcha_js   = chk_captcha_js();
-        echo $captcha_html;
-        ?>
-    </div>
-    
+    <style>
+    .btn_fixed_top.btn_confirm {display:flex;align-items:flex-start;gap:8px;z-index:1001}
+    #config_captcha_wrap {max-width:calc(100vw - 40px);padding:10px 12px;border:1px solid #c5cbd5;border-radius:3px;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,0.15);text-align:left}
+    #config_captcha_wrap h2 {margin:0 0 6px;padding:0;font-size:1em;line-height:1.2;color:#3a3a3a}
+    #config_captcha_wrap #mp_captcha_tooltip {margin:6px 0 0;color:#e8180c}
+    </style>
+
     <div class="btn_fixed_top btn_confirm">
+        <div id="config_captcha_wrap" style="display:none">
+            <h2>캡챠입력</h2>
+            <?php
+            require_once G5_CAPTCHA_PATH . '/captcha.lib.php';
+            $captcha_html = captcha_html();
+            $captcha_js   = chk_captcha_js();
+            echo $captcha_html;
+            ?>
+        </div>
+
         <input type="submit" value="확인" class="btn_submit btn" accesskey="s">
     </div>
 
@@ -1731,7 +1321,6 @@ if ($config['cf_sms_use'] && $config['cf_icode_id'] && $config['cf_icode_pw']) {
         if(isChanged){
             $wrap.show();
             if(! is_invisible_recaptcha) {
-                $wrap.css("margin-top","1em");
                 if(! $("#"+tooptipid).length){ $children.after($p_text) }
             }
         } else {
@@ -1747,8 +1336,11 @@ if ($config['cf_sms_use'] && $config['cf_icode_id'] && $config['cf_icode_pw']) {
         var cf_intercept_ip_val = f.cf_intercept_ip.value;
         
         if (check_config_captcha_open()){
-            jQuery("html, body").scrollTop(jQuery("#config_captcha_wrap").offset().top);
-            
+            // 캡챠는 확인 버튼 옆에 고정 노출되므로 별도 이동 없이 입력란으로 포커스만 옮긴다.
+            if (jQuery("#captcha_key").is(":visible")) {
+                jQuery("#captcha_key").focus();
+            }
+
             <?php echo $captcha_js; // 캡챠 사용시 자바스크립트에서 입력된 캡챠를 검사함 ?>
         }
         
@@ -1793,30 +1385,6 @@ if ($config['cf_sms_use'] && $config['cf_icode_id'] && $config['cf_icode_pw']) {
 <?php
 // 본인확인 모듈 실행권한 체크
 if ($config['cf_cert_use']) {
-    // kcb일 때
-    if ($config['cf_cert_ipin'] == 'kcb' || $config['cf_cert_hp'] == 'kcb') {
-        // 실행모듈
-        if (strtoupper(substr(PHP_OS, 0, 3)) !== 'WIN') {
-            if (PHP_INT_MAX == 2147483647) { // 32-bit
-                $exe = G5_OKNAME_PATH . '/bin/okname';
-            } else {
-                $exe = G5_OKNAME_PATH . '/bin/okname_x64';
-            }
-        } else {
-            if (PHP_INT_MAX == 2147483647) { // 32-bit
-                $exe = G5_OKNAME_PATH . '/bin/okname.exe';
-            } else {
-                $exe = G5_OKNAME_PATH . '/bin/oknamex64.exe';
-            }
-        }
-
-        echo module_exec_check($exe, 'okname');
-
-        if (is_dir(G5_OKNAME_PATH . '/log') && is_writable(G5_OKNAME_PATH . '/log') && function_exists('check_log_folder')) {
-            check_log_folder(G5_OKNAME_PATH . '/log');
-        }
-    }
-
     // kcp일 때
     if ($config['cf_cert_hp'] == 'kcp') {
         

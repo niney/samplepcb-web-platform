@@ -6,6 +6,7 @@ include_once(G5_MSHOP_PATH.'/_head.php');
 
 $sql_common = " from `{$g5['g5_shop_item_qa_table']}` a join `{$g5['g5_shop_item_table']}` b on (a.it_id=b.it_id) ";
 $sql_search = " where (1) ";
+$sql_search .= ' and '.shop_item_visibility_sql('b');
 
 if( isset($sfl) && ! in_array($sfl, array('b.it_name', 'a.it_id', 'a.iq_subject', 'a.iq_question', 'a.iq_name', 'a.mb_id')) ){
     //다른값이 들어가있다면 초기화
@@ -30,6 +31,12 @@ if ($stx) {
             break;
     }
     $sql_search .= " ) ";
+
+    // 비밀 문의의 질문은 최고관리자와 작성자 본인만 검색할 수 있다(화면에서 가리는 기준과 같다). (KVE-2026-3438)
+    if ($sfl === 'a.iq_question' && $is_admin !== 'super') {
+        $qa_mb_id = (isset($member['mb_id']) && $member['mb_id'] !== '') ? sql_real_escape_string($member['mb_id']) : '';
+        $sql_search .= " and (a.iq_secret = 0".($qa_mb_id !== '' ? " or a.mb_id = '{$qa_mb_id}'" : '').") ";
+    }
 }
 
 if (!$sst) {

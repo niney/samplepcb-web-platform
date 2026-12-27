@@ -4,6 +4,11 @@ include_once("./_common.php");
 
 auth_check_menu($auth, $sub_menu, "w");
 
+if (function_exists('check_request_origin')) check_request_origin(G5_ADMIN_URL);
+
+// 출처 검사는 GET을 통과시키므로, 상태를 바꾸는 이 처리기는 POST만 받는다.
+admin_require_post_request();
+
 $g5['title'] = "휴대폰번호 업데이트";
 
 $g5['sms5_demo'] = 0;
@@ -74,6 +79,8 @@ if ($w=='u') // 업데이트
 }
 else if ($w=='d') // 삭제
 {
+    auth_check_menu($auth, $sub_menu, "d");
+
     if (!is_numeric($bk_no))
         alert('고유번호가 없습니다.');
 

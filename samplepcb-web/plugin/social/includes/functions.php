@@ -44,6 +44,16 @@ function get_social_convert_id($identifier, $service)
     return strtolower($service).'_'.hash('adler32', md5($identifier));
 }
 
+// 제공자 응답의 회원 식별자 형식을 확인합니다.
+function social_is_valid_identifier($user_profile)
+{
+    if( ! is_object($user_profile) || ! isset($user_profile->identifier) ) return false;
+    $identifier = $user_profile->identifier;
+    if( is_int($identifier) ) $identifier = (string) $identifier;
+    if( ! is_string($identifier) ) return false;
+    return (bool) preg_match('/\A[A-Za-z0-9._:@|\-]{1,255}\z/', $identifier);
+}
+
 function get_social_callbackurl($provider, $no_domain=false, $no_params=false){
 
     $base_url = G5_SOCIAL_LOGIN_BASE_URL;
@@ -219,7 +229,8 @@ function social_user_profile_replace( $mb_id, $provider, $profile ){
     $sql = sprintf("SELECT mp_no, mb_id from {$g5['social_profile_table']} where provider= '%s' and identifier = '%s' ", $provider, $profile->identifier);
     $result = sql_query($sql);
     for($i=0;$row=sql_fetch_array($result);$i++){   //혹시 맞지 않는 데이터가 있으면 삭제합니다.
-        if( $row['mb_id'] != $mb_id ){
+        // 숫자 아이디끼리 숫자로 비교되지 않도록 문자열로 엄격하게 비교한다.
+        if( (string) $row['mb_id'] !== (string) $mb_id ){
            sql_query(sprintf("DELETE FROM {$g5['social_profile_table']} where mp_no=%d", $row['mp_no']));
         }
     }
@@ -465,6 +476,10 @@ function social_check_login_before($p_service=''){
     $action = isset( $_REQUEST['action'] ) ? social_escape_request($_REQUEST['action']) : '';
     $provider_name = $p_service ? $p_service : social_get_request_provider();
     $url = isset($_REQUEST['url']) ? $_REQUEST['url'] : G5_URL;
+    // 로그인 화면(bbs/login.php)보다 먼저 실행되므로 돌아갈 주소가 이 사이트인지 여기서 확인한다.
+    if ($url !== G5_URL) {
+        check_url_host($url);
+    }
     $mode = isset($_REQUEST['mode']) ? $_REQUEST['mode'] : 'login';
     $use_popup = G5_SOCIAL_USE_POPUP ? 1 : 2;
     $ss_social_provider = get_session('ss_social_provider');
@@ -482,6 +497,11 @@ function social_check_login_before($p_service=''){
             
             // then grab the user profile 
             $user_profile = $adapter->getUserProfile();
+
+            // 응답 식별자가 없거나 형식이 다르면 로그인·연결하지 않습니다.
+            if( ! social_is_valid_identifier($user_profile) ){
+                throw new Exception('User profile request failed! invalid identifier.', 6);
+            }
 
             if( ! (isset($_SESSION['sl_userprofile']) && is_array($_SESSION['sl_userprofile'])) ){ 
                 $_SESSION['sl_userprofile'] = array(); 
@@ -749,6 +769,11 @@ function social_member_comfirm_redirect(){
             
             // then grab the user profile 
             $user_profile = $adapter->getUserProfile();
+
+            // 응답 식별자가 없거나 형식이 다르면 로그인·연결하지 않습니다.
+            if( ! social_is_valid_identifier($user_profile) ){
+                throw new Exception('User profile request failed! invalid identifier.', 6);
+            }
         }
 
         catch( Exception $e )
@@ -826,7 +851,8 @@ function social_is_login_password_check($mb_id){
         // db에 이미 쇼셜 계정이 존재하는 경우에는
         if( $user_provider = social_get_data('provider', $provider_name, $user_profile) ){
 
-            if($user_provider['mb_id'] == $mb_id)
+            // '01012345678' == '1012345678'처럼 숫자 아이디가 같다고 판단되지 않도록 문자열로 엄격하게 비교한다.
+            if((string) $mb_id !== '' && (string) $user_provider['mb_id'] === (string) $mb_id)
                 return true;
         }
     }
@@ -1068,7 +1094,8 @@ function social_nonce_create( $action = '' , $user='' , $provider = '' ){
 
 function social_nonce_is_valid( $nonce , $action = '' , $user='' , $provider = '' ){
     // Nonce generated 0-12 hours ago
-    if ( substr(social_nonce_generate_hash( $action , $user, $provider ), -12, 10) == $nonce ){
+    // 해시 일부가 '0e…' 형태일 때 숫자로 같게 비교되지 않도록 문자열로 비교한다.
+    if ( is_string($nonce) && hash_equals(substr(social_nonce_generate_hash( $action , $user, $provider ), -12, 10), $nonce) ){
         return true;
     }
     return false;

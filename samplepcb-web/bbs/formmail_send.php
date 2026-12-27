@@ -16,21 +16,44 @@ if ($sendmail_count > 3) {
     alert_close('폼메일 발송 횟수를 초과하였습니다.');
 }
 
-$email_enc = new str_encrypt();
-$to = $email_enc->decrypt($to);
+// KVE-2026-3787: formmail.php가 만든 인증 암호문만 받는다. 회원은 발송 시점에 DB에서 다시 확인한다.
+$recipient = g5_formmail_recipient_decode(isset($to) ? $to : '');
+$to = '';
+if ($recipient && $recipient[0] === 'm') {
+    $mb = g5_formmail_recipient_member($recipient[1]);
+    if (!is_array($mb))
+        alert_close($mb);
+    $to = $mb['mb_email'];
+} else if ($recipient && $recipient[0] === 'e') {
+    $to = $recipient[1];
+}
+$to = get_email_address($to);
 
 if (!chk_captcha()) {
     alert('자동등록방지 숫자가 틀렸습니다.');
 }
 
-if (!preg_match("/([0-9a-zA-Z_-]+)@([0-9a-zA-Z_-]+)\.([0-9a-zA-Z_-]+)/", $to)){
+if (!get_email_address($to) || !preg_match("/([0-9a-zA-Z_-]+)@([0-9a-zA-Z_-]+)\.([0-9a-zA-Z_-]+)/", $to)){
     alert_close('E-mail 주소가 형식에 맞지 않아서, 메일을 보낼수 없습니다.');
 }
 
 $file = array();
+
+// 첨부파일을 이동하기 전에 모든 파일명을 먼저 확인한다.
 for ($i=1; $i<=$attach; $i++) {
-    if ($_FILES['file'.$i]['name'])
-        $file[] = attach_file($_FILES['file'.$i]['name'], $_FILES['file'.$i]['tmp_name']);
+    $file_key = 'file'.$i;
+    if (isset($_FILES[$file_key]['name']) && $_FILES[$file_key]['name']) {
+        $filename = get_safe_filename($_FILES[$file_key]['name']);
+        if (is_disallowed_active_filename($filename)) {
+            alert_close('허용되지 않는 파일 확장자입니다.');
+        }
+    }
+}
+
+for ($i=1; $i<=$attach; $i++) {
+    $file_key = 'file'.$i;
+    if (isset($_FILES[$file_key]['name']) && $_FILES[$file_key]['name'])
+        $file[] = attach_file($_FILES[$file_key]['name'], $_FILES[$file_key]['tmp_name']);
 }
 
 $content = stripslashes($content);

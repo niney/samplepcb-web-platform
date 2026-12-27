@@ -30,6 +30,9 @@ if($w == 'd') {
 
 // 주문정보
 $data = unserialize(base64_decode($od['dt_data']));
+if (isset($data['od_settle_case']) && $data['od_settle_case'] === 'KAKAOPAY') {
+    alert('SIRK 전용 카카오페이 미완료 주문은 결제 상태를 이니시스에서 확인한 뒤 사후지원 담당자에게 문의해 주십시오.');
+}
 $data_od_cp_id = isset($data['od_cp_id']) ? safe_replace_regex($data['od_cp_id'], 'cp_id') : '';
 $data_sc_cp_id = isset($data['sc_cp_id']) ? safe_replace_regex($data['sc_cp_id'], 'cp_id') : '';
 
@@ -165,7 +168,7 @@ if($od['mb_id'] && $od_send_cost > 0) {
         $dc = 0;
         if(!$cp_used && $cp['cp_id'] && ($cp['cp_minimum'] <= $tot_od_price)) {
             if($cp['cp_type']) {
-                $dc = floor(($send_cost * ($cp['cp_price'] / 100)) / $cp['cp_trunc']) * $cp['cp_trunc'];
+                $dc = floor(($od_send_cost * ($cp['cp_price'] / 100)) / $cp['cp_trunc']) * $cp['cp_trunc'];
             } else {
                 $dc = $cp['cp_price'];
             }
@@ -173,8 +176,8 @@ if($od['mb_id'] && $od_send_cost > 0) {
             if($cp['cp_maximum'] && $dc > $cp['cp_maximum'])
                 $dc = $cp['cp_maximum'];
 
-            if($dc > $send_cost)
-                $dc = $send_cost;
+            if($dc > $od_send_cost)
+                $dc = $od_send_cost;
 
             $tot_sc_cp_price = $dc;
         }
@@ -210,8 +213,6 @@ if($default['de_tax_flag_use']) {
 }
 
 $od_pg = $default['de_pg_service'];
-if($data['od_settle_case'] == 'KAKAOPAY')
-    $od_pg = 'KAKAOPAY';
 
 $od_email         = get_email_address($data['od_email']);
 $od_name          = addslashes(clean_xss_tags($data['od_name']));
@@ -246,6 +247,9 @@ $od_bank_account  = isset($data['od_bank_account']) ? addslashes(clean_xss_tags(
 $od_tno = '';
 $od_app_no = '';
 $od_hope_date = isset($data['od_hope_date']) ? addslashes(clean_xss_tags(stripslashes($data['od_hope_date']), 1, 1)) : '';
+$od_ip = (isset($data['od_ip']) && !is_array($data['od_ip']) && preg_match('/^[0-9a-fA-F:.]{1,45}$/', $data['od_ip'])) ? $data['od_ip'] : '';
+$od_settle_case = (isset($data['od_settle_case']) && !is_array($data['od_settle_case'])) ? addslashes(clean_xss_tags(stripslashes($data['od_settle_case']), 1, 1)) : '';
+$od_test = (isset($data['od_test']) && !is_array($data['od_test'])) ? (int) $data['od_test'] : 0;
 
 // 주문서에 입력
 $sql = " insert {$g5['g5_shop_order_table']}
@@ -297,9 +301,9 @@ $sql = " insert {$g5['g5_shop_order_table']}
                 od_shop_memo      = '',
                 od_hope_date      = '{$od_hope_date}',
                 od_time           = '{$od['dt_time']}',
-                od_ip             = '{$data['od_ip']}',
-                od_settle_case    = '{$data['od_settle_case']}',
-                od_test           = '{$data['od_test']}'
+                od_ip             = '$od_ip',
+                od_settle_case    = '$od_settle_case',
+                od_test           = '$od_test'
                 ";
 $result = sql_query($sql, true);
 

@@ -1,4 +1,5 @@
 <?php
+include_once(G5_LIB_PATH.'/kcp_rest.lib.php');
   /* ============================================================================== */
   /* =   PAGE : 라이브버리 PAGE                                                   = */
   /* = -------------------------------------------------------------------------- = */
@@ -145,6 +146,12 @@
                         $log_level, $opt, $mode,
                         $key_dir,   $log_dir)
     {
+        if (kcp_rest_enabled()) {
+            include_once(G5_LIB_PATH.'/kcp_rest.lib.php');
+            kcp_rest_bridge($this, $site_cd, $tx_cd, $ordr_idxx);
+            return;
+        }
+
       $payx_data = $this->mf_get_payx_data();
 
       $ordr_data = $this->mf_get_data( "ordr_data", $this->m_ordr_data );
@@ -168,7 +175,7 @@
       {
         if (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN')
         {
-            // 실행 파일 경로와 인자를 분리하여 mf_exec 호출 → escapeshellarg 자동 적용 (KVE-2026-0859)
+            // 실행 파일 경로와 인자를 분리하여 mf_exec 호출 → escapeshellarg 자동 적용
             $bin_exe = $home_dir.'/bin/pp_cli_exe';
 
             $res_data = $this->mf_exec($bin_exe,
@@ -276,10 +283,8 @@
       return  $my_data;
     }
 
-    function  mf_exec()
+    function  mf_build_exec_cmd( $arg )
     {
-      $arg = func_get_args();
-
       if ( is_array( $arg[0] ) )  $arg = $arg[0];
 
       $exec_cmd = array_shift( $arg );
@@ -288,6 +293,14 @@
       {
         $exec_cmd .= " " . escapeshellarg( $i );
       }
+
+      return  $exec_cmd;
+    }
+
+    function  mf_exec()
+    {
+      $arg = func_get_args();
+      $exec_cmd = $this->mf_build_exec_cmd( $arg );
 
       $rt = exec( $exec_cmd );
 

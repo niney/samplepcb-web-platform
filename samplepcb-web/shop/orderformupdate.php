@@ -1,5 +1,16 @@
 <?php
 include_once('./_common.php');
+include_once(G5_LIB_PATH.'/shop_order_access.lib.php');
+shop_order_state_prepare(false);
+// PG 호출 전에 저장된 비회원 비밀번호 해시의 주문 소유권을 확인한다.
+$saved_order_password = ($is_member || $od_settle_case === '무통장') ? null : shop_order_access_password((string)get_session('ss_order_id'));
+
+
+// 구 주문서나 직접 POST로도 SIRK 전용 결제를 다시 시작하지 않는다.
+if (isset($od_settle_case) && $od_settle_case === 'KAKAOPAY') {
+    alert('이 결제 방식은 더 이상 지원하지 않습니다. 다른 결제수단을 선택해 주십시오.');
+}
+
 include_once(G5_LIB_PATH.'/mailer.lib.php');
 
 // CSRF 방지: 무통장입금만 Origin/Referer 검증 (PG 결제는 PG사에서 검증하므로 제외)
@@ -19,13 +30,18 @@ if(function_exists('is_use_easypay') && is_use_easypay('global_nhnkcp') && isset
 
 if(function_exists('add_order_post_log')) add_order_post_log('init', 'init');
 
-if(($od_settle_case != '무통장' && $od_settle_case != 'KAKAOPAY') && $default['de_pg_service'] == 'lg' && !$_POST['LGD_PAYKEY']){
+// 금액 검사 실패 안내 뒤에는 주문서로 돌아간다. PG 복귀 페이지에서 넘어온 요청이면 리퍼러가 복귀 페이지이기 때문이다.
+$page_return_url = G5_SHOP_URL.'/orderform.php';
+if(get_session('ss_direct'))
+    $page_return_url .= '?sw_direct=1';
+
+if(($od_settle_case != '무통장') && $default['de_pg_service'] == 'lg' && !$_POST['LGD_PAYKEY']){
     if(function_exists('add_order_post_log')) add_order_post_log('결제등록 요청 후 주문해 주십시오.');
     alert('결제등록 요청 후 주문해 주십시오.');
 }
 
 // 토스 v2 대응
-if(($od_settle_case != '무통장' && $od_settle_case != 'KAKAOPAY') && $default['de_pg_service'] == 'toss' && !$_POST['paymentKey']){
+if(($od_settle_case != '무통장') && $default['de_pg_service'] == 'toss' && (!isset($_POST['paymentKey']) || $_POST['paymentKey'] === '')){
     if(function_exists('add_order_post_log')) add_order_post_log('결제등록 요청 후 주문해 주십시오.');
     alert('결제등록 요청 후 주문해 주십시오.');
 }
@@ -41,13 +57,10 @@ if (get_cart_count($tmp_cart_id) == 0) {    // 장바구니에 담기
     alert('장바구니가 비어 있습니다.\\n\\n이미 주문하셨거나 장바구니에 담긴 상품이 없는 경우입니다.', G5_SHOP_URL.'/cart.php');
 }
 
-$sql = "select * from {$g5['g5_shop_order_table']} limit 1";
-$check_tmp = sql_fetch($sql);
-
-if(!isset($check_tmp['od_other_pay_type'])){
-    $sql = "ALTER TABLE `{$g5['g5_shop_order_table']}` 
-            ADD COLUMN `od_other_pay_type` VARCHAR(100) NOT NULL DEFAULT '' AFTER `od_settle_case`; ";
-    sql_query($sql, false);
+// KVE-2026-2345: 과거 장바구니의 옵션 종류와 가격도 주문 전에 다시 검증한다.
+$cart_validation_error = shop_validate_order_cart($tmp_cart_id);
+if ($cart_validation_error !== '') {
+    alert($cart_validation_error, G5_SHOP_URL.'/cart.php');
 }
 
 // 변수 초기화
@@ -120,9 +133,17 @@ if($is_member) {
     // 상품쿠폰
     $it_cp_cnt = (isset($_POST['cp_id']) && is_array($_POST['cp_id'])) ? count($_POST['cp_id']) : 0;
     $arr_it_cp_prc = array();
+    // 실제 할인에 쓴 쿠폰을 상품별로 저장한다. 사용 기록은 요청 값이 아니라 이 값만 남긴다.
+    $arr_it_cp_id = array();
+    $arr_it_cp_used = array();
     for($i=0; $i<$it_cp_cnt; $i++) {
         $cid = isset($_POST['cp_id'][$i]) ? safe_replace_regex($_POST['cp_id'][$i], 'cp_id') : '';
         $it_id = isset($_POST['it_id'][$i]) ? safe_replace_regex($_POST['it_id'][$i], 'it_id') : '';
+
+        // 한 상품에는 상품쿠폰 하나만 적용 (동일 상품 반복 전송 무시)
+        if(isset($arr_it_cp_prc[$it_id]))
+            continue;
+
         $sql = " select cp_id, cp_method, cp_target, cp_type, cp_price, cp_trunc, cp_minimum, cp_maximum
                     from {$g5['g5_shop_coupon_table']}
                     where cp_id = '$cid'
@@ -132,6 +153,10 @@ if($is_member) {
                       and cp_method IN ( 0, 1 ) ";
         $cp = sql_fetch($sql);
         if(! (isset($cp['cp_id']) && $cp['cp_id']))
+            continue;
+
+        // 같은 쿠폰을 이 주문의 다른 상품에 이미 적용했는지
+        if(isset($arr_it_cp_used[$cp['cp_id']]))
             continue;
 
         // 사용한 쿠폰인지
@@ -182,11 +207,14 @@ if($is_member) {
 
         $tot_it_cp_price += $dc;
         $arr_it_cp_prc[$it_id] = $dc;
+        $arr_it_cp_id[$it_id] = $cp['cp_id'];
+        $arr_it_cp_used[$cp['cp_id']] = true;
     }
 
     $tot_od_price -= $tot_it_cp_price;
 
     // 주문쿠폰
+    $od_cp_used_id = '';
     if($post_od_cp_id) {
         $sql = " select cp_id, cp_type, cp_price, cp_trunc, cp_minimum, cp_maximum
                     from {$g5['g5_shop_coupon_table']}
@@ -211,11 +239,14 @@ if($is_member) {
             if($cp['cp_maximum'] && $dc > $cp['cp_maximum'])
                 $dc = $cp['cp_maximum'];
 
-            if($tot_od_price < $dc)
-                die('Order coupon error.');
+            if($tot_od_price < $dc) {
+                if(function_exists('add_order_post_log')) add_order_post_log('Order coupon error.');
+                alert('주문 쿠폰 할인 금액이 주문 금액보다 커서 주문이 접수되지 않았습니다.\n쿠폰을 취소하고 다시 선택한 뒤 주문해 주세요.', $page_return_url);
+            }
 
             $tot_od_cp_price = $dc;
             $tot_od_price -= $tot_od_cp_price;
+            $od_cp_used_id = $cp['cp_id'];
         }
     }
 
@@ -224,13 +255,14 @@ if($is_member) {
 
 if ((int)($row['od_price'] - $tot_cp_price) !== $i_price) {
     if(function_exists('add_order_post_log')) add_order_post_log('쿠폰금액 최종 계산 Error.');
-    die("Error.");
+    alert('쿠폰 적용 금액이 맞지 않아 주문이 접수되지 않았습니다.\n쿠폰을 취소하고 다시 선택한 뒤 주문해 주세요.', $page_return_url);
 }
 
 // 배송비가 상이함
 $send_cost = get_sendcost($tmp_cart_id);
 
 $tot_sc_cp_price = 0;
+$sc_cp_used_id = '';
 if($is_member && $send_cost > 0) {
     // 배송쿠폰
     if($post_sc_cp_id) {
@@ -261,13 +293,14 @@ if($is_member && $send_cost > 0) {
                 $dc = $send_cost;
 
             $tot_sc_cp_price = $dc;
+            $sc_cp_used_id = $cp['cp_id'];
         }
     }
 }
 
 if ((int)($send_cost - $tot_sc_cp_price) !== (int)($i_send_cost - $i_send_coupon)) {
     if(function_exists('add_order_post_log')) add_order_post_log('배송비 최종 계산 Error..');
-    die("Error..");
+    alert('배송비 쿠폰 적용 금액이 맞지 않아 주문이 접수되지 않았습니다.\n배송비 쿠폰을 취소하고 다시 선택한 뒤 주문해 주세요.', $page_return_url);
 }
 
 // 추가배송비가 상이함
@@ -284,7 +317,7 @@ else
 
 if($send_cost2 !== $i_send_cost2){
     if(function_exists('add_order_post_log')) add_order_post_log('추가배송비 최종 계산 Error...');
-    die("Error...");
+    alert('추가 배송비가 맞지 않아 주문이 접수되지 않았습니다.\n배송지 주소를 다시 확인한 뒤 주문해 주세요.', $page_return_url);
 }
 
 // 결제포인트가 상이함
@@ -308,7 +341,7 @@ if ($is_member && $config['cf_use_point'])
 
 if (($i_temp_point > (int)$temp_point || $i_temp_point < 0) && $config['cf_use_point']) {
     if(function_exists('add_order_post_log')) add_order_post_log('포인트 최종 계산 Error....');
-    die("Error....");
+    alert('사용 포인트가 맞지 않아 주문이 접수되지 않았습니다.\n사용 포인트를 다시 입력한 뒤 주문해 주세요.', $page_return_url);
 }
 
 if ($od_temp_point)
@@ -331,6 +364,10 @@ $pg_receipt_infos = array(
 
 $od_status = '주문';
 $od_tno    = '';
+// PG 승인 결과 변수는 요청값(common.php의 extract)을 쓰지 않고 각 결제 분기의 PG 응답으로만 채운다.
+// 무통장 요청에 넣은 tno·pg_price·od[od_id]로 자동취소가 실행되지 않게 한다. (KVE-2026-3784)
+$tno = $pg_price = $app_no = $od_app_no = $od_receipt_time = '';
+$od = $pp = array();
 
 if (function_exists('check_payment_method')) {
     check_payment_method($od_settle_case);
@@ -345,6 +382,7 @@ if ($od_settle_case == "무통장")
         $od_status      = '입금';
         $od_receipt_time = G5_TIME_YMDHIS;
     }
+    $tno = $od_app_no = '';
 }
 else if ($od_settle_case == "계좌이체")
 {
@@ -356,7 +394,10 @@ else if ($od_settle_case == "계좌이체")
             include G5_SHOP_PATH.'/toss/toss_result.php';
             break;
         case 'inicis':
-            include G5_SHOP_PATH.'/inicis/inistdpay_result.php';
+            if (!empty($_POST['inicis_pro']))
+                include G5_SHOP_PATH.'/inicis/pro/pay_result.php';
+            else
+                include G5_SHOP_PATH.'/inicis/inistdpay_result.php';
             break;
         case 'nicepay':
             include G5_SHOP_PATH.'/nicepay/nicepay_result.php';
@@ -390,7 +431,10 @@ else if ($od_settle_case == "가상계좌")
             $od_receipt_time = '0000-00-00 00:00:00';
             break;
         case 'inicis':
-            include G5_SHOP_PATH.'/inicis/inistdpay_result.php';
+            if (!empty($_POST['inicis_pro']))
+                include G5_SHOP_PATH.'/inicis/pro/pay_result.php';
+            else
+                include G5_SHOP_PATH.'/inicis/inistdpay_result.php';
             $od_app_no = $app_no;
             break;
         case 'nicepay':
@@ -421,7 +465,10 @@ else if ($od_settle_case == "휴대폰")
             include G5_SHOP_PATH.'/toss/toss_result.php';
             break;
         case 'inicis':
-            include G5_SHOP_PATH.'/inicis/inistdpay_result.php';
+            if (!empty($_POST['inicis_pro']))
+                include G5_SHOP_PATH.'/inicis/pro/pay_result.php';
+            else
+                include G5_SHOP_PATH.'/inicis/inistdpay_result.php';
             break;
         case 'nicepay':
             include G5_SHOP_PATH.'/nicepay/nicepay_result.php';
@@ -451,7 +498,10 @@ else if ($od_settle_case == "신용카드")
             include G5_SHOP_PATH.'/toss/toss_result.php';
             break;
         case 'inicis':
-            include G5_SHOP_PATH.'/inicis/inistdpay_result.php';
+            if (!empty($_POST['inicis_pro']))
+                include G5_SHOP_PATH.'/inicis/pro/pay_result.php';
+            else
+                include G5_SHOP_PATH.'/inicis/inistdpay_result.php';
             break;
         case 'nicepay':
             include G5_SHOP_PATH.'/nicepay/nicepay_result.php';
@@ -473,7 +523,7 @@ else if ($od_settle_case == "신용카드")
     if($od_misu == 0)
         $od_status      = '입금';
 }
-else if ($od_settle_case == "간편결제" || (($od_settle_case == "lpay" || $od_settle_case == "inicis_kakaopay") && $default['de_pg_service'] === 'inicis') )
+else if ($od_settle_case == "간편결제" || (in_array($od_settle_case, array("삼성페이", "lpay", "inicis_kakaopay")) && $default['de_pg_service'] === 'inicis') )
 {
     switch($default['de_pg_service']) {
         case 'lg':
@@ -483,7 +533,10 @@ else if ($od_settle_case == "간편결제" || (($od_settle_case == "lpay" || $od
             include G5_SHOP_PATH.'/toss/toss_result.php';
             break;
         case 'inicis':
-            include G5_SHOP_PATH.'/inicis/inistdpay_result.php';
+            if (!empty($_POST['inicis_pro']))
+                include G5_SHOP_PATH.'/inicis/pro/pay_result.php';
+            else
+                include G5_SHOP_PATH.'/inicis/inistdpay_result.php';
             break;
         case 'nicepay':
             include G5_SHOP_PATH.'/nicepay/nicepay_result.php';
@@ -493,21 +546,6 @@ else if ($od_settle_case == "간편결제" || (($od_settle_case == "lpay" || $od
             $card_name  = iconv("cp949", "utf-8", $card_name);
             break;
     }
-
-    $od_tno             = $tno;
-    $od_app_no          = $app_no;
-    $od_receipt_price   = $amount;
-    $od_receipt_point   = $i_temp_point;
-    $od_receipt_time    = preg_replace("/([0-9]{4})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})/", "\\1-\\2-\\3 \\4:\\5:\\6", $app_time);
-    $od_bank_account    = $card_name;
-    $pg_price           = $amount;
-    $od_misu            = $i_price - $od_receipt_price;
-    if($od_misu == 0)
-        $od_status      = '입금';
-}
-else if ($od_settle_case == "KAKAOPAY")
-{
-    include G5_SHOP_PATH.'/kakaopay/kakaopay_result.php';
 
     $od_tno             = $tno;
     $od_app_no          = $app_no;
@@ -526,8 +564,12 @@ else
 }
 
 $od_pg = $default['de_pg_service'];
-if($od_settle_case == 'KAKAOPAY')
-    $od_pg = 'KAKAOPAY';
+// KCP 통보는 결제 당시 사용한 상점코드와 대조한다.
+$od_kcp_site_cd = ($od_pg === 'kcp' && isset($g_conf_site_cd))
+    ? sql_escape_string($g_conf_site_cd) : '';
+// LG 통보는 결제 당시 서버에서 구성한 운영/테스트 MID와 대조한다.
+$od_lg_mid = ($od_pg === 'lg' && isset($LGD_MID))
+    ? sql_escape_string($LGD_MID) : '';
 
 $tno = isset($tno) ? $tno : '';
 $od_receipt_time = isset($od_receipt_time) ? $od_receipt_time : '';
@@ -547,7 +589,8 @@ if($tno) {
 if ($is_member)
     $od_pwd = $member['mb_password'];
 else
-    $od_pwd = isset($_POST['od_pwd']) ? get_encrypt_string($_POST['od_pwd']) : get_encrypt_string(mt_rand());
+    $od_pwd = $saved_order_password !== null ? $saved_order_password :
+        (isset($_POST['od_pwd']) ? get_encrypt_string($_POST['od_pwd']) : get_encrypt_string(mt_rand()));
 
 // 주문번호를 얻는다.
 $od_id = get_session('ss_order_id');
@@ -627,7 +670,9 @@ $sql = " insert {$g5['g5_shop_order_table']}
                 od_receipt_time   = '$od_receipt_time',
                 od_misu           = '$od_misu',
                 od_pg             = '$od_pg',
-                od_tno            = '$od_tno',
+                od_kcp_site_cd    = '$od_kcp_site_cd',
+                od_lg_mid         = '$od_lg_mid',
+                od_tno            = '".sql_real_escape_string($od_tno)."',
                 od_app_no         = '$od_app_no',
                 od_escrow         = '$od_escrow',
                 od_tax_flag       = '$od_tax_flag',
@@ -646,6 +691,7 @@ $sql = " insert {$g5['g5_shop_order_table']}
                 od_cash_info      = '{$pg_receipt_infos['od_cash_info']}',
                 od_test           = '{$default['de_card_test']}'
                 ";
+shop_order_state_finalizing();
 $result = sql_query($sql, false);
 
 // 정말로 insert 가 되었는지 한번더 체크한다.
@@ -655,7 +701,7 @@ $exists_order = sql_fetch($exists_sql);
 // 주문정보 입력 오류시 결제 취소
 if(! $result || ! (isset($exists_order['od_id']) && $od_id && $exists_order['od_id'] === $od_id)) {
     if($tno) {
-        $cancel_msg = '주문정보 입력 오류 : '.$sql;
+        $cancel_msg = '주문정보 입력 오류';
         include G5_SHOP_PATH.'/cancel_pg.inc.php';
     }
 
@@ -681,14 +727,45 @@ if ($is_member) {
     $sql_mb_id = " , mb_id = '{$member['mb_id']}' ";
 }
 
-$sql = "update {$g5['g5_shop_cart_table']}
-           set od_id = '$od_id',
-               ct_status = '$cart_status'
-               $sql_card_point
-               $sql_mb_id
-         where od_id = '$tmp_cart_id'
-           and ct_select = '1' ";
-$result = sql_query($sql, false);
+// 장바구니 상태를 주문으로 바꾸는 시점이 재고 차감 시점이다. 처음 재고 확인 뒤 결제·주문 저장 사이에
+// 다른 주문이 같은 재고를 가져갔을 수 있으므로, 잠금 안에서 재고를 다시 확인하고 상태를 바꾼다.
+$stock_lock_name = shop_stock_lock_name();
+$stock_locked = g5_get_named_lock($stock_lock_name, 10);
+if (!$stock_locked) {
+    $stock_error = "주문이 몰려 재고를 확인하지 못했습니다. 잠시 후 다시 주문해 주십시오.\\n\\n";
+} else {
+    $stock_error = shop_cart_stock_shortage($tmp_cart_id);
+}
+
+$result = false;
+if ($stock_error === '') {
+    $sql = "update {$g5['g5_shop_cart_table']}
+               set od_id = '$od_id',
+                   ct_status = '$cart_status'
+                   $sql_card_point
+                   $sql_mb_id
+             where od_id = '$tmp_cart_id'
+               and ct_select = '1' ";
+    $result = sql_query($sql, false);
+}
+
+if ($stock_locked) {
+    g5_release_named_lock($stock_lock_name);
+}
+
+// 재고 부족: 결제 취소 후 주문을 지우고 장바구니로 돌려보낸다.
+if ($stock_error !== '') {
+    $cancel_msg = '재고 부족으로 주문 취소';
+    if($tno) {
+        include G5_SHOP_PATH.'/cancel_pg.inc.php';
+        $stock_error .= strtoupper($od_pg)."를 이용한 전자결제(신용카드, 계좌이체, 가상계좌 등)는 자동 취소되었습니다.\\n\\n";
+    }
+
+    sql_query(" delete from {$g5['g5_shop_order_table']} where od_id = '$od_id' ");
+
+    if(function_exists('add_order_post_log')) add_order_post_log($cancel_msg.': '.$stock_error);
+    alert($stock_error."다른 고객님께서 {$od_name}님 보다 먼저 주문하신 경우입니다. 불편을 끼쳐 죄송합니다.", G5_SHOP_URL.'/cart.php');
+}
 
 // 주문정보 입력 오류시 결제 취소
 if(!$result) {
@@ -708,6 +785,9 @@ if(!$result) {
     die('<p>고객님의 주문 정보를 처리하는 중 오류가 발생해서 주문이 완료되지 않았습니다.</p><p>'.strtoupper($od_pg).'를 이용한 전자결제(신용카드, 계좌이체, 가상계좌 등)은 자동 취소되었습니다.');
 }
 
+if (!empty($_POST['inicis_pro']) && function_exists('inicis_pro_audit_order_saved'))
+    inicis_pro_audit_order_saved($od_id, $od_tno, 'order', 'web');
+
 // 회원이면서 포인트를 사용했다면 테이블에 사용을 추가
 // 동시 주문 race condition 방지 — 회원 단위 GET_LOCK + 잔액 재조회
 if ($is_member && $od_receipt_point) {
@@ -717,11 +797,8 @@ if ($is_member && $od_receipt_point) {
     $point_shortage = false;
 
     if ($lock_acquired) {
-        $current_point = (int) get_point_sum($member['mb_id']);
-
-        if ($current_point >= $od_receipt_point) {
-            insert_point($member['mb_id'], (-1) * $od_receipt_point, "주문번호 $od_id 결제");
-        } else {
+        // 다운로드·글읽기 차감과 같은 회원 단위 잠금 안에서 잔액을 다시 확인한다(KVE-2026-3948).
+        if (insert_point_if_enough($member['mb_id'], (-1) * $od_receipt_point, "주문번호 $od_id 결제") !== 1) {
             $point_shortage = true;
         }
 
@@ -758,10 +835,8 @@ $od_memo = nl2br(htmlspecialchars2(stripslashes($od_memo))) . "&nbsp;";
 // 쿠폰사용내역기록
 $coupon_duplicate = false;
 if($is_member) {
-    $it_cp_cnt = (isset($_POST['cp_id']) && is_array($_POST['cp_id'])) ? count($_POST['cp_id']) : 0;
-    for($i=0; $i<$it_cp_cnt; $i++) {
-        $cid = isset($_POST['cp_id'][$i]) ? safe_replace_regex($_POST['cp_id'][$i], 'cp_id') : '';
-        $cp_it_id = isset($_POST['it_id'][$i]) ? safe_replace_regex($_POST['it_id'][$i], 'it_id') : '';
+    // 할인 계산에서 실제로 적용한 상품쿠폰만 기록한다(요청한 쿠폰번호 순서와 무관).
+    foreach($arr_it_cp_id as $cp_it_id => $cid) {
         $cp_prc = isset($arr_it_cp_prc[$cp_it_id]) ? (int) $arr_it_cp_prc[$cp_it_id] : 0;
 
         if(trim($cid)) {
@@ -797,6 +872,10 @@ if($is_member) {
                     limit 1 ";
         sql_query($sql);
     }
+
+    // 주문·배송비 쿠폰도 할인에 실제로 적용한 쿠폰만 기록한다.
+    $post_od_cp_id = $od_cp_used_id;
+    $post_sc_cp_id = $sc_cp_used_id;
 
     if(!$coupon_duplicate && $post_od_cp_id) {
         // 쿠폰 이중사용 방지: INSERT 직전 재확인
@@ -911,6 +990,10 @@ if($config['cf_sms_use'] && ($default['de_sms_use2'] || $default['de_sms_use3'])
             $sms_count++;
         }
 
+        // 주문 완료 문자 발송 빈도 제한: 제한에 걸리면 주문은 그대로 두고 문자만 보내지 않는다.
+        $sms_messages = shop_order_sms_rate_filter($sms_messages, preg_replace('/[^0-9]/', '', $od_hp));
+        $sms_count = count($sms_messages);
+
         // SMS 전송
         if($sms_count > 0) {
             if($config['cf_sms_type'] == 'LMS') {
@@ -967,14 +1050,13 @@ $uid = function_exists('get_shop_uid') ? get_shop_uid('order', $od_id, G5_TIME_Y
 set_session('ss_orderview_uid', $uid);
 
 // 주문 정보 임시 데이터 삭제
-if($od_pg == 'inicis') {
-    $sql = " delete from {$g5['g5_shop_order_data_table']} where od_id = '$od_id' and dt_pg = '$od_pg' ";
-    sql_query($sql);
-}
+$sql = " delete from {$g5['g5_shop_order_data_table']} where od_id = '$od_id' and dt_pg = '$od_pg' ";
+sql_query($sql);
 
 if(function_exists('add_order_post_log')) add_order_post_log('', 'delete');
 
 // 주문번호제거
+shop_order_access_forget((string)$od_id);
 set_session('ss_order_id', '');
 
 // 기존자료 세션에서 제거
