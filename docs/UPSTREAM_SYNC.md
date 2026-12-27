@@ -123,7 +123,10 @@ git config core.hooksPath .githooks
      ADD COLUMN IF NOT EXISTS od_kcp_site_cd varchar(5) NOT NULL DEFAULT '',
      ADD COLUMN IF NOT EXISTS od_lg_mid varchar(104) NOT NULL DEFAULT '';
    ```
-3. **nginx** — `ops/nginx-live/sites-enabled/` 의 `new-samplepcb` · `centrafab-main` · `centrafab` 을 올리고 `nginx -t` → reload. 코드보다 먼저 올려도 해가 없다.
+3. **nginx** — 서버에서 `ops/server/nginx-g5-5668.sh` 를 sudo 로 실행한다(세 사이트에 줄을 더하고 검사 → 다시 읽기, 검사에 실패하면 되돌린다). 코드보다 먼저 해도 해가 없다. 코드를 받기 전이라 원격에서 꺼내 실행한다:
+   ```bash
+   cd /home/samplepcb/samplepcb-web-platform && git fetch -q && git show origin/main:ops/server/nginx-g5-5668.sh | sudo bash
+   ```
 4. **`git pull`** — PHP 는 그 순간 배포된다. sp-node · Vue 는 바뀐 것이 없어 빌드하지 않는다.
 5. **곧바로** 관리자 「환경설정 → DB업그레이드 → [전체 마이그레이션 실행]」. 39건, 로컬 실데이터로 2초가 걸렸고 기존 값은 `g5_content.co_seo_title` 말고 바뀌지 않았다.
 6. **확인** — ① 이관 회원 로그인 ② 비밀번호 찾기 메일의 링크 ③ 견적 → 주문 → 관리자 입금확인 ④ SmartSMT 로그인 연동.
