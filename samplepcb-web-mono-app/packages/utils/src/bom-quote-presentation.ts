@@ -240,8 +240,8 @@ const hasReplacementEvidence = (evidence: NonNullable<BomQuoteItemType['matchEvi
 /**
  * 고객이 SmartSMT 에서 「Any Vendor」로 한꺼번에 바꾼 줄인데 담당자가 확인해야 하는가(docs/BOM_AUTO_SELECTION_REVIEW.md).
  * 줄마다 보고 고른 것이 아니므로 matchStatus=manual 이라도 확인을 끝낸 것으로 보지 않는다. 대체품 · 조건을 다 확인하지 못한
- * 부품 · BOM 이 지정한 회사와 다른 부품만 남기고, 같은 품번의 판매처만 바뀌었거나 조건이 모두 확인된 줄은 묻지 않는다.
- * 담당자가 직접 고르면(selectionSource=admin) 끝난다.
+ * 부품 · BOM 이 지정한 회사와 다른 부품 · BOM 의 표기와 어긋나 엔진이 스스로 고르지 못한 부품만 남긴다. 같은 품번의 판매처만
+ * 바뀌었거나 조건이 모두 확인된 줄은 묻지 않는다. 담당자가 직접 고르면(selectionSource=admin) 끝난다.
  */
 export function isBomQuoteBulkVendorChoicePending(item: BomQuoteItemType): boolean {
   const evidence = item.matchEvidence;
@@ -253,9 +253,13 @@ export function isBomQuoteBulkVendorChoicePending(item: BomQuoteItemType): boole
   ) {
     return false;
   }
+  const conflicts = Array.isArray(evidence.conflicts) ? evidence.conflicts : [];
   return hasReplacementEvidence(evidence)
     || evidence.selectionMode === 'review'
-    || (Array.isArray(evidence.conflicts) && evidence.conflicts.includes('manufacturer_mismatch'));
+    || conflicts.includes('manufacturer_mismatch')
+    // 품번이 정확히 같은데도 엔진이 자동으로 고르지 않은 줄이다(BOM 의 종류 · 값과 부품이 어긋남). 일괄 변경이 아니었으면
+    // 「확인 필요」로 남았을 줄이다. 엔진이 자동으로 골랐을 만큼 가벼운 어긋남은 묻지 않는다.
+    || (conflicts.length > 0 && evidence.selectionApplicationState !== 'automatic_selected');
 }
 
 /** 지금 고른 것이 엔진의 추천 그대로일 때만, 그보다 훨씬 싼 후보가 있다는 알림을 준다. 사람이 고른 줄에는 다시 알리지 않는다. */

@@ -744,6 +744,12 @@ async function cloneBomPart(order: PartsOrder, source: PartSource, log: FastifyB
     ),
   );
   const adjusted = states.filter((state) => state.changed).length;
+  // 옛 디지키 대체품 단가를 비운 행(§32). 견적서의 줄에 맞추느라 고친 행과 따로 센다 — 그 단가만 비운 행은 뒤의 것이 아니다.
+  const priceDropped = rows.filter((_row, index) => states[index]?.priceDropped === true).map((row) => row.rowIdx);
+  const fitted = states.filter((state, index) => {
+    const row = rows[index];
+    return state.changed && !(state.priceDropped && row?.included === state.included && row.bomQty === state.bomQty && row.orderQty === state.orderQty);
+  }).length;
   // 행을 맞췄으면 합계도 다시 센다(운송료 · 관리비는 원본 그대로). 맞춘 것이 없으면 원본 합계 그대로.
   const totals = adjusted === 0
     ? { itemsTotal: original.itemsTotal, finalTotal: original.finalTotal, uncostedCount: original.uncostedCount }
@@ -773,7 +779,9 @@ async function cloneBomPart(order: PartsOrder, source: PartSource, log: FastifyB
         partnerFxRates: jsonOrDbNull(original.partnerFxRates),
         uncostedCount: totals.uncostedCount,
         adminMemo: `${provenance(order, 'parts')} 원본 BOM 견적 #${String(original.id)}(SmartSMT 가 만든 초안)의 복제본 — 줄 · 후보 · 분석을 옮겼습니다.${
-          adjusted === 0 ? '' : ` 견적서의 부품 줄(고객 제공 · 미실장 · 수량)에 맞춰 ${String(adjusted)}행을 고쳤습니다.`
+          fitted === 0 ? '' : ` 견적서의 부품 줄(고객 제공 · 미실장 · 수량)에 맞춰 ${String(fitted)}행을 고쳤습니다.`
+        }${
+          priceDropped.length === 0 ? '' : ` 디지키 대체품 ${String(priceDropped.length)}행은 옛 방식으로 받은 단가(달러 한 개 값)라 가격을 비웠습니다 — 후보에서 다시 고르십시오.`
         }${resizeTo === null ? '' : ` 견적서의 부품 금액이 다른 세트 수로 계산돼 와서 ${String(resizeTo)}세트로 다시 셌습니다 — 재고가 모자란 부품은 가격을 비웠습니다.`}`,
         requestedAt: now,
         createdAt: readAt,
@@ -826,14 +834,15 @@ async function cloneBomPart(order: PartsOrder, source: PartSource, log: FastifyB
   const resized = rows.flatMap((row, index) =>
     neededQty(states[index]?.bomQty ?? row.bomQty, setQty, original.spareQty) === neededQty(row.bomQty, original.setQty, original.spareQty) ? [] : [row.rowIdx],
   );
-  await refreshClonedCandidates(refId, resized, log);
+  // 단가를 비운 행은 수량이 같아도 다시 판정한다 — 후보에 그 단가가 남아 있어 담당자가 다시 고를 수 있다(§32).
+  await refreshClonedCandidates(refId, resized, priceDropped, log);
   return refId;
 }
 
 /** 복제한 후보를 진행 건의 수량으로 다시 판정한다. 엔진이 꺼져 있어도 진행 건은 만든다 — 후보는 [공급사 비교]에서 다시 조회할 수 있다. */
-async function refreshClonedCandidates(refId: bigint, rowIndexes: readonly number[], log: FastifyBaseLogger): Promise<void> {
+async function refreshClonedCandidates(refId: bigint, resized: readonly number[], priceDropped: readonly number[], log: FastifyBaseLogger): Promise<void> {
   try {
-    const { needed, updated, errorCodes } = await reevaluateQuoteCandidates(refId, rowIndexes);
+    const { needed, updated, errorCodes } = await reevaluateQuoteCandidates(refId, resized, priceDropped);
     if (updated < needed) log.warn({ refId: Number(refId), needed, updated, errorCodes }, 'smartsmt: 부품 후보 일부를 진행 건의 수량으로 다시 판정하지 못했습니다');
   } catch (err) {
     log.warn({ err, refId: Number(refId) }, 'smartsmt: 부품 후보를 진행 건의 수량으로 다시 판정하지 못했습니다');

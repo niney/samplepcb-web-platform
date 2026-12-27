@@ -13,6 +13,7 @@ import { neededQty, pickBreak, stampOrderQty, toKrw } from '@sp/utils';
 //   · 한 세트 수량(bomQty) = 고객이 고친 수량(user_edits.parts_qty_overrides — 원본 행 번호가 키), 없으면 NC 로 뺀 자리만큼 줄인다
 //   · 견적서의 부품 줄이 **다른 세트 수**로 계산돼 왔으면(QTY_MISMATCH, §29) 줄의 수량을 믿지 않는다 — 한 세트 수량 × 견적의 세트 수로 센다.
 //     고른 구매 조건의 재고가 그 수량에 모자라면 가격을 비운다 — BOM 엔진이 수량을 늘릴 때와 같다. 담당자가 다른 후보를 고른다.
+//   · 2026-12-27 전에 찾은 디지키 대체품의 목록 단가는 세트 수와 상관없이 비운다(smtOldSubstitutePrice, §32)
 // 견적서에 없는 행(줄 수가 어긋난 견적)은 손대지 않는다. 원래 빼 둔 행(included false)은 다시 넣지 않는다.
 
 type JsonRecord = Record<string, unknown>;
@@ -85,11 +86,14 @@ export interface SmtCloneRowInput {
   selectedOffer: unknown;
   lineTotalKrw: number | null;
   sourceRow: unknown;
+  matchEvidence: unknown;
 }
 
 /** 맞춘 결과 — 바뀐 칸만 덮어쓴다(changed false 면 원본 그대로). */
 export interface SmtCloneRowState {
   changed: boolean;
+  /** 옛 디지키 대체품 단가라 가격을 비웠다 — 후보에도 그 단가가 남아 있어 다시 판정해야 한다. */
+  priceDropped: boolean;
   included: boolean;
   bomQty: number;
   orderQty: number;
@@ -107,6 +111,24 @@ const round2 = (n: number): number => Math.round(n * 100) / 100;
  */
 export function smtCloneSourceRow(sourceRow: unknown, line: SmtEnvelopePartLine | undefined): unknown {
   return line?.anyVendorAgreed === true ? { ...asRecord(sourceRow), anyVendorAgreed: true } : sourceRow;
+}
+
+/**
+ * 순수 — 고른 구매 조건이 2026-12-27 전에 저장된 디지키 대체품의 목록 단가인가. 원화로 적혀 있지만 실제로는 달러이고 한 개를 살 때
+ * 값이라 줄 금액이 수백 분의 일이다(202개 143원 — 실제 13만원대). 지금 엔진은 대체품마다 가격을 다시 조회하고 그런 단가는
+ * substitute_price_unverified 로 거절한다(docs/BOM_AUTO_SELECTION_REVIEW.md ⑤). 같은 모양으로 알아본다 — 포장 · 최소 수량 · 배수가 없고
+ * 1개 구간 하나뿐이다.
+ */
+export function smtOldSubstitutePrice(row: Pick<SmtCloneRowInput, 'selectedOffer' | 'matchEvidence'>): boolean {
+  const offer = asRecord(row.selectedOffer);
+  const breaks: readonly unknown[] = Array.isArray(offer.priceBreaks) ? offer.priceBreaks : [];
+  return (
+    offer.supplier === 'digikey' &&
+    textList(asRecord(row.matchEvidence).selectedReplacementSources).includes('digikey_substitution') &&
+    [offer.packaging, offer.moq, offer.orderMultiple].every((value) => value === null || value === undefined) &&
+    breaks.length === 1 &&
+    asRecord(breaks[0]).qty === 1
+  );
 }
 
 /** 순수 — 부품 진행 건의 세트 수가 견적의 세트 수와 다른가(§29). 견적의 세트 수를 모르면 묻지 않는다. 맞으면 null. */
@@ -129,14 +151,16 @@ export function smtCloneRowState(
   usdKrwRate: number | null,
   resizeTo: number | null = null,
 ): SmtCloneRowState {
+  const priceDropped = smtOldSubstitutePrice(row);
   const same: SmtCloneRowState = {
-    changed: false,
+    changed: priceDropped,
+    priceDropped,
     included: row.included,
     bomQty: row.bomQty,
     orderQty: row.orderQty,
     fulfillment: row.fulfillment,
-    selectedOffer: row.selectedOffer,
-    lineTotalKrw: row.lineTotalKrw,
+    selectedOffer: priceDropped ? null : row.selectedOffer,
+    lineTotalKrw: priceDropped ? null : row.lineTotalKrw,
   };
   if (!row.included || (line === undefined && resizeTo === null)) return same;
   if (line?.supply === 'CUSTOMER') return { ...same, changed: true, included: false, fulfillment: 'customer_supply' };
@@ -150,7 +174,7 @@ export function smtCloneRowState(
   if (wanted === null) return bomQty === row.bomQty ? same : { ...same, changed: true, bomQty };
 
   // 옛 구매 조건에는 offerKey 가 없다(lib/bom-quote.ts legacyCompatibleOffer 와 같이 채워 읽는다). 저장은 원본 칸을 그대로 두고 값만 바꾼다.
-  const stored = asRecord(row.selectedOffer);
+  const stored = asRecord(same.selectedOffer);
   const parsed = BomQuoteSelectedOffer.safeParse({ offerKey: null, ...stored });
   const offer: BomQuoteSelectedOfferType | null = parsed.success ? parsed.data : null;
   const orderQty = Math.max(1, offer === null ? Math.round(wanted) : stampOrderQty(Math.round(wanted), offer.moq, offer.orderMultiple));

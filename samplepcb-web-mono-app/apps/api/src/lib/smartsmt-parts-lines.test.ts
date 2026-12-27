@@ -64,6 +64,7 @@ const row = (patch: Partial<SmtCloneRowInput> = {}): SmtCloneRowInput => ({
   selectedOffer: offer,
   lineTotalKrw: 2200,
   sourceRow: { referenceDesignators: ['C7'] },
+  matchEvidence: null,
   ...patch,
 });
 
@@ -193,6 +194,39 @@ describe('원본 행을 견적서의 줄에 맞추기', () => {
   it('구매 조건이 없는 행은 수량만 맞춘다', () => {
     const state = smtCloneRowState(row({ id: 5n, rowIdx: 0, orderQty: 12, selectedOffer: null, lineTotalKrw: null }), lines.get(0), noEdits, null);
     expect(state).toMatchObject({ changed: true, orderQty: 50, selectedOffer: null, lineTotalKrw: null });
+  });
+
+  describe('옛 디지키 대체품 단가(달러 한 개 값이 원화로 적힌 것)', () => {
+    // 견적 #2176 의 LF1 · LF3 — 202개가 143원이었다(실제 13만원대).
+    const old = (patch: Partial<SmtCloneRowInput> = {}) => row({
+      rowIdx: 0, bomQty: 2, orderQty: 50, lineTotalKrw: 35.5,
+      selectedOffer: { supplier: 'digikey', packaging: null, breakQty: 1, unitPrice: 0.71, currency: 'KRW', unitPriceKrw: 0.71, moq: null, orderMultiple: null, stock: 11_300, priceBreaks: [{ qty: 1, price: 0.71 }], fetchedAt: '2026-12-24T23:35:20Z', pinned: true },
+      matchEvidence: { selectedReplacementSources: ['digikey_substitution'] },
+      ...patch,
+    });
+
+    it('세트 수가 같아도 비운다 — 주문 수량은 견적서대로', () => {
+      expect(smtCloneRowState(old(), lines.get(0), noEdits, null)).toMatchObject({ changed: true, priceDropped: true, included: true, orderQty: 50, selectedOffer: null, lineTotalKrw: null });
+    });
+
+    it('세트 수가 바뀌면 새 수량을 곱하지 않고 비운다', () => {
+      expect(smtCloneRowState(old({ orderQty: 12 }), lines.get(0), noEdits, null, 101)).toMatchObject({ changed: true, priceDropped: true, orderQty: 202, selectedOffer: null, lineTotalKrw: null });
+    });
+
+    it('견적서에 없는 줄 · 원래 뺀 줄에서도 비운다 — 다시 넣었을 때 그 값이 살아나지 않게', () => {
+      expect(smtCloneRowState(old({ rowIdx: 77 }), lines.get(77), noEdits, null)).toMatchObject({ changed: true, included: true, selectedOffer: null, lineTotalKrw: null });
+      expect(smtCloneRowState(old({ included: false }), lines.get(0), noEdits, null)).toMatchObject({ included: false, selectedOffer: null });
+    });
+
+    it.each([
+      ['포장 · 최소 수량을 아는 값(지금 방식)', { selectedOffer: { ...offer, supplier: 'digikey', packaging: 'Cut Tape', moq: 1 }, matchEvidence: { selectedReplacementSources: ['digikey_substitution'] } }],
+      ['대체품이 아닌 것', { matchEvidence: { selectedReplacementSources: [] } }],
+      ['다른 판매처가 추천한 것', { matchEvidence: { selectedReplacementSources: ['mouser_suggested'] } }],
+    ])('%s은 건드리지 않는다', (_label, patch) => {
+      const state = smtCloneRowState(old(patch), lines.get(0), noEdits, null);
+      expect(state).toMatchObject({ changed: false, priceDropped: false });
+      expect(state.selectedOffer).not.toBeNull();
+    });
   });
 
   it('견적서에 없는 행 · 원래 뺀 행 · 이미 같은 행은 그대로', () => {

@@ -458,7 +458,7 @@ describe('BOM 견적 화면 표시 집계', () => {
     }))).toMatchObject({ kind: 'procurement', reviewRequired: true, reasons: ['uncosted', 'out_of_stock', 'replacement_withheld'] });
   });
 
-  // 견적 #2176 의 119줄 — 90줄은 조건이 모두 확인됐고 29줄만 남는다.
+  // 견적 #2176 의 119줄 — 32줄만 남고 87줄은 묻지 않는다.
   describe('고객이 「Any Vendor」로 한꺼번에 바꾼 줄', () => {
     const bulk = (evidence: Record<string, unknown>, overrides: Partial<BomQuoteItemType> = {}) => item({
       matchStatus: 'manual',
@@ -476,6 +476,9 @@ describe('BOM 견적 화면 표시 집계', () => {
       ['대체품', { selectionMode: 'exact', selectedReplacementSources: ['digikey_substitution'] }],
       ['조건을 다 확인하지 못한 부품', { selectionMode: 'review', missingRequirements: ['package'] }],
       ['BOM 이 지정한 회사와 다른 부품', { selectionMode: 'exact', conflicts: ['manufacturer_mismatch'] }],
+      // #2176 의 T5 — BOM 에 적힌 품번 그대로인데 종류 · 값이 어긋나 엔진이 확인을 요구했다. 고객이 다른 판매처를 골라도 같다.
+      ['품번은 같지만 엔진이 확인을 요구한 부품', { selectionMode: 'exact', conflicts: ['capacitance_f_mismatch', 'part_type_source_conflict'], selectionApplicationState: 'provisional_selected', confirmationRequired: true }],
+      ['품번은 같지만 엔진이 고르지 못한 부품', { selectionMode: 'exact', conflicts: ['part_type_source_conflict'], selectionApplicationState: 'not_selected' }],
     ])('%s은 담당자 확인으로 남긴다', (_label, evidence) => {
       const attention = bomQuoteAdminAttention(bulk(evidence));
       expect(attention).toMatchObject({ kind: 'technical', reviewRequired: true });
@@ -485,6 +488,7 @@ describe('BOM 견적 화면 표시 집계', () => {
     it.each([
       ['판매처만 바뀐 같은 품번', { selectionMode: 'exact', missingRequirements: ['voltage_v'] }],
       ['조건이 모두 확인된 부품', { selectionMode: 'spec-compatible' }],
+      ['어긋남이 가벼워 엔진이 자동으로 고른 같은 품번', { selectionMode: 'exact', conflicts: ['package_mismatch'] }],
     ])('%s은 묻지 않는다', (_label, evidence) => {
       expect(bomQuoteAdminAttention(bulk(evidence))).toMatchObject({ kind: 'ready', reviewRequired: false });
     });

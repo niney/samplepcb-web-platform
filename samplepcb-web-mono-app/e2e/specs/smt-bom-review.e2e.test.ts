@@ -7,6 +7,8 @@
 //      고객이 그 줄만 골라 바꾼 것(any_vendor_agreed 꺼짐)은 원래대로 묻지 않는다
 //   ② 확인하기 전에는 BOM 을 확정하지 못하고, 확인하면 풀린다
 //   ③ 「훨씬 싼 후보 있음」은 알리기만 한다 — 확인 대상 수에 들지 않고, 화면에 「참고」로 보인다
+//   ④ 품번이 같아도 엔진이 확인을 요구한 줄은 남는다 — 그 줄만 빼고 확인하면 확정되지 않는다
+//   ⑤ 2026-12-27 전에 찾은 디지키 대체품의 단가(달러 한 개 값이 원화로 적힌 것)는 진행 건에 옮기지 않는다
 //
 // 주문 번호는 SIM-E2E-<실행 꼬리>- 로 시작한다. 정리(afterAll)는 실패해도 돌고, 이 실행이 만든 것만 지운다.
 // 실행: cd e2e && PORTAL_E2E=1 NODE_OPTIONS=--use-system-ca npx vitest run smt-bom-review
@@ -35,6 +37,8 @@ const deleteStoredFile = async (pathToken: string): Promise<void> => {
   await fetch(`${FILE_SERVER_URL}/api/delete/${encodeURIComponent(pathToken)}`).catch(() => null);
 };
 const SETS = 5;
+/** 진행 건에서 담당자가 확인해야 하는 줄. */
+const PENDING = ['SN74HCT244NSR', 'STS321120B301', 'ACM2520-301-2P-T002'];
 
 /** 줄 — 고객이 고른 방식과 그 부품의 판정 근거. */
 const LINES = [
@@ -47,6 +51,14 @@ const LINES = [
       selectionMode: 'spec-compatible', selectionApplicationState: 'automatic_selected', confirmationRequired: false,
       lowerPriceAlternative: { candidateKey: 'ik1:cheap', mpn: 'TCC0402COG200J500AT', manufacturerName: 'CCTC', supplier: 'unikeyic', lineTotalKrw: 164 },
     },
+  },
+  {
+    ref: 'T5', mpn: 'STS321120B301', price: 240, anyVendor: true, manual: true,
+    evidence: { selectionMode: 'exact', conflicts: ['capacitance_f_mismatch', 'part_type_source_conflict'], selectionApplicationState: 'provisional_selected', confirmationRequired: true },
+  },
+  {
+    ref: 'LF1', mpn: 'ACM2520-301-2P-T002', price: 0.8, anyVendor: true, manual: true, oldPrice: true,
+    evidence: { selectionMode: 'review', selectedReplacementSources: ['digikey_substitution'], selectedReplacementForMpn: 'ACM2520-301-2P' },
   },
 ];
 
@@ -95,8 +107,8 @@ describe.skipIf(!RUN)('SMT 부품 진행 건 — 담당자가 확인할 줄', ()
                 decisionReasonCodes: line.manual ? ['customer-choice'] : ['engine-procurement-recommendation'], verifiedRequirementCount: 1, requiredRequirementCount: 1, priceEvidence: null, ...line.evidence,
               },
               selectedOffer: {
-                offerKey: `ok2:e2e-rev-${String(rowIdx)}`, supplier: 'digikey', supplierSku: `${line.mpn}-ND`, packaging: 'Cut Tape', breakQty: 1, unitPrice: line.price, currency: 'KRW',
-                unitPriceKrw: line.price, moq: 1, orderMultiple: null, stock: 5000, priceBreaks: [{ qty: 1, price: line.price }], fetchedAt: '2026-12-26T00:00:00.000Z', pinned: false,
+                offerKey: `ok2:e2e-rev-${String(rowIdx)}`, supplier: 'digikey', supplierSku: `${line.mpn}-ND`, packaging: 'oldPrice' in line ? null : 'Cut Tape', breakQty: 1, unitPrice: line.price, currency: 'KRW',
+                unitPriceKrw: line.price, moq: 'oldPrice' in line ? null : 1, orderMultiple: null, stock: 5000, priceBreaks: [{ qty: 1, price: line.price }], fetchedAt: '2026-12-26T00:00:00.000Z', pinned: false,
               },
               lineTotalKrw: line.price * SETS, sourceRow: { referenceDesignators: [line.ref], inputPartNumber: line.mpn }, sourceSheetIndex: 0, sourceSheetName: 'S0',
             };
@@ -164,12 +176,27 @@ describe.skipIf(!RUN)('SMT 부품 진행 건 — 담당자가 확인할 줄', ()
       ['RC0402FR-0710KL', false],
       ['PE4320CS', false],
       ['600L200FT200T4K', false],
+      ['STS321120B301', true],
+      ['ACM2520-301-2P-T002', true],
     ]);
     expect(made.get('SN74HCT244NSR')).toMatchObject({ matchStatus: 'manual', selectionSource: 'customer' });
     // SMT 견적 상세의 부품 줄도 같은 판정이다 — 두 화면이 다르게 말하지 않는다.
     const order = (await getPrisma().spSmtOrder.findUnique({ where: { orderId: ORDER }, select: { latestQuoteId: true } })) as { latestQuoteId: bigint };
     const detail = (await api(admin(), 'GET', `/api/admin/smt/quotes/${String(order.latestQuoteId)}`)).json as { data: { partsBom: { rows: { review: { required: boolean } }[] } } };
-    expect(detail.data.partsBom.rows.map((row) => row.review.required)).toEqual([true, false, false, false]);
+    expect(detail.data.partsBom.rows.map((row) => row.review.required)).toEqual([true, false, false, false, true, true]);
+  });
+
+  test('⑤ 옛 디지키 대체품 단가는 비우고, 합계에서도 뺀다 — 나머지 줄은 그대로다', async () => {
+    const made = (await getPrisma().spBomQuote.findUnique({
+      where: { id: BigInt(await caseId()) },
+      select: { itemsTotal: true, uncostedCount: true, adminMemo: true, items: { select: { mpn: true, orderQty: true, lineTotalKrw: true, selectedOffer: true }, orderBy: { rowIdx: 'asc' } } },
+    })) as { itemsTotal: unknown; uncostedCount: number; adminMemo: string; items: { mpn: string; orderQty: number; lineTotalKrw: unknown; selectedOffer: unknown }[] };
+    const old = made.items.find((item) => item.mpn === 'ACM2520-301-2P-T002');
+    expect(old).toMatchObject({ orderQty: SETS, lineTotalKrw: null, selectedOffer: null });
+    expect(made.items.filter((item) => item !== old).every((item) => item.lineTotalKrw !== null)).toBe(true);
+    expect([Number(made.itemsTotal), made.uncostedCount]).toEqual([LINES.reduce((sum, line) => sum + ('oldPrice' in line ? 0 : line.price * SETS), 0), 1]);
+    expect(made.adminMemo).toContain('디지키 대체품 1행은 옛 방식으로 받은 단가');
+    expect(made.adminMemo, '견적서에 맞추느라 고친 줄은 없다').not.toContain('행을 고쳤습니다');
   });
 
   test('② 화면이 까닭을 말한다 — 더 싼 후보는 「참고」다', async () => {
@@ -191,12 +218,17 @@ describe.skipIf(!RUN)('SMT 부품 진행 건 — 담당자가 확인할 줄', ()
     expect(started.status, JSON.stringify(started.json)).toBe(200);
     const refused = await complete();
     expect(refused.status, JSON.stringify(refused.json)).toBe(409);
-    expect(refused.json).toMatchObject({ error: 'BOM_ITEM_REVIEW_REQUIRED', message: expect.stringContaining('품목이 1개') as string });
+    expect(refused.json).toMatchObject({ error: 'BOM_ITEM_REVIEW_REQUIRED', message: expect.stringContaining('품목이 3개') as string });
 
-    const row = (await items()).get('SN74HCT244NSR');
-    const now = (await api(admin(), 'GET', `/api/admin/bom-quotes/${await caseId()}`)).json as { data: { updatedAt: string } };
-    const reviewed = await api(admin(), 'PUT', `/api/admin/bom-quotes/${await caseId()}/item-reviews`, { itemIds: [row?.id], completed: true, expectedQuoteUpdatedAt: now.data.updatedAt });
-    expect(reviewed.status, JSON.stringify(reviewed.json)).toBe(200);
+    const review = async (mpns: readonly string[]) => {
+      const rows = await items();
+      const now = (await api(admin(), 'GET', `/api/admin/bom-quotes/${await caseId()}`)).json as { data: { updatedAt: string } };
+      const reviewed = await api(admin(), 'PUT', `/api/admin/bom-quotes/${await caseId()}/item-reviews`, { itemIds: mpns.map((mpn) => rows.get(mpn)?.id), completed: true, expectedQuoteUpdatedAt: now.data.updatedAt });
+      expect(reviewed.status, JSON.stringify(reviewed.json)).toBe(200);
+    };
+    await review(PENDING.filter((mpn) => mpn !== 'STS321120B301'));
+    expect((await complete()).status, '품번이 같아도 엔진이 확인을 요구한 줄이 남아 있다').toBe(409);
+    await review(['STS321120B301']);
     const done = await complete();
     expect(done.status, JSON.stringify(done.json)).toBe(200);
   });

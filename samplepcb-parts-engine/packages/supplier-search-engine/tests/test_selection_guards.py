@@ -667,6 +667,9 @@ def test_the_same_part_in_other_packaging_is_selected_even_without_specs(
     ("original", "substitute", "maker", "source"),
     [
         ("XAL6060-223MEC", "XAL6060-182MEC", "Coilcraft", FAMILY),  # 22µH → 1.8µH
+        # 포장 표기는 회사마다 다르다 — 다른 회사 · 제조사를 모르는 부품에는 적용하지 않는다
+        ("MCP2551-I/SN", "MCP2551-I/SN-T100", "Microchip", STOCK),
+        ("MCP2551-I/SN", "MCP2551-I/SN(03)", None, STOCK),
         ("MSS1048-104MLC", "MSS1048-474KLC", "Coilcraft", FAMILY),  # 100µH → 470µH
         ("LPS6235-153MRB", "LPS6235-153MRC", "Acme", FAMILY),  # 끝 글자 뜻을 모르는 회사
         ("BSS138", "BSS138W", "onsemi", MOUSER_SUGGESTED),  # 크기가 다른 변형

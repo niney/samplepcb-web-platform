@@ -68,6 +68,7 @@ import {
   effectiveRfqReplyQty,
   isBomQuoteAlternativeReviewPending,
   neededQty,
+  orderQtyForSets,
   normalizeMpn,
   pickBreak,
   pickDefaultOffer,
@@ -3908,6 +3909,22 @@ function degradeStaleRow(item: BomQuoteItemInputType, needed: number): void {
   }
 }
 
+/**
+ * 구매 조건을 고르지 않은 줄의 주문수량을 지금 세트 수에 맞춘다. 후보가 없는 줄 · 후보는 있지만 고르지 못한 줄은 재평가가 지나쳐서,
+ * 여기서 맞추지 않으면 앞 세트 수의 수량으로 협력사 견적요청 · 회신 선정 · 발주까지 간다.
+ * 원본 줄 정보가 없는 줄(요청에 수량을 적어 새로 더한 줄)은 한 세트 수량을 몰라 그대로 둔다.
+ */
+export function stampUnselectedOrderQty(
+  items: readonly BomQuoteItemInputType[],
+  setQty: number,
+  spareQty: number,
+): void {
+  for (const item of items) {
+    if (item.selectedOffer !== null || item.sourceRow === null) continue;
+    item.orderQty = orderQtyForSets(item.bomQty, null, setQty, spareQty);
+  }
+}
+
 export function isEngineManagedQuoteSelection(
   item: Pick<BomQuoteItemInputType, 'selectionSource' | 'selectedCandidateKey' | 'selectedOffer'>,
 ): boolean {
@@ -3932,7 +3949,7 @@ export function patchNeedsCandidateReprice(
 }
 
 /**
- * 순수 — 저장 후보를 지금 수량으로 다시 판정해야 하는 행이면 엔진에 보낼 한 줄. 지금 판정이 그대로 맞으면 'current',
+ * 순수 — 저장 후보를 지금 수량으로 다시 판정해야 하는 행이면(always 면 수량이 같아도) 엔진에 보낼 한 줄. 지금 판정이 그대로 맞으면 'current',
  * 엔진에 물을 재료(componentId · 원본 후보)가 없으면 'unavailable'.
  */
 function reevaluationOf(
@@ -3941,13 +3958,15 @@ function reevaluationOf(
   needed: number,
   usdKrwRate: number | null,
   procurementMode: BomQuoteProcurementModeType,
+  always = false,
 ): PendingBatchReevaluation | 'current' | 'unavailable' {
   const quantityConfirmed = item.sourceRow?.quantityConfirmed === true
     && rowCandidates.some((candidate) =>
       candidate.procurementDisposition === 'quantity_confirmation_required'
       || candidate.quantityResolution === 'missing');
   if (
-    !quantityConfirmed
+    !always
+    && !quantityConfirmed
     && !needsEngineProcurementReevaluation(
       rowCandidates,
       needed,
@@ -4001,16 +4020,20 @@ function storedCandidatesByItem(
  * docs/SMARTSMT_INTEGRATION.md §29.8). 후보의 판정은 그것을 받은 수량에서만 쓸 수 있어서(storedEngineDecisionPick), 수량이 바뀐 행은
  * 후보 서랍에서 고를 수 있는 것이 없다. 공급사에 다시 묻지 않는다 — 저장된 시세로 엔진이 계산만 한다.
  * 엔진이 답하지 못한 행은 옛 판정 그대로 둔다. 다시 판정이 필요했던 행 수와 고친 행 수를 준다.
+ * alwaysRowIndexes — 수량이 같아도 다시 판정할 행(지금은 쓰지 않는 단가가 후보에 남은 행).
  */
 export async function reevaluateQuoteCandidates(
   quoteId: bigint,
   rowIndexes: readonly number[],
+  alwaysRowIndexes: readonly number[] = [],
 ): Promise<{ needed: number; updated: number; errorCodes: string[] }> {
   const none = { needed: 0, updated: 0, errorCodes: [] };
-  if (rowIndexes.length === 0) return none;
+  const always = new Set(alwaysRowIndexes);
+  const wanted = [...new Set([...rowIndexes, ...always])];
+  if (wanted.length === 0) return none;
   const quote = await prisma.spBomQuote.findUnique({
     where: { id: quoteId },
-    include: { items: { where: { rowIdx: { in: [...rowIndexes] } }, orderBy: { rowIdx: 'asc' } } },
+    include: { items: { where: { rowIdx: { in: wanted } }, orderBy: { rowIdx: 'asc' } } },
   });
   if (quote === null || quote.items.length === 0) return none;
   const candidates = storedCandidatesByItem(await prisma.spBomQuoteCandidate.findMany({
@@ -4028,7 +4051,7 @@ export async function reevaluateQuoteCandidates(
     const item = toItemDto(row);
     const rowCandidates = candidates.get(item.id);
     if (rowCandidates === undefined) continue;
-    const asked = reevaluationOf(item, rowCandidates, neededQty(item.bomQty, quote.setQty, quote.spareQty), usdKrwRate, procurementMode);
+    const asked = reevaluationOf(item, rowCandidates, neededQty(item.bomQty, quote.setQty, quote.spareQty), usdKrwRate, procurementMode, always.has(row.rowIdx));
     if (asked === 'current') continue;
     if (asked === 'unavailable') {
       unavailable += 1;
@@ -4095,6 +4118,7 @@ export async function repriceCandidateSelections(
   log: FastifyBaseLogger,
   procurementMode: BomQuoteProcurementModeType = 'sample',
 ): Promise<QuoteCandidateSnapshotInput[] | undefined> {
+  stampUnselectedOrderQty(items, setQty, spareQty);
   const candidateItemIds = items.flatMap((item) =>
     item.id === undefined ? [] : [BigInt(item.id)],
   );

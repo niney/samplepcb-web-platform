@@ -32,8 +32,8 @@ import {
 import {
   bomQuoteItemMatchGroup,
   neededQty,
+  orderQtyForSets,
   pickBreak,
-  stampOrderQty,
   summarizeBomQuoteItems,
   toKrw,
   type OfferPick,
@@ -320,13 +320,11 @@ function recalcLine(item: BomQuoteItemType): void {
   item.lineTotalKrw = offer.unitPriceKrw === null ? null : Math.round(offer.unitPriceKrw * orderQty * 100) / 100;
 }
 
-/** 세트/예비수량 변경 — 구매 조건이 있는 모든 라인의 주문수량을 박제(레거시 규칙 보존). */
+/** 세트/예비수량 변경 — 모든 라인의 주문수량을 박제. 구매 조건을 고르지 않은 라인도 필요수량으로 맞춘다(서버와 같은 함수). */
 function restampAll(): void {
   if (editingLocked.value) return;
   for (const item of items.value) {
-    const offer = item.selectedOffer;
-    if (offer === null) continue;
-    item.orderQty = stampOrderQty(neededQty(item.bomQty, setQty.value, spareQty.value), offer.moq, offer.orderMultiple);
+    item.orderQty = orderQtyForSets(item.bomQty, item.selectedOffer, setQty.value, spareQty.value);
     recalcLine(item);
   }
   markDirty();

@@ -5,6 +5,7 @@ import {
   effectiveRfqReplyQty,
   isSevereOrderSurplus,
   neededQty,
+  orderQtyForSets,
   pickBreak,
   pickDefaultOffer,
   stampOrderQty,
@@ -37,6 +38,13 @@ describe('수량 박제(레거시 보존 + 주문배수 신규)', () => {
   it('MOQ 바닥: 필요수량이 MOQ 미만이면 MOQ 로', () => {
     expect(stampOrderQty(100, 4000, null)).toBe(4000);
     expect(stampOrderQty(5000, 4000, null)).toBe(5000);
+  });
+
+  it('세트 수로 정해지는 주문수량 — 구매 조건이 있으면 MOQ · 배수를 얹고, 고르지 않은 줄도 필요수량으로 맞춘다', () => {
+    expect(orderQtyForSets(2, null, 100, 0)).toBe(200);
+    expect(orderQtyForSets(2, null, 6, 1), '줄일 때도 맞춘다').toBe(14);
+    expect(orderQtyForSets(2, { moq: 500, orderMultiple: null }, 100, 0)).toBe(500);
+    expect(orderQtyForSets(3, { moq: null, orderMultiple: 250 }, 100, 0)).toBe(500);
   });
 
   it('협력사 회신 실효 수량: 회신수량(미입력=필요수량)에 MOQ 바닥, 배수 없음', () => {

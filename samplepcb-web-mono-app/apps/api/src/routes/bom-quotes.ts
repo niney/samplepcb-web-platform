@@ -40,7 +40,7 @@ import {
   type BomQuoteSearchRequirementsType,
   isCustomerCancelableBomQuoteStatus,
 } from '@sp/api-contract';
-import { neededQty, stampOrderQty } from '@sp/utils';
+import { neededQty, orderQtyForSets } from '@sp/utils';
 import { cancelBomQuoteByCustomer } from '../lib/bom-quote-cancel';
 import { clientIp } from '../lib/client-ip';
 import { prisma } from '../lib/prisma';
@@ -129,6 +129,7 @@ import {
   removeBomSearchCartItem,
   repriceCandidateSelections,
   replaceQuoteItems,
+  stampUnselectedOrderQty,
   patchBomSearchCartItem,
   toBomQuotePrintDto,
   toDetailDto,
@@ -2028,10 +2029,7 @@ export const bomQuoteRoutes: FastifyPluginCallbackZod<ActorRouteOptions> = (fast
     if (restored.size > 0) {
       for (const item of items) {
         if (item.sourceSheetIndex === null || !restored.has(item.sourceSheetIndex)) continue;
-        const needed = neededQty(item.bomQty, quote.setQty, quote.spareQty);
-        item.orderQty = item.selectedOffer === null
-          ? needed
-          : stampOrderQty(needed, item.selectedOffer.moq, item.selectedOffer.orderMultiple);
+        item.orderQty = orderQtyForSets(item.bomQty, item.selectedOffer, quote.setQty, quote.spareQty);
       }
       candidateSnapshots = await repriceCandidateSelections(
         quote.id,
@@ -2234,6 +2232,8 @@ export const bomQuoteRoutes: FastifyPluginCallbackZod<ActorRouteOptions> = (fast
     const items = filterActiveQuoteItems(quote.items, quote.sheets).map((row) => toItemDto(row));
     if (!items.some((i) => i.included)) return reply.badRequest('견적요청에 포함된 라인이 없습니다');
 
+    // 요청한 뒤에는 고객이 고칠 수 없다. 세트 수를 바꾸던 때 수량이 남은 옛 초안도 여기서 맞춘다.
+    stampUnselectedOrderQty(items, quote.setQty, quote.spareQty);
     const rate = quote.usdKrwRateUsed === null ? null : Number(quote.usdKrwRateUsed);
     const computed = computeQuote(items, rate, quote.shippingFee, quote.managementFee);
     await replaceQuoteItems(quote.id, computed.items);

@@ -31,12 +31,13 @@ _PRIMARY_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "crystal": ("frequency_hz",),
 }
 
-# 품번 뒤에 붙어 포장만 나타내는 글자. 크기나 등급을 뜻할 수 있는 것(W · K · H 등)은 넣지 않는다.
-_PACKAGING_ONLY_SUFFIX = re.compile(
-    r"-?T\d{3}"  # TDK: ACM2520-301-2P-T002, MLZ2012M150WT000
-    r"|\(\d{2}\)"  # Hirose: ZX62D-B-5PA8(30)
-    r"|-(?:REEL|RL)\d{0,2}|-R[27]"  # Analog Devices: ADM2587EBRWZ-REEL7
-)
+# 품번 뒤에 붙어 포장만 나타내는 글자. 회사마다 뜻이 달라 그 표기를 쓰는 회사의 부품에만 적용한다.
+# 크기나 등급을 뜻할 수 있는 것(W · K · H 등)은 넣지 않는다.
+_PACKAGING_ONLY_SUFFIXES = {
+    "tdk": re.compile(r"-?T\d{3}"),  # ACM2520-301-2P-T002, MLZ2012M150WT000
+    "hirose": re.compile(r"\(\d{2}\)"),  # ZX62D-B-5PA8(30)
+    "analogdevices": re.compile(r"-(?:REEL|RL)\d{0,2}|-R[27]"),  # ADM2587EBRWZ-REEL7
+}
 
 
 def is_replacement(candidate: CandidateMatch) -> bool:
@@ -68,17 +69,19 @@ def packaging_only_difference(
     right = normalize_mpn(replacement_mpn)
     if left == right or _packaging_variant(left, right):
         return True
-    for base, extended in ((left, right), (right, left)):
-        if (
-            len(base) >= 6
-            and extended.startswith(base)
-            and _PACKAGING_ONLY_SUFFIX.fullmatch(extended[len(base) :])
-        ):
-            return True
+    maker = canonical_manufacturer(manufacturer)
+    suffix = _PACKAGING_ONLY_SUFFIXES.get(maker)
+    if suffix is not None:
+        for base, extended in ((left, right), (right, left)):
+            if (
+                len(base) >= 6
+                and extended.startswith(base)
+                and suffix.fullmatch(extended[len(base) :])
+            ):
+                return True
     if len(left) != len(right) or len(left) < 8 or left[:-1] != right[:-1]:
         return False
     last_letters = {left[-1], right[-1]}
-    maker = canonical_manufacturer(manufacturer)
     if maker == "texasinstruments":
         # 끝 글자로 릴 크기를 나눈다: TPS7A7200RGTR(큰 릴) · TPS7A7200RGTT(작은 릴).
         return last_letters == {"R", "T"}

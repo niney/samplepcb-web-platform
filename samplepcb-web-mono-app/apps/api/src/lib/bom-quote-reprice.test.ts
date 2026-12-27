@@ -29,6 +29,7 @@ import {
   reevaluateQuoteCandidates,
   repriceCandidateSelections,
   selectEngineMatch,
+  stampUnselectedOrderQty,
 } from './bom-quote';
 
 const engineFetchMock = vi.mocked(engineFetch);
@@ -410,6 +411,17 @@ describe('reevaluateQuoteCandidates — 후보만 지금 수량으로(SMT 부품
     expect(transactionMock).not.toHaveBeenCalled();
   });
 
+  it('수량이 같아도 다시 물을 행(지금은 쓰지 않는 단가가 후보에 남은 행)은 엔진에 묻는다', async () => {
+    const six = buildDecision('component-1', 'MPN-1', 'digikey', 10, 1, 6);
+    const other = buildDecision('component-2', 'MPN-2', 'mouser', 20, 1, 6);
+    quoteOf(6, [autoSelectedItem('1', 0, 'component-1', six, 1), autoSelectedItem('2', 1, 'component-2', other, 1)]);
+    mockStoredCandidates([{ id: '1', candidate: firstSnapshot(six) }, { id: '2', candidate: firstSnapshot(other) }]);
+    engineAnswers({ component_id: 'component-1', status: 'ok', ...decisionPayloadFor('MPN-1', 'digikey', 10, 1, 6) });
+    store();
+    expect(await reevaluateQuoteCandidates(9n, [1], [0])).toEqual({ needed: 1, updated: 1, errorCodes: [] });
+    expect(requestBody(engineFetchMock.mock.calls[0]?.[1]).components.map((entry) => entry.component_id)).toEqual(['component-1']);
+  });
+
   it('엔진이 답하지 못한 행은 옛 후보를 그대로 둔다 — 답한 행만 바꾼다', async () => {
     const one = buildDecision('component-1', 'MPN-1', 'digikey', 10, 1, 6);
     const two = buildDecision('component-2', 'MPN-2', 'mouser', 20, 1, 6);
@@ -431,6 +443,48 @@ describe('reevaluateQuoteCandidates — 후보만 지금 수량으로(SMT 부품
 });
 
 // ── repriceCandidateSelections ───────────────────────────────────────────────
+
+describe('고르지 않은 줄의 주문수량 — 협력사 견적요청 · 발주가 그대로 쓴다', () => {
+  /** 서버 견적 #2287 의 U1 · U2 — 한 세트 2개, 재고가 없어 고르지 못했다. */
+  const unselected = (patch: Partial<BomQuoteItemInputType> = {}): BomQuoteItemInputType & { id: string } => ({
+    id: '1', rowIdx: 0, included: true, mpn: 'ADM2587EBRWZ', manufacturerName: null, description: null, bomQty: 2, orderQty: 2,
+    matchStatus: 'none', matchEvidence: null, recommendedCandidateKey: null, selectedCandidateKey: null, selectionSource: 'none',
+    partId: null, selectedOffer: null, sourceRow: { componentId: 'component-1', inputPartNumber: 'ADM2587EBRWZ' }, sourceSheetIndex: 0, sourceSheetName: 'Sheet1',
+    ...patch,
+  });
+  const change = async (item: BomQuoteItemInputType & { id: string }, setQty: number, spareQty: number) => {
+    await repriceCandidateSelections(1n, [item], setQty, spareQty, null, null, createLog());
+    return item.orderQty;
+  };
+
+  it('후보가 없는 줄도 세트 수를 따라간다 — 늘릴 때 · 줄일 때', async () => {
+    const item = unselected();
+    mockStoredCandidates([]);
+    expect(await change(item, 100, 0)).toBe(200);
+    expect(await change(item, 6, 1)).toBe(14);
+  });
+
+  it('후보는 있지만 살 수 있는 것이 없는 줄도 따라간다', async () => {
+    const decision = buildDecision('component-1', 'ADM2587EBRWZ', 'digikey', 10, 1, 200);
+    const snapshot = firstSnapshot(decision);
+    if (snapshot.procurementDecision === null) throw new Error('fixture');
+    mockStoredCandidates([{ id: '1', candidate: {
+      ...snapshot,
+      procurementDecision: { ...snapshot.procurementDecision, status: 'no_recommendation', automatic_offer_key: null, review_offer_key: null },
+    } }]);
+    const item = unselected();
+    expect(await change(item, 100, 0)).toBe(200);
+    expect(item).toMatchObject({ matchStatus: 'none', selectionSource: 'none', selectedOffer: null });
+    expect(engineFetchMock, '이미 200개로 판정돼 있다').not.toHaveBeenCalled();
+  });
+
+  it('고른 줄 · 요청에 수량을 적어 새로 더한 줄은 건드리지 않는다', () => {
+    const chosen = autoSelectedItem('1', 0, 'component-1', buildDecision('component-1', 'MPN-1', 'digikey', 10, 1, 5), 2);
+    const added = unselected({ bomQty: 1, orderQty: 37, sourceRow: null });
+    stampUnselectedOrderQty([chosen, added], 100, 0);
+    expect([chosen.orderQty, added.orderQty]).toEqual([5, 37]);
+  });
+});
 
 describe('repriceCandidateSelections', () => {
   it('수량이 바뀌면 「더 싼 후보」 알림도 새 판정의 것으로 바꾼다 — 없어졌으면 지운다', async () => {

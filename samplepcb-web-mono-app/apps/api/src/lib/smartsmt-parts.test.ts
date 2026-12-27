@@ -564,7 +564,50 @@ describe('이행 파트 만들기', () => {
     expect(quote).toMatchObject({ itemsTotal: 3000, finalTotal: 6000, shippingFee: 3000, uncostedCount: 0 });
     expect(quote.adminMemo).toContain('4행을 고쳤습니다');
     // 한 세트 수량이 바뀐 두 행의 후보만 지금 수량으로 다시 판정한다(§29.8).
-    expect(reevaluate).toHaveBeenCalledWith(1800n, [2, 3]);
+    expect(reevaluate).toHaveBeenCalledWith(1800n, [2, 3], []);
+  });
+
+  it('부품 — 옛 디지키 대체품 단가(달러 한 개 값)는 세트 수가 같아도 비우고, 그 행의 후보를 다시 판정한다(§32)', async () => {
+    const item = (rowIdx: number, refs: string[], unitPrice: number, old: boolean) => ({
+      id: BigInt(rowIdx), quoteId: 1747n, analysisComponentId: null, rowIdx, included: true, mpn: `MPN-${String(rowIdx)}`, sourceSheetIndex: null,
+      bomQty: refs.length, orderQty: refs.length * 6, matchStatus: 'manual', matchEvidence: { selectedReplacementSources: old ? ['digikey_substitution'] : [] }, searchRequirements: null,
+      selectedOffer: {
+        supplier: 'digikey', supplierSku: 'S', packaging: old ? null : 'Cut Tape', breakQty: 1, unitPrice, currency: 'KRW', unitPriceKrw: unitPrice, moq: old ? null : 1,
+        orderMultiple: null, stock: 1000, priceBreaks: [{ qty: 1, price: unitPrice }], fetchedAt: '2026-12-24T00:00:00Z', pinned: true,
+      },
+      lineTotalKrw: new Prisma.Decimal(refs.length * 6 * unitPrice), fulfillment: 'normal', fulfillmentOn: null, sourceRow: { referenceDesignators: refs },
+    });
+    db.spSmtQuote.findUnique.mockResolvedValue({
+      processes: ['pcb', 'parts', 'stencil', 'smt'], metalMaskSupply: 'TURNKEY', partsCustomerAll: false, quantity: 6, files: null,
+      envelope: JSON.stringify({
+        ...envelope(),
+        quote: { integrated: { blocks: [{ block: 'PARTS', quote_ref: '1747', detail: { lines: [
+          { row_idx: 0, refs: ['C1'], qty: 6, supply: 'TURNKEY', mount: 'SMT', any_vendor_agreed: true },
+          { row_idx: 1, refs: ['LF1', 'LF3'], qty: 12, supply: 'TURNKEY', mount: 'SMT', any_vendor_agreed: true },
+        ] } }] } },
+      }),
+    });
+    db.spBomQuote.findUnique.mockImplementation(({ include }: { include?: unknown }) =>
+      Promise.resolve(
+        include === undefined
+          ? { id: 1747n, mbId: 'apibot' }
+          : {
+              id: 1747n, mbId: 'apibot', sourceKind: 'upload', fileName: 'bom.xlsx', procurementMode: 'mass', setQty: 6, spareQty: 0, itemsTotal: 609,
+              shippingFee: 0, managementFee: 0, finalTotal: 609, usdKrwRateUsed: null, exchangeRateSnapshot: null, partnerFxRates: null, uncostedCount: 0,
+              items: [item(0, ['C1'], 100, false), item(1, ['LF1', 'LF3'], 0.75, true)],
+              sheets: [],
+            },
+      ),
+    );
+    expect(await createSmtPart(7n, 'parts', 'admin', log)).toMatchObject({ ok: true });
+    const quote = (tx.spBomQuote.create.mock.calls[0]?.[0] as { data: Record<string, unknown> }).data;
+    expect(quote).toMatchObject({ itemsTotal: 600, finalTotal: 600, uncostedCount: 1 });
+    expect(quote.adminMemo).toContain('디지키 대체품 1행은 옛 방식으로 받은 단가');
+    expect(quote.adminMemo, '견적서의 줄에 맞추느라 고친 행은 없다').not.toContain('행을 고쳤습니다');
+    const rows = (tx.spBomQuoteItem.createMany.mock.calls[0]?.[0] as { data: Record<string, unknown>[] }).data;
+    expect(rows.map((row) => [row.orderQty, row.lineTotalKrw === null])).toEqual([[6, false], [12, true]]);
+    // 수량은 그대로지만 후보에 그 단가가 남아 있다 — 담당자가 다시 고르지 못하게 새 규칙으로 판정한다.
+    expect(reevaluate).toHaveBeenCalledWith(1800n, [], [1]);
   });
 
   it('부품 — 견적서의 부품 줄이 다른 세트 수로 왔으면(QTY_MISMATCH) 견적의 세트 수로 다시 센다(§29)', async () => {
@@ -612,7 +655,7 @@ describe('이행 파트 만들기', () => {
     expect(readOriginalAt).toBeGreaterThanOrEqual((quote.createdAt as Date).getTime());
     expect((tx.spBomQuoteItem.createMany.mock.calls[0]?.[0] as { data: unknown[] }).data).toMatchObject([{ bomQty: 2, orderQty: 202, lineTotalKrw: 16_160 }]);
     // 후보는 6세트로 판정한 것이다 — 101세트로 다시 판정한다(§29.8). 엔진이 답하지 않아도 진행 건은 만든다.
-    expect(reevaluate).toHaveBeenCalledWith(1800n, [0]);
+    expect(reevaluate).toHaveBeenCalledWith(1800n, [0], []);
     reevaluate.mockRejectedValueOnce(new Error('engine down'));
     expect(await createSmtPart(7n, 'parts', 'admin', log)).toMatchObject({ ok: true });
     expect(log.warn).toHaveBeenCalled();

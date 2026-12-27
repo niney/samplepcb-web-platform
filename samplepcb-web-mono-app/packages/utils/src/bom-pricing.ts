@@ -65,6 +65,20 @@ export function stampOrderQty(needed: number, moq: number | null, orderMultiple:
 }
 
 /**
+ * 세트 · 예비 수량으로 정해지는 줄의 주문수량 — 구매 조건이 있으면 MOQ · 배수를 얹고, 아직 고르지 않은 줄은 필요수량 그대로다.
+ * 고르지 않은 줄의 수량도 맞아야 한다: 협력사 견적요청 · 회신 선정 · 발주가 이 값을 그대로 쓴다. 서버와 화면이 같이 쓴다.
+ */
+export function orderQtyForSets(
+  bomQty: number,
+  offer: { moq: number | null; orderMultiple: number | null } | null,
+  setQty: number,
+  spareQty: number,
+): number {
+  const needed = neededQty(bomQty, setQty, spareQty);
+  return offer === null ? needed : stampOrderQty(needed, offer.moq, offer.orderMultiple);
+}
+
+/**
  * 협력사 회신 실효 수량 — 회신수량(미입력 = 필요수량)에 MOQ 바닥.
  * 회신 폼 금액·RFQ 합계(`sp_bom_rfq.totalAmount`)·관리자 비교표가 같은 값을 쓴다.
  * 선정 뒤 `computeQuote` 가 `stampOrderQty` 로 다시 찍는 주문수량과 일치시키기 위함이며,
