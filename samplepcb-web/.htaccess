@@ -4,6 +4,11 @@
 # ※ 신규 파일(코어 비수정). nginx 예약 경로(/app·/api)는 앞단에서 이미 분기됨.
 #   전제: vhost AllowOverride All + mod_rewrite 활성.
 
+# 비밀번호 찾기 · 인증 메일에 적을 이 사이트의 주소(config.php G5_DOMAIN) — 운영은 nginx 가 넘긴다. docs/UPSTREAM_SYNC.md §3
+<IfModule mod_setenvif.c>
+SetEnvIf Host "^local-web\.samplepcb\.co\.kr$" SP_G5_DOMAIN=https://local-web.samplepcb.co.kr
+</IfModule>
+
 RewriteEngine On
 
 # 1) 이미 존재하는 파일/디렉터리는 그대로 서빙(리라이트 안 함)

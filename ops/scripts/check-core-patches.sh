@@ -79,6 +79,34 @@ assert_contains \
   'sp_order_cart_count_sql' \
   "mobile/shop/orderformupdate.php 의 sp_order_cart_count_sql seam 을 재적용 (커밋 de6c73599 참고)."
 
+# ⑤ 이관 회원의 옛 비밀번호: 코어의 로그인 훅과 거기에 건 우리 파일
+#    5.6.37 이 코어의 옛 MySQL 해시 처리를 없앴다. 훅이나 파일이 사라지면 이관 회원이 전원 로그인 불가.
+assert_contains \
+  "로그인 직전 훅 (member_login_check_before)" \
+  "samplepcb-web/bbs/login_check.php" \
+  "run_event('member_login_check_before', \$mb_id);" \
+  "코어가 훅을 없앴다면 extend/sp_legacy_password.extend.php 를 다른 훅(login_check_need_not_password 등)으로 옮길 것 (docs/LEGACY_DB_MIGRATION.md §8)."
+
+assert_contains \
+  "옛 비밀번호 바꿔 저장 (sp_legacy_password_upgrade)" \
+  "samplepcb-web/extend/sp_legacy_password.extend.php" \
+  "add_event('member_login_check_before', 'sp_legacy_password_upgrade'" \
+  "extend/sp_legacy_password.extend.php 를 git log 에서 되살릴 것."
+
+# ⑥ G5_DOMAIN: 웹서버가 사이트마다 넘기는 값을 읽는 한 줄. 사라지면 비밀번호 찾기 · 인증 메일이 조용히 나가지 않는다.
+assert_contains \
+  "config.php G5_DOMAIN 이 SP_G5_DOMAIN 을 읽음" \
+  "samplepcb-web/config.php" \
+  "define('G5_DOMAIN', isset(\$_SERVER['SP_G5_DOMAIN'])" \
+  "config.php 의 G5_DOMAIN 줄을 재적용 (docs/UPSTREAM_SYNC.md §3)."
+
+# ⑦ css · js 버전 값: 원본은 5.6.36 에서 이 파일을 없앴다. 우리 테마 · spcb/pages 가 쓰므로 없으면 PHP 8 에서 전 화면이 오류로 멈춘다.
+assert_contains \
+  "G5_CSS_VER · G5_JS_VER 정의 (version.extend.php)" \
+  "samplepcb-web/extend/version.extend.php" \
+  "define('G5_CSS_VER'" \
+  "extend/version.extend.php 를 우리 것으로 되살릴 것(subtree pull 충돌 때 삭제를 고르지 말 것)."
+
 # (앞으로 다른 코어 최소 수정이 생기면 위 형식으로 assert_contains 를 추가한다.)
 
 if [ "$FAIL" -ne 0 ]; then
@@ -86,3 +114,4 @@ if [ "$FAIL" -ne 0 ]; then
   exit 1
 fi
 echo "── ✅ 전부 통과 ──"
+echo "다음: ops/scripts/theme-upstream-gap.sh 로 테마가 받지 못한 원본 수정을 찾는다 (docs/UPSTREAM_SYNC.md §2)"

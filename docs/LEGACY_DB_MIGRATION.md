@@ -356,6 +356,9 @@ pnpm migrate:verify               # 전량 검증(--light = 행수+금액 항등
   (`[^0-9a-z_@.\-]` — 실데이터에 그 외 특수문자 0명). **subtree pull 충돌 시 같은 취지로 재적용.**
   실증: 이메일 아이디+구형 해시 시드 계정 HTTP 로그인 성공 + 코어가 첫 로그인에 자동 재해시
   (mb_password→`sha256:12000:…`, 구해시는 mb_password2 보관 — login_password_check 경로).
+  **2026-12-27 — 그누보드 5.6.37 이 코어의 이 폴백을 없앴다.** 같은 일을 `extend/sp_legacy_password.extend.php` 가
+  `member_login_check_before` 훅에서 한다(코어 무수정, 가드 등록). 5.6.68 로 올린 뒤 이메일·일반 아이디 · 따옴표와 한글이 든
+  비밀번호로 확인 — 첫 로그인에 새 해시로 바뀌고, 틀린 비밀번호 · 차단 · 탈퇴 회원은 그대로 거절된다.
 - **소셜 로그인 설정**: 소셜 키는 `g5_config`(cf_social_*·cf_naver/kakao/google/facebook/twitter/payco_*)
   에 있는데 g5_config 는 "신규 설정 유지" 처분이라 이관에서 제외됐었다 → **15개 컬럼만 선별 복사**
   (2026-07-07, cf_social_login_use=1 · servicelist naver,kakao,facebook,google,payco). 로그인 페이지

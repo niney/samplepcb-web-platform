@@ -6,7 +6,7 @@
 
 ## 1. 핵심 — 이 프로젝트는 "SMTP 발송 모드"다
 
-`samplepcb-web/config.php:181-184` 에 SMTP 상수가 **무조건 정의**돼 있다.
+`samplepcb-web/config.php:183-186` 에 SMTP 상수가 **무조건 정의**돼 있다.
 
 ```php
 // config.php — SMTP (lib/mailer.lib.php 에서 사용)

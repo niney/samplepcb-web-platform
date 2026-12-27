@@ -237,8 +237,9 @@ describe.skipIf(!RUN)('SMT 의뢰의 결제와 겹치는 일', () => {
       await submit();
       await arriveAt('/shop/cart.php');
       const by = `${card ? '카드' : '무통장'} · ${String(picked.length)}건`;
-      expect(await stopReason(), by).toMatch(picked.length === 1 ? /장바구니가 비어/ : /주문서에 보인 품목과 지금 고른 품목이 달라/);
-      expect(dialogs.join('\n'), by).toContain(picked.length === 1 ? '장바구니가 비어 있습니다' : '주문서를 연 뒤 주문할 상품이 바뀌어');
+      // 고른 줄이 하나도 없으면 영카트가 맨 앞에서 멈춘다(그누보드 5.6.37 이후 shop_validate_order_cart — 주문 기록에는 남지 않는다). 남은 줄이 있으면 우리 지킴이가 멈춘다.
+      if (picked.length > 1) expect(await stopReason(), by).toMatch(/주문서에 보인 품목과 지금 고른 품목이 달라/);
+      expect(dialogs.join('\n'), by).toContain(picked.length === 1 ? '주문하실 상품을 선택해 주십시오' : '주문서를 연 뒤 주문할 상품이 바뀌어');
       expect(await orders()).toEqual([]);
       if (picked.length > 1) expect(await cartLine(b)).toMatchObject({ status: '쇼핑', price: totalOf(b) });
     }

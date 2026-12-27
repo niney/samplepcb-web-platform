@@ -263,6 +263,12 @@ curl -i http://127.0.0.1:3333/api/health
 sudo tee /etc/nginx/sites-available/centrafab >/dev/null <<'EOF'
 # centrafab.co.kr — samplepcb 플랫폼 (PHP + Vue + Node), Cloudflare Flexible(오리진 :80)
 # https 인식은 그누보드 cloudflare.check.php 가 담당(CF-Connecting-IP + X-Forwarded-Proto).
+# 그누보드 메일에 적을 이 사이트의 주소(config.php G5_DOMAIN) — 아는 주소만 넘긴다(docs/UPSTREAM_SYNC.md §3).
+map $host $centrafab_g5_domain {
+    default             "";
+    centrafab.co.kr     https://centrafab.co.kr;
+    www.centrafab.co.kr https://www.centrafab.co.kr;
+}
 upstream centrafab_php {
     server unix:/run/php/php8.1-fpm.sock;   # 이 서버 PHP 8.1 (ls /run/php/*.sock 로 확인)
 }
@@ -310,9 +316,15 @@ server {
     location ^~ /data/ {
         location ~* \.(php|phtml|pht|phar|inc|cgi|pl)$ { deny all; }
         location ~  ^/data/session/                    { deny all; }
+        add_header X-Content-Type-Options nosniff always;
     }
     location ^~ /spcb/lib/          { deny all; }
     location ^~ /plugin/okname/key/ { deny all; }
+    # 그누보드 원본이 함께 주는 개발·운영자용 폴더(원본은 Apache .htaccess 로만 막는다)
+    location ^~ /tests/      { deny all; }
+    location ^~ /docs/       { deny all; }
+    location ^~ /migrations/ { deny all; }
+    location ^~ /tools/      { deny all; }
 
     # 4) /spcb 무확장 라우팅 (인증 브리지) + Bearer 패스스루
     location ^~ /spcb/ {
@@ -322,6 +334,7 @@ server {
             fastcgi_pass  centrafab_php;
             fastcgi_read_timeout 420s;
             fastcgi_param HTTP_AUTHORIZATION $http_authorization;
+            fastcgi_param SP_G5_DOMAIN $centrafab_g5_domain;
         }
     }
 
@@ -340,6 +353,7 @@ server {
         fastcgi_pass  centrafab_php;
         fastcgi_read_timeout 420s;
         fastcgi_param HTTP_AUTHORIZATION $http_authorization;
+        fastcgi_param SP_G5_DOMAIN $centrafab_g5_domain;
     }
 }
 EOF

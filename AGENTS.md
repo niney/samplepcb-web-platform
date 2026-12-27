@@ -24,7 +24,8 @@ samplepcb-web-platform/          ← 단일 git repo  (origin: niney/samplepcb-w
 
 - 커스텀은 `samplepcb-web/extend/`·`plugin/`·별도 스킨/테마, 신규 기능은 `samplepcb-web-mono-app`(Vue+Node).
 - `bbs/`·`shop/`·`lib/`·`adm/`·루트 `*.php`·`config.php` 직접 수정 최소화 → subtree pull 충돌 지점.
-- `config.php`의 `G5_DOMAIN`은 `''` 유지(https는 `proxy_fix.php` auto_prepend).
+- `config.php`에 주소를 적지 않는다 — `G5_DOMAIN`은 웹서버가 사이트마다 넘기는 `SP_G5_DOMAIN`을 읽는다(비밀번호 찾기·인증 메일에 필요, `docs/UPSTREAM_SYNC.md` §3). https는 `proxy_fix.php` auto_prepend.
+- `samplepcb-web/AGENTS.md`는 그누보드 **원본 저장소의** 작업 규칙이 subtree로 따라온 것 — 여기서는 이 문서가 우선한다.
 
 ## 네이밍 컨벤션 (폴더·파일)
 
@@ -102,7 +103,7 @@ samplepcb-web-platform/          ← 단일 git repo  (origin: niney/samplepcb-w
 
 ## HTTPS / 도메인
 
-- 운영 도메인이 달라도 무관: `G5_DOMAIN=''` + `g5_path()`가 `HTTP_HOST` 사용 → nginx `Host $host`면 자동.
+- 운영 도메인이 달라도 화면은 무관: `G5_DOMAIN`이 비면 `g5_path()`가 `HTTP_HOST` 사용 → nginx `Host $host`면 자동. 다만 **메일(비밀번호 찾기·인증)은 `SP_G5_DOMAIN`을 넘겨야 나간다** — 새 주소를 열 때 nginx PHP location에 같이 넣을 것(`docs/UPSTREAM_SYNC.md` §3).
 - 프록시 뒤 https: `proxy_fix.php`(php.ini `auto_prepend_file`) → `$_SERVER['HTTPS']='on'`+`SERVER_PORT=443`. 이중 nginx면 두 단 모두 `X-Forwarded-Proto`/`Host` 전달.
 
 ## 모노레포 타입 강성 "매우 강함"

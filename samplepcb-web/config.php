@@ -23,7 +23,9 @@ date_default_timezone_set("Asia/Seoul");
 보안서버주소가 없다면 공란으로 두시면 되며 보안서버주소 뒤에 / 는 붙이지 않습니다.
 입력 예) https://www.domain.com:443/gnuboard5
 */
-define('G5_DOMAIN', '');
+// [samplepcb 코어 최소 수정] 5.6.37 부터 비밀번호 찾기 · 인증 메일은 이 값이 있어야 나간다. 한 폴더를 여러 주소가 같이 쓰므로 여기에 적지 않고
+// 웹서버가 사이트마다 넘기는 SP_G5_DOMAIN 을 읽는다(nginx fastcgi_param · 로컬은 .htaccess). 없으면 원래대로 빈 값. docs/UPSTREAM_SYNC.md §3
+define('G5_DOMAIN', isset($_SERVER['SP_G5_DOMAIN']) ? $_SERVER['SP_G5_DOMAIN'] : '');
 define('G5_HTTPS_DOMAIN', '');
 
 // 그누보드 디버그바 설정입니다, 실제 서버운영시 false 로 설정해 주세요.
