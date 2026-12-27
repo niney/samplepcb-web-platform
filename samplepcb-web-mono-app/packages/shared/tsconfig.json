@@ -1,4 +1,0 @@
-{
-  "extends": "@sp/config/tsconfig/vue.json",
-  "include": ["src"]
-}

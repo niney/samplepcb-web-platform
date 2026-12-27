@@ -1,53 +1,50 @@
-# AGENTS.md — samplepcb-web-platform
+# 저장소 작업 지침
 
-samplepcb 고객 대면 웹 플랫폼. **단일 git repo**이며, 그누보드5/영카트 코어는 `samplepcb-web/`에 **git subtree**로 들어와 있다. (Claude Code는 `CLAUDE.md`가 이 파일을 가리킨다.)
+## 적용 범위
 
-## 구조 (단일 repo)
+이 문서는 저장소 루트와 모든 하위 디렉터리에 적용한다.
 
-```
-samplepcb-web-platform/          ← 단일 git repo  (origin: niney/samplepcb-web-platform)
-├── samplepcb-web/               ← 그누보드5/영카트 PHP  = gnuboard5 subtree
-├── samplepcb-web-mono-app/      ← Vue + Node 모노레포 (일반 서브폴더)
-├── ops/                         ← nginx · docker-compose · scripts
-└── docs/UPSTREAM_SYNC.md        ← subtree 패치 절차
-```
+## 문서 작성 언어
 
-- **리모트**: `origin`(push 대상) + `gnuboard`(=gnuboard/gnuboard5, subtree 소스, **push 차단**).
-- 그누보드 코어 최신화는 **`git subtree pull --prefix=samplepcb-web gnuboard master --squash`** (push 아님). 상세 `docs/UPSTREAM_SYNC.md`.
-- `samplepcb-web-mono-app`은 이 repo의 일반 서브폴더(자체 pnpm workspace). `node_modules`/`dist`/`.env`는 gitignore.
+- README, 보안 정책, 설치 안내, 개발 가이드 등 저장소 문서는 원칙적으로 한국어로 작성한다.
+- 파일명, 코드 식별자, 명령어, API 명칭, 설정값과 외부 서비스의 고유 명칭은 원문을 유지한다.
+- 영문 문서나 번역본이 별도로 필요한 경우에는 해당 작업에서 명시적으로 요청된 범위에 한해 추가한다.
 
-## 코어 비수정 원칙
+## 커밋 메시지
 
-- 커스텀은 `samplepcb-web/extend/`·`plugin/`·별도 스킨/테마, 신규 기능은 `samplepcb-web-mono-app`(Vue+Node).
-- `bbs/`·`shop/`·`lib/`·`adm/`·루트 `*.php`·`config.php` 직접 수정 최소화 → subtree pull 충돌 지점.
-- `config.php`의 `G5_DOMAIN`은 `''` 유지(https는 `proxy_fix.php` auto_prepend).
+- 커밋 메시지는 한국어로 작성한다.
+- 제목은 `<접두어>: <변경 내용>` 형식을 사용한다.
+- 접두어는 아래 권장 목록에서 변경 목적에 가장 가까운 항목을 선택한다.
+- 변경 대상을 포함해 무엇을 왜 변경했는지 알 수 있도록 구체적으로 작성한다.
+- `수정`, `업데이트`, `작업`처럼 변경 내용을 식별하기 어려운 표현만 사용하지 않는다.
+- 하나의 커밋에는 가능한 한 하나의 목적에 해당하는 변경만 포함한다.
+- 제목만으로 설명이 부족하면 본문에 변경 이유, 영향 범위와 검증 방법을 추가한다.
+- 관련 이슈가 있으면 커밋 본문이나 꼬리말에 이슈 번호를 기록한다.
 
-## 런타임 통합 — 같은 도메인 라우팅
+### 권장 접두어
 
-```
-/        → Apache 8888 (PHP, samplepcb-web)
-/app/    → Vue (Vite 5173 dev | 빌드 static)   ← samplepcb-web-mono-app/apps/web
-/api/    → Node (Fastify 3000)                 ← samplepcb-web-mono-app/apps/api
-```
-- **`/app`·`/api`는 그누보드 예약 경로**(그누보드가 점유하지 않음). Vue 빌드 `base:'/app/'`.
-- 설정: `ops/nginx/local-web.conf`.
+- `feat`: 새로운 기능 추가
+- `fix`: 버그 또는 잘못된 동작 수정
+- `security`: 보안 취약점 수정이나 보안 강화
+- `docs`: 문서 추가 또는 변경
+- `refactor`: 동작 변경 없는 코드 구조 개선
+- `perf`: 성능 개선
+- `test`: 테스트 추가 또는 변경
+- `build`: 빌드 시스템이나 의존성 변경
+- `ci`: CI/CD 설정이나 자동화 변경
+- `chore`: 기능과 직접 관련 없는 유지보수 작업
+- `revert`: 이전 변경 되돌리기
 
-## 인증 브리지 (그누보드 = IdP)
+### 보안 이슈 식별자
 
-- 같은 도메인이라 PHPSESSID 공유. Node는 PHP 세션 직접 못 읽음 →
-- 그누보드 `/spcb/api/me.php`(common.php 부트스트랩 → `$member` + **서명 JWT**, 시크릿 `extend/`) → Vue가 `/api` 호출 시 `Bearer` → **Fastify는 공유 시크릿으로 JWT만 검증**.
-- Node DB = 별도 `samplepcb_app` + `sp_*`(Prisma 소유). 회원 식별=JWT 클레임(그누보드 스키마 결합 회피).
+- KVE, CVE 등 식별자가 부여된 보안 이슈를 조치하는 커밋은 제목에 관련 식별자를 반드시 병기한다.
+- 식별자는 `security:` 접두어 바로 뒤에 원문 그대로 작성한다.
+- 하나의 커밋이 여러 보안 이슈를 함께 조치하면 관련 식별자를 모두 병기한다.
+- 예: `security: KVE-2026-1909 모바일 KCP Windows 명령 인자 주입 차단`
 
-## HTTPS / 도메인
+### 작성 예시
 
-- 운영 도메인이 달라도 무관: `G5_DOMAIN=''` + `g5_path()`가 `HTTP_HOST` 사용 → nginx `Host $host`면 자동.
-- 프록시 뒤 https: `proxy_fix.php`(php.ini `auto_prepend_file`) → `$_SERVER['HTTPS']='on'`+`SERVER_PORT=443`. 이중 nginx면 두 단 모두 `X-Forwarded-Proto`/`Host` 전달.
-
-## 모노레포 타입 강성 "매우 강함"
-
-- tsconfig strict + noUncheckedIndexedAccess + exactOptionalPropertyTypes + verbatimModuleSyntax. ESLint strictTypeChecked + `no-explicit-any` error. scope `@sp`.
-- 검증: `pnpm -r typecheck` / `pnpm -r lint` (turbo가 Windows에서 깨져 pnpm -r 우회 — `ops/README.md` 참고).
-
-## 배포 (Docker, 예정)
-
-- `ops/docker-compose.yml`: web(php)·api(node)·db(mariadb)·edge(nginx) → 운영 host nginx 뒤 단일 포트. 영속 볼륨: 그누보드 `data/`, mariadb.
+- `docs: Git과 압축파일 설치 절차를 구분해 README에 안내`
+- `fix: 품목 일부 취소 시 PG 취소금액 불일치 수정`
+- `security: KVE-2026-1899 상품 정렬값 화이트리스트 검증으로 SQL 삽입 차단`
+- `refactor: 객체 캐시의 유형별 저장 키 생성 로직 분리`
