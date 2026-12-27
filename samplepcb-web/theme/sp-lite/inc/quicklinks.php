@@ -9,7 +9,6 @@ $sp_quicklinks = array(
     '커뮤니티' => array(
         array('1:1문의',    G5_BBS_URL.'/qalist.php'),
         array('새글',       G5_BBS_URL.'/new.php'),
-        array('현재접속자', G5_BBS_URL.'/current_connect.php'),
         array('전체검색',   G5_BBS_URL.'/search.php'),
     ),
 );

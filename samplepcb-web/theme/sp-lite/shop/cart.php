@@ -3,7 +3,7 @@ if (!defined('_GNUBOARD_')) exit; // 개별 페이지 접근 불가
 
 /*
  * sp-lite 장바구니 — 코어 shop/cart.php 가 G5_THEME_SHOP_PATH/cart.php 존재 시 include 후 return (코어 무수정 오버라이드).
- * 진입 시점에 $s_cart_id·$cart_action_url·$naverpay_button_js 준비 완료, before_check_cart_price 실행됨.
+ * 진입 시점에 $s_cart_id·$cart_action_url 준비 완료, before_check_cart_price 실행됨.
  * 기능 훅(form 이름·ct_chk·mod_options·#mod_option_frm·form_check 등)은 코어와 동일하게 유지.
  *
  * 거버 견적 행(템플릿 상품 4종)은 코어 GROUP BY(it_id) 를 풀어 **건별 카드**로 보여준다.
@@ -295,10 +295,6 @@ $tot_price = $tot_sell_price + $send_cost; // 총계 = 주문상품금액합계 
                 <input type="hidden" name="act" value="">
                 <button type="button" onclick="return spCartOrder();" class="sp-btn sp-btn-primary btn_submit">주문하기</button>
                 <a href="<?php echo shop_category_url($continue_ca_id); ?>" class="sp-btn sp-btn-ghost btn01">쇼핑 계속하기</a>
-
-                <?php if ($naverpay_button_js) { ?>
-                <div class="cart-naverpay"><?php echo $naverpay_request_js.$naverpay_button_js; ?></div>
-                <?php } ?>
             </div>
         </aside>
 

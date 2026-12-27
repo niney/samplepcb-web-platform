@@ -743,7 +743,7 @@ if($od['od_pg'] == 'lg') {
         <ul class="sp-od-grid">
             <li class="sp-od-cell sp-od-cell--l"><span class="sp-od-k">주문번호</span><span class="sp-od-v"><?php echo $od_id; ?></span></li>
             <li class="sp-od-cell sp-od-cell--r"><span class="sp-od-k">주문일시</span><span class="sp-od-v"><?php echo $od['od_time']; ?></span></li>
-            <li class="sp-od-cell sp-od-cell--l"><span class="sp-od-k">결제방식</span><span class="sp-od-v"><?php echo check_pay_name_replace($od['od_settle_case'], $od, 1); ?></span></li>
+            <li class="sp-od-cell sp-od-cell--l"><span class="sp-od-k">결제방식</span><span class="sp-od-v"><?php echo get_text(check_pay_name_replace($od['od_settle_case'], $od, 1)); ?></span></li>
             <li class="sp-od-cell sp-od-cell--r"><span class="sp-od-k">결제일시</span><span class="sp-od-v"><?php echo $sp_receipt_time; ?></span></li>
             <li class="sp-od-cell sp-od-cell--full"><span class="sp-od-k">결제금액</span><span class="sp-od-v sp-od-v--strong"><?php echo $od_receipt_price; ?></span></li>
             <?php if($app_no_subj && $app_no) { ?>
@@ -769,9 +769,9 @@ if($od['od_pg'] == 'lg') {
 	                            $LGD_MERTKEY  = $config['cf_lg_mert_key'];
 	                            $LGD_HASHDATA = md5($LGD_MID.$LGD_TID.$LGD_MERTKEY);
 	
-	                            $hp_receipt_script = 'showReceiptByTID(\''.$LGD_MID.'\', \''.$LGD_TID.'\', \''.$LGD_HASHDATA.'\');';
+	                            $hp_receipt_script = shop_lg_receipt_onclick($LGD_MID, $LGD_TID, $LGD_HASHDATA);
 	                        } else if($od['od_pg'] == 'toss') {
-	                            $hp_receipt_script = 'window.open(\'https://dashboard.tosspayments.com/receipt/phone?transactionId='.$od['od_tno'].'&ref=PX\',\'receipt\',\'width=430,height=700\');';
+	                            $hp_receipt_script = 'window.open(\'https://dashboard.tosspayments.com/receipt/phone?transactionId='.rawurlencode($od['od_tno']).'&ref=PX\',\'receipt\',\'width=430,height=700\');';
                             } else if($od['od_pg'] == 'inicis') {
 	                            $hp_receipt_script = 'window.open(\'https://iniweb.inicis.com/DefaultWebApp/mall/cr/cm/mCmReceipt_head.jsp?noTid='.$od['od_tno'].'&noMethod=1\',\'receipt\',\'width=430,height=700\');';
 	                        } else if($od['od_pg'] == 'nicepay') {
@@ -792,9 +792,9 @@ if($od['od_pg'] == 'lg') {
 	                            $LGD_MERTKEY  = $config['cf_lg_mert_key'];
 	                            $LGD_HASHDATA = md5($LGD_MID.$LGD_TID.$LGD_MERTKEY);
 	
-	                            $card_receipt_script = 'showReceiptByTID(\''.$LGD_MID.'\', \''.$LGD_TID.'\', \''.$LGD_HASHDATA.'\');';
+	                            $card_receipt_script = shop_lg_receipt_onclick($LGD_MID, $LGD_TID, $LGD_HASHDATA);
 	                        } else if($od['od_pg'] == 'toss') {
-	                            $card_receipt_script = 'window.open(\'https://dashboard.tosspayments.com/receipt/redirection?transactionId='.$od['od_tno'].'&ref=PX\',\'receipt\',\'width=430,height=700\');';
+	                            $card_receipt_script = 'window.open(\'https://dashboard.tosspayments.com/receipt/redirection?transactionId='.rawurlencode($od['od_tno']).'&ref=PX\',\'receipt\',\'width=430,height=700\');';
                             } else if($od['od_pg'] == 'inicis') {
 	                            $card_receipt_script = 'window.open(\'https://iniweb.inicis.com/DefaultWebApp/mall/cr/cm/mCmReceipt_head.jsp?noTid='.$od['od_tno'].'&noMethod=1\',\'receipt\',\'width=430,height=700\');';
 	                        } else if($od['od_pg'] == 'nicepay') {
@@ -925,7 +925,9 @@ if($od['od_pg'] == 'lg') {
             <?php
             // 취소한 내역이 없다면
             if ($cancel_price == 0) {
-                if ($custom_cancel) {
+                if ($od['od_pg'] === 'KAKAOPAY') {
+                    echo '<p>이 주문의 취소·환불은 쇼핑몰 고객센터에 문의해 주십시오.</p>';
+                } elseif ($custom_cancel) {
             ?>
             <button type="button" class="sod_fin_c_btn">주문 취소하기</button>
 			<div id="sod_cancel_pop">	
@@ -982,7 +984,7 @@ if($od['od_pg'] == 'lg') {
         <tbody>
         <tr>
             <th scope="col"><label for="e_trade_no">KCP 거래번호</label></th>
-            <td><input type="text" name="e_trade_no" value="<?php echo $od['od_tno']; ?>"></td>
+            <td><input type="text" name="e_trade_no" value="<?php echo htmlspecialchars($od['od_tno'], ENT_QUOTES, 'UTF-8'); ?>"></td>
         </tr>
         <tr>
             <th scope="col"><label for="deposit_no">입금계좌</label></th>

@@ -23,7 +23,7 @@ if (!defined('_GNUBOARD_')) exit; // 개별 페이지 접근 불가
                         <span class="sp-acc-scrap-li__date"><i class="fa fa-clock-o" aria-hidden="true"></i> <?php echo $list[$i]['ms_datetime']; ?></span>
                     </div>
                 </div>
-                <a href="<?php echo $list[$i]['del_href']; ?>" onclick="del(this.href); return false;" class="sp-acc-scrap-li__del" aria-label="삭제"><i class="fa fa-trash-o" aria-hidden="true"></i></a>
+                <a href="<?php echo $list[$i]['del_href']; ?>" onclick="del_post(this.href); return false;" class="sp-acc-scrap-li__del" aria-label="삭제"><i class="fa fa-trash-o" aria-hidden="true"></i></a>
             </li>
             <?php } ?>
 

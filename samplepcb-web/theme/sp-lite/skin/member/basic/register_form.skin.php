@@ -4,8 +4,8 @@ if (!defined('_GNUBOARD_')) exit; // 개별 페이지 접근 불가
 // add_stylesheet('css 구문', 출력순서); 숫자가 작을 수록 먼저 출력됨
 add_stylesheet('<link rel="stylesheet" href="'.$member_skin_url.'/style.css">', 0);
 add_javascript('<script src="'.G5_JS_URL.'/jquery.register_form.js"></script>', 0);
-if ($config['cf_cert_use'] && ($config['cf_cert_simple'] || $config['cf_cert_ipin'] || $config['cf_cert_hp']))
-    add_javascript('<script src="'.G5_JS_URL.'/certify.js?v='.G5_JS_VER.'"></script>', 0);
+if ($config['cf_cert_use'] && ($config['cf_cert_simple'] || $config['cf_cert_hp']))
+    add_javascript('<script src="'.G5_JS_URL.'/certify.js"></script>', 0);
 ?>
 
 <!-- 회원정보 입력/수정 시작 { -->
@@ -13,6 +13,7 @@ if ($config['cf_cert_use'] && ($config['cf_cert_simple'] || $config['cf_cert_ipi
 <div class="register">
 	<form id="fregisterform" name="fregisterform" action="<?php echo $register_action_url ?>" onsubmit="return fregisterform_submit(this);" method="post" enctype="multipart/form-data" autocomplete="off">
 	<input type="hidden" name="w" value="<?php echo $w ?>">
+	<input type="hidden" name="member_update_token" value="<?php echo isset($member_update_token) ? $member_update_token : ''; ?>">
 	<input type="hidden" name="url" value="<?php echo $urlencode ?>">
 	<input type="hidden" name="agree" value="<?php echo $agree ?>">
 	<input type="hidden" name="agree2" value="<?php echo $agree2 ?>">
@@ -58,9 +59,6 @@ if ($config['cf_cert_use'] && ($config['cf_cert_simple'] || $config['cf_cert_ipi
                         $desc_name = '<span class="cert_desc"> 본인확인 시 자동입력</span>';
                         $desc_phone = '<span class="cert_desc"> 본인확인 시 자동입력</span>';
 
-                        if (!$config['cf_cert_simple'] && !$config['cf_cert_hp'] && $config['cf_cert_ipin']) {
-                            $desc_phone = '';
-                        }
 				?>
 				<li>
 	                <?php
@@ -69,8 +67,6 @@ if ($config['cf_cert_use'] && ($config['cf_cert_simple'] || $config['cf_cert_ipi
 						}
 						if ($config['cf_cert_hp'])
 							echo '<button type="button" id="win_hp_cert" class="btn_frmline">휴대폰 본인확인</button>'.PHP_EOL;
-						if ($config['cf_cert_ipin'])
-							echo '<button type="button" id="win_ipin_cert" class="btn_frmline">아이핀 본인확인</button>'.PHP_EOL;
 	
                         echo '<span class="cert_req">(필수)</span>';
 	                    echo '<noscript>본인확인을 위해서는 자바스크립트 사용이 가능해야합니다.</noscript>'.PHP_EOL;
@@ -412,18 +408,6 @@ $(function() {
         call_sa(request_url);
 	});
     <?php } ?>
-    <?php if($config['cf_cert_use'] && $config['cf_cert_ipin']) { ?>
-    // 아이핀인증
-    var params = "";
-    $("#win_ipin_cert").click(function() {
-		if(!cert_confirm()) return false;
-        params = "?" + pageTypeParam;
-        var url = "<?php echo G5_OKNAME_URL; ?>/ipin1.php"+params;
-        certify_win_open('kcb-ipin', url);
-        return;
-    });
-
-    <?php } ?>
     <?php if($config['cf_cert_use'] && $config['cf_cert_hp']) { ?>
     // 휴대폰인증
     var params = "";
@@ -432,10 +416,6 @@ $(function() {
         params = "?" + pageTypeParam;
         <?php     
         switch($config['cf_cert_hp']) {
-            case 'kcb':                
-                $cert_url = G5_OKNAME_URL.'/hpcert1.php';
-                $cert_type = 'kcb-hp';
-                break;
             case 'kcp':
                 $cert_url = G5_KCPCERT_URL.'/kcpcert_form.php';
                 $cert_type = 'kcp-hp';
