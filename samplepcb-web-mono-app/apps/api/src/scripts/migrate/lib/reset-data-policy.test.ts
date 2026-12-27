@@ -27,6 +27,8 @@ describe('업무 초기화 보존 정책', () => {
     for (const table of Object.keys(RESET_PRESERVED_TABLES)) expect(resetTableAction(table)).toBe('preserve');
     expect(resetTableAction('g5_board')).toBe('preserve');
     expect(resetTableAction('g5_shop_banner')).toBe('preserve');
+    // DB 구조가 어디까지 올라갔는지의 기록 — 비우면 관리자 「DB업그레이드」가 처음부터 다시 하라고 한다
+    expect(resetTableAction('g5_migrations')).toBe('preserve');
   });
 
   it('PCB·BOM·개발·마켓·회원과 관련 로그·자산을 모두 초기화한다', () => {

@@ -4,6 +4,7 @@ import { DEVELOP_ANCHOR_IT_ID, MARKET_ANCHOR_IT_ID, SMT_ANCHOR_IT_ID, TEMPLATE_I
 /** 회원·거래 행과 구분되는 사이트/업무 설정. 새 설정 테이블을 만들면 이 목록도 갱신한다. */
 export const RESET_PRESERVED_TABLES: Readonly<Record<string, string>> = {
   _prisma_migrations: 'Prisma 적용 이력',
+  g5_migrations: '그누보드 DB업그레이드 이력(5.6.37 이후)',
   g5_config: '사이트·최고관리자·인증 설정',
   g5_shop_default: '쇼핑몰·결제·사업자 설정',
   g5_menu: '메뉴',
