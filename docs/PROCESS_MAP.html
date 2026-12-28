@@ -1,0 +1,710 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>PCB · BOM · SMT 프로세스 지도 (사내용)</title>
+<!--
+  직원용 프로세스 지도. 바깥 파일 없이 이 파일 하나로 열린다.
+  그림은 맨 아래 스크립트의 「자료」(ALL · PCB · BOM · SMT · EQ · MD · EYES · SHIP · ROLES)를 열 때 그린다.
+  단계나 메뉴 이름이 바뀌면 그 자료의 글만 고친다. 그리는 함수는 손대지 않아도 된다.
+
+  근거(이름과 조건이 다르면 이쪽이 맞다)
+    PCB   docs/PCB_PARTNER_TRACK.md       · 계약 pcb-cases.ts PCB_STEPS · pcb-po.ts PCB_EQ_FORWARD
+    BOM   docs/SMARTBOM_PARTNER_RFQ.md    · apps/web admin/smartbom.ts SMARTBOM_STEPS · 계약 bom-po.ts BOM_SHIPMENT_ACTORS
+    SMT   docs/SMARTSMT_INTEGRATION.md    · 계약 smartsmt-shop-order.ts SMT_ASSEMBLY_STAGES
+    메뉴  apps/web/src/i18n/locales/ko.ts admin.menu
+-->
+<style>
+  :root { color-scheme: light; --ink: #17202a; --sub: #475569; --line: #e2e8f0; }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 64px; }
+  body { margin: 0; background: #fff; color: var(--ink); word-break: keep-all; line-height: 1.65;
+    font-family: "Pretendard Variable", Pretendard, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; font-size: 15px; }
+  main, header > div, footer { max-width: 1720px; margin: 0 auto; padding: 0 32px; }
+  header { padding: 40px 0 20px; }
+  h1 { font-size: 28px; line-height: 1.35; margin: 0 0 8px; }
+  h2 { font-size: 21px; line-height: 1.4; margin: 0 0 4px; }
+  p { margin: 0; max-width: 100ch; color: var(--sub); }
+  .inhouse { margin-top: 14px; padding: 10px 14px; border-left: 3px solid #b91c1c; background: #fef2f2; color: #7f1d1d; max-width: 100ch; }
+  nav { position: sticky; top: 0; z-index: 1; background: #fff; border-block: 1px solid var(--line); }
+  nav div { max-width: 1720px; margin: 0 auto; padding: 0 32px; display: flex; gap: 4px; overflow-x: auto; }
+  nav a { flex: none; padding: 11px 10px; font-size: 14px; color: var(--sub); text-decoration: none; }
+  nav a:hover, nav a:focus-visible { color: var(--ink); text-decoration: underline; text-underline-offset: 5px; }
+  .key { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 18px 0 0; padding: 0; list-style: none; font-size: 13.5px; color: var(--sub); }
+  .key i { display: inline-block; vertical-align: -2px; margin-right: 7px; }
+  .key .who { width: 4px; height: 14px; border-radius: 2px; }
+  .key .opt { width: 22px; height: 13px; border: 1px dashed #94a3b8; border-radius: 3px; }
+  .key .gate { width: 9px; height: 15px; border-radius: 2px; background: var(--ink); }
+  section { padding: 44px 0 8px; }
+  .fig { overflow-x: auto; margin: 16px 0 0; }
+  .fig svg { display: block; width: 100%; height: auto; }
+  ul.tips { margin: 14px 0 0; padding-left: 20px; max-width: 100ch; color: #334155; }
+  ul.tips li { margin: 4px 0; }
+  table { border-collapse: collapse; table-layout: fixed; width: 100%; max-width: 1534px; min-width: 900px; margin-top: 18px; font-size: 14.5px; }
+  thead th:first-child { width: 152px; }
+  .wrap { overflow-x: auto; }
+  th, td { border-top: 1px solid var(--line); padding: 9px 22px 9px 0; text-align: left; vertical-align: top; }
+  thead th { border-top: 0; color: var(--sub); font-weight: 600; font-size: 13.5px; }
+  tbody th { white-space: nowrap; }
+  footer { padding-block: 40px 64px; font-size: 13.5px; color: var(--sub); }
+
+  svg text { fill: var(--ink); }
+  .ln { fill: none; stroke: #64748b; stroke-width: 1.4; }
+  .dash { stroke-dasharray: 4 4; }
+  .bx { fill: #fff; stroke: #cbd5e1; }
+  .bx.opt { stroke: #94a3b8; stroke-dasharray: 4 3; }
+  .t { font-size: 13.5px; text-anchor: middle; }
+  .lane { font-size: 14.5px; font-weight: 700; text-anchor: middle; }
+  .ph { stroke: #cbd5e1; stroke-width: 2; }
+  svg .pht { font-size: 13px; font-weight: 600; text-anchor: middle; fill: var(--sub); }
+  svg .phl { font-size: 11.5px; text-anchor: middle; fill: #64748b; }
+  .gate { fill: var(--ink); }
+  svg .gt { font-size: 14px; font-weight: 700; text-anchor: middle; fill: #fff; }
+  svg .lab { font-size: 12.5px; fill: #475569; }
+  .side { fill: #fff; stroke: var(--line); }
+  .sideh { font-size: 13.5px; font-weight: 700; }
+  svg .sidet { font-size: 13px; fill: var(--sub); }
+  .bar { fill: #fff; stroke: #cbd5e1; }
+  .life { stroke: #cbd5e1; stroke-width: 1.4; }
+  .pn { font-size: 14.5px; font-weight: 700; text-anchor: middle; }
+  .mt { font-size: 14px; text-anchor: middle; }
+  svg .ms { font-size: 12.5px; text-anchor: middle; fill: #64748b; }
+  .under { fill: #fff; }
+  .no { fill: var(--ink); }
+  svg .nt { font-size: 11px; font-weight: 700; text-anchor: middle; fill: #fff; }
+  .state { fill: #eef2f7; }
+  .stt { font-size: 13px; font-weight: 600; text-anchor: middle; }
+  .self { fill: #fff; stroke: #cbd5e1; }
+  .frame { fill: #f8fafc; stroke: #94a3b8; }
+  .sep { stroke: #94a3b8; stroke-dasharray: 5 4; }
+  .tab { fill: #475569; }
+  svg .tabt { font-size: 12px; font-weight: 600; fill: #fff; }
+  .ft { font-size: 13px; font-weight: 600; }
+  .secl { stroke: var(--line); stroke-width: 1.4; }
+  svg .sect { font-size: 13px; font-weight: 700; fill: var(--sub); }
+  .uc { fill: #fff; stroke-width: 1.3; }
+  .band { fill: #f8fafc; }
+  .sys { fill: none; stroke: #94a3b8; stroke-width: 1.4; }
+
+  @media print {
+    @page { size: A4 landscape; margin: 10mm; }
+    html { scroll-padding: 0; }
+    body { font-size: 12px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    nav { display: none; }
+    main, header > div, footer { max-width: none; padding: 0; }
+    header { padding: 0; }
+    p, .inhouse, ul.tips { max-width: none; }
+    .inhouse { margin-top: 6px; padding: 3px 10px; }
+    .key { margin-top: 8px; font-size: 11.5px; gap: 4px 18px; }
+    section { padding: 0; break-before: page; break-inside: avoid; }
+    section:first-of-type { break-before: auto; padding-top: 10px; }
+    section:first-of-type .fig svg { max-height: 84mm; }
+    .fig, .wrap { overflow: visible; margin-top: 8px; }
+    .fig svg { min-width: 0 !important; max-height: 140mm; }
+    table { min-width: 0; font-size: 11px; margin-top: 8px; }
+    th, td, thead th { padding-block: 2.5px; font-size: 11px; line-height: 1.5; }
+    ul.tips { margin-top: 6px; }
+    ul.tips li { margin: 1px 0; }
+    h1 { font-size: 21px; } h2 { font-size: 17px; }
+    footer { padding-block: 8px 0; font-size: 11px; }
+  }
+</style>
+</head>
+<body>
+<header><div>
+  <h1>PCB · BOM · SMT 프로세스 지도</h1>
+  <p>주문 한 건이 누구 손을 거쳐 어디까지 가는지 아홉 장으로 그렸다. 1번에서 전체를 보고, 맡은 일의 그림(2~4번)을 본다. 5~8번은 여러 번 주고받는 곳만 펼친 그림이고, 9번은 역할별로 하는 일이다.</p>
+  <p class="inhouse">사내용(2026년 12월 28일 기준). 원가 흐름과 마스터딜러 구조가 들어 있으니 고객과 협력사에는 보내지 않는다.</p>
+  <ul class="key">
+    <li><i class="who" style="background:#2563eb"></i>고객</li>
+    <li><i class="who" style="background:#334155"></i>관리자</li>
+    <li><i class="who" style="background:#d97706"></i>협력사 · 공급사</li>
+    <li><i class="who" style="background:#7c3aed"></i>마스터딜러</li>
+    <li><i class="who" style="background:#0d9488"></i>smteyes</li>
+    <li><i class="who" style="background:#94a3b8"></i>자동</li>
+    <li><i class="opt"></i>필요할 때만</li>
+    <li><i class="gate"></i>관문 — 조건이 차야 다음으로 간다</li>
+  </ul>
+</div></header>
+
+<nav aria-label="그림 목록"><div>
+  <a href="#m1">1 전체 지도</a><a href="#m2">2 PCB</a><a href="#m3">3 BOM</a><a href="#m4">4 SMT</a>
+  <a href="#m5">5 EQ 왕복</a><a href="#m6">6 마스터딜러</a><a href="#m7">7 smteyes 견적</a><a href="#m8">8 선적</a><a href="#m9">9 역할별 하는 일</a>
+</div></nav>
+
+<main>
+<section id="m1">
+  <h2>1. 전체 지도 — SMT 의뢰 한 건</h2>
+  <p>의뢰 하나가 PCB · 부품 · 메탈마스크 진행 건으로 나뉘어 가다가 세 곳에서 다시 만난다.</p>
+  <div class="fig" data-map="ALL"></div>
+  <div class="wrap"><table>
+    <thead><tr><th>관문과 알림</th><th>PCB만 주문</th><th>부품(BOM)만 주문</th><th>SMT 의뢰</th></tr></thead>
+    <tbody>
+      <tr><th>① 가격 → 주문</th><td>자동 견적가가 나왔거나 확정가를 등록했다</td><td>확정 총액을 넣고 고객 회신을 확정했다</td><td>PCB · 부품 가격이 정해지고 견적을 확정했다 (메탈마스크 가격은 없어도 된다)</td></tr>
+      <tr><th>② 결제 → 발주</th><td>입금을 확인했고 협력사를 선정했다</td><td>입금을 확인했다</td><td>SMT 주문의 입금을 확인했다. 세 진행 건의 발주가 함께 열린다</td></tr>
+      <tr><th>③ 입고 → 다음</th><td>입고를 확인하면 고객 배송 차례가 된다</td><td>모든 발주서가 입고되고 부족분이 없으면 고객 배송이 열린다</td><td>자재가 모두 들어오면 자재 검수가 열린다 (사유를 적으면 먼저 시작할 수 있다)</td></tr>
+      <tr><th>고객에게 가는 메일</th><td>확정가를 등록해도 가지 않는다. [견적서 발송]을 따로 누른다. 배송 안내는 통합 주문내역에서 보낸다</td><td>고객 회신 확정과 배송 처리 때 기본으로 간다 (끌 수 있다)</td><td>견적 확정과 배송 처리 때 가지 않는다. 배송 안내는 통합 주문내역에서 보낸다</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="m2">
+  <h2>2. PCB</h2>
+  <p>위쪽 띠는 관리자 PCB 메뉴의 이름이다.</p>
+  <div class="fig" data-map="PCB"></div>
+  <ul class="tips">
+    <li>Standard와 메탈마스크는 자동 견적가가 나와 고객이 바로 주문할 수 있다. 이때 협력사 견적은 결제 뒤에 받아도 된다. Advance · Flexible 등은 확정가를 등록해야 주문이 열린다.</li>
+    <li>장바구니에 담겨 있거나 입금 전인 건에는 협력사 견적요청을 보낼 수 없다.</li>
+    <li>메탈마스크는 EQ 대신 「확인」이다. 협력사가 좌표파일을 올리면 관리자가 확인한다. SMT 의뢰의 메탈마스크는 좌표파일이 없어도 된다.</li>
+    <li>A/S를 재생산으로 판정하면 협력사의 회신(재생산 가능)을 받아 [재발주 진행]을 누른다. 새 회차가 발주접수부터 다시 간다.</li>
+    <li>직송 건은 우리를 거치지 않고 목적지로 바로 간다. 이때는 [배송 처리] 대신 [직송 완료]로 끝낸다.</li>
+  </ul>
+</section>
+
+<section id="m3">
+  <h2>3. BOM (부품)</h2>
+  <p>위쪽 띠는 관리자 BOM 메뉴의 이름이다. 공급사는 DigiKey · Mouser 같은 부품 판매처, 협력사는 포털로 회신하는 업체다.</p>
+  <div class="fig" data-map="BOM"></div>
+  <ul class="tips">
+    <li>품목 확인을 모두 마쳐야 고객 회신을 확정할 수 있고, 확정 총액이 있어야 고객이 주문할 수 있다.</li>
+    <li>DigiKey · Mouser는 장바구니(리스트)에 담는 데까지만 자동이다. 결제는 공급사 사이트에서 하고 [구매 완료]를 누른다. 그 밖의 공급사는 직접 주문한다.</li>
+    <li>결제 뒤에 부품 · 금액 · 수량 · 도착일이 바뀌면 고객에게 「부품 확인」을 보낸다. 끝날 때까지 그 구매처의 발주서 생성과 고객 배송이 막힌다.</li>
+    <li>협력사가 공급 부족을 신고하면 모자란 만큼만 다른 협력사에 다시 발주한다. 고객 금액은 그대로다.</li>
+  </ul>
+</section>
+
+<section id="m4">
+  <h2>4. SMT</h2>
+  <p>위쪽 띠는 관리자 SMT 메뉴의 이름이다. PCB · 부품 · 메탈마스크의 일은 그 진행 건에서 하던 대로 한다(2번 · 3번 그림).</p>
+  <div class="fig" data-map="SMT"></div>
+  <ul class="tips">
+    <li>견적을 확정해도 고객에게 메일이 가지 않는다. 고객은 견적관리나 smteyes에서 본다.</li>
+    <li>주문된 뒤에는 새 견적도 확정 금액 수정도 받지 않는다. 금액이 바뀌어야 하면 새 의뢰로 받는다.</li>
+    <li>고객에게 물을 것은 「발주·EQ」의 SMT 확인 요청으로 보낸다. BOM의 「부품 확인」은 SMT 의뢰에 쓰지 않는다.</li>
+    <li>입고 확인은 각 진행 건의 선적에서 한다. 고객이 보내는 사급 자재만 SMT 「선적·입고」에서 적는다.</li>
+    <li>자재 검수는 작업지시서의 줄을 모두 확인하는 일이다. 모자라거나 발주하지 않은 줄은 사유를 적어 확인한다.</li>
+    <li>검사성적서는 발급하지 않아도 배송할 수 있다. 판정이 보류 · 부적합이면 사유를 적어야 배송된다.</li>
+    <li>한 주문에 의뢰가 여럿이면 모두 끝나야 배송할 수 있다.</li>
+  </ul>
+</section>
+
+<section id="m5">
+  <h2>5. PCB EQ 왕복</h2>
+  <p>2번 그림의 「EQ 승인」을 펼친 것이다.</p>
+  <div class="fig" data-seq="EQ"></div>
+  <ul class="tips">
+    <li>고객이 회신해도 EQ가 저절로 승인되지 않는다. 관리자가 [EQ 승인]을 눌러야 생산이 시작된다.</li>
+    <li>협력사가 요청을 스스로 물리는 것(요청 취소)은 반려가 아니다. 사유가 있으면 반려다.</li>
+  </ul>
+</section>
+
+<section id="m6">
+  <h2>6. 마스터딜러 2단 견적 · 발주 (PCB)</h2>
+  <p>마스터딜러가 하위 협력사에 맡기는 건이다. 하위 없이 직접 만드는 건은 일반 협력사와 똑같이 간다.</p>
+  <div class="fig" data-seq="MD"></div>
+  <ul class="tips">
+    <li>직접 제작인지 하위 위임인지는 견적을 회신할 때 정해지고, 발주한 뒤에는 바꿀 수 없다.</li>
+    <li>부품(BOM)은 품목마다 다른 하위를 고를 수 있고 EQ가 없다. 하위 발주는 보냄 → 확인 → 출고 → 수령으로 끝난다. 덜 받은 하위 발주가 있어도 알리기만 하고 막지는 않는다.</li>
+  </ul>
+</section>
+
+<section id="m7">
+  <h2>7. smteyes 견적 수신부터 주문까지</h2>
+  <p>smteyes는 고객이 SMT 견적을 내는 바깥 서비스(SmartSMT)다. 의뢰와 원본 파일은 samplepcb가 보관한다.</p>
+  <div class="fig" data-seq="EYES"></div>
+  <ul class="tips">
+    <li>전송이 실패했는지는 「연동 상태」의 수신 기록에서 본다. 「견적관리」의 [견적서 가져오기]로 당겨 올 수 있지만 원본 파일은 오지 않는다.</li>
+    <li>PCB · 부품 진행 건이 「새 견적과 다름」이면 [다시 만들기]로 맞춘 뒤에 확정한다.</li>
+  </ul>
+</section>
+
+<section id="m8">
+  <h2>8. 협력사 선적 — 국외와 국내</h2>
+  <p>국외인지 국내인지는 보내는 곳과 받는 곳의 국가로 정해진다. PCB와 BOM이 같은 단계를 쓴다.</p>
+  <div class="fig" data-seq="SHIP"></div>
+  <ul class="tips">
+    <li>Case ID는 운송사에 쓰는 발송 참조번호다. 진행 건 번호가 아니다.</li>
+    <li>부품(BOM)은 선적 리스트(QR)를 모두 채워야 보낼 수 있다.</li>
+    <li>Case ID를 요청받은 건은 Case ID · 운송장 번호 · 운송서류(항공 AWB, 해상 B/L)가 모두 있어야 「선적」으로 넘어간다.</li>
+    <li>공급사(DigiKey · Mouser)에서 산 부품은 이 과정을 알려 줄 협력사가 없다. 도착하면 관리자가 입고를 확인한다.</li>
+  </ul>
+</section>
+
+<section id="m9">
+  <h2>9. 역할별 하는 일</h2>
+  <p>유스케이스 다이어그램이다. 마스터딜러는 협력사가 하는 일을 모두 하고, 오른쪽 칸의 일을 더 한다.</p>
+  <div class="fig" data-roles="ROLES"></div>
+</section>
+</main>
+
+<footer>
+  단계 이름과 조건은 코드의 정의와 정본 문서(PCB_PARTNER_TRACK · SMARTBOM_PARTNER_RFQ · SMARTSMT_INTEGRATION)에서 가져왔다. 세부 규칙은 그 문서가 맞다. 단계나 메뉴 이름을 바꾸면 이 파일도 함께 고친다.
+</footer>
+
+<script>
+'use strict';
+// ════════ 자료 — 단계나 메뉴 이름이 바뀌면 여기만 고친다 ════════
+// 레인 지도: 상자 [줄.칸, 글, 맡은 쪽, 'opt'(필요할 때만)] · 선 { a, b, r(꺾는 법), d(점선), t(글) }
+const TINT = { cus: '#f3f7ff', adm: '#f4f6f8', smt: '#eef7f1', pcb: '#f8f5ff', bom: '#eff8fa', msk: '#fff8ee', ptn: '#fff8ee', sup: '#fdf6f0', pay: '#f8fafc' };
+
+const ALL = {
+  label: 'SMT 의뢰 한 건의 전체 흐름', bw: 98, gap: 18, head: '',
+  cols: ['a', 'b', 'G1', 'c', 'G2', 'd', 'e', 'f', 'g', 'G3', 'h', 'i', 'j', 'k'],
+  lanes: [
+    { t: ['고객'], c: TINT.cus, rows: ['cus'] }, { t: ['SMT'], c: TINT.smt, rows: ['smt'] }, { t: ['PCB'], c: TINT.pcb, rows: ['pcb'] },
+    { t: ['부품', '(BOM)'], c: TINT.bom, rows: ['bom'] }, { t: ['메탈', '마스크'], c: TINT.msk, rows: ['msk'] },
+  ],
+  phases: [['a', 'b', '견적'], ['c', 'c', '주문'], ['d', 'g', '발주 · 제작 · 선적'], ['h', 'k', '생산 · 배송']],
+  gates: [['G1', '①가격', 'smt', 'msk'], ['G2', '②결제', 'cus', 'msk'], ['G3', '③입고', 'smt', 'msk']],
+  boxes: [
+    ['cus.a', '견적 요청', 'cus'], ['smt.a', '견적서 수신', 'sys'],
+    ['pcb.a', '협력사 견적', 'ptn'], ['pcb.b', '확정가 등록', 'adm'],
+    ['bom.a', '공급사 ·\n협력사 견적', 'ptn'], ['bom.b', '고객 회신\n확정', 'adm'],
+    ['msk.a', '협력사 견적', 'ptn'], ['msk.b', '공급가 등록', 'adm', 'opt'],
+    ['smt.c', '견적 확정', 'adm'], ['cus.c', '주문 · 결제', 'cus'],
+    ['pcb.d', '발주', 'adm'], ['pcb.e', 'EQ 승인', 'adm'], ['pcb.f', '생산', 'ptn'], ['pcb.g', '선적', 'ptn'],
+    ['bom.d', '발주', 'adm'], ['bom.e', '협력사 확인', 'ptn'], ['bom.g', '선적', 'ptn'],
+    ['msk.d', '발주', 'adm'], ['msk.e', '확인', 'adm'], ['msk.f', '생산', 'ptn'], ['msk.g', '선적', 'ptn'],
+    ['cus.e', '제조 확인\n회신', 'cus', 'opt'],
+    ['smt.h', '자재 검수', 'adm'], ['smt.i', '키팅', 'adm'], ['smt.j', 'SMT 작업', 'adm'], ['smt.k', '조립 검사', 'adm'], ['cus.k', '수령', 'cus'],
+  ],
+  edges: [
+    { a: 'cus.a', b: 'smt.a' },
+    { via: (m) => [[m.P('smt.a').l, m.P('smt.a').cy], [m.P('smt.a').l - 16, m.P('smt.a').cy], [m.P('smt.a').l - 16, m.P('msk.a').cy], [m.P('msk.a').l, m.P('msk.a').cy]] },
+    { via: (m) => [[m.P('pcb.a').l - 16, m.P('pcb.a').cy], [m.P('pcb.a').l, m.P('pcb.a').cy]] },
+    { via: (m) => [[m.P('bom.a').l - 16, m.P('bom.a').cy], [m.P('bom.a').l, m.P('bom.a').cy]] },
+    { a: 'pcb.a', b: 'pcb.b' }, { a: 'bom.a', b: 'bom.b' }, { a: 'msk.a', b: 'msk.b', d: 1 },
+    { a: 'pcb.b', b: 'G1' }, { a: 'bom.b', b: 'G1' }, { a: 'msk.b', b: 'G1', d: 1 },
+    { a: 'G1', b: 'smt.c' }, { a: 'smt.c', b: 'cus.c' }, { a: 'cus.c', b: 'G2' },
+    { a: 'G2', b: 'pcb.d' }, { a: 'G2', b: 'bom.d' }, { a: 'G2', b: 'msk.d' },
+    { a: 'pcb.d', b: 'pcb.e' }, { a: 'pcb.e', b: 'pcb.f' }, { a: 'pcb.f', b: 'pcb.g' }, { a: 'pcb.g', b: 'G3' },
+    { a: 'bom.d', b: 'bom.e' }, { a: 'bom.e', b: 'bom.g' }, { a: 'bom.g', b: 'G3' },
+    { a: 'msk.d', b: 'msk.e' }, { a: 'msk.e', b: 'msk.f' }, { a: 'msk.f', b: 'msk.g' }, { a: 'msk.g', b: 'G3' },
+    { a: 'pcb.e', b: 'cus.e', dx: -9, d: 1 }, { a: 'cus.e', b: 'pcb.e', dx: 9, d: 1 },
+    { a: 'G3', b: 'smt.h' }, { a: 'smt.h', b: 'smt.i' }, { a: 'smt.i', b: 'smt.j' }, { a: 'smt.j', b: 'smt.k' }, { a: 'smt.k', b: 'cus.k' },
+  ],
+  labels: [['smt.e', 22, 0, '물을 것이 있을 때만'], ['smt.k', 12, -44, '배송']],
+  sides: [['pcb', 'h', 'k', 18, ['PCB · 부품 · 메탈마스크만 따로 주문하면', '그 줄 하나만 간다. 고객이 그 견적을 바로 주문하고,', '입고되면 조립 없이 바로 배송한다(2번 · 3번 그림).']]],
+};
+
+const PCB = {
+  label: 'PCB 주문 한 건의 흐름', bw: 112, gap: 24, head: '관리자 메뉴',
+  cols: ['a', 'b', 'G1', 'c', 'G2', 'd', 'e', 'f', 'G3', 'g', 'h'],
+  lanes: [{ t: ['고객'], c: TINT.cus, rows: ['cus'] }, { t: ['관리자'], c: TINT.adm, rows: ['adm'] }, { t: ['협력사'], c: TINT.ptn, rows: ['ptn'] }, { t: ['송금'], c: TINT.pay, rows: [{ id: 'pay', h: 52 }] }],
+  phases: [['a', 'b', '견적요청'], ['c', 'c', '주문·결제'], ['d', 'e', '발주·EQ'], ['f', 'g', '선적·배송'], ['h', 'h', 'A/S·클레임']],
+  gates: [['G1', '①가격', 'cus', 'ptn'], ['G2', '②결제', 'cus', 'ptn'], ['G3', '③입고', 'cus', 'ptn']],
+  boxes: [
+    ['cus.a', '거버 업로드\n사양 입력', 'cus'], ['adm.a', '협력사에\n견적요청', 'adm'], ['ptn.a', '견적 회신\n가격 · 납기', 'ptn'], ['adm.b', '협력사 선정\n확정가 등록', 'adm'],
+    ['cus.c', '주문 · 결제', 'cus'], ['adm.c', '입금 확인', 'adm'],
+    ['adm.d', '발주서 발행', 'adm'], ['ptn.d', 'EQ 승인요청', 'ptn'], ['cus.e', '제조 확인\n회신', 'cus', 'opt'], ['adm.e', 'EQ 승인', 'adm'], ['ptn.e', '생산 시작\n→ 생산 완료', 'ptn'],
+    ['ptn.f', '선적', 'ptn'], ['adm.f', '입고 확인', 'adm'], ['adm.g', '배송 처리\n→ 구매확정', 'adm'], ['cus.g', '수령', 'cus'],
+    ['cus.h', 'A/S 접수', 'cus', 'opt'], ['adm.h', '판정: 재생산 ·\n환불 · 안내', 'adm', 'opt'], ['ptn.h', '재생산 회신', 'ptn', 'opt'],
+  ],
+  edges: [
+    { a: 'cus.a', b: 'adm.a' }, { a: 'adm.a', b: 'ptn.a' }, { a: 'ptn.a', b: 'adm.b' }, { a: 'adm.b', b: 'G1' }, { a: 'cus.a', b: 'G1', d: 1 },
+    { a: 'G1', b: 'cus.c' }, { a: 'cus.c', b: 'adm.c' }, { a: 'adm.c', b: 'G2' }, { a: 'G2', b: 'adm.d' }, { a: 'adm.d', b: 'ptn.d' }, { a: 'ptn.d', b: 'adm.e' },
+    { a: 'adm.e', b: 'ptn.e' }, { a: 'adm.e', b: 'cus.e', dx: -9, d: 1 }, { a: 'cus.e', b: 'adm.e', dx: 9, d: 1 },
+    { a: 'ptn.e', b: 'ptn.f' }, { a: 'ptn.f', b: 'adm.f' }, { a: 'adm.f', b: 'G3' }, { a: 'G3', b: 'adm.g' }, { a: 'adm.g', b: 'cus.g' },
+    { a: 'cus.g', b: 'cus.h', d: 1 }, { a: 'cus.h', b: 'adm.h', d: 1 }, { a: 'adm.h', b: 'ptn.h', d: 1 },
+  ],
+  labels: [['cus.b', 0, -10, '자동 견적가', 'middle'], ['ptn.h', 0, 38, '가능하면 발주부터 다시', 'middle']],
+  bars: [['pay', 'd', 'g', '발주한 뒤 결제조건(선금 · NET 30 등)에 따라 「송금」에 기록한다. 나눠 보낼 수 있다.', 'adm']],
+};
+
+const BOM = {
+  label: 'BOM 부품 주문 한 건의 흐름', bw: 110, gap: 20, head: '관리자 메뉴',
+  cols: ['a', 'b', 'c', 'd', 'G1', 'e', 'G2', 'f', 'g', 'h', 'G3', 'i', 'j'],
+  lanes: [
+    { t: ['고객'], c: TINT.cus, rows: ['cus'] }, { t: ['관리자'], c: TINT.adm, rows: ['adm', { id: 'adm2', h: 74 }] },
+    { t: ['공급사'], c: TINT.sup, rows: ['sup'] }, { t: ['협력사'], c: TINT.ptn, rows: ['ptn'] },
+  ],
+  phases: [['a', 'd', '견적관리'], ['e', 'e', '주문·결제'], ['f', 'g', '발주 / 부품 확인'], ['h', 'i', '선적·배송'], ['j', 'j', '완료·클레임']],
+  gates: [['G1', '①가격', 'cus', 'ptn'], ['G2', '②결제', 'cus', 'ptn'], ['G3', '③입고', 'cus', 'ptn']],
+  boxes: [
+    ['cus.a', 'BOM 업로드', 'cus'], ['sup.a', '가격 · 재고\n조회', 'sys'], ['cus.b', '부품 고르고\n견적요청', 'cus'],
+    ['adm.b', '검토 시작\n품목 확인', 'adm'], ['ptn.b', '견적 회신', 'ptn', 'opt'], ['adm.c', '공급사 · 협력사\n비교 · 선정', 'adm'], ['adm.d', '고객 회신\n확정', 'adm'],
+    ['cus.e', '주문 · 결제', 'cus'], ['adm.e', '입금 확인', 'adm'],
+    ['adm.f', '발주서 생성', 'adm'], ['sup.f', '장바구니 ·\n리스트에 담기', 'sys'], ['ptn.f', '발주 확인', 'ptn'],
+    ['cus.g', '부품 확인\n회신', 'cus', 'opt'], ['adm.g', '부품 확인\n요청', 'adm', 'opt'], ['adm2.g', '사이트에서 결제\n구매 완료', 'adm'], ['sup.g', '배송', 'ptn'], ['ptn.g', '포장 · 선적', 'ptn'],
+    ['adm.h', '입고 확인', 'adm'], ['adm.i', '배송 처리\n→ 구매확정', 'adm'], ['cus.i', '수령', 'cus'],
+    ['cus.j', '문제 접수', 'cus', 'opt'], ['adm.j', '답변 · 처리', 'adm', 'opt'],
+  ],
+  edges: [
+    { a: 'cus.a', b: 'sup.a' }, { a: 'sup.a', b: 'cus.b' }, { a: 'cus.b', b: 'adm.b' }, { a: 'adm.b', b: 'adm.c' }, { a: 'adm.b', b: 'ptn.b', d: 1 }, { a: 'ptn.b', b: 'adm.c', d: 1 },
+    { a: 'adm.c', b: 'adm.d' }, { a: 'adm.d', b: 'G1' }, { a: 'G1', b: 'cus.e' }, { a: 'cus.e', b: 'adm.e' }, { a: 'adm.e', b: 'G2' }, { a: 'G2', b: 'adm.f' },
+    { a: 'adm.f', b: 'sup.f' },
+    { via: (m) => { const s = m.P('adm.f'), t = m.P('ptn.f'), y = m.row.adm2.y; return [[s.cx - 34, s.b], [s.cx - 34, y], [t.l - m.gap / 2, y], [t.l - m.gap / 2, t.cy], [t.l, t.cy]]; } },
+    { a: 'sup.f', b: 'adm2.g' }, { a: 'adm2.g', b: 'sup.g' }, { a: 'sup.g', b: 'adm.h' }, { a: 'ptn.f', b: 'ptn.g' }, { a: 'ptn.g', b: 'adm.h' },
+    { a: 'adm.f', b: 'adm.g', d: 1 }, { a: 'adm.g', b: 'cus.g', dx: -9, d: 1 }, { a: 'cus.g', b: 'adm.g', dx: 9, d: 1 },
+    { a: 'adm.h', b: 'G3' }, { a: 'G3', b: 'adm.i' }, { a: 'adm.i', b: 'cus.i' }, { a: 'cus.i', b: 'cus.j', d: 1 }, { a: 'cus.j', b: 'adm.j', d: 1 },
+  ],
+  labels: [['adm2.b', 8, 4, '필요하면\n견적요청'], ['adm2.f', 9, 4, '공급사'], ['sup.f', -52, 37, '협력사']],
+};
+
+const SMT = {
+  label: 'SMT 의뢰를 맡은 담당자의 흐름', bw: 100, gap: 16, head: '관리자 메뉴',
+  cols: ['a', 'b', 'c', 'G1', 'd', 'G2', 'e', 'f', 'G3', 'g', 'h', 'i', 'j', 'k', 'l'],
+  lanes: [{ t: ['고객'], c: TINT.cus, rows: ['cus'] }, { t: ['관리자', '(SMT)'], c: TINT.smt, rows: ['smt'] }, { t: ['PCB · 부품', '메탈마스크', '진행 건'], c: TINT.pcb, rows: ['trk'] }],
+  phases: [['a', 'c', '견적관리'], ['d', 'd', '주문·결제'], ['e', 'e', '발주·EQ'], ['f', 'f', '선적·입고'], ['g', 'k', '생산·납품'], ['l', 'l', '클레임·A/S']],
+  gates: [['G1', '①가격', 'cus', 'trk'], ['G2', '②결제', 'cus', 'trk'], ['G3', '③입고', 'cus', 'trk']],
+  boxes: [
+    ['cus.a', 'smteyes에서\n견적 요청', 'cus'], ['smt.a', '견적서 수신', 'sys'], ['trk.a', '진행 건 생성', 'sys'], ['trk.b', '건마다\n가격 확정', 'adm'], ['smt.c', '조립비 확인\n견적 확정', 'adm'],
+    ['cus.d', '견적관리에서\n주문 · 결제', 'cus'], ['smt.d', '입금 확인', 'adm'],
+    ['cus.e', '확인 요청\n회신', 'cus', 'opt'], ['smt.e', '고객에게\n확인 요청', 'adm', 'opt'], ['trk.e', '건마다 발주', 'adm'],
+    ['cus.f', '사급 자재\n보내기', 'cus', 'opt'], ['smt.f', '사급 자재\n입고 확인', 'adm', 'opt'], ['trk.f', '제작 · 선적', 'ptn'],
+    ['smt.g', '자재 검수\n작업지시서', 'adm'], ['smt.h', '키팅', 'adm'], ['smt.i', 'SMT 작업', 'adm'], ['smt.j', '조립 검사\n검사성적서', 'adm'], ['smt.k', '배송 처리\n→ 배송 완료', 'adm'], ['cus.k', '수령', 'cus'],
+    ['cus.l', 'A/S 접수', 'cus', 'opt'], ['smt.l', '판정: 재작업 ·\n환불 · 안내', 'adm', 'opt'],
+  ],
+  edges: [
+    { a: 'cus.a', b: 'smt.a' }, { a: 'smt.a', b: 'trk.a' }, { a: 'trk.a', b: 'trk.b' }, { a: 'trk.b', b: 'smt.c', r: 'hv' }, { a: 'smt.a', b: 'smt.c' }, { a: 'smt.c', b: 'G1' },
+    { a: 'G1', b: 'cus.d' }, { a: 'cus.d', b: 'smt.d' }, { a: 'smt.d', b: 'G2' }, { a: 'G2', b: 'trk.e' }, { a: 'trk.e', b: 'trk.f' }, { a: 'trk.f', b: 'G3' },
+    { a: 'G2', b: 'smt.e', d: 1 }, { a: 'smt.e', b: 'cus.e', dx: -9, d: 1 }, { a: 'cus.e', b: 'smt.e', dx: 9, d: 1 }, { a: 'cus.f', b: 'smt.f', d: 1 }, { a: 'smt.f', b: 'G3', d: 1 },
+    { a: 'G3', b: 'smt.g' }, { a: 'smt.g', b: 'smt.h' }, { a: 'smt.h', b: 'smt.i' }, { a: 'smt.i', b: 'smt.j' }, { a: 'smt.j', b: 'smt.k' }, { a: 'smt.k', b: 'cus.k' },
+    { a: 'cus.k', b: 'cus.l', d: 1 }, { a: 'cus.l', b: 'smt.l', d: 1 },
+  ],
+  labels: [['smt.b', 0, -10, '조립비 계산값', 'middle']],
+  sides: [['trk', 'g', 'j', 12, ['조립을 시키지 않은 의뢰', '생산 단계가 없다. 자재가 모두 들어오면 바로 배송한다.']]],
+};
+
+// 시퀀스: { m:[보내는 쪽, 받는 쪽], t, s(작은 글), d(점선) } · { self, t, s } · { state:[..], t } · { sec } · { frame, t, of } · { alt } · { end }
+const EQ = {
+  label: 'PCB EQ 왕복', cw: 360,
+  p: [['cus', '고객', 'cus'], ['adm', '관리자', 'adm'], ['ptn', '협력사', 'ptn']],
+  s: [
+    { state: ['adm', 'ptn'], t: '발주접수' },
+    { m: ['ptn', 'adm'], t: 'EQ 승인요청', s: 'EQ 파일은 선택, Working 파일은 권장' },
+    { frame: '필요할 때만', t: '고객에게 물을 것이 있으면', of: ['cus', 'adm'] },
+    { self: 'adm', t: '문항 정리', s: 'AI 초안이 있으면 검토해서 쓴다' },
+    { m: ['adm', 'cus'], t: '제조 확인 요청', s: '메일에는 링크만, 답은 주문내역에서' },
+    { m: ['cus', 'adm'], t: '문항별 회신' },
+    { end: 1 },
+    { frame: '둘 중 하나', t: '반려하면', of: ['adm', 'ptn'] },
+    { m: ['adm', 'ptn'], t: '사유를 적어 반려' },
+    { state: ['adm', 'ptn'], t: '발주접수로 돌아가 다시 요청한다' },
+    { alt: '승인하면' },
+    { m: ['adm', 'ptn'], t: 'EQ 승인', s: '고객 회신도 함께 전달된다' },
+    { end: 1 },
+    { frame: '필요할 때만', t: '승인 뒤에 다시 물을 것이 생기면', of: ['adm', 'ptn'] },
+    { m: ['ptn', 'adm'], t: '추가 EQ 요청', s: '사유를 적는다. 생산을 시작하기 전까지만 된다' },
+    { state: ['adm', 'ptn'], t: '발주접수로 돌아가 다시 요청한다' },
+    { end: 1 },
+    { m: ['ptn', 'adm'], t: '생산 시작 → 생산 완료' },
+  ],
+};
+
+const MD = {
+  label: '마스터딜러 2단 견적과 발주', cw: 360,
+  p: [['adm', '관리자', 'adm'], ['md', '마스터딜러', 'md'], ['sub', '하위 협력사', 'ptn']],
+  s: [
+    { sec: '견적' },
+    { m: ['adm', 'md'], t: '견적요청' },
+    { m: ['md', 'sub'], t: '견적 재요청' },
+    { m: ['sub', 'md'], t: '견적 회신', s: '하위와 정한 통화로' },
+    { self: 'md', t: '하위 선정 · 마진 입력' },
+    { m: ['md', 'adm'], t: '견적 회신', s: '마진을 얹은 금액, 우리와 정한 통화로' },
+    { self: 'adm', t: '선정 · 확정가 등록', s: '고객의 주문과 결제를 기다린다' },
+    { sec: '발주 · EQ · 생산' },
+    { m: ['adm', 'md'], t: '발주서' },
+    { m: ['md', 'sub'], t: '하위 발주', s: '내기 전에는 EQ를 시작할 수 없다' },
+    { m: ['sub', 'adm'], t: 'EQ 승인요청', s: '마스터딜러가 대신 올릴 수 있다' },
+    { m: ['adm', 'sub'], t: 'EQ 승인', s: '승인은 관리자만 한다' },
+    { m: ['sub', 'adm'], t: '생산 시작 → 생산 완료' },
+    { sec: '선적' },
+    { m: ['sub', 'md'], t: '하위 → 마스터딜러 선적' },
+    { self: 'md', t: '입고 확인', s: '확인해야 우리에게 보낼 수 있다' },
+    { m: ['md', 'adm'], t: '마스터딜러 → 샘플피씨비 선적' },
+    { self: 'adm', t: '입고 확인', s: '고객 배송이나 SMT 생산으로 간다' },
+  ],
+};
+
+const EYES = {
+  label: 'smteyes 견적 수신부터 주문까지', cw: 330,
+  p: [['cus', '고객', 'cus'], ['ext', 'smteyes', 'ext'], ['sys', 'samplepcb', 'sys'], ['adm', '관리자', 'adm']],
+  s: [
+    { sec: '로그인' },
+    { m: ['cus', 'ext'], t: '화면 열기' },
+    { m: ['ext', 'sys'], t: '로그인 확인', s: '로그인 전이면 samplepcb 로그인을 거친다' },
+    { m: ['sys', 'ext'], t: '회원 확인', s: '아이디 · 이름 · 회사 정보', d: 1 },
+    { sec: '견적 요청' },
+    { m: ['cus', 'ext'], t: '파일을 올리고 견적 요청', s: 'BOM · 거버 · 좌표' },
+    { m: ['ext', 'sys'], t: '견적서와 원본 파일 전송', s: '실패해도 자동으로 다시 보내지 않는다' },
+    { self: 'sys', t: '의뢰 저장 · 진행 건 생성', s: 'PCB · 부품 · 메탈마스크' },
+    { sec: '확정' },
+    { m: ['sys', 'adm'], t: '「견적관리」에 뜬다', s: '견적 보내기 전 탭' },
+    { m: ['adm', 'sys'], t: '건마다 가격 확정 → 견적 확정' },
+    { m: ['cus', 'ext'], t: '의뢰 다시 열기' },
+    { m: ['ext', 'sys'], t: '확정 견적서 읽기' },
+    { m: ['sys', 'ext'], t: '확정 금액 · 담당자가 고친 칸', d: 1 },
+    { frame: '필요할 때만', t: '고객이 고쳐서 다시 요청하면', of: ['ext', 'sys', 'adm'] },
+    { m: ['ext', 'sys'], t: '새 견적서 전송' },
+    { state: ['sys', 'adm'], t: '담당자가 새 견적으로 다시 확정한다' },
+    { end: 1 },
+    { sec: '주문' },
+    { frame: '필요할 때만', t: '고객이 smteyes에서 주문을 요청하면', of: ['ext', 'sys', 'adm'] },
+    { m: ['ext', 'sys'], t: '주문 요청', s: '확정을 확인했다는 기록이다. 주문은 아니다' },
+    { end: 1 },
+    { m: ['cus', 'sys'], t: 'samplepcb 견적관리에서 주문 · 결제' },
+    { state: ['ext', 'sys'], t: '주문된 뒤에는 새 견적을 받지 않는다' },
+  ],
+};
+
+const SHIP = {
+  label: '협력사 선적 — 국외와 국내', cw: 380,
+  p: [['ptn', '협력사', 'ptn'], ['adm', '관리자', 'adm']],
+  s: [
+    { sec: '국외 발송 (6단계)' },
+    { self: 'ptn', t: '선적 준비', s: '보낼 발주서를 한 박스에 담는다' },
+    { m: ['ptn', 'adm'], t: '선적 요청', s: 'Invoice · 출고예정일 · 항공/해상' },
+    { frame: '둘 중 하나', t: '샘플피씨비 운송 (Case ID 요청)', of: ['ptn', 'adm'] },
+    { self: 'adm', t: '운송 예약 · 서류 첨부', s: '항공 AWB / 해상 B/L' },
+    { m: ['adm', 'ptn'], t: '선적', s: 'Case ID를 메일로 알린다' },
+    { self: 'ptn', t: '라벨을 붙여 운송사에 인계' },
+    { alt: '협력사 계정으로 직접 발송' },
+    { self: 'ptn', t: '운송 예약 · 인계', s: '운송서류 첨부는 선택' },
+    { m: ['adm', 'ptn'], t: '선적', s: '요청을 확인하고 단계를 올린다' },
+    { end: 1 },
+    { m: ['ptn', 'adm'], t: '선적 완료 확인 (PCB만)', s: '누르지 않아도 다음으로 갈 수 있다' },
+    { self: 'adm', t: '국내도착 → 통관 → 완료', s: '협력사에는 보여 주기만 한다' },
+    { m: ['adm', 'ptn'], t: '입고 확인', s: '모자라거나 불량이면 메모를 남긴다' },
+    { sec: '국내 발송 (3단계)' },
+    { self: 'ptn', t: '배송 준비' },
+    { m: ['ptn', 'adm'], t: '배송 중', s: '택배사 · 송장번호' },
+    { m: ['adm', 'ptn'], t: '입고 확인', s: '누르면 입고 완료로 끝난다' },
+  ],
+};
+
+const ROLES = {
+  label: '역할별 하는 일',
+  cols: [['고객', 'cus'], ['관리자', 'adm'], ['협력사', 'ptn'], ['마스터딜러', 'md'], ['바깥 서비스', 'ext']],
+  rows: [
+    ['견적', [
+      ['거버 올려 PCB 견적 받기', 'BOM 올려 견적요청', 'smteyes에서 SMT 견적 요청'],
+      ['협력사 견적요청 · 선정', '공급사 가격 비교 · 선정', '견적 확정'],
+      ['견적 회신 (포털 · 메일 링크)', '보유 부품 재고표 올리기'],
+      ['하위에 견적 재요청', '하위 선정 · 마진 입력'],
+      ['공급사: 가격 · 재고 조회', 'smteyes: SMT 견적서 전송'],
+    ]],
+    ['주문 · 결제', [['견적관리에서 주문 · 결제'], ['입금 확인', '주문 취소 · 환불 기록'], [], [], []]],
+    ['발주 · 제작', [
+      ['제조 확인 회신 (PCB)', '부품 확인 회신 (BOM)', '확인 요청 회신 (SMT)'],
+      ['발주서 발행', 'EQ 승인 · 반려', '고객에게 확인 요청', '공급사 구매 완료 처리', '협력사 송금 기록'],
+      ['발주 확인 (BOM)', 'EQ 승인요청 · 추가 EQ 요청', '생산 시작 · 완료 (PCB)', '공급 부족 신고 (BOM)'],
+      ['하위 발주', 'EQ 대신 올리기'],
+      ['공급사: 장바구니 · 리스트'],
+    ]],
+    ['선적 · 입고', [
+      ['사급 자재 보내기 (SMT)'],
+      ['국외 선적 진행', '입고 확인', '공급사 라벨 스캔 (BOM)'],
+      ['선적 요청 · 송장 입력', '선적 완료 확인 (PCB)'],
+      ['하위 물건 입고 확인'], [],
+    ]],
+    ['생산 · 배송', [
+      ['주문내역에서 진행 보기'],
+      ['작업지시서 확인 (자재 검수)', '키팅 → SMT 작업 → 조립 검사', '검사성적서 발급', '고객 배송 처리'], [], [], [],
+    ]],
+    ['사후 · 관리', [
+      ['A/S · 문제 접수'],
+      ['A/S 판정 · 재발주 · 재작업', '협력사 등록 · 승인', '협력사 대신 처리 · 대리 접속'],
+      ['A/S 회신 (PCB 재생산)', '수금 현황 보기'],
+      ['하위 협력사 등록 · 관리'], [],
+    ]],
+  ],
+};
+
+// ════════ 그리는 함수 ════════
+const WHO = { cus: '#2563eb', adm: '#334155', ptn: '#d97706', md: '#7c3aed', ext: '#0d9488', sys: '#94a3b8' };
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const text = (x, y, cls, s, extra = '') => `<text x="${x}" y="${y}" class="${cls}"${extra}>${esc(s)}</text>`;
+const lines = (x, cy, cls, s, lh) => { const a = s.split('\n'); return a.map((t, i) => text(x, cy + 5 + (i - (a.length - 1) / 2) * lh, cls, t)).join(''); };
+const wide = (s, size) => [...s].reduce((w, c) => w + (c === ' ' ? 0.3 : c.charCodeAt(0) > 0x2e80 ? 0.95 : 0.58), 0) * size;
+let seq = 0;
+const svgOpen = (w, h, label, min) => { seq += 1; return `<svg viewBox="0 0 ${w} ${h}" style="min-width:${Math.round(min)}px;max-width:${w}px" role="img" aria-label="${esc(label)}"><defs><marker id="ar${seq}" viewBox="0 0 8 8" refX="7.2" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,.6 L7.4,4 L0,7.4 z" fill="#64748b"/></marker></defs>`; };
+const path = (pts, dash) => {
+  const r = 7;
+  let d = `M${pts[0][0]},${pts[0][1]}`;
+  for (let i = 1; i < pts.length; i += 1) {
+    const [x, y] = pts[i];
+    if (i === pts.length - 1) { d += ` L${x},${y}`; break; }
+    const [px, py] = pts[i - 1], [nx, ny] = pts[i + 1];
+    const k = Math.min(r, Math.hypot(x - px, y - py) / 2, Math.hypot(nx - x, ny - y) / 2);
+    const ux = Math.sign(x - px), uy = Math.sign(y - py), vx = Math.sign(nx - x), vy = Math.sign(ny - y);
+    d += ` L${x - ux * k},${y - uy * k} Q${x},${y} ${x + vx * k},${y + vy * k}`;
+  }
+  return `<path d="${d}" class="ln${dash ? ' dash' : ''}" marker-end="url(#ar${seq})"/>`;
+};
+
+function laneMap(spec) {
+  const { bw, gap } = spec, bh = 48, gw = 26, lw = 92;
+  const col = {}, row = {};
+  let x = lw + 34;
+  for (const c of spec.cols) { const w = c[0] === 'G' ? gw : bw; col[c] = { x, w }; x += w + gap; }
+  const W = x - gap + 18;
+  let y = 38;
+  const lanes = spec.lanes.map((l) => {
+    const top = y;
+    for (const r of l.rows) { const id = r.id ?? r, h = r.h ?? 88; row[id] = { top: y, y: y + h / 2, h }; y += h; }
+    const out = { ...l, top, h: y - top };
+    y += 5;
+    return out;
+  });
+  const H = y - 5;
+  const gates = Object.fromEntries(spec.gates.map(([id, t, from, to]) => [id, { t, top: row[from].top + 5, bottom: row[to].top + row[to].h - 5 }]));
+  const P = (id) => {
+    if (col[id]) return { gate: 1, l: col[id].x, r: col[id].x + gw };
+    const [r, c] = id.split('.'), cy = row[r].y, l = col[c].x;
+    return { l, r: l + bw, t: cy - bh / 2, b: cy + bh / 2, cx: l + bw / 2, cy };
+  };
+  const route = (e) => {
+    if (e.via) return e.via({ P, col, row, gap });
+    const a = P(e.a), b = P(e.b), dx = e.dx ?? 0;
+    if (a.gate) return [[a.r, b.cy], [b.l, b.cy]];
+    if (b.gate) return [[a.r, a.cy], [b.l, a.cy]];
+    if (a.cx === b.cx) return a.cy < b.cy ? [[a.cx + dx, a.b], [a.cx + dx, b.t]] : [[a.cx + dx, a.t], [a.cx + dx, b.b]];
+    if (a.cy === b.cy) return [[a.r, a.cy], [b.l, b.cy]];
+    if (e.r === 'hv') return [[a.r, a.cy], [b.cx, a.cy], [b.cx, a.cy < b.cy ? b.t : b.b]];
+    return [[a.r, a.cy], [b.l - gap / 2, a.cy], [b.l - gap / 2, b.cy], [b.l, b.cy]];
+  };
+  const o = [svgOpen(W, H, spec.label, W * 0.82)];
+  if (spec.head) o.push(text(lw / 2, 17, 'phl', spec.head));
+  for (const [f, t, name] of spec.phases) {
+    const x1 = col[f].x - 6, x2 = col[t].x + bw + 6;
+    o.push(`<line x1="${x1}" x2="${x2}" y1="27" y2="27" class="ph"/>`, text((x1 + x2) / 2, 18, 'pht', name));
+  }
+  for (const l of lanes) o.push(`<rect x="0" y="${l.top}" width="${W}" height="${l.h}" rx="6" fill="${l.c}"/>`, lines(lw / 2, l.top + l.h / 2, 'lane', l.t.join('\n'), 18));
+  for (const e of spec.edges) o.push(path(route(e), e.d));
+  for (const [id, g] of Object.entries(gates)) {
+    const cx = col[id].x + gw / 2, ch = [...g.t], mid = (g.top + g.bottom) / 2;
+    o.push(`<rect x="${col[id].x}" y="${g.top}" width="${gw}" height="${g.bottom - g.top}" rx="5" class="gate"/>`);
+    ch.forEach((c, i) => o.push(text(cx, mid + 5 + (i - (ch.length - 1) / 2) * 18, 'gt', c)));
+  }
+  for (const [id, t, who, opt] of spec.boxes) {
+    const b = P(id);
+    o.push(`<g data-box="${id}"><rect x="${b.l}" y="${b.t}" width="${bw}" height="${bh}" rx="6" class="bx${opt ? ' opt' : ''}"/><rect x="${b.l}" y="${b.t + 8}" width="4" height="${bh - 16}" rx="2" fill="${WHO[who]}"/>${lines(b.cx + 2, b.cy, 't', t, 17)}</g>`);
+  }
+  for (const [id, dx, dy, t, anchor] of spec.labels ?? []) {
+    const b = P(id), a = t.split('\n');
+    a.forEach((line, i) => o.push(text(b.cx + dx, b.cy + dy + 4 + (i - (a.length - 1) / 2) * 17, 'lab', line, ` text-anchor="${anchor ?? 'start'}"`)));
+  }
+  for (const [r, f, t, dy, ls] of spec.sides ?? []) {
+    const sx = col[f].x, sw = col[t].x + bw - sx, sy = row[r].top + dy, sh = 22 + ls.length * 22;
+    o.push(`<rect x="${sx}" y="${sy}" width="${sw}" height="${sh}" rx="7" class="side"/>`);
+    ls.forEach((s, i) => o.push(text(sx + 16, sy + 27 + i * 22, i === 0 ? 'sideh' : 'sidet', s)));
+  }
+  for (const [r, f, t, s, who] of spec.bars ?? []) {
+    const sx = col[f].x, sw = col[t].x + bw - sx;
+    o.push(`<rect x="${sx}" y="${row[r].y - 16}" width="${sw}" height="32" rx="6" class="bar"/><rect x="${sx}" y="${row[r].y - 10}" width="4" height="20" rx="2" fill="${WHO[who]}"/>`, text(sx + sw / 2, row[r].y + 5, 't', s));
+  }
+  o.push('</svg>');
+  return o.join('');
+}
+
+function seqMap(spec) {
+  const n = spec.p.length, side = 150, W = side * 2 + (n - 1) * spec.cw;
+  const px = Object.fromEntries(spec.p.map(([id], i) => [id, side + i * spec.cw]));
+  const back = [], front = [], stack = [];
+  let y = 52, no = 0;
+  const span = (ids) => { const xs = ids.map((i) => px[i]); return [Math.min(...xs), Math.max(...xs)]; };
+  for (const s of spec.s) {
+    if (s.sec) {
+      y += 20;
+      back.push(`<line x1="0" x2="${W}" y1="${y}" y2="${y}" class="secl"/>`);
+      front.push(text(0, y + 20, 'sect', s.sec));
+      y += 12;
+    } else if (s.m) {
+      const [a, b] = s.m, dir = Math.sign(px[b] - px[a]), cx = (px[a] + px[b]) / 2;
+      no += 1;
+      y += 34;
+      // 다른 사람의 세로선을 건너는 글은 바탕을 깔아 선에 묻히지 않게 한다
+      if (Object.values(px).some((v) => v > Math.min(px[a], px[b]) && v < Math.max(px[a], px[b]))) {
+        const w = wide(s.t, 14) + 12, w2 = s.s ? wide(s.s, 12.5) + 12 : 0;
+        front.push(`<rect x="${cx - w / 2}" y="${y - 22}" width="${w}" height="18" class="under"/>`, w2 ? `<rect x="${cx - w2 / 2}" y="${y + 5}" width="${w2}" height="17" class="under"/>` : '');
+      }
+      front.push(path([[px[a] + dir * 10, y], [px[b] - dir * 2, y]], s.d), text(cx, y - 8, 'mt', s.t),
+        `<circle cx="${px[a]}" cy="${y}" r="10" class="no"/>`, text(px[a], y + 4, 'nt', no));
+      if (s.s) { front.push(text(cx, y + 18, 'ms', s.s)); y += 20; }
+      y += 6;
+    } else if (s.self) {
+      const h = s.s ? 46 : 30, w = Math.max(150, (s.s ?? s.t).length * 12.6 + 26);
+      y += 14;
+      front.push(`<g data-box="self"><rect x="${px[s.self] - w / 2}" y="${y}" width="${w}" height="${h}" rx="6" class="self"/>${text(px[s.self], y + 20, 't', s.t)}${s.s ? text(px[s.self], y + 37, 'ms', s.s) : ''}</g>`);
+      y += h;
+    } else if (s.state) {
+      const [x1, x2] = span(s.state);
+      y += 14;
+      front.push(`<rect x="${x1 - 60}" y="${y}" width="${x2 - x1 + 120}" height="26" rx="13" class="state"/>`, text((x1 + x2) / 2, y + 18, 'stt', s.t));
+      y += 26;
+    } else if (s.frame) {
+      const [x1, x2] = span(s.of);
+      y += 20;
+      stack.push({ top: y, x1: x1 - 132, x2: x2 + 132, seps: [], kind: s.frame, t: s.t });
+      y += 22;
+    } else if (s.alt) {
+      y += 18;
+      stack[stack.length - 1].seps.push([y, s.alt]);
+      y += 20;
+    } else if (s.end) {
+      const f = stack.pop(), tw = f.kind.length * 12 + 18;
+      y += 16;
+      back.push(`<rect x="${f.x1}" y="${f.top}" width="${f.x2 - f.x1}" height="${y - f.top}" rx="6" class="frame"/>`);
+      front.push(`<rect x="${f.x1}" y="${f.top}" width="${tw}" height="22" rx="5" class="tab"/>`, text(f.x1 + 9, f.top + 15.5, 'tabt', f.kind), text(f.x1 + tw + 10, f.top + 16, 'ft', f.t));
+      for (const [sy, t] of f.seps) front.push(`<line x1="${f.x1}" x2="${f.x2}" y1="${sy}" y2="${sy}" class="sep"/>`, text(f.x1 + 10, sy + 18, 'ft', t));
+      y += 4;
+    }
+  }
+  const H = y + 24;
+  const o = [svgOpen(W, H, spec.label, Math.min(W, 760)), ...back];
+  for (const [id, name, who] of spec.p) {
+    o.push(`<line x1="${px[id]}" x2="${px[id]}" y1="40" y2="${H - 6}" class="life"/>`,
+      `<rect x="${px[id] - 72}" y="4" width="144" height="38" rx="6" class="bx"/><rect x="${px[id] - 72}" y="4" width="144" height="4" rx="2" fill="${WHO[who]}"/>`, text(px[id], 29, 'pn', name));
+  }
+  o.push(...front, '</svg>');
+  return o.join('');
+}
+
+function roleMap(spec) {
+  const lw = 104, cw = 252, ew = 212, eh = 34, step = 42, top = 92, extGap = 26;
+  const cx = spec.cols.map((_, i) => lw + i * cw + (i === spec.cols.length - 1 ? extGap : 0));
+  const W = lw + spec.cols.length * cw + extGap;
+  const o = [], body = [], ends = spec.cols.map(() => top);
+  let y = top;
+  spec.rows.forEach(([name, cells], ri) => {
+    const h = Math.max(...cells.map((c) => c.length)) * step + 14;
+    if (ri % 2 === 0) body.push(`<rect x="0" y="${y}" width="${W}" height="${h}" class="band"/>`);
+    body.push(text(14, y + h / 2 + 5, 'sect', name));
+    cells.forEach((list, ci) => list.forEach((t, i) => {
+      const ey = y + 7 + step / 2 + i * step, ex = cx[ci] + 30, color = WHO[spec.cols[ci][1]];
+      body.push(`<line x1="${cx[ci] + 14}" x2="${ex}" y1="${ey}" y2="${ey}" stroke="${color}" stroke-width="1.3"/>`,
+        `<g data-box="uc"><rect x="${ex}" y="${ey - eh / 2}" width="${ew}" height="${eh}" rx="${eh / 2}" class="uc" stroke="${color}"/>${text(ex + ew / 2, ey + 5, 't', t)}</g>`);
+      ends[ci] = ey;
+    }));
+    y += h;
+  });
+  const H = y + 12;
+  o.push(svgOpen(W, H, spec.label, W * 0.8), ...body);
+  spec.cols.forEach(([name, who], i) => {
+    const ax = cx[i] + 14, c = WHO[who];
+    o.push(`<line x1="${ax}" x2="${ax}" y1="${top - 14}" y2="${ends[i]}" stroke="${c}" stroke-width="1.6"/>`);
+    if (who === 'ext') o.push(`<rect x="${ax - 13}" y="36" width="26" height="26" rx="4" fill="#fff" stroke="${c}" stroke-width="1.8"/><path d="M${ax - 7},45 h14 M${ax - 7},53 h14" stroke="${c}" stroke-width="1.8"/><line x1="${ax}" x2="${ax}" y1="62" y2="${top - 14}" stroke="${c}" stroke-width="1.6"/>`);
+    else o.push(`<g fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round"><circle cx="${ax}" cy="36" r="7" fill="#fff"/><path d="M${ax},43 V61 M${ax - 11},50 H${ax + 11} M${ax},61 L${ax - 9},74 M${ax},61 L${ax + 9},74"/></g>`);
+    o.push(text(ax + 22, 58, 'pn', name, ' style="text-anchor:start"'));
+  });
+  // 마스터딜러 ─▷ 협력사: 협력사가 하는 일을 물려받는다
+  const p = cx[2] + 14, m = cx[3] + 14;
+  o.push(`<path d="M${m - 16},24 H${p + 24}" class="ln"/><path d="M${p + 12},24 l12,-6 v12 z" fill="#fff" stroke="#64748b" stroke-width="1.4"/>`, text((p + m) / 2 + 6, 17, 'ms', '협력사의 일도 한다'));
+  const sx = lw - 4;
+  o.push(`<rect x="${sx}" y="${top - 6}" width="${4 * cw + 8}" height="${H - top}" rx="8" class="sys"/>`);
+  o.push('</svg>');
+  return o.join('');
+}
+
+const DATA = { ALL, PCB, BOM, SMT, EQ, MD, EYES, SHIP, ROLES };
+for (const el of document.querySelectorAll('.fig')) {
+  const { map, seq: sq, roles } = el.dataset;
+  el.innerHTML = map ? laneMap(DATA[map]) : sq ? seqMap(DATA[sq]) : roleMap(DATA[roles]);
+}
+document.body.dataset.done = 'ok';
+</script>
+</body>
+</html>
