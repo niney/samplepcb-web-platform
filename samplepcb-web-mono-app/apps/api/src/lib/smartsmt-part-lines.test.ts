@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { smartsmtEnvelopeVersion, smartsmtLineNcRefs, smartsmtNcOverrides, smartsmtPartsQtyMismatch, smartsmtPcbLeadTime, smartsmtQuoteSets, unreadSmartsmtDnpMarks } from '@sp/api-contract';
+import { smartsmtEnvelopeVersion, smartsmtLineNcRefs, smartsmtNcOverrides, smartsmtPartsQtyMismatch, smartsmtPcbLeadTime, smartsmtProcessesOf, smartsmtQuoteSets, unreadSmartsmtDnpMarks } from '@sp/api-contract';
 
 // 견적서의 부품 줄 읽기 — 계약의 판정(docs/SMARTSMT_INTEGRATION.md §29). 모양은 12-24 실측(판 19 #165 · #175, 판 18 #159)을 줄인 것이다.
 
@@ -33,6 +33,16 @@ describe('부품 블록의 세트 수', () => {
     expect(smartsmtPartsQtyMismatch(envelope({ included: false, reason: 'NOT_ORDERED' }))).toBeNull();
     expect(smartsmtPartsQtyMismatch(envelope({ reason: null }))).toBeNull();
     expect(smartsmtPartsQtyMismatch(null)).toBeNull();
+  });
+});
+
+describe('시킨 공정 (§33.4)', () => {
+  const of = (processes: unknown) => smartsmtProcessesOf({ header: { processes } });
+  it('적힌 공정 — 칸이 없거나 빈 목록이면 네 공정 모두(null)', () => {
+    expect(of(['pcb', 'smt'])).toEqual(['pcb', 'smt']);
+    expect(of(['smt', 3, ''])).toEqual(['smt']);
+    for (const told of [null, undefined, [], [''], 'smt']) expect(of(told), JSON.stringify(told)).toBeNull();
+    expect(smartsmtProcessesOf(null)).toBeNull();
   });
 });
 

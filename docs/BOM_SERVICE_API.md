@@ -132,6 +132,18 @@ BOM 파일을 올리면 부품을 추출하고 공급사 후보를 선정해 **�
   "fetchedAt": "2026-08-27T05:41:16.926Z", "pinned": false }
 ```
 
+### candidates — 후보를 골라도 되는지
+
+후보마다 우리 엔진의 판정이 붙는다. **자동으로 고를 때는 이 값을 볼 것** — 후보 목록에 있다고 모두 대체품인 것은 아니다.
+
+| `selectionEligibility` | `autoEligible` | `manualSelectable` | 뜻 |
+| --- | --- | --- | --- |
+| `automatic` | true | true | 자동으로 골라도 된다 |
+| `manual_review` | false | true | **사람이 확인하고 골라야 한다** — BOM 에 조건이 빠졌거나(예: 유전체), 같은 기능인지 확인하지 못했다. 공급사가 대체품으로 권한 다른 종류의 부품도 여기에 온다 |
+| `blocked` | false | false | 고를 수 없다. 선정 API 가 거절한다 |
+
+까닭은 `selectionReasonCodes` 에 있다(`relationship_unresolved` · `missing:…` · `category_coverage_missing:…` 등). 비교표(`/comparison`)에는 `autoEligible` 이 없으니 `selectionEligibility` 를 본다. 선정 API 는 `manual_review` 후보도 받는다 — 막지 않고, 담당자가 확정하기 전에 확인한다.
+
 ---
 
 ## 보조 API

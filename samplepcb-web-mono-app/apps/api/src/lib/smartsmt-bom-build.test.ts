@@ -30,8 +30,8 @@ const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as Fasti
 /** 글자 일부 대조 — toMatchObject 안에서 쓴다. */
 const has = (part: string): string => expect.stringContaining(part) as string;
 
-const envelope = (over: { sourceQty?: unknown; quantities?: Record<string, unknown>; strategy?: string } = {}) => ({
-  header: { strategy: over.strategy ?? 'SAMPLE', quantities: over.quantities ?? { make_set_qty: 5, spare_set_qty: 1, total_set_qty: 6, order_type: 'sample' } },
+const envelope = (over: { sourceQty?: unknown; quantities?: Record<string, unknown>; strategy?: string; quotedAs?: string | null } = {}) => ({
+  header: { strategy: over.strategy ?? 'SAMPLE', ...('quotedAs' in over ? { parts_procurement_mode: over.quotedAs } : {}), quantities: over.quantities ?? { make_set_qty: 5, spare_set_qty: 1, total_set_qty: 6, order_type: 'sample' } },
   quote: { quantity: 6, integrated: { blocks: [{ block: 'PARTS', quote_ref: '1752', source_qty: 'sourceQty' in over ? over.sourceQty : 6 }] } },
 });
 
@@ -119,6 +119,12 @@ describe('견적서 → BOM 견적의 수량 · 조달 모드', () => {
     expect(readSmtBomBuildWant(envelope({ quantities: { order_type: 'mass' } })).procurementMode).toBe('mass');
     expect(readSmtBomBuildWant(envelope({ quantities: {}, strategy: 'MASS' })).procurementMode).toBe('mass');
     expect(readSmtBomBuildWant(envelope({ quantities: { order_type: 'sample' }, strategy: 'MASS' })).procurementMode).toBe('sample');
+  });
+  it('부품 견적을 받은 방식이 오면(버전 "21") 생산 유형보다 그것이 먼저다', () => {
+    expect(readSmtBomBuildWant(envelope({ quotedAs: 'sample', quantities: { order_type: 'mass' }, strategy: 'MASS' })).procurementMode).toBe('sample');
+    expect(readSmtBomBuildWant(envelope({ quotedAs: 'mass' })).procurementMode).toBe('mass');
+    // 아직 받지 못했으면 null 로 온다.
+    expect(readSmtBomBuildWant(envelope({ quotedAs: null, quantities: { order_type: 'mass' } })).procurementMode).toBe('mass');
   });
 });
 

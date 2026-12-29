@@ -1,4 +1,4 @@
-import { SMARTSMT_STRATEGY_LABELS, smartsmtLabel } from '@sp/api-contract';
+import { SMARTSMT_ORDER_TYPE_LABELS, SMARTSMT_STRATEGY_LABELS, smartsmtLabel } from '@sp/api-contract';
 import { readSmtAnalysis } from './smt-analysis';
 import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
 import { smtAmount } from './smt-format';
@@ -73,16 +73,9 @@ export function readSmtPcba(envelope: Readonly<Record<string, unknown>>): SmtPcb
 
   // ── 주문 정보 ──
   const quantities = asRecord(header.quantities);
-  const orderTypeCode = asText(quantities.order_type);
   const strategy = asText(header.strategy);
   const orderType =
-    orderTypeCode === 'sample'
-      ? '샘플'
-      : orderTypeCode === 'mass'
-        ? '양산'
-        : strategy === null
-          ? null
-          : smartsmtLabel(SMARTSMT_STRATEGY_LABELS, strategy);
+    SMARTSMT_ORDER_TYPE_LABELS[asText(quantities.order_type) ?? ''] ?? (strategy === null ? null : smartsmtLabel(SMARTSMT_STRATEGY_LABELS, strategy));
   const make = asNumber(quantities.make_set_qty);
   const spare = asNumber(quantities.spare_set_qty);
   const total = asNumber(quantities.total_set_qty) ?? asNumber(quantities.set_qty);

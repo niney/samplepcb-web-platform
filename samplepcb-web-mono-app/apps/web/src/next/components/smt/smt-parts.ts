@@ -1,4 +1,5 @@
 import {
+  SMARTSMT_ORDER_TYPE_LABELS,
   SMARTSMT_PARTS_BLOCK,
   type AdminSmtPartsBomRowType,
   type AdminSmtPartsBomType,
@@ -68,7 +69,25 @@ export interface SmtPartsCardView {
   completeness: string | null;
   /** 부품 형태(user_edits.preorder.parts_form — reel …). */
   partsForm: string | null;
+  /** 부품 견적을 받은 방식 — '샘플' · '양산'(parts_procurement_mode, 판 21~). 오지 않으면 null. */
+  quotedAs: string | null;
+  /** 받은 방식이 생산 유형과 다를 때의 안내(§33.5) — 같거나 견줄 수 없으면 null. */
+  quotedAsNotice: string | null;
 }
+
+/**
+ * 부품 견적을 받은 방식과 생산 유형. 고객이 부품 줄을 고친 뒤 생산 유형을 바꾸면 고친 값을 지키려고 처음 받은 방식 그대로 온다(SmartSMT 회신 12-27).
+ * 양산 방식은 릴 포장을 먼저 고르고 샘플 방식은 컷테이프도 똑같이 견준다 — 금액이 조금 달라질 뿐이라 확정은 막지 않는다.
+ */
+const readQuotedAs = (header: Readonly<Record<string, unknown>>): Pick<SmtPartsCardView, 'quotedAs' | 'quotedAsNotice'> => {
+  const quotedAs = SMARTSMT_ORDER_TYPE_LABELS[asText(header.parts_procurement_mode) ?? ''] ?? null;
+  const orderType = SMARTSMT_ORDER_TYPE_LABELS[asText(asRecord(header.quantities).order_type) ?? ''] ?? null;
+  if (quotedAs === null || orderType === null || quotedAs === orderType) return { quotedAs, quotedAsNotice: null };
+  return {
+    quotedAs,
+    quotedAsNotice: `생산 유형은 ${orderType}인데 부품은 ${quotedAs} 방식으로 견적했습니다(고객이 부품 줄을 고친 뒤 생산 유형을 바꾸면 이렇게 옵니다) — 고른 포장(릴 · 컷테이프)이 수량에 맞는지 확인하세요.`,
+  };
+};
 
 /**
  * 고른 부품이 옛 수량 때의 것일 수 있는 진행 건의 안내(§31.3) — 견적 상세와 BOM 진행 건이 같은 글을 쓰고, 무엇을 할지는 부르는 쪽이 잇는다.
@@ -194,6 +213,7 @@ export function readSmtPartsCard(envelope: Readonly<Record<string, unknown>>): S
     valuation: asText(block.valuation),
     completeness: asText(block.completeness),
     partsForm: asText(asRecord(edits.preorder).parts_form),
+    ...readQuotedAs(header),
   };
 }
 

@@ -12,6 +12,7 @@ import {
   SMARTSMT_SUPPLY_LABELS,
   SMT_SUPPLY_MODE_LABELS,
   smartsmtLabel,
+  smartsmtProcessesOf,
   type AdminSmtSupplyModeType,
 } from '@sp/api-contract';
 import { readSmtAddons } from './smt-addons';
@@ -167,7 +168,7 @@ export function readSmtReport(envelope: Readonly<Record<string, unknown>>, suppl
   const checkItems = groups.flatMap((group) => group.items.filter(isCheckItem));
 
   // ── 주문 내역 요약 ────────────────────────────────────────────────────────
-  const processes = Array.isArray(header.processes) ? refsOf(header.processes) : null;
+  const processes = smartsmtProcessesOf(envelope);
   const orderRows: SmtReportCell[][] = [
     [
       c('1'),

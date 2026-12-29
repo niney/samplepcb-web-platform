@@ -1,4 +1,4 @@
-// SmartSMT 견적서를 읽는 판정 — 부품 줄의 미실장 자리와 세트 수(docs/SMARTSMT_INTEGRATION.md §29), PCB 제작기간(§31).
+// SmartSMT 견적서를 읽는 판정 — 부품 줄의 미실장 자리와 세트 수(docs/SMARTSMT_INTEGRATION.md §29), PCB 제작기간(§31), 시킨 공정(§33.4).
 //
 // 같은 판정을 부품 진행 건 만들기 · 작업지시서 · 견적 확정(API)과 관리자 화면의 NC · 부품 카드가 함께 쓴다.
 //   · 미실장 자리 — 판 19 부터 줄마다 `nc_refs` 가 온다. BOM 의 미실장 표기와 고객이 바꾼 것(nc_overrides)을 합친 **최종 값**이라
@@ -23,6 +23,15 @@ export function smartsmtQuoteSets(envelope: unknown): number | null {
   const root = asRecord(envelope);
   const told = [asRecord(root.quote).quantity, asRecord(asRecord(root.header).quantities).total_set_qty];
   return told.find((value): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 2_147_483_647) ?? null;
+}
+
+/**
+ * 순수 — 고객이 시킨 공정(header.processes). **null = 네 공정 모두** — 칸이 없을 때도, 빈 목록일 때도 그렇다(SmartSMT 회신 12-27). 빈 목록을 "시킨 것
+ * 없음"으로 읽지 않게 받은 견적서에서는 이 함수로만 읽는다.
+ */
+export function smartsmtProcessesOf(envelope: unknown): string[] | null {
+  const listed = textList(asRecord(asRecord(envelope).header).processes);
+  return listed.length === 0 ? null : listed;
 }
 
 /** 고객이 Pick Place 에서 미실장으로 바꾼 자리(header.user_edits.nc_overrides) — REF → true. */

@@ -84,8 +84,9 @@ describe.skipIf(!RUN)('진행 건을 다시 만드는 사이', () => {
     return Promise.all(rows.map(async (row) => ({ ...row, rfqs: (await getPrisma().spPcbRfq.count({ where: { specId: row.id } })) as number })));
   };
   /** 그 진행 건의 견적요청 메일 — 발송 원장에 남은 것. */
-  const rfqMails = (refId: bigint): Promise<number> =>
-    getPrisma().spMailLog.count({ where: { refId: String(refId), kind: { in: ['bom_rfq_request', 'pcb_rfq_request'] } } }) as Promise<number>;
+  /** 그 진행 건으로 나간 견적요청 메일 — PCB 와 BOM 은 번호를 따로 매겨 겹칠 수 있으므로 종류로 가른다. */
+  const rfqMails = (kind: 'pcb' | 'bom', refId: bigint): Promise<number> =>
+    getPrisma().spMailLog.count({ where: { refId: String(refId), kind: `${kind}_rfq_request` } }) as Promise<number>;
 
   // ── 하기 ──
   /** 화면이 지금 보는 진행 건 · 견적. */
@@ -200,7 +201,7 @@ describe.skipIf(!RUN)('진행 건을 다시 만드는 사이', () => {
       deliveryDate: smtFutureDate(7),
       memo: null,
     };
-    const mailed = await rfqMails(old);
+    const mailed = await rfqMails('bom', old);
 
     const late: Promise<ApiResult>[] = [];
     const result = await whileMoving('parts', async () => {
@@ -221,7 +222,7 @@ describe.skipIf(!RUN)('진행 건을 다시 만드는 사이', () => {
     const fresh = await refOf('parts');
     expect(fresh).not.toBe(old);
     expect(await boms()).toEqual([{ id: fresh, status: 'requested', confirmedTotal: null, _count: { rfqs: 0 } }]);
-    expect([await rfqMails(old), await rfqMails(fresh)]).toEqual([mailed, 0]);
+    expect([await rfqMails('bom', old), await rfqMails('bom', fresh)]).toEqual([mailed, 0]);
   });
 
   test('④ PCB — 만드는 사이 넣은 확정가 · 견적요청은 남고, 닫은 뒤에 온 것은 거절된다', async () => {
@@ -245,7 +246,8 @@ describe.skipIf(!RUN)('진행 건을 다시 만드는 사이', () => {
     expect(refusal(again)).toEqual([409, 'CHANGED']);
     expect(await specs()).toEqual([{ id: old, status: 'active', finalPrice: 123_000, rfqs: 1 }]);
 
-    // 아직 보내지 않은 것으로 되돌리고, 닫은 뒤에 보낸다.
+    // 아직 보내지 않은 것으로 되돌리고, 닫은 뒤에 보낸다. 메일 기록은 응답보다 늦게 남는다 — 남은 것을 보고 지운다.
+    await expect.poll(() => rfqMails('pcb', old), { timeout: 10_000 }).toBe(1);
     await getPrisma().spPcbRfq.deleteMany({ where: { specId: old } });
     await getPrisma().spMailLog.deleteMany({ where: { refType: 'pcb_spec', refId: String(old) } });
     const late: Promise<ApiResult>[] = [];
@@ -260,7 +262,7 @@ describe.skipIf(!RUN)('진행 건을 다시 만드는 사이', () => {
     const fresh = await refOf('pcb');
     expect(fresh).not.toBe(old);
     expect(await specs()).toEqual([{ id: fresh, status: 'active', finalPrice: null, rfqs: 0 }]);
-    expect([await rfqMails(old), await rfqMails(fresh)]).toEqual([0, 0]);
+    expect([await rfqMails('pcb', old), await rfqMails('pcb', fresh)]).toEqual([0, 0]);
   });
 
   test('⑤ 오래 열어 둔 화면 — 그 뒤에 보낸 견적요청을 모르고 지우지 않는다', async () => {

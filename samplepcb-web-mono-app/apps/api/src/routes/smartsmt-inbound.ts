@@ -3,6 +3,7 @@ import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import { SmartsmtEnvelope, SmartsmtErrorBody, SmartsmtInboundAccepted } from '@sp/api-contract';
 import type { SmartsmtErrorBodyType, SmartsmtInboundReason } from '@sp/api-contract';
 import { clientIp } from '../lib/client-ip';
+import { recentSmtConfirmTold } from '../lib/smartsmt-confirm';
 import { syncSmtPartsByOrderId } from '../lib/smartsmt-parts';
 import {
   SMARTSMT_REASON_MESSAGES as MESSAGES,
@@ -28,24 +29,29 @@ import {
 // 큰 파일을 메모리에 올리지 못한다.
 //
 // 보내는 쪽은 재시도가 없고 2xx 만 성공으로 본다. 그래서:
-//  · 거절은 인증·형식·번호 불일치·파일 대조 실패, 그리고 이미 주문된 의뢰(409 ORDER_LOCKED, docs §13)뿐이다.
-//    모르는 코드나 모르는 칸으로는 거절하지 않는다.
+//  · 거절은 인증·형식·번호 불일치·파일 대조 실패, 그리고 이미 주문된 의뢰(409 ORDER_LOCKED, docs §13)와 담당자가 확정한 의뢰에
+//    그 확정을 보지 않고 보낸 것(409 CONFIRM_CHANGED, §33.1)뿐이다. 모르는 코드나 모르는 칸으로는 거절하지 않는다.
 //  · 같은 quote_id 가 다시 오면 덮어쓰지 않고 2xx 로 답한다.
 //  · 수신 시도는 성공·실패 모두 sp_smt_receive_log 에 남긴다(보내는 쪽 화면에는 HTTP_<코드> 만 뜬다).
 
-const startedAt = new WeakMap<object, number>();
+/** 확정한 의뢰인데 본 확정(confirmed)도, 보내기 직전에 읽어 간 기록도 없다 — 수신 기록에서 "본 확정이 지금 확정과 다름"과 가려 본다. */
+const CONFIRM_NOT_READ = '담당자가 확정한 의뢰입니다. 보내기 직전에 의뢰를 다시 읽고 보내 주십시오';
+
+/** 요청이 온 때 — at 은 확정을 알려 준 기록과 견줄 시각, tick 은 걸린 시간을 재는 값이다. */
+const arrivals = new WeakMap<object, { at: number; tick: number }>();
+const arrivalOf = (request: FastifyRequest): { at: number; tick: number } => arrivals.get(request) ?? { at: Date.now(), tick: performance.now() };
 
 const requestMeta = (request: FastifyRequest): Pick<SmartsmtReceiveEntry, 'bytes' | 'durationMs' | 'remoteAddr'> => {
   const length = Number(request.headers['content-length']);
   return {
     bytes: Number.isFinite(length) && length >= 0 ? length : null,
-    durationMs: performance.now() - (startedAt.get(request) ?? performance.now()),
+    durationMs: performance.now() - arrivalOf(request).tick,
     // nginx 뒤라 request.ip 는 언제나 127.0.0.1 이다 — 보낸 서버의 주소는 X-Real-IP 에서 읽는다.
     remoteAddr: clientIp(request),
   };
 };
 
-/** JSON 값 파트(envelope · state)를 읽지 못했는가 — JSON 이 아니거나 한도(8MB)에서 잘렸다. */
+/** JSON 값 파트(envelope · state · confirmed)를 읽지 못했는가 — JSON 이 아니거나 한도(8MB)에서 잘렸다. */
 const isBadJsonField = (error: unknown): boolean =>
   typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'FST_INVALID_JSON_FIELD_ERROR';
 
@@ -81,7 +87,7 @@ export const smartsmtInboundRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
     return { detail: { reason, message } };
   };
 
-  // 견적서 전송 — envelope(JSON) + quote_id + order_id + state(작업 상태, 선택) + 파일(gerber_archive · bom · cpl …)
+  // 견적서 전송 — envelope(JSON) + quote_id + order_id + state(작업 상태, 선택) + confirmed(보낸 창이 본 확정, 선택) + 파일(gerber_archive · bom · cpl …)
   fastify.post(
     '/smartsmt/quotes',
     {
@@ -98,7 +104,7 @@ export const smartsmtInboundRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
       },
       // 인증은 본문보다 먼저. 비밀이 설정되지 않았으면 닫아 둔다(열어 두지 않는다).
       onRequest: async (request, reply) => {
-        startedAt.set(request, performance.now());
+        arrivals.set(request, { at: Date.now(), tick: performance.now() });
         const secret = smartsmtSecret();
         if (secret === null) {
           return reply.status(503).send(await failure(request, 503, 'NOT_CONFIGURED', { unauthenticated: true }));
@@ -131,7 +137,7 @@ export const smartsmtInboundRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
               400,
               'INVALID_REQUEST',
               isBadJsonField(err)
-                ? { message: 'JSON 값 파트(envelope · state)를 읽을 수 없습니다 — JSON 이 아니거나 8MB 를 넘습니다' }
+                ? { message: 'JSON 값 파트(envelope · state · confirmed)를 읽을 수 없습니다 — JSON 이 아니거나 8MB 를 넘습니다' }
                 : {},
             ),
           );
@@ -182,6 +188,9 @@ export const smartsmtInboundRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
           return await reply.status(400).send(await failure(request, 400, 'FILE_MISMATCH', { ...ids, message: files.message }));
         }
 
+        // 고객이 본 확정 — 함께 왔으면 그것, 아니면 보내기 직전에 읽어 간 것(§33.1).
+        if (parts.seenConfirm !== null) request.log.info({ ...ids, seen: parts.seenConfirm }, 'smartsmt: 견적에 본 확정이 함께 왔습니다');
+        const seen = parts.seenConfirm ?? recentSmtConfirmTold(summary.orderId, arrivalOf(request).at);
         const saved = await saveSmartsmtQuote(
           {
             summary,
@@ -190,6 +199,7 @@ export const smartsmtInboundRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
             source: 'push',
             files: parts.files,
             fileChecks: files.files,
+            knownConfirm: seen,
             stateText: parts.stateText,
             receivedAt: new Date(),
           },
@@ -202,6 +212,12 @@ export const smartsmtInboundRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
           // 이미 주문된 의뢰 — 받지 않는다(docs §13). 보내는 쪽 화면에는 HTTP_409 가 뜬다.
           if (saved.reason === 'order_locked') {
             return await reply.status(409).send(await failure(request, 409, 'ORDER_LOCKED', ids));
+          }
+          // 담당자가 확정한 의뢰 — 확정을 그대로 둔다(§33.1). SmartSMT 화면은 이 사유를 「확정 견적 바뀜」으로 보인다.
+          if (saved.reason === 'confirm_changed') {
+            return await reply.status(409).send(
+              await failure(request, 409, 'CONFIRM_CHANGED', seen === null ? { ...ids, message: CONFIRM_NOT_READ } : ids),
+            );
           }
           return await reply.status(502).send(await failure(request, 502, 'FILE_STORE_FAILED', ids));
         }

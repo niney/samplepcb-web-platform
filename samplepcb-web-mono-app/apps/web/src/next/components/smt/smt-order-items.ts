@@ -129,6 +129,7 @@ const partsItem = (parts: SmtPartsCardView, bom: SmtPartsBomView): SmtOrderItem 
   if (parts.unpriced.lines > 0) {
     notes.push({ text: `가격 없음 ${String(parts.unpriced.lines)}종 별도`, tone: 'warning', testId: 'smt-parts-unpriced-count' });
   }
+  if (parts.quotedAsNotice !== null) notes.push({ text: `${parts.quotedAs ?? ''} 방식 견적`, tone: 'warning', testId: 'smt-parts-quoted-as' });
   const head = `${String(parts.total.lines)}종 · ${String(parts.total.refs)}개 · 도급 (샘플피씨비 구매)`;
   return {
     ...base,

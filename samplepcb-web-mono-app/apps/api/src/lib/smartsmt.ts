@@ -3,11 +3,13 @@ import { Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { FastifyBaseLogger, FastifyRequest } from 'fastify';
 import { Prisma } from '@prisma/client';
-import { SMARTSMT_FILE_PART_PATTERN, SMARTSMT_MAX_FILE_PARTS, SMARTSMT_MAX_STATE_BYTES, smartsmtQuoteSets } from '@sp/api-contract';
+import { SMARTSMT_FILE_PART_PATTERN, SMARTSMT_MAX_FILE_PARTS, SMARTSMT_MAX_STATE_BYTES, smartsmtProcessesOf, smartsmtQuoteSets } from '@sp/api-contract';
 import type { SmartsmtEnvelopeType, SmartsmtInboundReason } from '@sp/api-contract';
 import { deleteFromFileServer, uploadToFileServer } from './file-server';
 import type { UploadedFileType } from './file-server';
 import { prisma } from './prisma';
+import { readSmtSeenConfirm, unknownSmtConfirm } from './smartsmt-confirm';
+import type { SmtConfirmNow, SmtKnownConfirm, SmtSeenConfirm } from './smartsmt-confirm';
 import { changeSmtCart, isSmtOrderedAlready, releaseSmtCart } from './smartsmt-shop-order';
 import { smtSupplyFactsOfText, suppliedPartLinesOfText } from './smartsmt-supplied';
 
@@ -25,8 +27,8 @@ export const SMARTSMT_MAX_ENVELOPE_BYTES = 8 * 1024 * 1024;
 // 보관 종류(sp_file.fileType) — 아는 파트는 다른 모듈과 같은 이름을 쓰고, 모르는 파트는 파트 이름 그대로 둔다.
 const FILE_TYPE_BY_PART: Readonly<Record<string, string>> = { gerber_archive: 'gerber' };
 export const smartsmtFileTypeOf = (part: string): string => FILE_TYPE_BY_PART[part] ?? part;
-/** 번호 · 견적서 · 작업 상태 자리의 이름은 파일로 치지 않는다. 그 밖에는 이름 규칙만 본다(SmartSMT 가 파트를 늘려도 받는다). */
-const RESERVED_PARTS: readonly string[] = ['envelope', 'quote_id', 'order_id', 'state'];
+/** 번호 · 견적서 · 작업 상태 · 본 확정 자리의 이름은 파일로 치지 않는다. 그 밖에는 이름 규칙만 본다(SmartSMT 가 파트를 늘려도 받는다). */
+const RESERVED_PARTS: readonly string[] = ['envelope', 'quote_id', 'order_id', 'state', 'confirmed'];
 
 /** 실패 사유의 문장 — SmartSMT 가 부르는 주소(견적서 전송 · 의뢰 읽기)가 함께 쓴다. */
 export const SMARTSMT_REASON_MESSAGES: Record<SmartsmtInboundReason, string> = {
@@ -102,7 +104,7 @@ export interface SmartsmtEnvelopeSummary {
   ownerName: string | null;
   /** header.title — 의뢰 이름. 오지 않으면 null(화면이 파일 이름으로 대신한다). */
   title: string | null;
-  /** header.processes — 이 주문에서 시킨 공정. 칸이 없으면 null. */
+  /** header.processes — 이 주문에서 시킨 공정. null = 전부(칸이 없거나 빈 목록). */
   processes: string[] | null;
   /** header.due_date — 고객 희망 납기(YYYY-MM-DD). */
   dueOn: string | null;
@@ -144,9 +146,7 @@ export function summarizeSmartsmtEnvelope(envelope: SmartsmtEnvelopeType): Smart
     ownerMbId: asText(edits?.owner_mb_id, 60),
     ownerName: asText(edits?.owner_name, 191),
     title: asText(header.title, 191),
-    processes: Array.isArray(header.processes)
-      ? header.processes.flatMap((item) => (typeof item === 'string' && item !== '' ? [item.slice(0, 32)] : []))
-      : null,
+    processes: smartsmtProcessesOf(envelope)?.map((item) => item.slice(0, 32)) ?? null,
     dueOn: asDay(header.due_date),
     manifest: fileList.flatMap((entry) => {
       const row = asObject(entry);
@@ -236,7 +236,9 @@ export interface SmartsmtParts {
   stateText: string | null;
   /** 작업 상태가 한도(SMARTSMT_MAX_STATE_BYTES)를 넘었다 — 호출부가 413 으로 답한다. */
   stateTooLarge: boolean;
-  /** 읽지 않고 버린 파트 이름(모르는 파트·중복 파트). */
+  /** 견적을 보낸 창이 본 확정(confirmed 파트, §33.1). 오지 않았거나 읽을 수 없으면 null. */
+  seenConfirm: SmtSeenConfirm | null;
+  /** 읽지 않고 버린 파트 이름(모르는 파트·중복 파트·읽을 수 없는 confirmed). */
   ignored: string[];
 }
 
@@ -259,6 +261,7 @@ export async function collectSmartsmtParts(request: FastifyRequest): Promise<Sma
     files: [],
     stateText: null,
     stateTooLarge: false,
+    seenConfirm: null,
     ignored: [],
   };
   // 작업 상태는 뜻을 보지 않는다 — 글자로 보관한다. 첫 번째 것만 받는다.
@@ -312,7 +315,10 @@ export async function collectSmartsmtParts(request: FastifyRequest): Promise<Sma
       if (typeof part.value === 'string') takeState(part.value, part.valueTruncated);
       else takeState(JSON.stringify(part.value), false);
     } else {
-      out.ignored.push(part.fieldname);
+      // 첫 번째 confirmed 만 읽는다. 읽을 수 없는 값은 오지 않은 것으로 보고 이름만 남긴다.
+      const seen = part.fieldname === 'confirmed' && out.seenConfirm === null ? readSmtSeenConfirm(part.value) : null;
+      if (seen === null) out.ignored.push(part.fieldname);
+      else out.seenConfirm = seen;
     }
   }
   return out;
@@ -328,6 +334,8 @@ export type SmartsmtSaveResult =
   | { saved: false; reason: 'duplicate' }
   /** 이미 주문된 의뢰 — 새 견적을 받지 않는다(docs §13). */
   | { saved: false; reason: 'order_locked' }
+  /** 담당자가 확정한 의뢰인데 그 확정을 알고 한 일이 아니다 — 확정을 그대로 두고 받지 않는다(§33.1). confirmed 는 지금 확정이다. */
+  | { saved: false; reason: 'confirm_changed'; confirmed: SmtConfirmNow }
   | { saved: false; reason: 'file_store_failed'; message: string };
 
 const toDecimal = (value: number | null): Prisma.Decimal | null =>
@@ -351,7 +359,8 @@ const RECEIVE_PAYING_WAIT_SECONDS = 10;
  * 견적서 1건을 저장한다. 순서: 파일서버 → DB(주문 upsert · 견적 · 최신 견적 연결 · 담아 둔 카트 줄 빼기 · 파일 행).
  * 파일 저장이 실패하면 견적만 반쪽으로 남기지 않는다 — 보내는 쪽이 다시 보내면 된다.
  * 주문된 의뢰는 새 견적을 받지 않는다(docs §13). 파일을 올리는 데 몇 초가 걸리므로(운영 평균 1.6초) 그사이 결제됐는지를 **저장할 때 의뢰를 잠그고**
- * 다시 본다(§29.10) — 전에는 결제한 의뢰의 최신 견적이 바뀌어 고객에게 확정 견적서가 사라졌다.
+ * 다시 본다(§29.10) — 전에는 결제한 의뢰의 최신 견적이 바뀌어 고객에게 확정 견적서가 사라졌다. 확정한 의뢰도 같은 두 번으로 가린다: 지금 확정을
+ * 모르고 보낸 견적이면 받지 않는다(§33.1) — 받으면 확정이 말없이 풀린다.
  * 같은 quote_id 가 동시에 두 번 오면 유니크 제약이 한쪽을 막고, 진 쪽은 올린 파일을 되돌린다.
  */
 export async function saveSmartsmtQuote(
@@ -362,6 +371,8 @@ export async function saveSmartsmtQuote(
     source: 'push' | 'pull' | 'replay';
     files: readonly SmartsmtReceivedFile[];
     fileChecks: readonly SmartsmtFileCheck[];
+    /** 보낸 창이 본 확정 · 담당자가 풀겠다고 한 확정 — 지금 확정과 다르면 받지 않는다. */
+    knownConfirm: SmtKnownConfirm;
     /** 작업 상태(state 파트). 가져오기(pull)에는 없다. */
     stateText?: string | null;
     receivedAt: Date;
@@ -370,8 +381,10 @@ export async function saveSmartsmtQuote(
 ): Promise<SmartsmtSaveResult> {
   const { summary, files, receivedAt } = input;
 
-  // 이미 주문된 의뢰면 파일을 올리기 전에 가린다. 저장할 때 다시 본다.
+  // 받지 않을 의뢰면 파일을 올리기 전에 가린다. 저장할 때 다시 본다.
   if (await isSmtOrderedAlready(summary.orderId)) return { saved: false, reason: 'order_locked' };
+  const unknown = await unknownSmtConfirm(summary.orderId, input.knownConfirm);
+  if (unknown !== null) return { saved: false, reason: 'confirm_changed', confirmed: unknown };
 
   // 파일서버는 한 요청에 한 파일만 받는다. 하나씩 올려야 중간에 실패했을 때 앞의 것을 되돌릴 수 있다.
   const uploaded: UploadedFileType[] = [];
@@ -392,8 +405,10 @@ export async function saveSmartsmtQuote(
 
   // 결제를 처리하고 있으면 끝나기를 기다린다 — 보내는 쪽(SmartSMT)은 다시 보내지 않는다. 그래도 끝나지 않으면 주문된 것으로 본다.
   const write = () =>
-    changeSmtCart({ orderId: summary.orderId }, async (tx, now): Promise<'saved' | 'order_locked'> => {
-      if (now?.state === 'ordered') return 'order_locked';
+    changeSmtCart({ orderId: summary.orderId }, async (tx, now): Promise<SmartsmtSaveResult> => {
+      if (now?.state === 'ordered') return { saved: false, reason: 'order_locked' };
+      const confirmed = await unknownSmtConfirm(summary.orderId, input.knownConfirm, tx);
+      if (confirmed !== null) return { saved: false, reason: 'confirm_changed', confirmed };
       // 주인 · 의뢰 이름은 온 값이 있을 때만 바꾼다(칸이 빠진 견적이 앞의 값을 지우지 않게).
       const owner = {
         ...(summary.ownerMbId === null ? {} : { ownerMbId: summary.ownerMbId }),
@@ -460,7 +475,7 @@ export async function saveSmartsmtQuote(
           },
         });
       }
-      return 'saved';
+      return { saved: true };
     }, { waitSeconds: RECEIVE_PAYING_WAIT_SECONDS });
 
   // 유니크 충돌(P2002)은 두 가지다.
@@ -470,9 +485,9 @@ export async function saveSmartsmtQuote(
   for (let attempt = 0; ; attempt += 1) {
     try {
       const done = await write();
-      if (!done.paying && done.value === 'saved') return { saved: true };
-      await removeUploaded(uploaded, log);
-      return { saved: false, reason: 'order_locked' };
+      const outcome: SmartsmtSaveResult = done.paying ? { saved: false, reason: 'order_locked' } : done.value;
+      if (!outcome.saved) await removeUploaded(uploaded, log);
+      return outcome;
     } catch (err) {
       const unique = err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
       if (unique && (await smartsmtQuoteExists(summary.quoteId))) {

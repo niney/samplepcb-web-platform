@@ -1,3 +1,4 @@
+import { smartsmtProcessesOf } from '@sp/api-contract';
 import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
 import { smtSourceNote, type SmtSourceNote } from './smt-source';
 
@@ -44,9 +45,7 @@ export function readSmtStencil(envelope: Readonly<Record<string, unknown>>): Smt
   const supply = asText(header.metal_mask_supply);
   if (Object.keys(line).length === 0 && supply === null) return null;
 
-  const processes = Array.isArray(header.processes)
-    ? asArray(header.processes).filter((entry): entry is string => typeof entry === 'string')
-    : null;
+  const processes = smartsmtProcessesOf(envelope);
   const ordered = processes === null || processes.includes('stencil');
   const smtOrdered = processes === null || processes.includes('smt');
   const sides = asText(header.assembly_sides);

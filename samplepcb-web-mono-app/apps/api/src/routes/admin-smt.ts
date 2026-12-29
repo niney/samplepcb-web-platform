@@ -18,6 +18,7 @@ import {
   AdminSmtBadgeCountsResponse,
   AdminSmtPaymentListResponse,
   AdminSmtPullBody,
+  AdminSmtPullConflict,
   AdminSmtLogiBoardQuery,
   AdminSmtLogiBoardResponse,
   AdminSmtLogiDetailResponse,
@@ -1066,21 +1067,22 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
   });
 
   // 견적서 가져오기 — 주문 번호로 SmartSMT 에서 당겨 와 저장한다(파일 없음).
-  // 전송을 놓쳤을 때 쓴다. SmartSMT 보관 기간(24시간)이 지나면 404.
+  // 전송을 놓쳤을 때 쓴다. SmartSMT 보관 기간(24시간)이 지나면 404. 담당자가 확정한 의뢰면 먼저 묻는다(409 QUOTE_CONFIRMED → 그 확정의 시각을 replaceConfirmedAt 으로).
   fastify.post(
     '/smt/pull',
     {
       schema: {
         body: AdminSmtPullBody,
-        response: { 200: AdminSmtPullResponse, 404: ApiError, 409: ApiError, 502: ApiError, 503: ApiError },
+        response: { 200: AdminSmtPullResponse, 404: ApiError, 409: AdminSmtPullConflict, 502: ApiError, 503: ApiError },
       },
     },
     async (request, reply) => {
       reply.header('cache-control', 'no-store');
-      const result = await pullSmartsmtQuote(request.body.orderId, request.log);
+      const { orderId, replaceConfirmedAt } = request.body;
+      const result = await pullSmartsmtQuote(orderId, request.log, { replaceConfirmedAt: replaceConfirmedAt === undefined ? null : new Date(replaceConfirmedAt) });
       if (!result.ok) {
-        request.log.info({ orderId: request.body.orderId, error: result.error, by: request.user.mbId }, 'smartsmt: 견적서 가져오기 실패');
-        return reply.status(result.status).send({ error: result.error, message: result.message });
+        request.log.info({ orderId, error: result.error, by: request.user.mbId }, 'smartsmt: 견적서 가져오기 실패');
+        return reply.status(result.status).send({ error: result.error, message: result.message, confirmed: result.confirmed });
       }
       request.log.info({ ...result, by: request.user.mbId }, 'smartsmt: 견적서 가져오기');
       // 되받을 환경이 설정된 로컬 개발기에서만 — 없는 동봉 파일을 그 환경에서 받아 붙인다(§13.17). 실패해도 가져오기는 성공이다.

@@ -30,7 +30,7 @@ import { API_URL, apiDir, requireCustomerCreds } from './env';
 import { deleteOrderHard } from './g5';
 import { signJwt } from './jwt';
 import { cleanupPcbPos, createG5OrderFixture, getPartner, type PartnerFixture } from './seed';
-import { cleanupSmtPartCases, smtPartRefs } from './smt';
+import { askSmtOrder, cleanupSmtPartCases, smtPartRefs } from './smt';
 import { buildSampleEnvelope, buildSampleMultipart, sampleFiles } from '../../apps/api/src/lib/smartsmt-sample';
 import { SMARTSMT_PEER, SMARTSMT_SELF, signSmartsmtToken } from '../../apps/api/src/lib/smartsmt-token';
 
@@ -199,8 +199,15 @@ async function seedServiceBomQuote(j: SmtJourney): Promise<bigint> {
 /**
  * SmartSMT 처럼 견적서를 보낸다(서명한 견본, 수신 주소 `POST /api/smartsmt/quotes`) — 공정 목록 · 사급 부품 줄 수를 여정대로 싣는다.
  * 응답을 그대로 돌려준다 — 받지 않는 것(주문된 의뢰 등)을 볼 때. `edit` 로 견적서를 더 고칠 수 있다(사양 변경 등).
+ * 보내기 직전에 그 의뢰를 읽는다 — SmartSMT 가 언제나 하는 일이다(§33.1). 읽지 않고 보내는 것을 보려면 ask 를 false 로.
+ * `seen` 은 보낸 창이 본 확정(confirmed 파트) — 의뢰를 읽어 받은 값 그대로, 확정을 보지 않은 창이면 null. 주지 않으면 싣지 않는다.
  */
-export async function sendSmtQuote(j: SmtJourney, edit?: (envelope: any) => void): Promise<ApiResult> {
+export async function sendSmtQuote(
+  j: SmtJourney,
+  edit?: (envelope: any) => void,
+  ask = true,
+  seen?: { quote_id: string; confirmed_at: string } | null,
+): Promise<ApiResult> {
   const wantsParts = j.processes.includes('parts');
   if (wantsParts && j.bomFixtureId === 0n) j.bomFixtureId = await seedServiceBomQuote(j);
   j.quoteSeq += 1;
@@ -228,7 +235,8 @@ export async function sendSmtQuote(j: SmtJourney, edit?: (envelope: any) => void
     parts.detail = { ...(parts.detail ?? {}), customer_line_count: j.customerPartLines };
   }
   edit?.(envelope);
-  const { boundary, body } = buildSampleMultipart(envelope, files, { quoteId, orderId: j.orderId });
+  const { boundary, body } = buildSampleMultipart(envelope, files, { quoteId, orderId: j.orderId }, seen === undefined ? {} : { confirmed: JSON.stringify(seen) });
+  if (ask) await askSmtOrder(j.secret, j.orderId, j.owner);
   const sent = await fetch(`${API_URL}/api/smartsmt/quotes`, {
     method: 'POST',
     headers: {

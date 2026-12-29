@@ -36,6 +36,7 @@ import {
   newSession,
   outputDir,
   requireCustomerCreds,
+  askSmtOrder,
   cleanupSmtPartCases,
   priceSmtPcbPart,
   signJwt,
@@ -110,6 +111,8 @@ async function sendQuote(orderId: string, quoteId: string, title: string, owner:
   };
   envelope.header.title = title;
   const { boundary, body } = buildSampleMultipart(envelope, files, { quoteId, orderId });
+  // SmartSMT 처럼 보내기 직전에 의뢰를 읽는다 — 확정한 의뢰의 새 견적은 그래야 받는다(§33.1).
+  await askSmtOrder(secret, orderId, owner);
   const res = await fetch(`${API_URL}/api/smartsmt/quotes`, {
     method: 'POST',
     headers: { authorization: `Bearer ${peerToken()}`, 'content-type': `multipart/form-data; boundary=${boundary}` },

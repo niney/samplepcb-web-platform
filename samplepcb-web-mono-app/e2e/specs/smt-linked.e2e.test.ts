@@ -24,6 +24,7 @@ import {
   RUN,
   api,
   apiDir,
+  askSmtOrder,
   cleanupSmtPartCases,
   closeBrowser,
   confirmSmtBomPart,
@@ -135,6 +136,8 @@ describe.skipIf(!RUN)('SMT 의뢰와 PCB · 스마트 BOM 프로세스의 연계
     if (inputs === undefined) throw new Error('견본 견적서에 PCB 사양 칸이 없습니다');
     inputs.layers = layers;
     const { boundary, body } = buildSampleMultipart(envelope, files, { quoteId, orderId: ORDER });
+    // SmartSMT 처럼 보내기 직전에 의뢰를 읽는다 — 확정한 의뢰의 새 견적은 그래야 받는다(§33.1).
+    await askSmtOrder(secret, ORDER, owner);
     const sent = await fetch(`${API_URL}/api/smartsmt/quotes`, {
       method: 'POST',
       headers: {

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AdminCaseCustomer, AdminEstimateCompany } from './admin';
+import { ApiError } from './common';
 import { SMARTSMT_VIEWS } from './smartsmt-orders';
 import { AdminSmtReview, SmartsmtPartsCase, SmartsmtPcbSpecEdit } from './smartsmt-review';
 import { AdminSmtAssembly, AdminSmtPart, AdminSmtShopOrder, AdminSmtTrackPrice, SMT_PART_KINDS } from './smartsmt-shop-order';
@@ -70,7 +71,11 @@ export const SMARTSMT_INBOUND_REASONS = [
   'ORDER_LOCKED',
   /** 주문 요청 — 아직 담당자가 확정하지 않은 의뢰(409, §14.3). */
   'NOT_CONFIRMED',
-  /** 주문 요청 — 고객이 본 확정(quote_id · confirmed_at)이 지금 확정과 다름(409). 의뢰를 다시 읽어 고객에게 보여 준 뒤 다시 보낸다. */
+  /**
+   * 보낸 쪽이 아는 확정이 지금 확정과 다름(409). 의뢰를 다시 읽어 고객에게 보여 준 뒤 다시 보낸다.
+   *  · 주문 요청 — 고객이 본 확정(quote_id · confirmed_at)이 지금 확정과 다르다(§14.3).
+   *  · 견적서 전송 — 담당자가 확정한 의뢰인데 고객이 본 확정(함께 온 confirmed, 없으면 보내기 직전에 읽어 간 것)이 지금 확정이 아니다(§33.1).
+   */
   'CONFIRM_CHANGED',
 ] as const;
 export type SmartsmtInboundReason = (typeof SMARTSMT_INBOUND_REASONS)[number];
@@ -87,8 +92,25 @@ export type SmartsmtErrorBodyType = z.infer<typeof SmartsmtErrorBody>;
 
 export const AdminSmtPullBody = z.object({
   orderId: z.string().trim().min(1).max(100),
+  /**
+   * 담당자가 풀겠다고 한 확정의 시각(409 QUOTE_CONFIRMED 의 confirmed.confirmedAt) — 그 확정을 풀고 가져온다(§33.3).
+   * 주지 않았거나 그사이 다시 확정했으면 409 로 묻는다.
+   */
+  replaceConfirmedAt: z.string().datetime().optional(),
 });
 export type AdminSmtPullBodyType = z.infer<typeof AdminSmtPullBody>;
+
+/** 가져오면 풀리는 확정 — 무엇이 풀리는지 물을 때 보인다. total 은 부가세를 더한 합계다. */
+export const AdminSmtPullConfirmed = z.object({
+  quoteId: z.string(),
+  confirmedAt: z.string(),
+  total: z.number(),
+  currency: z.string().nullable(),
+});
+export type AdminSmtPullConfirmedType = z.infer<typeof AdminSmtPullConfirmed>;
+
+/** 가져오기의 409 — confirmed 는 QUOTE_CONFIRMED 일 때만 온다. */
+export const AdminSmtPullConflict = ApiError.extend({ confirmed: AdminSmtPullConfirmed.optional() });
 
 /**
  * 가져온 견적에 없는 동봉 파일을 **되받을 환경**(개발 서버)에서 받아 붙인 결과 — 그 환경이 설정된 로컬 개발기에서만 온다
@@ -121,8 +143,10 @@ export type AdminSmtPullResponseType = z.infer<typeof AdminSmtPullResponse>;
  *  SMARTSMT_AUTH_REJECTED   502  SmartSMT 가 우리 토큰을 받지 않음(비밀이 서로 다르거나 SmartSMT 가 아직 토큰 방식이 아님)
  *  SMARTSMT_NOT_FOUND       404  주문 없음 또는 보관 기간(24시간) 만료
  *  SMARTSMT_NOT_READY       409  담당자 계산 전(NO_INPUTS) 또는 확정 전 견적(NOT_PUBLISHABLE)
+ *  SMARTSMT_RECALCULATING   409  수량을 바꾼 직후라 부품 금액이 바꾸기 전 세트 수로 왔다 — 저장하지 않는다(§33.2)
  *  SMARTSMT_BAD_RESPONSE    502  견적서가 아닌 응답 · 다른 주문의 견적서 · 예상하지 못한 상태 코드
  *  ORDER_LOCKED             409  이미 주문된 의뢰 — 새 견적을 받지 않는다(§13)
+ *  QUOTE_CONFIRMED          409  담당자가 확정한 견적이 있다 — 그 확정을 풀겠다고 해야(replaceConfirmedAt) 가져온다(§33.3)
  */
 export const SMARTSMT_PULL_ERRORS = [
   'SMARTSMT_NOT_CONFIGURED',
@@ -130,8 +154,10 @@ export const SMARTSMT_PULL_ERRORS = [
   'SMARTSMT_AUTH_REJECTED',
   'SMARTSMT_NOT_FOUND',
   'SMARTSMT_NOT_READY',
+  'SMARTSMT_RECALCULATING',
   'SMARTSMT_BAD_RESPONSE',
   'ORDER_LOCKED',
+  'QUOTE_CONFIRMED',
 ] as const;
 export type SmartsmtPullError = (typeof SMARTSMT_PULL_ERRORS)[number];
 
@@ -552,6 +578,8 @@ export const SMARTSMT_QUOTE_STATUS_LABELS: Readonly<Record<string, string>> = {
   REVIEW_REQUIRED: '검토 필요',
 };
 export const SMARTSMT_STRATEGY_LABELS: Readonly<Record<string, string>> = { SAMPLE: '샘플', MASS: '양산' };
+/** 생산 유형(quantities.order_type)과 부품 견적을 받은 방식(parts_procurement_mode, 판 21~). */
+export const SMARTSMT_ORDER_TYPE_LABELS: Readonly<Record<string, string>> = { sample: '샘플', mass: '양산' };
 export const SMARTSMT_SOURCE_LABELS: Readonly<Record<string, string>> = { push: '전송', pull: '가져오기', replay: '되받기' };
 export const SMARTSMT_ORDER_SCENARIO_LABELS: Readonly<Record<string, string>> = {
   NEW_OR_CHANGED: '신규 · 변경',

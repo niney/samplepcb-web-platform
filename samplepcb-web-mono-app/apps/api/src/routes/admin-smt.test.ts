@@ -1347,6 +1347,12 @@ describe('SmartSMT 관리자 API — 견적서 가져오기', () => {
     expect(res.json()).toEqual({ result: true, data: { quoteId: 'Q-1', orderId: 'O-1', duplicate: false } });
     // 앞뒤 공백을 뗀 주문 번호로 부른다.
     expect(pull.mock.calls[0]?.[0]).toBe('O-1');
+    // 확정한 견적을 푸는 것은 담당자가 그 확정을 풀겠다고 할 때만이다(§33.3).
+    expect(pull.mock.calls[0]?.[2]).toEqual({ replaceConfirmedAt: null });
+    await call('POST', '/smt/pull', { body: { orderId: 'O-1', replaceConfirmedAt: '2026-12-28T05:48:14.123Z' } });
+    expect(pull.mock.calls[1]?.[2]).toEqual({ replaceConfirmedAt: new Date('2026-12-28T05:48:14.123Z') });
+    expect((await call('POST', '/smt/pull', { body: { orderId: 'O-1', replaceConfirmedAt: '어제' } })).statusCode).toBe(400);
+    expect(pull).toHaveBeenCalledTimes(2);
     expect(fill).toHaveBeenCalledWith('Q-1', expect.anything());
     expect(res.headers['cache-control']).toBe('no-store');
   });
@@ -1373,6 +1379,8 @@ describe('SmartSMT 관리자 API — 견적서 가져오기', () => {
   it.each([
     [404, 'SMARTSMT_NOT_FOUND'],
     [409, 'SMARTSMT_NOT_READY'],
+    [409, 'SMARTSMT_RECALCULATING'],
+    [409, 'QUOTE_CONFIRMED'],
     [502, 'SMARTSMT_AUTH_REJECTED'],
     [502, 'SMARTSMT_UNREACHABLE'],
     [503, 'SMARTSMT_NOT_CONFIGURED'],
@@ -1381,6 +1389,13 @@ describe('SmartSMT 관리자 API — 견적서 가져오기', () => {
     const res = await call('POST', '/smt/pull', { body: { orderId: 'O-1' } });
     expect(res.statusCode).toBe(status);
     expect(res.json()).toEqual({ error, message: '사유' });
+  });
+
+  it('확정한 의뢰면 무엇이 풀리는지 함께 답한다 — 화면이 그것을 보이며 묻는다(§33.3)', async () => {
+    const confirmed = { quoteId: 'Q-KEPT', confirmedAt: '2026-12-28T05:48:14.123Z', total: 849_327, currency: 'KRW' };
+    pull.mockResolvedValue({ ok: false, status: 409, error: 'QUOTE_CONFIRMED', message: '사유', confirmed });
+    const res = await call('POST', '/smt/pull', { body: { orderId: 'O-1' } });
+    expect([res.statusCode, res.json()]).toEqual([409, { error: 'QUOTE_CONFIRMED', message: '사유', confirmed }]);
   });
 
   it('주문 번호가 비어 있거나 너무 길면 400, SmartSMT 를 부르지 않는다', async () => {

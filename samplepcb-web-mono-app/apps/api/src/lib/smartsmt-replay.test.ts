@@ -7,7 +7,7 @@ import { verifySmartsmtToken } from './smartsmt-token';
 // SmartSMT 견적서 되받기(docs §13.11) — 되받을 환경(개발 서버)의 읽기 주소는 흉내다.
 const { db, tx, upload, ordered, change, release, attach, syncParts, syncPartsByOrderId } = vi.hoisted(() => ({
   tx: {
-    spSmtOrder: { upsert: vi.fn(), update: vi.fn() },
+    spSmtOrder: { findUnique: vi.fn(), upsert: vi.fn(), update: vi.fn() },
     spSmtQuote: { create: vi.fn() },
     spFile: { create: vi.fn() },
   },
@@ -181,6 +181,8 @@ describe('한 건 되받기', () => {
     expect(calls[0]?.init.redirect).toBe('manual');
     const header = (calls[0]?.init.headers as Record<string, string>).authorization ?? '';
     expect(verifySmartsmtToken(header.slice(7), SECRET, { iss: 'smartsmt', aud: 'samplepcb' }).ok).toBe(true);
+    // 견적을 보내려고 읽는 것이 아니라는 표시 — 없으면 그 환경이 SmartSMT 가 확정을 읽어 갔다고 센다(§33.1).
+    expect(calls[0]?.init.headers).toMatchObject({ 'x-samplepcb-replay': '1' });
     expect(db.spSmtReceiveLog.create).not.toHaveBeenCalled();
   });
 
@@ -213,6 +215,15 @@ describe('한 건 되받기', () => {
     expect(tx.spFile.create).toHaveBeenCalledTimes(3);
     expect(syncPartsByOrderId).toHaveBeenCalledWith(ORDER, log);
     expect(receiveLogs()).toEqual([expect.objectContaining({ result: 'accepted', httpStatus: 200, quoteId: 'Q-NEW', orderId: ORDER, remoteAddr: `${SMARTSMT_REPLAY_ADDR_PREFIX}source.test` })]);
+  });
+
+  it('이 환경에서 확정한 의뢰여도 새 견적으로 바꾼다 — 되받기는 확정을 묻지 않는다(§33.1)', async () => {
+    const confirmed = { status: 'confirmed', confirmedAt: new Date(NOW), updatedAt: new Date(NOW) };
+    tx.spSmtOrder.findUnique.mockResolvedValue({ latestQuote: { review: confirmed } });
+    db.spSmtOrder.findUnique.mockResolvedValue({ latestQuote: { quoteId: 'Q-KEPT', envelope: '{}', review: confirmed } });
+    lockedAs({ id: 7n, state: 'none' });
+    const { fetchImpl } = remote([{ orderId: ORDER, quoteId: 'Q-NEW' }]);
+    expect(await replaySmartsmtOrder(ORDER, OWNER, log, fetchImpl)).toMatchObject({ ok: true, outcome: 'saved' });
   });
 
   it('같은 견적번호가 이미 있으면 파일을 받지 않는다', async () => {

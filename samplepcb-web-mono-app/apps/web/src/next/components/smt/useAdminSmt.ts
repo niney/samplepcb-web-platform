@@ -17,6 +17,7 @@ import {
   AdminSmtLogiDetailResponse,
   AdminSmtPoBoardResponse,
   AdminSmtPoDetailResponse,
+  AdminSmtPullConflict,
   AdminSmtPullResponse,
   AdminSmtQueueListResponse,
   AdminSmtQuoteDetailResponse,
@@ -36,6 +37,8 @@ import {
   type AdminSmtPaymentTab,
   type AdminSmtLogiTab,
   type AdminSmtPoBoardTab,
+  type AdminSmtPullBodyType,
+  type AdminSmtPullResponseType,
   type AdminSmtQuoteDetailResponseType,
   type AdminSmtReviewBodyType,
   type AdminSmtWorkCheckBodyType,
@@ -50,7 +53,9 @@ import {
   type SmartsmtView,
   type SmtPartKind,
 } from '@sp/api-contract';
-import { apiGet, apiGetBlob, apiSend, apiSendForm } from '@sp/shared';
+import { ApiRequestError, apiGet, apiGetBlob, apiSend, apiSendForm } from '@sp/shared';
+import { confirmDialog } from '@/next/lib/dialog';
+import { smtAmount, smtDateTime } from './smt-format';
 
 // SMT 모듈 서버 상태 훅 — /api/admin/smt/* (docs/SMARTSMT_INTEGRATION.md §4.5). 계약은 @sp/api-contract
 // (smartsmt.ts 의 "관리자 화면" 절), 무효화는 ['admin','smt'] 접두 일괄(관례). 계약 패키지의 apiRoutes 에는 이
@@ -532,15 +537,34 @@ export function useAdminSmtLinkStatus() {
 /**
  * 견적서 가져오기 — 주문 번호로 SmartSMT 에서 당겨 와 저장한다(파일 없음). 실패는 ApiRequestError 로 던진다
  * (message = 서버가 준 문장, payload.error = SMARTSMT_PULL_ERRORS). 성공하면 목록·상세를 다시 부른다.
+ * 화면은 `pull` 을 부른다 — 담당자가 확정한 의뢰면 무엇이 풀리는지 보이며 묻고, 풀겠다고 한 **그 확정**만 푼다(§33.3). 묻는 사이 다시 확정했으면
+ * 서버가 받지 않으므로 다시 묻는다. 그만두면 null.
  */
 export function usePullSmtQuote() {
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (orderId: string) => apiSend('POST', `${base}/pull`, { orderId }, AdminSmtPullResponse),
+  const mutation = useMutation({
+    mutationFn: (body: AdminSmtPullBodyType) => apiSend('POST', `${base}/pull`, body, AdminSmtPullResponse),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: SMT_KEY });
     },
   });
+  const attempt = async (body: AdminSmtPullBodyType): Promise<AdminSmtPullResponseType['data'] | null> => {
+    try {
+      return (await mutation.mutateAsync(body)).data;
+    } catch (e) {
+      const confirmed = e instanceof ApiRequestError ? AdminSmtPullConflict.safeParse(e.body).data?.confirmed : undefined;
+      if (confirmed === undefined) throw e;
+      const again = body.replaceConfirmedAt !== undefined;
+      const ok = await confirmDialog({
+        title: again ? '그사이 다시 확정했습니다' : '확정한 견적이 있습니다',
+        message: `지금 확정: ${smtAmount(confirmed.total, confirmed.currency)} (${smtDateTime(confirmed.confirmedAt)})\n\nSmartSMT 의 지금 내용을 가져오면 이 확정이 풀려 고객에게 「검토 중」으로 보이고, 장바구니에 담아 둔 의뢰면 거기서도 빠집니다. 고객이 고치기만 하고 아직 견적을 요청하지 않은 내용일 수도 있습니다.\n\n확정을 풀고 가져올까요?`,
+        confirmLabel: '확정 풀고 가져오기',
+        tone: 'danger',
+      });
+      return ok ? await attempt({ ...body, replaceConfirmedAt: confirmed.confirmedAt }) : null;
+    }
+  };
+  return { pull: (orderId: string) => attempt({ orderId }), isPending: mutation.isPending };
 }
 
 /**

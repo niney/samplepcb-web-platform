@@ -11,6 +11,8 @@
 //      부품이 다르면 몇 줄이 다른지 알리고 [다시 만들기]로 가져온다. 아직 다시 고르지 않았으면 확인하라고만 하고, 부품이 같으면 알리지 않는다.
 //      담당자가 진행 건에서 바꾼 줄은 세지 않고, 다시 만들면 그것도 지워진다고 묻는다
 //   ⑤ 주문된 뒤 — 「발주·EQ」의 고객 요청 한 줄과 PCB 진행 건에 제작기간이 남는다. 가격을 정하라는 알림은 없다
+//   ⑥ 부품 견적을 받은 방식(버전 "21", §33.5) — 「부품 구매」 상세에 샘플 · 양산을 보이고, 생산 유형과 다르면 「주요 내용」에서부터 알린다(④ 의 견적)
+//   ⑦ 공정 목록이 비어 온 견적서 = 네 공정 모두(§33.4) — ④ 의 견적이 그렇다. 그 뒤의 확정 · 주문까지 빠지는 공정이 없다
 //
 // 실행: cd e2e && PORTAL_E2E=1 NODE_OPTIONS=--use-system-ca npx vitest run smt-quote-notices
 // ⚠ ⑤ 가 고객의 장바구니를 쓴다 — 장바구니를 쓰는 다른 스펙(smt-order-flow · smt-lifecycle-combos …)과 다른 프로세스에서 동시에 돌리면 교착이 난다.
@@ -61,16 +63,25 @@ interface Shape {
   customer: 'none' | 'some' | 'all';
   /** 사지 않는 줄을 더 싣는다 — 미실장 하나 · 부품 검색에서 뺀 PCB 행 하나. */
   extras?: boolean;
+  /** 부품 견적을 받은 방식 · 고객이 고른 생산 유형 — 주면 버전 "21" 견적서다. */
+  quotedAs?: { mode: 'sample' | 'mass'; orderType: 'sample' | 'mass' };
+  /** 공정 목록을 비워 보낸다 — 네 공정 모두라는 뜻이다. */
+  allProcesses?: boolean;
 }
 
 /** 여정의 BOM 견적(seedServiceBomQuote)이 고른 부품 — SmartSMT 는 그 견적의 줄로 견적서를 만든다. */
 const MPNS = [`E2E-R-${TAG}-NOTICE`, `E2E-C-${TAG}-NOTICE`] as const;
 
 /** 버전 "20" 견적서 — 부품 두 줄(여정의 BOM 견적과 같은 차례 · 자리 · 부품). */
-const v20 = ({ sets, partSets, lead, customer, extras = false }: Shape) => (envelope: Envelope): void => {
-  envelope.envelope_version = '20';
+const v20 = ({ sets, partSets, lead, customer, extras = false, quotedAs, allProcesses = false }: Shape) => (envelope: Envelope): void => {
+  envelope.envelope_version = quotedAs === undefined ? '20' : '21';
   Object.assign(envelope.header, { pcb_lead_time: lead, parts_supply: 'TURNKEY', cut_tape_types: null });
   envelope.header.quantities = { ...envelope.header.quantities, make_set_qty: sets, total_set_qty: sets };
+  if (quotedAs !== undefined) {
+    envelope.header.parts_procurement_mode = quotedAs.mode;
+    envelope.header.quantities.order_type = quotedAs.orderType;
+  }
+  if (allProcesses) envelope.header.processes = [];
   envelope.quote.quantity = sets;
   const lines: { row_idx: number; refs: string[]; supply: string; amount: number | null; [key: string]: unknown }[] = MPNS.map((mpn, index) => {
     const mine = !(customer === 'all' || (customer === 'some' && index === 1));
@@ -161,7 +172,7 @@ describe.skipIf(!RUN)('견적서의 값을 놓치지 않게 알린다', () => {
   });
 
   test('① 급행 제작기간 — 견적 상세와 PCB 진행 건이 표준 가격임을 알린다', async () => {
-    await receiveSmtQuote(journey, v20({ sets: 5, partSets: 5, lead: { days: 3, urgent: true }, customer: 'some', extras: true }));
+    await receiveSmtQuote(journey, v20({ sets: 5, partSets: 5, lead: { days: 3, urgent: true }, customer: 'some', extras: true, quotedAs: { mode: 'sample', orderType: 'sample' } }));
     await openQuote();
     expect(await textOf('smt-request-pcb_lead_time')).toBe('PCB 제작기간 3일 급행');
     expect(await textOf('smt-pcb-lead')).toBe('제작기간 3일 · 급행');
@@ -202,7 +213,11 @@ describe.skipIf(!RUN)('견적서의 값을 놓치지 않게 알린다', () => {
     await session.page.getByTestId('smt-parts-card-open').click();
     expect(await textOf('smt-parts-card-detail')).toContain('부품 줄 4종 · 4개 = 구매 1종 · 1개 + 사급 1종 · 1개 + NC 1종 · 2개(구매 안 함) + 검색 제외 1줄');
     expect(await textOf('smt-parts-turnkey')).toBe('1종 · 1개');
+    // ⑥ 부품 견적을 받은 방식 — 생산 유형과 같으면 적어 두기만 한다.
+    expect(await textOf('smt-parts-quoted-as-basis')).toBe('견적 방식 샘플');
+    expect(await countOf('smt-parts-quoted-as-notice')).toBe(0);
     await session.page.keyboard.press('Escape');
+    expect(await countOf('smt-parts-quoted-as')).toBe(0);
   });
 
   test('③ 표준 제작기간 · 부품은 모두 고객이 보냄 — 날짜만 보이고, 검토서는 「사급」이다', async () => {
@@ -231,7 +246,7 @@ describe.skipIf(!RUN)('견적서의 값을 놓치지 않게 알린다', () => {
   test('④ 부품이 다른 세트 수로 계산돼 온 견적 — SmartSMT 가 다시 고르기 전에 복제했을 때만 알리고, 다시 고른 뒤에는 [다시 만들기]로 가져온다', async () => {
     const prisma = getPrisma();
     const earlier = journey.quoteRowId;
-    await receiveSmtQuote(journey, v20({ sets: 100, partSets: 5, lead: { days: 3, urgent: true }, customer: 'none' }));
+    await receiveSmtQuote(journey, v20({ sets: 100, partSets: 5, lead: { days: 3, urgent: true }, customer: 'none', quotedAs: { mode: 'sample', orderType: 'mass' }, allProcesses: true }));
     // 진행 건은 견적의 세트 수로 만들어진다(§29) — 그래서 막는 띠는 없다. 원본(SmartSMT 의 BOM 견적)은 아직 5세트다.
     const mine = (await prisma.spBomQuote.findUnique({ where: { id: journey.cloneId ?? 0n }, select: { setQty: true } })) as { setQty: number };
     expect(mine.setQty).toBe(100);
@@ -241,6 +256,22 @@ describe.skipIf(!RUN)('견적서의 값을 놓치지 않게 알린다', () => {
     expect(await textOf('smt-panel-old-parts')).toBe(`${maybe} — 스마트 BOM 진행 건에서 부품과 금액을 확인해 주세요.`);
     expect(await textOf('smt-part-old')).toBe('부품 확인 필요');
     expect(await countOf('smt-panel-set-mismatch')).toBe(0);
+    // ⑥ 생산은 양산인데 부품은 샘플 방식으로 견적했다.
+    expect(await textOf('smt-parts-quoted-as')).toBe('샘플 방식 견적');
+    await session.page.getByTestId('smt-parts-card-open').click();
+    expect(await textOf('smt-parts-quoted-as-notice')).toContain('생산 유형은 양산인데 부품은 샘플 방식으로 견적했습니다');
+    expect(await textOf('smt-parts-quoted-as-basis')).toBe('견적 방식 샘플');
+    await snap(session.page, 'smt-notice-quoted-as');
+    await session.page.keyboard.press('Escape');
+    // ⑦ 공정 목록이 비어 왔다 — 네 공정을 모두 시킨 것이다.
+    expect((await prisma.spSmtQuote.findUnique({ where: { id: journey.quoteRowId }, select: { processes: true } })) as { processes: unknown }).toEqual({ processes: null });
+    expect(await textOf('smt-request-supply')).toContain('전체 · 도급');
+    expect(await textOf('smt-request-assembly')).not.toContain('조립을 시키지 않음');
+    await session.page.getByTestId('smt-stencil-open').click();
+    expect(await textOf('smt-stencil-detail')).not.toContain('시키지 않았습니다');
+    await session.page.keyboard.press('Escape');
+    const [ordered] = await reportSections(['summary']);
+    expect(ordered).toContain('전부 (PCB + 부품 + 메탈마스크 + SMT)');
     // 이력에서 지난 견적을 볼 때는 말하지 않는다 — 진행 건은 지금 견적의 것이다.
     await openQuote(earlier);
     expect(await countOf('smt-panel-old-parts')).toBe(0);

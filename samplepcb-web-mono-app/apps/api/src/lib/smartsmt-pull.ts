@@ -1,6 +1,6 @@
 import type { FastifyBaseLogger } from 'fastify';
-import { SMT_ORDER_LOCKED, SMT_ORDER_LOCKED_MESSAGE, SmartsmtEnvelope } from '@sp/api-contract';
-import type { SmartsmtPullError } from '@sp/api-contract';
+import { SMT_ORDER_LOCKED, SMT_ORDER_LOCKED_MESSAGE, SmartsmtEnvelope, smartsmtPartsQtyMismatch } from '@sp/api-contract';
+import type { AdminSmtPullConfirmedType, SmartsmtPullError } from '@sp/api-contract';
 import {
   SMARTSMT_MAX_ENVELOPE_BYTES,
   checkSmartsmtFiles,
@@ -18,6 +18,9 @@ import { SMARTSMT_PEER, SMARTSMT_SELF, signSmartsmtToken, smartsmtSecret } from 
 // 전송(SmartSMT → 우리)을 놓쳤을 때의 보완 수단이다. 견적서만 오고 파일은 오지 않으며(로컬 개발기는 가져온 뒤 되받을 환경에서 채운다 — §13.17),
 // SmartSMT 의 보관 기간(24시간)이 지나면 가져올 수 없다.
 //
+// ⚠ 오는 것은 고객이 **마지막으로 요청한** 견적서가 아니라 SmartSMT 에 **지금 있는 내용**이다 — 고치기만 하고 요청하지 않은 것, 수량을 바꿔 다시 계산하는
+// 중인 것도 그대로 온다. 그래서 다시 계산하는 중이면 받지 않고(§33.2), 담당자가 확정한 의뢰면 **그 확정을** 풀겠다고 할 때만 받는다(§33.3).
+//
 // SmartSMT 의 답(원문 문서 「API 요청 주소 0.1」): 200 견적서 / 403 키 불일치 / 404 주문 없음·만료 /
 // 409 NO_INPUTS(담당자 계산 전) · NOT_PUBLISHABLE(확정 전) / 503 서버 키 미설정. 실패 본문은 {"detail":{"reason","message"}}.
 
@@ -25,13 +28,17 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 
 export type SmartsmtPullResult =
   | { ok: true; quoteId: string; orderId: string; duplicate: boolean }
-  | { ok: false; status: 404 | 409 | 502 | 503; error: SmartsmtPullError; message: string };
+  /** confirmed — 가져오면 풀리는 확정(QUOTE_CONFIRMED 일 때만). */
+  | { ok: false; status: 404 | 409 | 502 | 503; error: SmartsmtPullError; message: string; confirmed?: AdminSmtPullConfirmedType };
 
 const fail = (
   status: 404 | 409 | 502 | 503,
   error: SmartsmtPullError,
   message: string,
-): SmartsmtPullResult => ({ ok: false, status, error, message });
+  confirmed?: AdminSmtPullConfirmedType,
+): SmartsmtPullResult => ({ ok: false, status, error, message, ...(confirmed === undefined ? {} : { confirmed }) });
+
+const setsText = (sets: number | null): string => (sets === null ? '다른 세트 수' : `${String(sets)}세트`);
 
 /** 설정된 SmartSMT 주소(끝의 / 제거). 없거나 http(s) 주소가 아니면 null. */
 export function smartsmtBaseUrl(env: NodeJS.ProcessEnv = process.env): string | null {
@@ -60,12 +67,12 @@ function peerReason(text: string): string | null {
  * 주문 번호로 견적서를 가져와 저장한다. 이미 갖고 있는 견적이면 저장하지 않고 duplicate 로 답한다.
  * SmartSMT 는 읽을 때마다 견적번호를 새로 만들므로(docs §8) 번호가 달라도 **그 주문의 마지막 견적과 내용이 같으면**
  * 이미 가진 견적으로 본다 — 그때 돌려주는 quoteId 는 우리가 보관한 번호다.
- * `fetchImpl` 은 테스트용 — 기본은 전역 fetch.
+ * `replaceConfirmedAt` 은 담당자가 풀겠다고 한 확정의 시각이다 — 지금 확정이 그것이 아니면(묻는 사이 다시 확정했다) 다시 묻는다. `fetchImpl` 은 테스트용이다.
  */
 export async function pullSmartsmtQuote(
   orderId: string,
   log: FastifyBaseLogger,
-  fetchImpl: typeof fetch = fetch,
+  { replaceConfirmedAt = null, fetchImpl = fetch }: { replaceConfirmedAt?: Date | null; fetchImpl?: typeof fetch } = {},
 ): Promise<SmartsmtPullResult> {
   const baseUrl = smartsmtBaseUrl();
   const secret = smartsmtSecret();
@@ -142,6 +149,15 @@ export async function pullSmartsmtQuote(
   const sameAs = await findSmartsmtSameContent(orderId, json);
   if (sameAs !== null) return { ok: true, quoteId: sameAs, orderId: summary.orderId, duplicate: true };
 
+  const mismatch = smartsmtPartsQtyMismatch(parsed.data);
+  if (mismatch !== null) {
+    return fail(
+      409,
+      'SMARTSMT_RECALCULATING',
+      `SmartSMT 가 부품을 다시 계산하는 중입니다 — 부품 금액이 아직 ${setsText(mismatch.source)} 기준입니다(견적은 ${setsText(mismatch.assembled)}). 잠시 뒤 다시 가져와 주세요`,
+    );
+  }
+
   // 파일은 오지 않는다 — 견적서의 파일 목록은 전부 missing 으로 적힌다.
   const files = checkSmartsmtFiles(summary.manifest, []);
   const saved = await saveSmartsmtQuote(
@@ -151,6 +167,7 @@ export async function pullSmartsmtQuote(
       source: 'pull',
       files: [],
       fileChecks: files.ok ? files.files : [],
+      knownConfirm: { confirmedAt: replaceConfirmedAt },
       receivedAt: new Date(),
     },
     log,
@@ -162,6 +179,12 @@ export async function pullSmartsmtQuote(
   }
   if (saved.reason === 'duplicate') return { ok: true, ...ids, duplicate: true };
   if (saved.reason === 'order_locked') return fail(409, SMT_ORDER_LOCKED, SMT_ORDER_LOCKED_MESSAGE);
+  if (saved.reason === 'confirm_changed') {
+    return fail(409, 'QUOTE_CONFIRMED', '담당자가 확정한 견적이 있습니다 — SmartSMT 의 지금 내용을 가져오면 확정이 풀립니다', {
+      ...saved.confirmed,
+      confirmedAt: saved.confirmed.confirmedAt.toISOString(),
+    });
+  }
   // 파일이 없으므로 파일 저장 실패는 일어나지 않는다 — 타입을 닫기 위한 자리.
   return fail(502, 'SMARTSMT_BAD_RESPONSE', saved.message);
 }

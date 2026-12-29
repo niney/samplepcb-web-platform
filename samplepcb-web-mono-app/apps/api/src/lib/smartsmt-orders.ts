@@ -4,6 +4,7 @@ import type { SmartsmtPartsCaseType, SmartsmtPcbSpecEditType } from '@sp/api-con
 import { PARTNER_SUPPLIER_LABEL, SAMPLEPCB_SUPPLIER } from './parts-facts';
 import { prisma } from './prisma';
 import { SMARTSMT_FILE_REF_TYPE } from './smartsmt';
+import { smtConfirmedAtOf } from './smartsmt-confirm';
 import { loadSmtPartsOfCase } from './smartsmt-part-selections';
 import { loadSmtPcbSpecEdits } from './smartsmt-pcb-spec';
 import { loadSmtShopLinks, smtCurrentQuoteOf, smtOrderBlockReason, smtShopLinkOf } from './smartsmt-shop-order';
@@ -39,10 +40,6 @@ const ORDER_REQUEST_SELECT = {
   orderRequestedConfirmedAt: true,
 } satisfies Prisma.SpSmtOrderSelect;
 export type SmtOrderRequestRef = Prisma.SpSmtOrderGetPayload<{ select: typeof ORDER_REQUEST_SELECT }>;
-
-/** 확정의 시각 — 확정한 때(옛 행은 마지막으로 고친 때). 읽기 주소의 confirmed_at 이 이 값이다. */
-export const smtConfirmedAtOf = (review: { confirmedAt: Date | null; updatedAt: Date }): Date =>
-  review.confirmedAt ?? review.updatedAt;
 
 /**
  * 고객의 주문 요청이 **지금 확정**에 대한 것인가(§14.3) — 그렇다면 받은 시각, 아니면 null.

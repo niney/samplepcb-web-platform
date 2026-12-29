@@ -5,6 +5,7 @@ import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod
 import { Prisma } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetSmartsmtReceiveLogLimit } from '../lib/smartsmt';
+import { noteSmtConfirmTold, resetSmtConfirmTold } from '../lib/smartsmt-confirm';
 import { buildSampleEnvelope, buildSampleMultipart, sampleFiles } from '../lib/smartsmt-sample';
 import type { SmartsmtSampleFile } from '../lib/smartsmt-sample';
 import { SMARTSMT_PEER, SMARTSMT_SELF, signSmartsmtToken } from '../lib/smartsmt-token';
@@ -12,13 +13,14 @@ import { smartsmtInboundRoutes } from './smartsmt-inbound';
 
 const { db, tx, upload, remove, ordered, change, release } = vi.hoisted(() => {
   const txMock = {
-    spSmtOrder: { upsert: vi.fn(), update: vi.fn() },
+    spSmtOrder: { findUnique: vi.fn(), upsert: vi.fn(), update: vi.fn() },
     spSmtQuote: { create: vi.fn() },
     spFile: { create: vi.fn() },
   };
   return {
     tx: txMock,
     db: {
+      spSmtOrder: { findUnique: vi.fn() },
       spSmtQuote: { findUnique: vi.fn() },
       spSmtReceiveLog: { create: vi.fn() },
       $transaction: vi.fn(),
@@ -45,6 +47,18 @@ const lockedAs = (order: Record<string, unknown> | null): void => {
     value: (await db.$transaction((client: typeof tx) => work(client, order))) as unknown,
   }));
 };
+/** 그 의뢰의 지금 확정 — 파일을 올리기 전(early)과 의뢰를 잠근 뒤(locked). */
+const confirmedAs = (early: Date | null, locked: Date | null = early): void => {
+  const order = (confirmedAt: Date | null) => ({
+    latestQuote: {
+      quoteId: 'Q-KEPT',
+      currency: 'KRW',
+      review: confirmedAt === null ? null : { status: 'confirmed', total: new Prisma.Decimal(849_327), confirmedAt, updatedAt: confirmedAt },
+    },
+  });
+  db.spSmtOrder.findUnique.mockResolvedValue(order(early));
+  tx.spSmtOrder.findUnique.mockResolvedValue(order(locked));
+};
 const CARTED = { id: 7n, orderId: '123456789abc', ctId: 501, orderedQuoteId: 70n, latestQuoteId: 70n, bucket: null };
 
 beforeAll(async () => {
@@ -60,7 +74,9 @@ beforeEach(() => {
   vi.stubEnv('SMARTSMT_SHARED_SECRET', SECRET);
   vi.stubEnv('JWT_SECRET', JWT_SECRET);
   resetSmartsmtReceiveLogLimit();
+  resetSmtConfirmTold();
   db.spSmtQuote.findUnique.mockResolvedValue(null);
+  confirmedAs(null);
   ordered.mockResolvedValue(false);
   lockedAs(null);
   release.mockResolvedValue(true);
@@ -90,6 +106,8 @@ const send = (options: {
   files?: readonly SmartsmtSampleFile[];
   ids?: { quoteId?: string; orderId?: string };
   state?: string;
+  /** 보낸 창이 본 확정 — 실은 글자 그대로. */
+  confirmed?: string;
 } = {}) => {
   const files = options.files ?? sampleFiles();
   const envelope = options.envelope === undefined ? buildSampleEnvelope({ files: sampleFiles() }) : options.envelope;
@@ -97,7 +115,10 @@ const send = (options: {
     envelope,
     files,
     options.ids ?? { quoteId: 'Q-123456-123456-123abc', orderId: '123456789abc' },
-    options.state === undefined ? {} : { state: options.state },
+    {
+      ...(options.state === undefined ? {} : { state: options.state }),
+      ...(options.confirmed === undefined ? {} : { confirmed: options.confirmed }),
+    },
   );
   const token = options.token === undefined ? validToken() : options.token;
   return app.inject({
@@ -413,6 +434,100 @@ describe('SmartSMT 견적서 수신 — 거절', () => {
     expect(res.json()).toMatchObject({ data: { duplicate: true } });
   });
 
+  describe('담당자가 확정한 의뢰 — 지금 확정을 보고 보낸 견적만 받는다 (§33.1)', () => {
+    const CONFIRMED_AT = new Date('2026-12-28T05:49:32.456Z');
+    const EARLIER = new Date('2026-12-28T05:48:14.123Z');
+    const seen = (confirmedAt: Date, quoteId = 'Q-KEPT'): string => JSON.stringify({ quote_id: quoteId, confirmed_at: confirmedAt.toISOString() });
+    const refused = (res: Awaited<ReturnType<typeof send>>, message: string): void => {
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({ detail: { reason: 'CONFIRM_CHANGED', message: expect.stringContaining(message) as string } });
+      expect(tx.spSmtOrder.upsert).not.toHaveBeenCalled();
+      expect(tx.spSmtQuote.create).not.toHaveBeenCalled();
+      expect(release).not.toHaveBeenCalled();
+      expect(lastLog()).toMatchObject({ result: 'rejected', reason: 'CONFIRM_CHANGED', httpStatus: 409, orderId: '123456789abc', quoteId: 'Q-123456-123456-123abc' });
+    };
+    beforeEach(() => {
+      lockedAs({ ...CARTED, state: 'cart' });
+      confirmedAs(CONFIRMED_AT);
+    });
+
+    it('보내기 직전에 지금 확정을 읽어 갔으면 받는다 — 고객이 확정 견적을 보고 다시 요청한 것이다', async () => {
+      noteSmtConfirmTold('123456789abc', CONFIRMED_AT);
+      expect((await send()).statusCode).toBe(200);
+      expect(tx.spSmtQuote.create).toHaveBeenCalledOnce();
+      expect(release).toHaveBeenCalledOnce();
+    });
+
+    it('읽어 간 기록이 없으면(SmartSMT 가 읽지 못하고 보냈다) 받지 않는다 — 파일도 올리지 않는다', async () => {
+      refused(await send(), '보내기 직전에 의뢰를 다시 읽고');
+      expect(upload).not.toHaveBeenCalled();
+      // 읽어 간 지 오래됐거나 다른 의뢰를 읽어 간 것도 같다.
+      noteSmtConfirmTold('123456789abc', CONFIRMED_AT, Date.now() - 31_000);
+      noteSmtConfirmTold('other', CONFIRMED_AT);
+      refused(await send(), '보내기 직전에 의뢰를 다시 읽고');
+    });
+
+    it('읽어 간 뒤에 확정했거나 다시 확정했으면 받지 않는다', async () => {
+      for (const told of [null, EARLIER]) {
+        noteSmtConfirmTold('123456789abc', told);
+        refused(await send(), '확정 견적이 바뀌었습니다');
+        expect(upload).not.toHaveBeenCalled();
+      }
+    });
+
+    it('견적이 온 뒤에 다른 창이 읽어 간 것으로는 받지 않는다 — 받는 사이 다시 확정했다', async () => {
+      noteSmtConfirmTold('123456789abc', EARLIER);
+      // 이미 받은 견적인지 보는 자리 — 요청이 온 뒤다.
+      db.spSmtQuote.findUnique.mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        noteSmtConfirmTold('123456789abc', CONFIRMED_AT);
+        return null;
+      });
+      refused(await send(), '확정 견적이 바뀌었습니다');
+    });
+
+    it('본 확정(confirmed)이 함께 왔으면 그것으로 가린다 — 같으면 읽어 간 기록이 없어도 받는다', async () => {
+      expect((await send({ confirmed: seen(CONFIRMED_AT) })).statusCode).toBe(200);
+      expect(lastLog()).toMatchObject({ result: 'accepted', message: null });
+    });
+
+    it('본 확정이 지금 확정과 다르면, 다른 창이 방금 지금 확정을 읽어 갔어도 받지 않는다', async () => {
+      for (const confirmed of [seen(EARLIER), seen(CONFIRMED_AT, 'Q-OTHER'), 'null']) {
+        noteSmtConfirmTold('123456789abc', CONFIRMED_AT);
+        refused(await send({ confirmed }), '확정 견적이 바뀌었습니다');
+        expect(upload).not.toHaveBeenCalled();
+      }
+    });
+
+    it('본 확정을 읽을 수 없으면 오지 않은 것으로 본다 — 읽어 간 기록으로 가리고, 이름을 수신 기록에 남긴다', async () => {
+      refused(await send({ confirmed: '{}' }), '보내기 직전에 의뢰를 다시 읽고');
+      noteSmtConfirmTold('123456789abc', CONFIRMED_AT);
+      expect((await send({ confirmed: '{}' })).statusCode).toBe(200);
+      expect(lastLog()).toMatchObject({ result: 'accepted', message: '읽지 않은 파트: confirmed' });
+    });
+
+    it('파일을 올리는 사이 확정했으면 받지 않고 올린 파일을 되돌린다 — 저장할 때 의뢰를 잠그고 다시 본다', async () => {
+      noteSmtConfirmTold('123456789abc', null);
+      confirmedAs(null, CONFIRMED_AT);
+      refused(await send(), '확정 견적이 바뀌었습니다');
+      expect(upload).toHaveBeenCalledTimes(3);
+      expect(remove).toHaveBeenCalledTimes(3);
+    });
+
+    it('파일을 올리는 사이 담당자가 확정을 풀었으면 받는다', async () => {
+      noteSmtConfirmTold('123456789abc', CONFIRMED_AT);
+      confirmedAs(CONFIRMED_AT, null);
+      expect((await send()).statusCode).toBe(200);
+    });
+
+    it('이미 주문된 의뢰면 그 사유가 먼저다 — 이미 받은 견적은 받은 것으로 답한다', async () => {
+      ordered.mockResolvedValue(true);
+      expect(reasonOf(await send())).toBe('ORDER_LOCKED');
+      db.spSmtQuote.findUnique.mockResolvedValue({ id: 70n });
+      expect((await send()).json()).toMatchObject({ data: { duplicate: true } });
+    });
+  });
+
   it('이미 있는 의뢰의 새 견적 — 담아 둔 카트 줄을 같은 트랜잭션에서 빼고, 전에 담았던 견적의 표시를 지운다', async () => {
     // 담김 · 주문 취소 · 장바구니에서 뺌 — 카트 줄을 실제로 뺄지는 releaseSmtCart 가 상태로 가른다.
     for (const state of ['cart', 'canceled', 'none']) {
@@ -471,6 +586,17 @@ describe('SmartSMT 견적서 수신 — 작업 상태(state) · 의뢰 이름', 
     // 작업 상태는 파일이 아니다 — 파일서버에 올리지 않고 '읽지 않은 파트'로도 적지 않는다.
     expect(upload).toHaveBeenCalledTimes(3);
     expect(lastLog()).toMatchObject({ result: 'accepted', message: null });
+  });
+
+  it('본 확정(confirmed)이 함께 와도 파일로 치지 않는다 — 확정 전 의뢰는 무엇을 봤든 받는다', async () => {
+    expect((await send({ confirmed: 'null' })).statusCode).toBe(200);
+    expect((await send({ confirmed: '{"quote_id":"Q-1","confirmed_at":"2026-12-28T05:49:32.456Z"}' })).statusCode).toBe(200);
+    expect(lastLog()).toMatchObject({ result: 'accepted', message: null });
+    // 파일로 실어 오면 읽지 않는다 — 고객의 제조 파일에 섞지 않고 이름만 남긴다.
+    const files = [...sampleFiles(), { part: 'confirmed', filename: 'blob', mimetype: 'application/json', buffer: Buffer.from('null') }];
+    expect((await send({ files })).statusCode).toBe(200);
+    expect(tx.spFile.create.mock.calls.map((call) => (call[0] as { data: { slot: string } }).data.slot)).not.toContain('confirmed');
+    expect(lastLog()).toMatchObject({ result: 'accepted', message: '읽지 않은 파트: confirmed' });
   });
 
   it('작업 상태가 오지 않으면 null 로 둔다', async () => {

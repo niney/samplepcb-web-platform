@@ -21,7 +21,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { API_URL, RUN, api, apiDir, cleanupSmtPartCases, closeBrowser, confirmSmtBomPart, disconnectPrisma, getPrisma, gotoApp, newSession, priceSmtPcbPart, requireCustomerCreds, signJwt, smtPartRefs, snap, type E2eSession } from '../helpers';
+import { API_URL, RUN, api, apiDir, askSmtOrder, cleanupSmtPartCases, closeBrowser, confirmSmtBomPart, disconnectPrisma, getPrisma, gotoApp, newSession, priceSmtPcbPart, requireCustomerCreds, signJwt, smtPartRefs, snap, type E2eSession } from '../helpers';
 import { buildSampleEnvelope, buildSampleMultipart, sampleFiles } from '../../apps/api/src/lib/smartsmt-sample';
 import { SMARTSMT_PEER, SMARTSMT_SELF, signSmartsmtToken } from '../../apps/api/src/lib/smartsmt-token';
 
@@ -179,6 +179,8 @@ describe.skipIf(!RUN)('부품이 다른 세트 수로 계산돼 온 견적서', 
       detail: { items_total_krw: amount, management_fee_krw: 0, shipping_fee_krw: 0, lines, ...(sets === partSets ? {} : { qty_mismatch: { assembled_qty: sets, source_qty: partSets } }) },
     });
     const { boundary, body } = buildSampleMultipart(envelope as unknown as Record<string, unknown>, files, { quoteId, orderId: ORDER });
+    // SmartSMT 처럼 보내기 직전에 의뢰를 읽는다 — 확정한 의뢰의 새 견적은 그래야 받는다(§33.1).
+    await askSmtOrder(secret, ORDER, owner);
     const sent = await fetch(`${API_URL}/api/smartsmt/quotes`, {
       method: 'POST',
       headers: { authorization: `Bearer ${signSmartsmtToken(secret, { iss: SMARTSMT_PEER, aud: SMARTSMT_SELF })}`, 'content-type': `multipart/form-data; boundary=${boundary}` },

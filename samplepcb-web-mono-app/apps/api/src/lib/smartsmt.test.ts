@@ -200,6 +200,9 @@ describe('SmartSMT 견적서 — 의뢰 이름 · 공정', () => {
     const envelope = buildSampleEnvelope() as { header: Record<string, unknown> };
     envelope.header.processes = ['smt', 3, '', null];
     expect(summarize(envelope).processes).toEqual(['smt']);
+    // 빈 목록도 네 공정 모두다(SmartSMT 회신 12-27, §33.4) — 그대로 저장하면 시킨 것이 없는 의뢰가 된다.
+    envelope.header.processes = [];
+    expect(summarize(envelope).processes).toBeNull();
   });
 });
 

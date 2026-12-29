@@ -199,7 +199,7 @@ interface PullNotice {
   /** 동봉 파일을 되받을 환경에서 채운 결과 한 줄(로컬 개발기에서만, §13.17). */
   fileNote: string | null;
 }
-const pull = usePullSmtQuote();
+const { pull } = usePullSmtQuote();
 const pullNotice = ref<PullNotice | null>(null);
 
 async function openPull(): Promise<void> {
@@ -207,11 +207,11 @@ async function openPull(): Promise<void> {
   const values = await promptDialog({
     title: '견적서 가져오기',
     description:
-      'SmartSMT 에서 주문 번호로 그 주문의 견적서를 가져옵니다. 동봉 파일은 오지 않고, SmartSMT 보관 기간(24시간)이 지난 주문은 가져올 수 없습니다.',
+      'SmartSMT 에서 주문 번호로 그 주문의 견적서를 가져옵니다. 고객이 마지막으로 요청한 것이 아니라 SmartSMT 에 지금 있는 내용이라, 고치는 중인 것일 수 있습니다. 동봉 파일은 오지 않고, SmartSMT 보관 기간(24시간)이 지난 주문은 가져올 수 없습니다.',
     fields: [{ name: 'orderId', label: '주문 번호', required: true, maxlength: 100, placeholder: 'SmartSMT 주문 번호' }],
     confirmLabel: '가져오기',
     submit: async (input) => {
-      pulled.value = (await pull.mutateAsync(input.orderId ?? '')).data;
+      pulled.value = await pull(input.orderId ?? '');
     },
     errorFallback: '견적서를 가져오지 못했습니다.',
   });

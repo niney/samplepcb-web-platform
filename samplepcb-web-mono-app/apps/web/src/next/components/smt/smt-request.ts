@@ -8,6 +8,7 @@ import {
   SMARTSMT_STRATEGY_LABELS,
   smartsmtLabel,
   smartsmtPcbLeadTime,
+  smartsmtProcessesOf,
   type SmartsmtPcbLeadTime,
 } from '@sp/api-contract';
 import { asArray, asNumber, asRecord, asText, isRecord, valueText } from './smt-envelope';
@@ -125,9 +126,9 @@ const readQuantity = (header: Readonly<Record<string, unknown>>, fallback: numbe
 };
 
 /** 조립 조건 — 조립을 시키지 않은 의뢰는 실장 면 · 리플로우가 와도 뜻이 없다. 공정 목록이 없으면 전부 시킨 것이다. */
-const readAssembly = (header: Readonly<Record<string, unknown>>): SmtRequestFact => {
-  const processes = header.processes;
-  const assembled = !Array.isArray(processes) || processes.includes('smt');
+const readAssembly = (envelope: Readonly<Record<string, unknown>>): SmtRequestFact => {
+  const header = asRecord(envelope.header);
+  const assembled = smartsmtProcessesOf(envelope)?.includes('smt') ?? true;
   return fact(
     'assembly',
     '조립 조건',
@@ -173,7 +174,7 @@ export function readSmtRequest(envelope: Readonly<Record<string, unknown>>, quan
       codeText(SMARTSMT_PARTS_FORM_LABELS, preorder.parts_form) ?? '미지정',
       cutTapes === null ? null : `컷테이프 ${String(cutTapes)}종`,
     ),
-    assembly: readAssembly(header),
+    assembly: readAssembly(envelope),
     options: [
       ...(pcbLeadTime === null ? [] : [fact('pcb_lead_time', 'PCB 제작기간', `${String(pcbLeadTime.days)}일`)]),
       // 신규 · 변경이 보통이다 — 재주문일 때만 띄운다.

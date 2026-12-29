@@ -9,6 +9,7 @@ import type * as G5Db from '../lib/g5-db';
 import { listSmtOrdersOf, loadSmtOrderForCart, loadSmtOrderOf, requestSmtOrder } from '../lib/smartsmt-orders';
 import type * as SmartsmtOrders from '../lib/smartsmt-orders';
 import type { SmtOrderDetail, SmtOrderRow } from '../lib/smartsmt-orders';
+import { recentSmtConfirmTold, resetSmtConfirmTold } from '../lib/smartsmt-confirm';
 import { loadSmtCarts, loadSmtShopLinks, orderSmtOrder } from '../lib/smartsmt-shop-order';
 import type * as SmartsmtShopOrder from '../lib/smartsmt-shop-order';
 import { smtQuoteMatchesTracks } from '../lib/smartsmt-pricing';
@@ -99,6 +100,7 @@ beforeEach(() => {
   load.mockResolvedValue(null);
   loadForCart.mockResolvedValue(null);
   requestOrder.mockResolvedValue({ ok: false, error: 'NOT_FOUND' });
+  resetSmtConfirmTold();
   shopLinks.mockResolvedValue(new Map());
   selectRows.mockResolvedValue(undefined);
   // 장바구니 맡기(§29.10)는 lib/g5-db-cart-lock.test.ts 가 본다 — 기본은 바로 맡는다.
@@ -111,8 +113,8 @@ afterAll(async () => {
 });
 
 /** SmartSMT 서버처럼 부른다 — 기본은 올바른 토큰(iss=smartsmt, aud=samplepcb). */
-const peer = (url: string, token: string | null = signSmartsmtToken(SECRET, { iss: SMARTSMT_PEER, aud: SMARTSMT_SELF })) =>
-  app.inject({ method: 'GET', url: `/api${url}`, headers: token === null ? {} : { authorization: `Bearer ${token}` } });
+const peer = (url: string, token: string | null = signSmartsmtToken(SECRET, { iss: SMARTSMT_PEER, aud: SMARTSMT_SELF }), headers: Record<string, string> = {}) =>
+  app.inject({ method: 'GET', url: `/api${url}`, headers: token === null ? {} : { authorization: `Bearer ${token}`, ...headers } });
 const reasonOf = (res: { json: () => unknown }): unknown => (res.json() as { detail?: { reason?: unknown } }).detail?.reason;
 const shopLink = (ctId: number, state: SmtShopLink['state']): [number, SmtShopLink] => [
   ctId,
@@ -283,6 +285,25 @@ describe('SmartSMT 의뢰 읽기 — 한 건 · 파일', () => {
       order_requested_at: null,
       order_state: 'NONE',
     });
+  });
+
+  it('알려 준 확정을 적어 둔다 — 곧 올 견적이 그것을 알고 보낸 것인지 수신이 가린다(§33.1)', async () => {
+    const confirmedAt = new Date('2026-12-28T05:49:32.456Z');
+    // 내주지 않은 의뢰(없음 · 남의 것 · 인증 실패)와 목록은 알려 준 것이 아니다.
+    await peer('/smartsmt/orders/a49af3b5fa9f?owner=someone-else');
+    list.mockResolvedValue({ total: 1, items: [row({ confirmed: true })] });
+    await peer('/smartsmt/orders?owner=hong123');
+    load.mockResolvedValue(detail({ row: row({ confirmed: true }), confirmedAt }));
+    await peer('/smartsmt/orders/a49af3b5fa9f?owner=hong123', null);
+    // 우리 되받기 도구도 같은 주소를 읽지만 견적을 보내려는 것이 아니다.
+    expect((await peer('/smartsmt/orders/a49af3b5fa9f?owner=hong123', undefined, { 'x-samplepcb-replay': '1' })).statusCode).toBe(200);
+    expect(recentSmtConfirmTold('a49af3b5fa9f')).toBeNull();
+
+    await peer('/smartsmt/orders/a49af3b5fa9f?owner=hong123');
+    expect(recentSmtConfirmTold('a49af3b5fa9f')).toEqual({ confirmedAt });
+    load.mockResolvedValue(detail());
+    await peer('/smartsmt/orders/a49af3b5fa9f?owner=hong123');
+    expect(recentSmtConfirmTold('a49af3b5fa9f')).toEqual({ confirmedAt: null });
   });
 
   it('주문 요청을 받은 의뢰 · 주문된 의뢰 — 요청 시각과 주문 상태를 준다', async () => {

@@ -477,7 +477,7 @@ interface PullNotice {
   /** 동봉 파일을 되받을 환경에서 채운 결과 한 줄(로컬 개발기에서만, §13.17). */
   fileNote: string | null;
 }
-const pull = usePullSmtQuote();
+const { pull, isPending: pullPending } = usePullSmtQuote();
 const pullNotice = ref<PullNotice | null>(null);
 const pullError = ref('');
 const fileError = ref('');
@@ -494,11 +494,12 @@ watch(quoteRowId, () => {
 
 async function repull(): Promise<void> {
   const orderId = detail.value?.order.orderId;
-  if (orderId === undefined || pull.isPending.value) return;
+  if (orderId === undefined || pullPending.value) return;
   pullNotice.value = null;
   pullError.value = '';
   try {
-    const { data } = await pull.mutateAsync(orderId);
+    const data = await pull(orderId);
+    if (data === null) return;
     const rowId = data.duplicate ? null : await findSmtQuoteRowId(data.orderId, data.quoteId).catch(() => null);
     if (rowId !== null && rowId !== quoteRowId.value) await router.push(smtQuoteTo(rowId, returnTo.value, siblingOptions.value));
     pullNotice.value = { duplicate: data.duplicate, quoteId: data.quoteId, fileNote: smtPullReplayNote(data.replay) };
@@ -753,11 +754,11 @@ async function copyRaw(): Promise<void> {
             v-if="!workView"
             variant="outline"
             size="sm"
-            :disabled="pull.isPending.value"
-            title="이 주문 번호로 SmartSMT 에서 견적서를 다시 가져옵니다(파일은 오지 않습니다)"
+            :disabled="pullPending"
+            title="SmartSMT 에 지금 있는 내용을 다시 가져옵니다 — 고객이 고치는 중인 것일 수 있습니다(파일은 오지 않습니다)"
             @click="void repull()"
           >
-            <Spinner v-if="pull.isPending.value" />
+            <Spinner v-if="pullPending" />
             <RefreshCwIcon v-else />
             다시 가져오기
           </Button>

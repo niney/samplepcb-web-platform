@@ -20,6 +20,7 @@ import {
 } from './smartsmt';
 import type { SmartsmtReceivedFile } from './smartsmt';
 import { attachSmartsmtFiles, readSmartsmtFileChecks } from './smartsmt-attach';
+import { SMARTSMT_REPLAY_HEADER } from './smartsmt-confirm';
 import { syncSmtParts, syncSmtPartsByOrderId } from './smartsmt-parts';
 import { smartsmtTimeoutMs } from './smartsmt-pull';
 import { SMARTSMT_PEER, SMARTSMT_SELF, signSmartsmtToken, smartsmtSecret } from './smartsmt-token';
@@ -123,7 +124,11 @@ async function remoteGet(remote: Remote, path: string, timeoutMs: number): Promi
   try {
     return await remote.fetchImpl(`${remote.source}${path}`, {
       method: 'GET',
-      headers: { authorization: `Bearer ${signSmartsmtToken(remote.secret, { iss: SMARTSMT_PEER, aud: SMARTSMT_SELF })}` },
+      headers: {
+        authorization: `Bearer ${signSmartsmtToken(remote.secret, { iss: SMARTSMT_PEER, aud: SMARTSMT_SELF })}`,
+        // SmartSMT 가 견적을 보내려고 읽는 것과 가른다(§33.1).
+        [SMARTSMT_REPLAY_HEADER]: '1',
+      },
       // 다른 주소로 넘기는 응답은 따라가지 않는다 — 토큰이 엉뚱한 곳으로 가지 않게.
       redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
@@ -283,7 +288,7 @@ export async function replaySmartsmtOrder(
   }
 
   const saved = await saveSmartsmtQuote(
-    { summary, envelopeText: JSON.stringify(data.envelope), source: 'replay', files: received, fileChecks: checked.files, stateText, receivedAt: new Date() },
+    { summary, envelopeText: JSON.stringify(data.envelope), source: 'replay', files: received, fileChecks: checked.files, knownConfirm: 'any', stateText, receivedAt: new Date() },
     log,
   );
   if (!saved.saved) {
@@ -292,7 +297,8 @@ export async function replaySmartsmtOrder(
       await record('rejected', 409, 'ORDER_LOCKED', '되받기 — 이 환경에서 이미 주문된 의뢰라 새 견적을 받지 않았습니다');
       return fail('ORDER_LOCKED', '이 환경에서 이미 주문된 의뢰라 새 견적을 받지 않습니다');
     }
-    return fail('FILE_STORE_FAILED', saved.message, true);
+    // 되받기는 확정을 묻지 않는다(knownConfirm 'any') — 남는 것은 파일 저장 실패뿐이다.
+    return fail('FILE_STORE_FAILED', saved.reason === 'file_store_failed' ? saved.message : '받은 견적을 저장하지 못했습니다', true);
   }
   await syncSmtPartsByOrderId(orderId, log);
   const parts = received.map((file) => file.part);

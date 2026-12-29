@@ -14,6 +14,7 @@ import {
 import type { SmartsmtInboundReason, SmartsmtOrderListItemType, SmartsmtPublicOrderState } from '@sp/api-contract';
 import { downloadFromFileServer } from '../lib/file-server';
 import { SMARTSMT_REASON_MESSAGES } from '../lib/smartsmt';
+import { SMARTSMT_REPLAY_HEADER, noteSmtConfirmTold } from '../lib/smartsmt-confirm';
 import { listSmtOrdersOf, loadSmtOrderOf, requestSmtOrder } from '../lib/smartsmt-orders';
 import type { SmtOrderRow } from '../lib/smartsmt-orders';
 import { loadSmtShopLinks } from '../lib/smartsmt-shop-order';
@@ -117,6 +118,8 @@ export const smartsmtOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
       const detail = await loadSmtOrderOf(owner, request.params.orderId);
       if (detail === null) return fail(reply, 404, 'NOT_FOUND');
       const states = await orderStatesOf([detail.row]);
+      // 지금 확정을 알려 줬다고 적는다 — 곧 올 견적이 이것을 알고 보낸 것인지 수신이 가린다(§33.1).
+      if (request.headers[SMARTSMT_REPLAY_HEADER] === undefined) noteSmtConfirmTold(detail.row.orderId, detail.confirmedAt);
       reply.header('cache-control', 'no-store');
       return {
         result: true as const,

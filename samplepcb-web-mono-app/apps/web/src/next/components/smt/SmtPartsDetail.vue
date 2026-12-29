@@ -144,6 +144,7 @@ const unitWon = (value: number | null): string =>
             — {{ parts.unpriced.names.join(', ') }}<template v-if="parts.unpriced.lines > parts.unpriced.names.length"> 외 {{ parts.unpriced.lines - parts.unpriced.names.length }}종</template></template>.
         </span>
       </NoticeBand>
+      <NoticeBand v-if="parts.quotedAsNotice !== null" tone="warning" data-testid="smt-parts-quoted-as-notice">{{ parts.quotedAsNotice }}</NoticeBand>
       <NoticeBand v-if="splitText !== null" tone="muted">{{ splitText }}</NoticeBand>
       <NoticeBand v-if="linkNotice !== null" tone="warning" data-testid="smt-parts-bom-notice">{{ linkNotice }}</NoticeBand>
       <NoticeBand v-if="driftNotice !== null" tone="warning" data-testid="smt-parts-bom-drift">{{ driftNotice }}</NoticeBand>
@@ -388,6 +389,10 @@ const unitWon = (value: number | null): string =>
         <dd class="text-foreground">
           {{ smartsmtLabel(SMARTSMT_VALUATION_LABELS, parts.valuation, '—') }}<template v-if="parts.reason !== null"> · {{ smtBlockReasonLabel(parts.reason) }}</template>
         </dd>
+      </div>
+      <div v-if="parts.quotedAs !== null" class="flex gap-1.5" data-testid="smt-parts-quoted-as-basis">
+        <dt>견적 방식</dt>
+        <dd class="text-foreground">{{ parts.quotedAs }}</dd>
       </div>
       <div v-if="parts.partsForm !== null" class="flex gap-1.5">
         <dt>부품 형태</dt>

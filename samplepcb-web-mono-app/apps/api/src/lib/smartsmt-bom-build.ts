@@ -75,7 +75,9 @@ export function readSmtBomBuildWant(envelope: unknown): SmtBomBuildWant {
   const blocks = Array.isArray(integrated.blocks) ? integrated.blocks : [];
   const parts = blocks.find((entry): entry is JsonRecord => isRecord(entry) && entry.block === SMARTSMT_PARTS_BLOCK) ?? {};
   const setQty = positiveInt(parts.source_qty) ?? positiveInt(quantities.total_set_qty) ?? positiveInt(quote.quantity) ?? 1;
-  const mass = quantities.order_type === 'mass' || (quantities.order_type !== 'sample' && header.strategy === 'MASS');
+  // 버전 "21" 부터는 부품 견적을 받은 방식이 온다 — 생산 유형과 다를 수 있다(§33.5). 그 앞의 견적서는 생산 유형으로 안다.
+  const told = header.parts_procurement_mode ?? quantities.order_type;
+  const mass = told === 'mass' || (told !== 'sample' && header.strategy === 'MASS');
   return { setQty, spareQty: 0, procurementMode: mass ? 'mass' : 'sample' };
 }
 
