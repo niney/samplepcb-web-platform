@@ -1,19 +1,23 @@
 import { computed, reactive, ref, watch } from 'vue';
 import {
   SMARTSMT_PARTS_BLOCK,
+  SMARTSMT_STENCIL_LINE,
   SMARTSMT_REVIEW_STATUS_LABELS,
   applySmartsmtDraft,
   applySmartsmtTrackAmounts,
   computeSmartsmtParts,
   computeSmartsmtSheet,
   readSmartsmtSheetInput,
+  smartsmtBoardKind,
   smartsmtLabel,
   smartsmtPartsGap,
   smartsmtPartsGapText,
   smartsmtPartsQtyMismatch,
   smartsmtPcbLeadTime,
+  smartsmtStencilTwice,
+  smartsmtStencilTwiceText,
   smtSetMismatchText,
-  smtStaleKinds,
+  smtStaleParts,
   smtStaleText,
   type AdminSmtPartType,
   type AdminSmtReviewType,
@@ -212,8 +216,8 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
       : `견적서의 부품 금액이 ${String(mismatch.source ?? '?')}세트 기준입니다(견적은 ${String(mismatch.assembled ?? '?')}세트) — 부품의 확정 금액을 직접 넣거나 고객에게 견적을 다시 요청해 주세요`;
   });
   /** 지금 견적과 달라진 진행 건이 금액을 정하고 있다(§29.5) — 확정을 막는 까닭(서버와 같은 판정). */
-  const staleKinds = computed(() => (locked.value ? [] : smtStaleKinds(source.parts?.() ?? [], tracks.value)));
-  const staleText = computed(() => (staleKinds.value.length === 0 ? '' : smtStaleText(staleKinds.value)));
+  const staleParts = computed(() => (locked.value ? [] : smtStaleParts(source.parts?.() ?? [], tracks.value)));
+  const staleText = computed(() => smtStaleText(staleParts.value));
   /** 진행 건이 고른 부품이 옛 수량 때의 것이다(§31.3, 서버의 판정) — 막지 않는다. 부품 금액을 진행 건에서 확정하면 사라진다. */
   const oldPartsText = computed(() => {
     // 지난 견적(이력)을 볼 때는 말하지 않는다 — 진행 건은 의뢰의 지금 견적의 것이고, 그때는 트랙의 금액이 오지 않는다.
@@ -230,6 +234,23 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
     const next =
       track === undefined ? '견적서 표의 PCB 금액에 급행 금액을 넣어 주세요' : track.state === 'confirmed' ? 'PCB 확정가가 급행 금액인지 확인해 주세요' : 'PCB 진행 건에서 급행 금액으로 확정해 주세요';
     return `고객이 급행 PCB 제작기간(${String(lead.days)}일)을 골랐습니다. SmartSMT 의 PCB 금액은 표준 가격입니다 — ${next}`;
+  });
+  /** 메탈마스크 값이 PCB 금액과 메탈마스크 줄에 두 번 들어 있다(§34.3) — 확정을 막는 까닭(서버와 같은 판정). */
+  const stencilTwiceText = computed(() => {
+    const twice = locked.value ? null : smartsmtStencilTwice(envelope.value, applied.value);
+    return twice === null ? '' : smartsmtStencilTwiceText(twice);
+  });
+  /**
+   * 제작 규격이 STENCIL 이다(§34) — SmartSMT 는 메탈마스크 값을 PCB 금액으로 보내고 메탈마스크 줄(STN-01)은 0원으로 보낸다. PCB 제작이 따로 필요한지는
+   * 고객만 알아 막지 않고, 확정할 때까지 알린다. 두 번 들어갔으면 그것을 말한다.
+   */
+  const stencilBoardText = computed(() => {
+    if (stencilTwiceText.value !== '') return stencilTwiceText.value;
+    const isAsked = input.value.blocks.some((block) => block.block === 'PCB' && block.included) && smartsmtBoardKind(envelope.value) === 'stencil';
+    if (locked.value || !isAsked || (review.value?.status === 'confirmed' && !dirty.value)) return '';
+    const head = '제작 규격이 STENCIL 인 의뢰입니다 — PCB 제작이 필요한지 고객에게 확인해 주세요';
+    const isMaskInPcb = input.value.lines.some((line) => line.code === SMARTSMT_STENCIL_LINE && line.amount === 0);
+    return isMaskInPcb ? `${head}. SmartSMT 는 메탈마스크 값을 PCB 금액에 넣고 메탈마스크 줄은 0원으로 보냈습니다 — 두 번 들어가지 않게 맞춰 주세요` : head;
   });
   const partsCase = computed(() => source.partsCase?.() ?? null);
   /** 그 블록은 트랙이 정하는가 — 입력칸을 잠근다. */
@@ -265,7 +286,7 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
   });
   const partsGapBlocks = computed(() => partsGapText.value !== '' && note.value.trim() === '');
   /** 확정 단추를 막는 까닭 하나 — 단추의 툴팁. 막지 않으면 빈 글자. */
-  const confirmBlockText = computed(() => setMismatchText.value || staleText.value || (partsGapBlocks.value ? partsGapText.value : ''));
+  const confirmBlockText = computed(() => setMismatchText.value || staleText.value || stencilTwiceText.value || (partsGapBlocks.value ? partsGapText.value : ''));
   /** 부품 진행 건이 부품 금액을 정하는 견적의 부품 줄 — 고객에게 갈 값. 여기서 고치지 않는다(그 진행 건에서 고친다). 아니면 null. */
   const fixedPartRows = computed(() => (isTrackedBlock(SMARTSMT_PARTS_BLOCK) ? readSmtPartRows(appliedEnvelope.value) : null));
   const partsOverridden = computed(() => typeof parsed.value.get(`block:${SMARTSMT_PARTS_BLOCK}`) === 'number');
@@ -404,7 +425,8 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
     setMismatchText,
     oldPartsText,
     leadTimeText,
-    staleKinds,
+    stencilBoardText,
+    staleParts,
     staleText,
     partsGapText,
     partsGapBlocks,

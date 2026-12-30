@@ -3,12 +3,14 @@ import { SMT_PART_KINDS } from '@sp/api-contract';
 import type { AdminSmtSuppliedType, AdminSmtSupplyModeType, SmtPartKind, SmtSuppliedReason } from '@sp/api-contract';
 import { prisma } from './prisma';
 
-// ── SMT 의뢰의 직접 적는 자재 — 사급(§13.13) · 시킨 메탈마스크(§19) (docs/SMARTSMT_INTEGRATION.md) ──────────────
+// ── SMT 의뢰의 직접 적는 자재 — 사급(§13.13) · 시킨 메탈마스크(§19) · 진행 건 없는 PCB(§34.4) (docs/SMARTSMT_INTEGRATION.md) ──────
 // 트랙에 맡긴 파트(PCB · 메탈마스크 · 부품)의 입고는 그 트랙의 입고 확인을 읽는다(lib/smartsmt-materials.ts). 읽을 데가 없는 자재는 담당자가 적는다(sp_smt_supplied).
 //   · 무엇이 사급인가는 견적서가 말한다 — 조립(smt)은 시켰는데 공정 목록에 없는 파트, 그리고 부품을 시켰어도 사급으로 표시된 줄.
 //   · 시킨 메탈마스크(in_house)는 협력 Case 가 말한다(tracked) — 여기서는 "받지 않음"(보유한 것 재사용)만, 그것도 발주 전에만 적는다.
 //     Case 가 없는 의뢰(제조 파일 없음 · 재사용 · 옛 의뢰)는 입고도 여기서 적는다. 이미 적은 기록은 나중에 Case 가 생겨도 그대로 선다.
 //     메탈마스크는 시켰거나(in_house) 안 시켰거나(not_ordered) 둘 중 하나라 종류(kind)마다 기록이 섞이지 않는다.
+//   · 시킨 PCB 는 **협력 Case 가 없을 때만**(제작 규격이 STENCIL 이라 만들지 않았다 · 제조 파일이 없다) 같은 방식으로 적는다 — 그 전에는 입고를 적을 데가
+//     없어 끝까지 「진행 건 없음」으로 남고 생산을 사유로 넘겨야 했다(§34.4). Case 가 있으면 그 Case 의 입고 확인만 본다.
 //   · 기록은 덧붙이기만 한다. 종류마다 마지막 줄이 지금 상태다(received 입고 확인 · waived 받지 않음 · undone 되돌림).
 //   · 입고 확인 또는 받지 않음이면 그 자재는 조립 시작을 막지 않는다.
 
@@ -90,18 +92,19 @@ export function orderedSmtProcesses(source: SmtSupplySource | null | undefined):
 /**
  * 순수 — 견적서의 공정 목록과 사급 부품 줄 수 → 직접 적을 자재.
  * 공정 목록이 없는 견적서는 전부 시킨 것으로 본다(견적서의 규칙). 조립을 시키지 않은 의뢰에는 사급이 없다 —
- * 시킨 메탈마스크는 조립과 상관없이 싣는다(만들어 들여야 하는 것은 같다).
+ * 시킨 메탈마스크 · PCB 는 조립과 상관없이 싣는다(만들어 들여야 하는 것은 같다). hasPcbCase — PCB 의 협력 Case 가 살아 있으면 싣지 않는다.
  */
 export function expectedSmtSupplied(
   processes: Prisma.JsonValue | null | undefined,
   suppliedPartLines: number | null | undefined,
+  hasPcbCase = true,
 ): SmtSuppliedExpect[] {
   const listed = Array.isArray(processes) ? processes.filter((item): item is string => typeof item === 'string') : null;
   const assembled = isSmtAssembled(processes);
   const out: SmtSuppliedExpect[] = [];
   for (const kind of SMT_PART_KINDS) {
     const ordered = listed === null || listed.includes(kind);
-    if (kind === 'stencil' && ordered) out.push({ kind, reason: 'in_house', lines: null });
+    if (ordered && (kind === 'stencil' || (kind === 'pcb' && !hasPcbCase))) out.push({ kind, reason: 'in_house', lines: null });
     else if (!assembled) continue;
     else if (!ordered) out.push({ kind, reason: 'not_ordered', lines: null });
     else if (kind === 'parts' && (suppliedPartLines ?? 0) > 0) out.push({ kind, reason: 'customer_lines', lines: suppliedPartLines ?? null });
@@ -175,6 +178,7 @@ export function resolveSmtSupplied(
   stencilCase: SmtStencilCase | null = null,
 ): AdminSmtSuppliedType[] {
   return expects.map((expect) => {
+    const mask = expect.reason === 'in_house' && expect.kind === 'stencil' ? stencilCase : null;
     let last: SmtSuppliedEvent | null = null;
     for (const event of events) if (event.kind === expect.kind) last = event;
     const status = last?.action === 'received' ? 'received' : last?.action === 'waived' ? 'waived' : 'waiting';
@@ -185,8 +189,8 @@ export function resolveSmtSupplied(
       at: settled?.createdAt.toISOString() ?? null,
       by: settled?.actor ?? null,
       note: settled?.note ?? null,
-      tracked: expect.reason === 'in_house' && stencilCase !== null,
-      waivable: status === 'waiting' && !(expect.reason === 'in_house' && stencilCase?.poIssued === true),
+      tracked: mask !== null,
+      waivable: status === 'waiting' && mask?.poIssued !== true,
     };
   });
 }
@@ -208,30 +212,32 @@ export async function suppliedPartLinesFor(quote: SmtSuppliedQuote): Promise<num
   return lines;
 }
 
-/** 메탈마스크를 이미 입고 확인 · 받지 않음으로 적었는가(마지막 기록 기준). */
-export async function isSmtStencilSettled(orderRowId: bigint): Promise<boolean> {
+/** 시킨 메탈마스크 · PCB 를 이미 입고 확인 · 받지 않음으로 적었는가(마지막 기록 기준). */
+export async function isSmtInHouseSettled(orderRowId: bigint, kind: 'pcb' | 'stencil'): Promise<boolean> {
   const last = await prisma.spSmtSupplied.findFirst({
-    where: { orderRefId: orderRowId, kind: 'stencil' },
+    where: { orderRefId: orderRowId, kind },
     orderBy: { id: 'desc' },
     select: { action: true },
   });
   return last?.action === 'received' || last?.action === 'waived';
 }
 
-/** 의뢰의 직접 적는 자재(사급 · 시킨 메탈마스크)와 그 입고 — 견적이 없으면 빈 목록. */
+/**
+ * 의뢰의 직접 적는 자재(사급 · 시킨 메탈마스크 · Case 없는 PCB)와 그 입고 — 견적이 없으면 빈 목록. cases — 메탈마스크와 PCB 의 살아 있는 협력 Case.
+ */
 export async function loadSmtSupplied(
   orderRowId: bigint,
   quote: SmtSuppliedQuote | null,
-  stencilCase: SmtStencilCase | null = null,
+  cases: { stencil: SmtStencilCase | null; pcb: boolean },
 ): Promise<AdminSmtSuppliedType[]> {
   if (quote === null) return [];
   const processes = orderedSmtProcesses(quote);
-  const expects = expectedSmtSupplied(processes, needsSuppliedPartLines(processes) ? await suppliedPartLinesFor(quote) : 0);
+  const expects = expectedSmtSupplied(processes, needsSuppliedPartLines(processes) ? await suppliedPartLinesFor(quote) : 0, cases.pcb);
   if (expects.length === 0) return [];
   const events = await prisma.spSmtSupplied.findMany({
     where: { orderRefId: orderRowId },
     orderBy: { id: 'asc' },
     select: { kind: true, action: true, note: true, actor: true, createdAt: true },
   });
-  return resolveSmtSupplied(expects, events, stencilCase);
+  return resolveSmtSupplied(expects, events, cases.stencil);
 }

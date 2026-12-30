@@ -1,5 +1,5 @@
 import { BomQuoteSelectedOffer, smartsmtLineNcRefs, smartsmtNcOverrides } from '@sp/api-contract';
-import type { BomQuoteSelectedOfferType } from '@sp/api-contract';
+import type { AdminSmtPickedPartType, BomQuoteSelectedOfferType } from '@sp/api-contract';
 import { neededQty, pickBreak, stampOrderQty, toKrw } from '@sp/utils';
 
 // ── 부품 Case 의 줄을 견적서의 부품 줄에 맞춘다 (docs/SMARTSMT_INTEGRATION.md §25) ───────────────────────────
@@ -21,6 +21,25 @@ const asRecord = (value: unknown): JsonRecord =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as JsonRecord) : {};
 const asCount = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null);
 const textList = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && item !== '') : []);
+const textOf = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
+
+// ── 고른 부품(§34) — 견적서의 줄과 BOM 견적의 행을 같은 모양으로 놓고 견준다. 대소문자 · 앞뒤 빈칸 · 빈 값의 표기는 다른 것이 아니다. ──────────
+
+/** 견적서의 부품 줄에 적힌 부품 — 품번이 없으면(부품을 찾지 못한 줄) 품명. */
+export const smtPickOfLine = (line: Readonly<JsonRecord>): AdminSmtPickedPartType => ({
+  mpn: textOf(line.mpn) === '' ? textOf(line.name) : textOf(line.mpn),
+  manufacturer: textOf(line.manufacturer),
+  supplier: textOf(line.supplier),
+  supplierSku: textOf(line.supplier_sku),
+});
+/** BOM 견적의 행이 지금 고른 부품. */
+export const smtPickOfRow = (row: { mpn: string; manufacturerName: string | null; selectedOffer: unknown }): AdminSmtPickedPartType => {
+  const offer = asRecord(row.selectedOffer);
+  return { mpn: textOf(row.mpn), manufacturer: textOf(row.manufacturerName), supplier: textOf(offer.supplier), supplierSku: textOf(offer.supplierSku) };
+};
+export const isSamePickText = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+export const isSameSmtPick = (a: AdminSmtPickedPartType, b: AdminSmtPickedPartType): boolean =>
+  isSamePickText(a.mpn, b.mpn) && isSamePickText(a.manufacturer, b.manufacturer) && isSamePickText(a.supplier, b.supplier) && isSamePickText(a.supplierSku, b.supplierSku);
 
 /** 견적서의 부품 줄 하나 — 행을 맞추는 데 쓰는 칸만. */
 export interface SmtEnvelopePartLine {
@@ -32,6 +51,11 @@ export interface SmtEnvelopePartLine {
   ncRefs: string[];
   /** 고객이 「Any Vendor」(어느 회사 것이든 됨)로 바꾼 줄 — 줄마다 부품을 고른 것이 아니다. */
   anyVendorAgreed: boolean;
+  /**
+   * 견적서에 적힌 부품 — 품번과 판매처를 싣지 않던 옛 견적서(판 14 이하)는 null. 고르지 않은 줄은 판매처가 빈 채로 오고, 품번은 BOM 의 글이거나 비어 있다
+   * (품명으로 채우지 않는다).
+   */
+  pick: AdminSmtPickedPartType | null;
 }
 
 /** 견적서에서 고객이 고친 것(user_edits) — 행을 맞추는 데 쓰는 것만. */
@@ -58,6 +82,7 @@ export function smtEnvelopePartLines(envelope: unknown): Map<number, SmtEnvelope
       qty: asCount(line.qty),
       ncRefs: smartsmtLineNcRefs(line, overrides),
       anyVendorAgreed: line.any_vendor_agreed === true,
+      pick: 'mpn' in line && 'supplier' in line ? { ...smtPickOfLine(line), mpn: textOf(line.mpn) } : null,
     });
   }
   return out;
@@ -105,12 +130,22 @@ export interface SmtCloneRowState {
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
+/** 순수 — 그 행이 한 세트에 몇 개 필요한가: 고객이 고친 수량, 없으면 미실장으로 뺀 자리만큼 줄인 수. */
+export function smtPerSetQty(row: Pick<SmtCloneRowInput, 'id' | 'bomQty' | 'sourceRow'>, line: Pick<SmtEnvelopePartLine, 'ncRefs'> | undefined, edits: SmtEnvelopeLineEdits): number {
+  const refs = textList(asRecord(row.sourceRow).referenceDesignators);
+  const ncCount = refs.filter((ref) => line?.ncRefs.includes(ref)).length;
+  return edits.qtyOverrides.get(String(row.id)) ?? (ncCount > 0 && refs.length === row.bomQty ? Math.max(0, row.bomQty - ncCount) : row.bomQty);
+}
+
 /**
  * 순수 — 복제한 행의 원본 줄 정보. 「Any Vendor」로 바꾼 줄이면 표시를 남긴다: 고객이 줄마다 보고 고른 것이 아니라서, 대체품이거나
- * 조건이 다 확인되지 않은 부품은 담당자 확인 대상으로 남는다(@sp/utils isBomQuoteBulkVendorChoicePending).
+ * 조건이 다 확인되지 않은 부품은 담당자 확인 대상으로 남는다(@sp/utils isBomQuoteBulkVendorChoicePending). 새 견적에서 동의를 거뒀으면 표시를
+ * 뗀다(§34). 바꿀 것이 없으면 받은 것을 그대로 준다.
  */
 export function smtCloneSourceRow(sourceRow: unknown, line: SmtEnvelopePartLine | undefined): unknown {
-  return line?.anyVendorAgreed === true ? { ...asRecord(sourceRow), anyVendorAgreed: true } : sourceRow;
+  const row = asRecord(sourceRow);
+  if (line === undefined || line.anyVendorAgreed === (row.anyVendorAgreed === true)) return sourceRow;
+  return line.anyVendorAgreed ? { ...row, anyVendorAgreed: true } : Object.fromEntries(Object.entries(row).filter(([key]) => key !== 'anyVendorAgreed'));
 }
 
 /**
@@ -166,10 +201,7 @@ export function smtCloneRowState(
   if (line?.supply === 'CUSTOMER') return { ...same, changed: true, included: false, fulfillment: 'customer_supply' };
   if (line?.mount === 'NC' || line?.qty === 0) return { ...same, changed: true, included: false };
 
-  const refs = textList(asRecord(row.sourceRow).referenceDesignators);
-  const override = edits.qtyOverrides.get(String(row.id));
-  const ncCount = refs.filter((ref) => line?.ncRefs.includes(ref)).length;
-  const bomQty = override ?? (ncCount > 0 && refs.length === row.bomQty ? Math.max(0, row.bomQty - ncCount) : row.bomQty);
+  const bomQty = smtPerSetQty(row, line, edits);
   const wanted = resizeTo === null ? (line?.qty ?? null) : neededQty(bomQty, resizeTo, 0);
   if (wanted === null) return bomQty === row.bomQty ? same : { ...same, changed: true, bomQty };
 

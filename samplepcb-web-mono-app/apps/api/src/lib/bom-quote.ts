@@ -3684,6 +3684,21 @@ function selectedEvidence(
   };
 }
 
+/** 고른 것이 없는 행의 근거 — 앞에 고른 부품의 흔적을 지운다. */
+const withoutSelection = (evidence: BomQuoteMatchEvidenceType | null): BomQuoteMatchEvidenceType | null =>
+  evidence === null
+    ? null
+    : {
+        ...evidence,
+        selectedCandidateKey: null,
+        selectedTechnicalRank: null,
+        selectedMpn: null,
+        selectedManufacturer: null,
+        selectedSupplier: null,
+        selectedSupplierSku: null,
+        priceEvidence: null,
+      };
+
 function needsEngineProcurementReevaluation(
   candidates: StoredCandidateType[],
   needed: number,
@@ -4234,18 +4249,7 @@ export async function repriceCandidateSelections(
         item.matchStatus = 'none';
         item.selectionSource = 'none';
         item.orderQty = needed;
-        if (item.matchEvidence !== null) {
-          item.matchEvidence = {
-            ...item.matchEvidence,
-            selectedCandidateKey: null,
-            selectedTechnicalRank: null,
-            selectedMpn: null,
-            selectedManufacturer: null,
-            selectedSupplier: null,
-            selectedSupplierSku: null,
-            priceEvidence: null,
-          };
-        }
+        item.matchEvidence = withoutSelection(item.matchEvidence);
       }
       continue;
     }
@@ -5017,6 +5021,114 @@ export async function applyQuoteCandidateSelection(
     selectionEvent: { ...staged, selectedLineTotalKrw: selectedComputed?.lineTotalKrw ?? null },
   }, options?.transaction);
   return 'ok';
+}
+
+/** 견적서에 적힌 부품 — 판매처가 빈 글자면 구매 조건 없이 온 줄이다. */
+export interface QuotedPart {
+  mpn: string;
+  manufacturer: string;
+  supplier: string;
+  supplierSku: string;
+}
+
+/**
+ * 견적의 행을 견적서에 적힌 부품으로 고른 모습 — 저장하지 않는다. SMT 부품 진행 건을 받은 견적서대로 복제할 때 쓴다(docs/SMARTSMT_INTEGRATION.md §34.2).
+ * 그 행에 저장된 후보에서 같은 부품 · 같은 구매 조건을 찾아 이 견적의 수량 · 환율로 고른다. 지금 살 수 있는가는 묻지 않는다 — 재고가 모자라면 화면이
+ * 알린다. 구매 조건 없이 온 줄은 고르지 않은 행이다. 후보에서 찾지 못한 행은 결과에 없다.
+ * 고객이 직접 고른 것은 기록이 남는다 — 기록이 없으면 그때의 자동 선정이다: 고객이 고른 것으로 적으면 담당자 확인이 빠지고, 직접 고른 것을 자동 선정으로
+ * 적으면 이미 정한 것을 또 묻는다. 엔진의 지금 추천과 다른 자동 선정(그 뒤에 시세나 수량이 바뀌었다)은 담당자가 확인하게 둔다.
+ */
+export async function selectQuotedParts(
+  quote: Pick<Prisma.SpBomQuoteGetPayload<object>, 'id' | 'setQty' | 'spareQty' | 'procurementMode' | 'usdKrwRateUsed'>,
+  wanted: readonly { row: QuoteItemRow; part: QuotedPart }[],
+): Promise<Map<bigint, QuoteItemRow>> {
+  const out = new Map<bigint, QuoteItemRow>();
+  if (wanted.length === 0) return out;
+  const where = { quoteId: quote.id, quoteItemId: { in: wanted.map(({ row }) => row.id) } };
+  const [stored, events] = await Promise.all([
+    prisma.spBomQuoteCandidate.findMany({ where, orderBy: [{ quoteItemId: 'asc' }, { technicalRank: 'asc' }], select: { quoteItemId: true, payload: true } }),
+    prisma.spBomQuoteSelectionEvent.findMany({ where, select: { quoteItemId: true, selectedCandidateKey: true, selectedOfferKey: true } }),
+  ]);
+  const candidates = storedCandidatesByItem(stored);
+  const choiceKey = (itemId: bigint, candidateKey: string | null, offerKey: string | null): string => JSON.stringify([String(itemId), candidateKey, offerKey]);
+  const chosenByHand = new Set(events.map((event) => choiceKey(event.quoteItemId, event.selectedCandidateKey, event.selectedOfferKey)));
+  const usdKrwRate = quote.usdKrwRateUsed === null ? null : Number(quote.usdKrwRateUsed);
+  const isSame = (a: string | null, b: string): boolean => (a ?? '').trim().toLowerCase() === b.trim().toLowerCase();
+  for (const { row, part } of wanted) {
+    const needed = neededQty(row.bomQty, quote.setQty, quote.spareQty);
+    const evidence = toItemDto(row).matchEvidence;
+    if (part.supplier === '') {
+      out.set(row.id, {
+        ...row,
+        mpn: part.mpn,
+        manufacturerName: part.manufacturer === '' ? null : part.manufacturer,
+        partId: null,
+        matchStatus: 'none',
+        selectionSource: 'none',
+        selectedCandidateKey: null,
+        selectedOffer: null,
+        orderQty: needed,
+        lineTotalKrw: null,
+        matchEvidence: withoutSelection(evidence) as Prisma.JsonValue,
+      });
+      continue;
+    }
+    const rowCandidates = candidates.get(String(row.id)) ?? [];
+    const recommendation = recommendStoredCandidate(rowCandidates, needed, quote.procurementMode as BomQuoteProcurementModeType);
+    const options = rowCandidates
+      .filter((candidate) => isSame(candidate.mpn, part.mpn) && isSame(candidate.manufacturerName, part.manufacturer))
+      .flatMap((candidate) =>
+        candidate.offers
+          .filter((offer) => isSame(offer.supplier, part.supplier) && isSame(offer.supplierSku, part.supplierSku))
+          .map((offer) => {
+            const byHand = chosenByHand.has(choiceKey(row.id, candidate.candidateKey, offer.offerKey));
+            const isRecommended = candidate.candidateKey === recommendation?.candidate.candidateKey && offer.offerKey === recommendation.offerKey;
+            return { candidate, offer, byHand, recommended: isRecommended ? recommendation : null };
+          }));
+    // 포장만 다른 같은 번호가 여럿이면 고객이 고른 기록이 있는 것, 엔진이 추천한 것 순이다.
+    const chosen = options.find(({ byHand }) => byHand) ?? options.find(({ recommended }) => recommended !== null) ?? options[0];
+    const pick = chosen === undefined
+      ? null
+      : storedEngineDecisionPick(chosen.offer, needed, { requireTop: false, requirePurchasable: false })
+        ?? applyQtyToOffer(storedOfferInput(chosen.offer), needed, usdKrwRate);
+    if (chosen === undefined || pick === null) continue;
+    const { candidate, offer, byHand } = chosen;
+    const recommended = byHand ? null : chosen.recommended;
+    const technicalTop = rowCandidates.find((entry) => entry.autoEligible);
+    const selected = selectedEvidence(
+      evidence,
+      candidate,
+      pick,
+      needed,
+      recommended?.technicalTopLineTotalKrw
+        ?? (technicalTop === undefined ? null : pickLineTotal(storedCandidatePick(technicalTop, needed, usdKrwRate).pick)),
+      byHand ? ['customer-choice', 'offer-choice'] : (recommended?.reasonCodes ?? ['engine-manual-review']),
+      recommended ?? undefined,
+    );
+    const partId = await partIdForStoredCandidate(candidate);
+    const lineTotalKrw = pickLineTotal(pick);
+    out.set(row.id, {
+      ...row,
+      mpn: candidate.mpn,
+      manufacturerName: candidate.manufacturerName,
+      description: candidate.description,
+      partId: partId === null ? null : BigInt(partId),
+      matchStatus: byHand ? 'manual' : 'auto',
+      selectionSource: byHand ? 'customer' : 'auto',
+      selectedCandidateKey: candidate.candidateKey,
+      selectedOffer: snapshotFromPick(pick, byHand, offer.offerKey),
+      orderQty: pick.orderQty,
+      lineTotalKrw: lineTotalKrw === null ? null : new Prisma.Decimal(lineTotalKrw),
+      matchEvidence: (selected === null || byHand
+        ? selected
+        : {
+            ...selected,
+            selectionApplicationState: recommended?.applicationState ?? 'provisional_selected',
+            confirmationRequired: recommended?.confirmationRequired ?? true,
+          }) as Prisma.JsonValue,
+    });
+  }
+  return out;
 }
 
 // 저장되는 견적 행 열(persistQuoteItemsInTransaction 의 dataFor 와 같은 집합).

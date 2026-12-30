@@ -234,7 +234,7 @@ describe('고객에게 보이는 진행', () => {
     expect(db.spSmtQuote.findUnique).toHaveBeenCalledWith({ where: { id: 70n }, select: { id: true, processes: true, metalMaskSupply: true, partsCustomerAll: true, suppliedPartLines: true, quantity: true, dueOn: true } });
     expect(materialsOf).toHaveBeenCalledWith(['pcb', 'parts'], order().parts);
     // 사급 자재도 같은 견적으로 본다.
-    expect(suppliedOf).toHaveBeenCalledWith(7n, QUOTE, null);
+    expect(suppliedOf).toHaveBeenCalledWith(7n, QUOTE, { stencil: null, pcb: true });
   });
 
   it('관리자는 주인 대조 없이 읽는다 — 줄이 없으면 DB 를 부르지 않는다', async () => {
@@ -405,7 +405,7 @@ describe('사급 자재 입고 (§13.13)', () => {
     suppliedOf.mockResolvedValue([row()]);
     // 기록 줄과 Case 를 두 번 세지 않는다.
     expect(await loadSmtAssembly(7n)).toMatchObject({ materialsReady: false, waiting: ['stencil'], waitingSupplied: [] });
-    expect(suppliedOf).toHaveBeenCalledWith(7n, expect.anything(), { poIssued: false });
+    expect(suppliedOf).toHaveBeenCalledWith(7n, expect.anything(), { stencil: { poIssued: false }, pcb: true });
     expect(await record({ kind: 'stencil', action: 'received' })).toEqual({ ok: false, error: 'TRACKED' });
     expect((await record({ kind: 'stencil', action: 'waived', note: '보유한 것 재사용' })).ok).toBe(true);
 
@@ -413,7 +413,7 @@ describe('사급 자재 입고 (§13.13)', () => {
     db.spPcbPo.count.mockResolvedValue(1);
     suppliedOf.mockResolvedValue([row({ waivable: false })]);
     expect(await record({ kind: 'stencil', action: 'waived', note: '보유한 것 재사용' })).toEqual({ ok: false, error: 'PO_ISSUED' });
-    expect(suppliedOf).toHaveBeenLastCalledWith(7n, expect.anything(), { poIssued: true });
+    expect(suppliedOf).toHaveBeenLastCalledWith(7n, expect.anything(), { stencil: { poIssued: true }, pcb: true });
 
     // Case 에서 입고를 확인하면 자재가 모인다.
     materialsOf.mockResolvedValue([material('pcb', true), material('stencil', true)]);
@@ -436,6 +436,23 @@ describe('사급 자재 입고 (§13.13)', () => {
     suppliedOf.mockResolvedValue([sent('stencil', 'waiting', { reason: 'in_house' })]);
     expect(await recordSmtSupplied(7n, { kind: 'stencil', action: 'received', note: '○○스텐실 · 240,000원' }, 'admin', log)).toMatchObject({ ok: true });
     expect(db.spSmtSupplied.create).toHaveBeenCalledWith({ data: { orderRefId: 7n, kind: 'stencil', action: 'received', note: '○○스텐실 · 240,000원', actor: 'admin' } });
+  });
+
+  // 12-31 까지: 제작 규격이 STENCIL 이거나 제조 파일이 없는 의뢰는 PCB 의 입고를 적을 데가 없어 끝까지 대기로 남고, 생산을 사유로 넘겨야 했다.
+  it('Case 없는 PCB 도 시킨 파트의 대기로 세고, 적으면 자재가 모인다 (§34.4)', async () => {
+    materialsOf.mockResolvedValue([material('parts', true)]);
+    suppliedOf.mockResolvedValue([sent('pcb', 'waiting', { reason: 'in_house' })]);
+    expect(await loadSmtAssembly(7n)).toMatchObject({ materialsReady: false, waiting: ['pcb'], waitingSupplied: [], arrived: 1, materialTotal: 2 });
+    expect(suppliedOf).toHaveBeenCalledWith(7n, expect.anything(), { stencil: null, pcb: false });
+    expect((await record({ kind: 'pcb', action: 'received', note: '고객이 보낸 PCB 22장' })).ok).toBe(true);
+    for (const status of ['received', 'waived'] as const) {
+      suppliedOf.mockResolvedValue([sent('pcb', status, { reason: 'in_house' })]);
+      expect(await loadSmtAssembly(7n)).toMatchObject({ materialsReady: true, waiting: [], arrived: 2, materialTotal: 2 });
+    }
+    // 적어 둔 PCB 가 메탈마스크 Case 의 입고 대기를 지우지 않는다.
+    materialsOf.mockResolvedValue([material('stencil', false), material('parts', true)]);
+    suppliedOf.mockResolvedValue([sent('pcb', 'waived', { reason: 'in_house' }), sent('stencil', 'waiting', { reason: 'in_house', tracked: true })]);
+    expect(await loadSmtAssembly(7n)).toMatchObject({ materialsReady: false, waiting: ['stencil'] });
   });
 
   it('입고 확인을 적는다 — 메모는 비면 null, 적은 사람을 남긴다', async () => {

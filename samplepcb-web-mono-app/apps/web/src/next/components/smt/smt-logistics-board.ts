@@ -2,6 +2,7 @@ import type { RouteLocationRaw } from 'vue-router';
 import {
   BOM_SHIPMENT_MODE_LABELS,
   SHIPMENT_TRANSPORT_LABELS,
+  smtInHouseSourceText,
   smtLogiRowTurn,
   type AdminSmtLogiItemType,
   type AdminSmtLogiLegType,
@@ -81,12 +82,12 @@ export { smtLogiArrivedAt } from '@sp/api-contract';
 export const smtLogiReceivedCount = (row: AdminSmtLogiRowType): string =>
   row.legs.length < 2 ? '' : `${String(row.legs.filter((leg) => leg.receivedAt !== null).length)} / ${String(row.legs.length)}곳 입고`;
 
-/** 보내는 곳 — 업체(여럿이면 '외 N곳'), 사급은 고객. Case 없이 들인 것은 직접 산 것이고, 아직이면 Case 가 없다고 적는다. */
+/** 보내는 곳 — 업체(여럿이면 '외 N곳'), 사급은 고객. Case 없이 들인 것은 그렇게 적고(메탈마스크는 직접 구매), 아직이면 Case 가 없다고 적는다. */
 export const smtLogiSenderText = (row: AdminSmtLogiRowType): string => {
   if (row.supply === 'customer') return '고객';
   const front = smtLogiFrontLeg(row);
   if (front !== null) return row.legs.length > 1 ? `${front.partnerName} 외 ${String(row.legs.length - 1)}곳` : front.partnerName;
-  return row.state === 'received' ? '직접 구매' : row.state === 'direct_waiting' ? '진행 건 없음' : '';
+  return row.state === 'received' ? smtInHouseSourceText(row.kind) : row.state === 'direct_waiting' ? '진행 건 없음' : '';
 };
 
 /** 운송 — 운송사와 송장, 아래 줄에 국내 · 국외와 수단. */

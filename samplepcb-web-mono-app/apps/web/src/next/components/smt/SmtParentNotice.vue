@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useRoute } from 'vue-router';
-import type { AdminSmtParentType, SmtPartKind } from '@sp/api-contract';
+import { smtChangedPartsText, type AdminSmtParentType, type SmtPartKind } from '@sp/api-contract';
 import { TriangleAlertIcon } from '@lucide/vue';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
 import { smtQuoteTo } from '@/next/smt-navigation';
@@ -11,8 +11,9 @@ import { smtLeadTimeText } from './smt-pcb';
 // "SMT 의뢰의 파트" 안내 — PCB · 메탈마스크 Case · 스마트 BOM Case 의 머리에 뜬다(docs/SMARTSMT_INTEGRATION.md §13.8 · §19).
 // 같은 건이 그 트랙의 메뉴와 SMT 메뉴 양쪽에 보인다. 일(견적 · 발주 · 입고)은 이 Case 에서 하던 대로 하고,
 // 여기서 확정한 가격이 SMT 견적의 그 파트 금액이 된다. 이 Case 에는 자기 주문 · 고객이 없다 — 결제 · 취소는 상위 SMT 주문을 따른다.
-// 가격을 정하기 전에 알아야 할 것(급행 제작기간 · 옛 수량 때 고른 부품, §31)은 아래에 따로 띄운다.
-const props = defineProps<{ parent: AdminSmtParentType }>();
+// 가격을 정하기 전에 알아야 할 것(급행 제작기간 · 옛 수량 때 고른 부품, §31 · 새 견적에서 바뀐 부품 · FPCB 두께, §34)은 아래에 따로 띄운다.
+// caution — 그 Case 의 값을 봐야 아는 것(FPCB 두께)은 부르는 쪽이 글로 준다. 없으면 빈 글자.
+const props = defineProps<{ parent: AdminSmtParentType; caution?: string }>();
 
 const route = useRoute();
 const PART_LABELS: Readonly<Record<SmtPartKind, string>> = { pcb: 'PCB', stencil: '메탈마스크', parts: '부품' };
@@ -25,15 +26,23 @@ const owner = computed(() => {
 const orderText = computed(() =>
   props.parent.isPaid ? '결제 완료' : props.parent.odStatus === null ? '아직 주문 전' : `주문 상태 ${props.parent.odStatus}`,
 );
-const cautionText = computed(() => {
-  const { pcbLeadTime, oldParts, odId, odStatus } = props.parent;
+const cautions = computed<string[]>(() => {
+  const { pcbLeadTime, oldParts, newQuote, odId, odStatus } = props.parent;
+  const given = props.caution === undefined || props.caution === '' ? [] : [props.caution];
   // 주문된 뒤에는 가격을 바꾸지 않는다. 제작기간은 위 안내에 남는다(발주할 때 본다).
-  if (odId !== null && odStatus !== '취소') return '';
+  if (odId !== null && odStatus !== '취소') return given;
   if (pcbLeadTime?.urgent === true) {
-    return `고객이 급행 제작기간(${String(pcbLeadTime.days)}일)을 골랐습니다. SmartSMT 의 PCB 금액은 표준 가격입니다 — 협력사 견적과 확정가를 급행 기준으로 정해 주세요.`;
+    given.unshift(
+      `고객이 급행 제작기간(${String(pcbLeadTime.days)}일)을 골랐습니다. SmartSMT 의 PCB 금액은 표준 가격입니다 — 협력사 견적과 확정가를 급행 기준으로 정해 주세요.`,
+    );
   }
-  if (oldParts === null) return '';
-  return `${smtOldPartsText(oldParts)} — ${oldParts.changedLines === null ? '부품과 금액을 확인해 주세요' : 'SMT 의뢰에서 부품을 [다시 만들기]하면 그 부품으로 바뀝니다'}.`;
+  if (newQuote !== null) {
+    given.push(`${smtChangedPartsText(newQuote.changedLines)} — SMT 의뢰에서 부품을 [다시 만들기]${newQuote.changedLines === null ? '로 맞춰' : '하거나 [지금 부품 유지]를 골라'} 주세요. 그 전에는 견적을 확정할 수 없습니다.`);
+  }
+  if (oldParts !== null) {
+    given.push(`${smtOldPartsText(oldParts)} — ${oldParts.changedLines === null ? '부품과 금액을 확인해 주세요' : 'SMT 의뢰에서 부품을 [다시 만들기]하면 그 부품으로 바뀝니다'}.`);
+  }
+  return given;
 });
 // 의뢰로 건너갔다가 이 Case 로 돌아오게 지금 주소를 실어 보낸다.
 const smtTo = computed(() => (props.parent.quoteRowId === null ? null : smtQuoteTo(props.parent.quoteRowId, route.fullPath)));
@@ -59,8 +68,10 @@ const smtTo = computed(() => (props.parent.quoteRowId === null ? null : smtQuote
       </div>
     </AlertDescription>
   </Alert>
-  <Alert v-if="cautionText !== ''" variant="warning" size="sm" data-testid="smt-parent-caution">
+  <Alert v-if="cautions.length > 0" variant="warning" size="sm" data-testid="smt-parent-caution">
     <TriangleAlertIcon />
-    <AlertDescription>{{ cautionText }}</AlertDescription>
+    <AlertDescription>
+      <p v-for="text in cautions" :key="text">{{ text }}</p>
+    </AlertDescription>
   </Alert>
 </template>

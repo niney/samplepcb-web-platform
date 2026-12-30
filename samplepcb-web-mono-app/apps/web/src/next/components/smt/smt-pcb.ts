@@ -1,5 +1,5 @@
 import { readSmartsmtPcbSpec, readSmartsmtPcbSpecSource, smartsmtPcbLeadTime, type SmartsmtPcbLeadTime } from '@sp/api-contract';
-import { pcbSpecValueLabel } from '@/lib/pcb-spec';
+import { pcbSpecFormFields, pcbSpecValueLabel, resolvePcbSpecSet, type PcbSpecContext } from '@/lib/pcb-spec';
 import { asArray, asNumber, asRecord, asText, isRecord, rawText } from './smt-envelope';
 import { smtSourceNote, type SmtSourceNote } from './smt-source';
 
@@ -171,6 +171,29 @@ function readSpecFields(spec: Readonly<Record<string, unknown>>, sent: Readonly<
   }
   return out;
 }
+
+/** 그 제작 규격의 두께 목록에 없는 값인가 — 목록이 없거나(직접 적는 규격) 두께가 비었으면 아니다. '1.6' · '1.6mm' · '1.60' 은 같은 값이다. */
+function isUnlistedThickness(ctx: PcbSpecContext, thickness: string): boolean {
+  const listed = (pcbSpecFormFields(ctx).find(({ key }) => key === 'pcbThickness')?.options ?? []).map((option) => Number.parseFloat(option.value));
+  const mm = Number.parseFloat(thickness);
+  return listed.length > 0 && Number.isFinite(mm) && !listed.includes(mm);
+}
+
+/**
+ * SMT 의뢰의 FPCB 진행 건에 일반 PCB 의 두께가 남아 있다는 안내(§34) — 맞는 두께를 넣으면 사라진다. FPCB 가 아니거나 맞으면 빈 글자.
+ * SmartSMT 는 FPCB 에도 일반 PCB 의 기본값(1.6mm · HASL · 녹색)을 보낸다. 종류와 재질은 진행 건을 만들 때 FPCB 의 것으로 바꿨다(lib/smartsmt-parts.ts).
+ */
+export const smtFpcbNotice = (ctx: PcbSpecContext, thickness: string): string =>
+  resolvePcbSpecSet(ctx) === 'flexibleFPCB' && isUnlistedThickness(ctx, thickness)
+    ? `FPCB 의뢰인데 두께가 ${withUnit(thickness, 'mm')} 입니다. SmartSMT 는 FPCB 에도 일반 PCB 의 기본값(두께 · 표면처리 · 색상)을 보냅니다 — 고객에게 확인해 [사양 수정]에서 맞춰 주세요.`
+    : '';
+
+/** SMT 의뢰의 PCB 사양에 그 규격에 없는 두께를 적었을 때의 안내(§34) — 12-30 실측에서 Standard 2.4 를 확정하자 고객 화면에는 2.0 으로 보였다. */
+export const smtThicknessNotice = (ctx: PcbSpecContext, thickness: string): string => {
+  if (!isUnlistedThickness(ctx, thickness)) return '';
+  const next = ctx.category === 'standard' ? '고객에게 제작 규격을 Advance 로 바꿔 다시 요청받는 편이 안전합니다' : '만들 수 있는 두께인지 확인해 주세요';
+  return `이 제작 규격의 목록에 없는 두께(${withUnit(thickness, 'mm')})입니다. 확정해도 SmartSMT 고객 화면에는 다른 두께로 보일 수 있습니다 — ${next}.`;
+};
 
 /** 제작기간 — '8일' · 급행이면 '3일 · 급행'. */
 export const smtLeadTimeText = ({ days, urgent }: SmartsmtPcbLeadTime): string => `${String(days)}일${urgent ? ' · 급행' : ''}`;

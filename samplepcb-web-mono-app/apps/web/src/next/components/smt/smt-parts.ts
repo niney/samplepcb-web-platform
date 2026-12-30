@@ -4,10 +4,12 @@ import {
   type AdminSmtPartsBomRowType,
   type AdminSmtPartsBomType,
   type AdminSmtOldPartsType,
+  type AdminSmtPickedPartType,
   type SmartsmtPartsBomState,
   smartsmtLineNcRefs,
   smartsmtNcOverrides,
 } from '@sp/api-contract';
+import { supplierLabel } from '@/next/components/core/parts/part-format';
 import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
 import { smtSourceNote, type SmtSourceNote } from './smt-source';
 
@@ -104,6 +106,12 @@ export const smtOldPartsText = ({ quoteSets, partSets, changedLines, staffLines 
 /** 그 진행 건의 배지. */
 export const smtOldPartsBadge = ({ changedLines }: AdminSmtOldPartsType): string =>
   changedLines === null ? '부품 확인 필요' : `다시 고른 부품과 ${String(changedLines)}줄 다름`;
+
+/** 고른 부품 하나 — '제조사 품번 · 판매처'(§34). 없는 칸은 뺀다. */
+export const smtPickedPartText = ({ mpn, manufacturer, supplier }: AdminSmtPickedPartType): string => {
+  const name = [manufacturer, mpn].filter((text) => text !== '').join(' ');
+  return [name === '' ? '부품 없음' : name, supplier === '' ? '' : supplierLabel(supplier)].filter((text) => text !== '').join(' · ');
+};
 
 const refsOf = (value: unknown): string[] =>
   asArray(value).flatMap((ref) => (typeof ref === 'string' && ref !== '' ? [ref] : []));

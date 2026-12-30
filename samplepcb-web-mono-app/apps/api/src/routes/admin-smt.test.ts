@@ -13,7 +13,7 @@ import { loadSmtAssembly, moveSmtAssembly, recordSmtSupplied } from '../lib/smar
 import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
 import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
 import { loadSmtPartsOfCase } from '../lib/smartsmt-part-selections';
-import { createSmtPart, discardSmtCases, loadSmtParts, settleSmtParts, smtPartsHavePo } from '../lib/smartsmt-parts';
+import { createSmtPart, discardSmtCases, keepSmtParts, loadSmtParts, settleSmtParts, smtPartsHavePo } from '../lib/smartsmt-parts';
 import { loadSmtPcbSpecEdits } from '../lib/smartsmt-pcb-spec';
 import { loadSmtOrderTracks, loadSmtTrackPrices, smtCasesStamp } from '../lib/smartsmt-pricing';
 import type * as SmartsmtPricing from '../lib/smartsmt-pricing';
@@ -82,7 +82,7 @@ vi.mock('../lib/smartsmt-payments', async (original) => ({
   loadSmtPaymentItems: vi.fn(),
 }));
 // 이행 파트(docs §13.6) — 만들기 · 요약은 lib/smartsmt-parts.test.ts 가 본다. 여기서는 라우트의 연결만.
-vi.mock('../lib/smartsmt-parts', () => ({ loadSmtParts: vi.fn(), settleSmtParts: vi.fn(), createSmtPart: vi.fn(), smtPartsHavePo: vi.fn(), discardSmtCases: vi.fn() }));
+vi.mock('../lib/smartsmt-parts', () => ({ loadSmtParts: vi.fn(), settleSmtParts: vi.fn(), createSmtPart: vi.fn(), keepSmtParts: vi.fn(), smtPartsHavePo: vi.fn(), discardSmtCases: vi.fn() }));
 // 담당자가 고친 PCB 사양(docs §27.3) — 옮기는 규칙은 lib/smartsmt-pcb-spec.test.ts 가 본다. 여기서는 라우트의 연결만.
 vi.mock('../lib/smartsmt-pcb-spec', async (original) => ({ ...(await original<typeof SmartsmtPcbSpec>()), loadSmtPcbSpecEdits: vi.fn() }));
 // 트랙의 금액(docs §13.8) — 읽기는 lib/smartsmt-pricing.test.ts 가 본다. 블록 맵은 진짜 함수를 쓴다.
@@ -125,6 +125,7 @@ const partsOf = vi.mocked(loadSmtParts);
 const partsCaseOf = vi.mocked(loadSmtPartsOfCase);
 const settleParts = vi.mocked(settleSmtParts);
 const makePart = vi.mocked(createSmtPart);
+const keepParts = vi.mocked(keepSmtParts);
 const partsHavePo = vi.mocked(smtPartsHavePo);
 const discardCases = vi.mocked(discardSmtCases);
 const casesStamp = vi.mocked(smtCasesStamp);
@@ -493,7 +494,9 @@ describe('SmartSMT 관리자 API — 이행 파트 (docs §13.6)', () => {
     summary: '협력사 견적 0건 · 발주 전' as string | null,
     received: false,
     stale: false,
+    changedParts: null,
     oldParts: null,
+    holdReason: null,
     stamp: null,
     ...over,
   });
@@ -536,6 +539,30 @@ describe('SmartSMT 관리자 API — 이행 파트 (docs §13.6)', () => {
     expect((await make('smt')).statusCode).toBe(400);
     expect((await make('pcb', 'abc')).statusCode).toBe(400);
     expect(makePart).not.toHaveBeenCalled();
+  });
+
+  it('[지금 부품 유지] — 본 진행 건 · 견적과 누가 눌렀는지를 넘기고 파트를 돌려준다. 못 하면 이유를 알린다(§34)', async () => {
+    const seen = { refId: 1800, quoteRowId: 71, stamp: '["reviewing"]' };
+    const keep = (body: unknown = { seen }) => call('POST', '/smt/orders/7/parts/keep', { body });
+    const picked = { mpn: 'TLV75718PDBVR', manufacturer: 'TI', supplier: 'mouser', supplierSku: 'M-1' };
+    const kept = part({ kind: 'parts', refId: 1800, changedParts: [{ refs: ['U15'], mine: picked, quoted: { ...picked, manufacturer: 'VCC' } }] });
+    keepParts.mockResolvedValue({ ok: true, part: kept });
+    const res = await keep();
+    expect([res.statusCode, res.json<{ data: { part: unknown } }>().data.part]).toEqual([200, kept]);
+    expect(keepParts).toHaveBeenCalledExactlyOnceWith(7n, seen, 'admin', expect.anything());
+    for (const [error, word] of [['CHANGED', '그사이'], ['LINES_CHANGED', '다시 만들기']] as const) {
+      keepParts.mockResolvedValue({ ok: false, error });
+      const refused = await keep();
+      expect([refused.statusCode, refused.json<{ error: string }>().error]).toEqual([409, error]);
+      expect(refused.json<{ message: string }>().message).toContain(word);
+    }
+    keepParts.mockResolvedValue({ ok: false, error: 'NOT_FOUND' });
+    expect((await keep()).statusCode).toBe(404);
+    // 무엇을 보고 눌렀는지 모르면 하지 않는다.
+    keepParts.mockClear();
+    expect((await keep({ seen: { refId: 1800, quoteRowId: 71 } })).statusCode).toBe(400);
+    expect((await keep({})).statusCode).toBe(400);
+    expect(keepParts).not.toHaveBeenCalled();
   });
 
   it('견적 상세가 파트 목록을 함께 준다 — 읽지 못하면 빈 목록으로 화면은 뜬다', async () => {
@@ -1149,7 +1176,7 @@ describe('SmartSMT 관리자 API — 견적 상세', () => {
     partsCaseOf.mockResolvedValue({ selections: [], purchase });
     expect((await call('GET', '/smt/quotes/70')).json<Body>().data.partsCase).toEqual({ selections: [], purchase });
     // 내용이 같은 진행 건이면 앞 견적에 이어진 채여도 읽는다 — 달라진 진행 건은 아니다(§29.7).
-    const shownPart = (stale: boolean) => ({ kind: 'parts' as const, requested: true, refId: 88, quoteRowId: 70, creatable: false, blockReason: null, summary: '', received: false, stale, oldParts: null, stamp: null });
+    const shownPart = (stale: boolean) => ({ kind: 'parts' as const, requested: true, refId: 88, quoteRowId: 70, creatable: false, blockReason: null, summary: '', received: false, stale, changedParts: null, oldParts: null, holdReason: null, stamp: null });
     for (const stale of [false, true]) {
       partsOf.mockResolvedValue([shownPart(stale), { ...shownPart(stale), kind: 'pcb' }]);
       await call('GET', '/smt/quotes/70');
@@ -1563,7 +1590,7 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
       expect((await call('PUT', '/smt/quotes/70/review', { body })).statusCode).toBe(200);
     });
 
-    const stalePart = (kind: 'pcb' | 'stencil' | 'parts') => ({ kind, requested: true, refId: 1, quoteRowId: 70, creatable: false, blockReason: null, summary: '', received: false, stale: true, oldParts: null, stamp: null });
+    const stalePart = (kind: 'pcb' | 'stencil' | 'parts') => ({ kind, requested: true, refId: 1, quoteRowId: 70, creatable: false, blockReason: null, summary: '', received: false, stale: true, changedParts: null, oldParts: null, holdReason: null, stamp: null });
 
     it('지금 견적과 달라진 진행 건의 확정가로는 확정하지 않는다 — PCB · 부품 모두(409, §29.5). 임시 저장은 된다', async () => {
       trackPrices.mockResolvedValue([track('pcb', 90000), track('parts', 20000)]);
@@ -1572,6 +1599,13 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
       const refused = await call('PUT', '/smt/quotes/70/review', { body: { ...body, confirm: true } });
       expect([refused.statusCode, refused.json<{ error: string }>().error]).toEqual([409, 'SMT_CASE_STALE']);
       expect(refused.json<{ message: string }>().message).toMatch(/PCB 제작 · .*다시 만들기/);
+      expect(refused.json<{ message: string }>().message).not.toContain('지금 부품 유지');
+      // 부품만 바뀐 새 견적 — 담당자가 고를 것이 둘이다(§34).
+      const pick = { mpn: 'A', manufacturer: 'TI', supplier: 'mouser', supplierSku: '' };
+      settleParts.mockResolvedValue([{ ...stalePart('parts'), changedParts: [{ refs: ['U15'], mine: pick, quoted: { ...pick, manufacturer: 'VCC' } }] }]);
+      const either = await call('PUT', '/smt/quotes/70/review', { body: { ...body, confirm: true } });
+      expect([either.statusCode, either.json<{ error: string }>().error]).toEqual([409, 'SMT_CASE_STALE']);
+      expect(either.json<{ message: string }>().message).toMatch(/^새 견적에서 부품 1줄이 바뀌었습니다 .*\[다시 만들기\]나 \[지금 부품 유지\]/);
       expect(db.spSmtReview.upsert).not.toHaveBeenCalled();
       expect((await call('PUT', '/smt/quotes/70/review', { body })).statusCode).toBe(200);
       // 가격을 등록하지 않은 메탈마스크는 SmartSMT 금액으로 보낸다 — 달라졌어도 막지 않는다.
@@ -1635,6 +1669,24 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
       expect((await call('PUT', '/smt/quotes/70/review', { body: { ...body, lineAmounts: { 'SMT-P03': 30000, 'STN-01': 1 } } })).statusCode).toBe(200);
       const last = db.spSmtReview.upsert.mock.calls.at(-1)?.[0] as { update: { lineAmounts: unknown } };
       expect(last.update.lineAmounts).toEqual({ 'SMT-P03': 30000, 'STN-01': 100000 });
+    });
+
+    it('제작 규격이 STENCIL 인데 메탈마스크 값이 두 번 들어갔으면 확정하지 않는다 — PCB 금액을 정하면 된다. 임시 저장은 된다(409, §34.3)', async () => {
+      const stencilBoard = buildSampleEnvelope({ review: true }) as unknown as { header: Record<string, unknown>; quote: { lines: Record<string, unknown>[] } };
+      stencilBoard.header.user_edits = { pcb_spec_inputs: { currentKind: 'Stencil' } };
+      for (const line of stencilBoard.quote.lines) if (line.code === 'STN-01') line.amount = 0;
+      db.spSmtQuote.findUnique.mockResolvedValue({ ...stored(), envelope: JSON.stringify(stencilBoard) });
+      const mask = { kind: 'stencil' as const, block: null, line: 'STN-01', refId: 22, state: 'confirmed' as const, amount: 100000, trackPrice: 110000, setMismatch: null };
+      trackPrices.mockResolvedValue([mask]);
+      const body = { lineAmounts: { 'SMT-P03': 30000 }, blockAmounts: { SHIPPING: 0 }, customerNote: '안내' };
+      const refused = await call('PUT', '/smt/quotes/70/review', { body: { ...body, confirm: true } });
+      expect([refused.statusCode, refused.json<{ error: string }>().error]).toEqual([409, 'STENCIL_TWICE']);
+      expect(refused.json<{ message: string }>().message).toMatch(/87,000원을 PCB 금액으로 .*메탈마스크 줄에도 100,000원/);
+      expect(db.spSmtReview.upsert).not.toHaveBeenCalled();
+      expect((await call('PUT', '/smt/quotes/70/review', { body })).statusCode).toBe(200);
+      expect((await call('PUT', '/smt/quotes/70/review', { body: { ...body, blockAmounts: { SHIPPING: 0, PCB: 0 }, confirm: true } })).statusCode).toBe(200);
+      expect(saved()).toMatchObject({ status: 'draft' });
+      expect(db.spSmtReview.upsert).toHaveBeenCalledTimes(2);
     });
 
     it('지난 견적에는 트랙을 끼우지 않는다 — 파트는 의뢰의 지금 견적에 이어져 있다', async () => {

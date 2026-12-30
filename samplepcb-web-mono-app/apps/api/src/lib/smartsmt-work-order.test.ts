@@ -197,6 +197,9 @@ describe('작업지시서의 줄', () => {
     expect(mask('waiting')).toMatchObject({ state: 'unordered' });
     expect(mask('received')).toMatchObject({ state: 'ok', vendor: '직접 구매' });
     expect(mask('waived')).toMatchObject({ state: 'ok', vendor: '보유한 것 사용' });
+    // Case 없는 PCB(§34.4) — 고객이 보냈을 수도 있어 어디서 샀다고 적지 않는다.
+    const bare = (status: 'waiting' | 'received' | 'waived') => pcb({ po: null, record: { status, note: null } });
+    expect(['waiting', 'received', 'waived'].map((status) => [bare(status as 'waiting')?.state, bare(status as 'waiting')?.vendor])).toEqual([['unordered', ''], ['ok', '진행 건 없이 입고'], ['ok', '받지 않음']]);
   });
 });
 

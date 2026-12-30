@@ -34,7 +34,7 @@ export interface SmtBoardOrder {
   quote: SmtBoardQuote | undefined;
   /** 시킨 파트. */
   requested: readonly SmtPartKind[];
-  /** 담당자가 적는 자재(사급 · 시킨 메탈마스크)와 그 기록. */
+  /** 담당자가 적는 자재(사급 · 시킨 메탈마스크 · Case 없는 PCB)와 그 기록. */
   supplied: readonly AdminSmtSuppliedType[];
   /** 부품을 시켰지만 고객이 보내는 줄 수. */
   customerLines: number;
@@ -77,10 +77,16 @@ export async function loadSmtBoardOrders(
     }),
   ]);
   const quoteIdOf = (order: (typeof orders)[number]): bigint | null => order.orderedQuoteId ?? order.latestQuoteId;
-  const quotes = await prisma.spSmtQuote.findMany({
-    where: { id: { in: orders.flatMap((order) => quoteIdOf(order) ?? []) } },
-    select: { id: true, ...SMT_SUPPLY_SELECT, suppliedPartLines: true, dueOn: true },
-  });
+  const pcbRefOf = (order: (typeof orders)[number]): bigint | undefined => order.parts.find((part) => part.kind === 'pcb')?.refId;
+  const [quotes, pcbCases] = await Promise.all([
+    prisma.spSmtQuote.findMany({
+      where: { id: { in: orders.flatMap((order) => quoteIdOf(order) ?? []) } },
+      select: { id: true, ...SMT_SUPPLY_SELECT, suppliedPartLines: true, dueOn: true },
+    }),
+    // 살아 있는 PCB Case — 없는 의뢰의 PCB 는 담당자가 입고를 적는다(§34.4).
+    prisma.spOrderSpec.findMany({ where: { id: { in: orders.flatMap((order) => pcbRefOf(order) ?? []) }, status: 'active' }, select: { id: true } }),
+  ]);
+  const livePcb = new Set(pcbCases.map(({ id }) => boardKey(id)));
   const orderOf = new Map(orders.map((order) => [boardKey(order.id), order]));
   const quoteOf = new Map(quotes.map((quote) => [boardKey(quote.id), quote]));
   const eventsOf = groupBy(events, (event) => boardKey(event.orderRefId));
@@ -94,12 +100,14 @@ export async function loadSmtBoardOrders(
       const quote = quoteId === null ? undefined : quoteOf.get(boardKey(quoteId));
       const processes = orderedSmtProcesses(quote);
       const customerLines = quote !== undefined && needsSuppliedPartLines(processes) ? await suppliedPartLinesFor(quote) : 0;
+      const pcbRef = pcbRefOf(order);
+      const hasPcbCase = pcbRef !== undefined && livePcb.has(boardKey(pcbRef));
       return {
         item,
         line,
         quote,
         requested: requestedSmtKinds(processes),
-        supplied: quote === undefined ? [] : resolveSmtSupplied(expectedSmtSupplied(processes, customerLines), eventsOf.get(id) ?? []),
+        supplied: quote === undefined ? [] : resolveSmtSupplied(expectedSmtSupplied(processes, customerLines, hasPcbCase), eventsOf.get(id) ?? []),
         customerLines,
         refIdOf: (kind) => order.parts.find((part) => part.kind === kind)?.refId,
       };

@@ -16,6 +16,8 @@ import {
   smartsmtPartLineAmount,
   smartsmtPartsGap,
   smartsmtPartsGapText,
+  smartsmtStencilTwice,
+  smartsmtStencilTwiceText,
 } from '@sp/api-contract';
 import type { SmartsmtPartsPurchaseType, SmartsmtSheetEdits, SmartsmtSheetInput } from '@sp/api-contract';
 import { buildSampleEnvelope } from './smartsmt-sample';
@@ -146,6 +148,42 @@ describe('SmartSMT 견적 계산 — 항목에서 합계로', () => {
     envelope.header.controls['markup.profit_rate'] = 20;
     const totals = computeSmartsmtSheet(readSmartsmtSheetInput(envelope), NONE);
     expect(totals).toMatchObject({ directCost: 120000, indirectCost: 6000, profit: 25200, rates: { indirect: 5, profit: 20, vat: 10 } });
+  });
+});
+
+// 12-31 실측(견적 #279, 제작 규격 STENCIL): PCB 블록 80,000원 · STN-01 0원. 메탈마스크 진행 건에 80,000원을 등록하자 합계가 783,509 → 888,053원이 되고 확정됐다.
+describe('SmartSMT 메탈마스크 값이 두 번 들어간 견적(§34.3)', () => {
+  const board = (over: { kind?: string; pcb?: number | null; included?: boolean; stencil?: number | null } = {}) => {
+    const { kind = 'Stencil', pcb = 80000, included = true, stencil = 0 } = over;
+    return {
+      header: { user_edits: { pcb_spec_inputs: { currentKind: kind } } },
+      quote: { lines: [{ code: 'STN-01', amount: stencil }, { code: 'SMT-P03', amount: 30000 }], integrated: { blocks: [{ block: 'PCB', included, amount: pcb }] } },
+    };
+  };
+  const twiceOf = (envelope: unknown, edits: Partial<SmartsmtSheetEdits> = {}, tracked: Record<string, number | null> = {}, trackedLines: Record<string, number> = {}) =>
+    smartsmtStencilTwice(envelope, applySmartsmtTrackAmounts(readSmartsmtSheetInput(envelope), { ...NONE, ...edits }, tracked, trackedLines));
+
+  it('받은 PCB 금액을 그대로 둔 채 메탈마스크 줄에도 금액이 들어가면 두 금액을 준다 — 진행 건의 공급가든 직접 넣은 값이든', () => {
+    expect(twiceOf(board(), {}, {}, { 'STN-01': 90000 })).toEqual({ pcb: 80000, stencil: 90000 });
+    expect(twiceOf(board(), { lineAmounts: { 'STN-01': 70000 } })).toEqual({ pcb: 80000, stencil: 70000 });
+    expect(smartsmtStencilTwiceText({ pcb: 80000, stencil: 70000 })).toMatch(/메탈마스크 값 80,000원을 PCB 금액으로 .* 메탈마스크 줄에도 70,000원이 .*PCB 를 만들지 않으면 0원/);
+  });
+
+  it('한 번만 들어갔거나 PCB 금액을 담당자가 정했으면 막지 않는다', () => {
+    const mask = { 'STN-01': 80000 };
+    expect(twiceOf(board()), '메탈마스크 줄은 0원 그대로').toBeNull();
+    expect(twiceOf(board(), { lineAmounts: { 'STN-01': 0 } })).toBeNull();
+    for (const pcb of [0, 80000, 120000]) expect(twiceOf(board(), { blockAmounts: { PCB: pcb } }, {}, mask), `PCB 를 ${String(pcb)}원으로 넣었다`).toBeNull();
+    expect(twiceOf(board(), {}, { PCB: 90000 }, mask), 'PCB 진행 건의 확정가').toBeNull();
+    expect(twiceOf(board(), {}, { PCB: null }, mask), 'PCB 진행 건이 확정 전 — 다른 까닭으로 막힌다').toBeNull();
+    for (const over of [{ pcb: 0 }, { pcb: null }, { included: false }]) expect(twiceOf(board(over), {}, {}, mask)).toBeNull();
+  });
+
+  it('제작 규격이 STENCIL 이 아니거나 SmartSMT 가 메탈마스크 줄에 값을 실어 온 견적은 묻지 않는다', () => {
+    const mask = { 'STN-01': 80000 };
+    expect(twiceOf(board({ kind: 'Standard' }), {}, {}, mask)).toBeNull();
+    for (const stencil of [60000, null]) expect(twiceOf(board({ stencil }), {}, {}, mask)).toBeNull();
+    expect(twiceOf(null, {}, {}, mask)).toBeNull();
   });
 });
 

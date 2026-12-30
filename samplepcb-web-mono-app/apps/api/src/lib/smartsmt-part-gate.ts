@@ -3,6 +3,7 @@ import type { AdminPcbCaseOrigin, AdminSmtParentType, AdminSmtTagType, SmtPartKi
 import { cartStateFromStatus, getCartOrderLinks, getOrderHeadersLite, getOrderInfoByCtId, isPaidOrderLineStatus } from './g5-db';
 import { prisma } from './prisma';
 import { loadSmtOldParts } from './smartsmt-old-parts';
+import { loadSmtPartsDiff } from './smartsmt-part-changes';
 import { smtBomSetMismatch } from './smartsmt-parts-lines';
 import { smtSetsOfQuote } from './smartsmt-quote-sets';
 
@@ -101,13 +102,13 @@ export async function loadSmtParent(track: SmtPartTrack, refId: bigint): Promise
   });
   if (part === null) return null;
   const { order } = part;
-  // 지금 견적으로 간다 — 주문한 견적, 없으면 마지막 견적(새 견적이 오면 파트를 만든 견적은 이력이 된다).
-  const quoteRowId = order.orderedQuoteId ?? order.latestQuoteId ?? part.quoteRefId;
+  const info = order.ctId === null ? null : await getOrderInfoByCtId(order.ctId);
+  // 지금 견적으로 간다 — 주문된 의뢰는 주문한 견적, 그 밖에는 마지막 견적(새 견적이 오면 파트를 만든 견적은 이력이 된다). 주문을 취소해도 주문한 견적의
+  // 번호는 남는다(lib/smartsmt-shop-order.ts smtCurrentQuoteOf 와 같은 규칙).
+  const isOrdered = info !== null && cartStateFromStatus(info.rowCtStatus) === 'ordered';
+  const quoteRowId = (isOrdered ? (order.orderedQuoteId ?? order.latestQuoteId) : (order.latestQuoteId ?? order.orderedQuoteId)) ?? part.quoteRefId;
   const kind = kindOf(part.kind);
-  const [info, notes] = await Promise.all([
-    order.ctId === null ? null : getOrderInfoByCtId(order.ctId),
-    smtQuoteNotes({ kind, refId, ofQuote: part.quoteRefId === quoteRowId }, quoteRowId),
-  ]);
+  const notes = await smtQuoteNotes({ kind, refId, quoteRefId: part.quoteRefId }, quoteRowId);
   return {
     kind,
     orderRowId: Number(order.id),
@@ -124,24 +125,33 @@ export async function loadSmtParent(track: SmtPartTrack, refId: bigint): Promise
   };
 }
 
+/** 그 견적서 — 없거나 읽을 수 없으면 null. */
+async function loadSmtEnvelope(quoteRowId: bigint): Promise<unknown> {
+  const quote = await prisma.spSmtQuote.findUnique({ where: { id: quoteRowId }, select: { envelope: true } });
+  try {
+    return JSON.parse(quote?.envelope ?? 'null');
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Case 화면에 알릴 것(§31) — 지금 견적에서 읽는다. PCB 는 고객이 고른 제작기간, 부품은 고른 부품이 옛 수량 때의 것인가.
- * ofQuote — 그 파트가 지금 견적의 것인가. 앞 견적의 부품 파트는 「새 견적과 다름」이 먼저다.
+ * Case 화면에 알릴 것(§31) — 지금 견적에서 읽는다. PCB 는 고객이 고른 제작기간, 부품은 고른 부품이 옛 수량 때의 것인가. 앞 견적으로 만든 부품 파트는
+ * 지금 견적과 다른가(§34)가 먼저다.
  */
 async function smtQuoteNotes(
-  part: { kind: SmtPartKind; refId: bigint; ofQuote: boolean },
+  part: { kind: SmtPartKind; refId: bigint; quoteRefId: bigint | null },
   quoteRowId: bigint | null,
-): Promise<Pick<AdminSmtParentType, 'pcbLeadTime' | 'oldParts'>> {
-  const none = { pcbLeadTime: null, oldParts: null };
-  if (quoteRowId === null || part.kind === 'stencil' || (part.kind === 'parts' && !part.ofQuote)) return none;
-  const quote = await prisma.spSmtQuote.findUnique({ where: { id: quoteRowId }, select: { envelope: true } });
-  let envelope: unknown;
-  try {
-    envelope = JSON.parse(quote?.envelope ?? 'null');
-  } catch {
-    return none;
-  }
-  return part.kind === 'pcb' ? { ...none, pcbLeadTime: smartsmtPcbLeadTime(envelope) } : { ...none, oldParts: await loadSmtOldParts(envelope, part.refId) };
+): Promise<Pick<AdminSmtParentType, 'pcbLeadTime' | 'oldParts' | 'newQuote'>> {
+  const none = { pcbLeadTime: null, oldParts: null, newQuote: null };
+  if (quoteRowId === null || part.kind === 'stencil') return none;
+  const envelope = await loadSmtEnvelope(quoteRowId);
+  if (envelope === null) return none;
+  if (part.kind === 'pcb') return { ...none, pcbLeadTime: smartsmtPcbLeadTime(envelope) };
+  if (part.quoteRefId === quoteRowId) return { ...none, oldParts: await loadSmtOldParts(envelope, part.refId) };
+  const before = part.quoteRefId === null ? null : await loadSmtEnvelope(part.quoteRefId);
+  const diff = before === null ? null : await loadSmtPartsDiff(part.refId, before, envelope);
+  return { ...none, newQuote: diff === null ? null : { changedLines: diff.changed?.length ?? null } };
 }
 
 /** 그 BOM 견적이 SMT 의뢰의 부품 진행 건이고 세트 수가 견적과 다르면 두 값(§29). 파트가 아니거나 주문된 의뢰 · 맞는 진행 건은 null. */

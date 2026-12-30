@@ -2,10 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as G5Db from './g5-db';
 
 // SMT 의뢰의 이행 파트가 보는 "주문"(docs §13.6) — 자기 카트 줄이 없는 스펙 · 견적은 상위 SMT 주문의 카트 줄로 결제를 본다.
-const { db, orderInfo, cartLinks, oldParts } = vi.hoisted(() => ({ oldParts: vi.fn(), db: { spSmtPart: { findFirst: vi.fn(), findMany: vi.fn() }, spSmtQuote: { findUnique: vi.fn() } }, orderInfo: vi.fn(), cartLinks: vi.fn() }));
+const { db, orderInfo, cartLinks, oldParts, partsDiff } = vi.hoisted(() => ({ oldParts: vi.fn(), partsDiff: vi.fn(), db: { spSmtPart: { findFirst: vi.fn(), findMany: vi.fn() }, spSmtQuote: { findUnique: vi.fn() } }, orderInfo: vi.fn(), cartLinks: vi.fn() }));
 vi.mock('./prisma', () => ({ prisma: db }));
 // 옛 수량의 부품인가(docs §31.3)는 lib/smartsmt-old-parts.test.ts 가 본다 — 여기서는 어느 Case 를 물었는지만.
 vi.mock('./smartsmt-old-parts', () => ({ loadSmtOldParts: oldParts }));
+// 새 견적과 다른 줄(docs §34)은 lib/smartsmt-part-changes.test.ts 가 본다 — 여기서는 어느 두 견적을 견주었는지만.
+vi.mock('./smartsmt-part-changes', () => ({ loadSmtPartsDiff: partsDiff }));
 vi.mock('./g5-db', async (original) => ({ ...(await original<typeof G5Db>()), getOrderInfoByCtId: orderInfo, getCartOrderLinks: cartLinks }));
 
 const { loadSmtPaidParts, loadSmtPaidRefIds, loadSmtParent, loadSmtPartRefsOfOwner, loadSmtSetMismatch, loadSmtTags, matchesBundleOrigin, matchesOrigin, orderGateCtId, smtParentCtId, smtPartOwnerMbId, smtPartRefOf } =
@@ -23,6 +25,7 @@ beforeEach(() => {
   db.spSmtPart.findFirst.mockResolvedValue(null);
   db.spSmtQuote.findUnique.mockResolvedValue(null);
   oldParts.mockResolvedValue(null);
+  partsDiff.mockResolvedValue(null);
   orderInfo.mockResolvedValue(null);
 });
 
@@ -143,6 +146,7 @@ describe('관리자 Case 상세의 상위 SMT 의뢰', () => {
       isPaid: true,
       pcbLeadTime: null,
       oldParts: null,
+      newQuote: null,
     });
     expect(orderInfo).toHaveBeenCalledWith(501);
 
@@ -150,10 +154,15 @@ describe('관리자 Case 상세의 상위 SMT 의뢰', () => {
     expect(await loadSmtParent('bom', 1800n)).toMatchObject({ odStatus: '주문', isPaid: false });
   });
 
-  it('상위 의뢰에 주문이 없으면(카트에서 빠짐 · 주문 헤더 없음) 주문 칸이 비고 미결제다 — 견적은 주문한 견적 · 마지막 견적 순', async () => {
+  it('상위 의뢰에 주문이 없으면(카트에서 빠짐 · 주문 헤더 없음) 주문 칸이 비고 미결제다 — 견적은 마지막 견적', async () => {
     db.spSmtPart.findFirst.mockResolvedValue(part(null, { quoteRefId: null }));
-    expect(await loadSmtParent('pcb', 1n)).toMatchObject({ quoteRowId: 70, odId: null, odStatus: null, ctStatus: null, isPaid: false });
+    expect(await loadSmtParent('pcb', 1n)).toMatchObject({ quoteRowId: 71, odId: null, odStatus: null, ctStatus: null, isPaid: false });
     expect(orderInfo).not.toHaveBeenCalled();
+    // 취소한 주문의 견적 번호는 남아 있다 — 그 뒤에 온 견적이 지금 견적이다.
+    db.spSmtPart.findFirst.mockResolvedValue(part(501));
+    orderInfo.mockResolvedValue({ odId: '2026120512345678', odStatus: '취소', rowCtStatus: '취소' });
+    expect(await loadSmtParent('bom', 1800n)).toMatchObject({ quoteRowId: 71, odStatus: '취소' });
+    orderInfo.mockResolvedValue(null);
     db.spSmtPart.findFirst.mockResolvedValue({ kind: 'stencil', quoteRefId: null, order: { id: 7n, orderId: 'O-1', title: null, ctId: 501, orderedQuoteId: null, latestQuoteId: 71n } });
     expect(await loadSmtParent('pcb', 1n)).toMatchObject({ kind: 'stencil', quoteRowId: 71, title: null, isPaid: false });
   });
@@ -167,32 +176,50 @@ describe('Case 상세에 알릴 것 — 지금 견적에서 읽는다(§31)', ()
     db.spSmtPart.findFirst.mockResolvedValue(part(null, { kind: 'pcb', quoteRefId: 69n }));
     db.spSmtQuote.findUnique.mockResolvedValue({ envelope: JSON.stringify(told) });
     expect(await loadSmtParent('pcb', 1n)).toMatchObject({ pcbLeadTime: { days: 3, urgent: true }, oldParts: null });
-    expect(quoteOf()).toBe(70n);
+    expect(quoteOf()).toBe(71n);
     expect(oldParts).not.toHaveBeenCalled();
   });
 
   it('부품 파트는 고른 부품이 옛 수량 때의 것인가 — 앞 견적의 파트면 묻지 않는다', async () => {
     const old = { quoteSets: 101, partSets: 251, changedLines: 7, staffLines: 0 };
     oldParts.mockResolvedValue(old);
-    db.spSmtPart.findFirst.mockResolvedValue(part(null));
+    db.spSmtPart.findFirst.mockResolvedValue(part(null, { quoteRefId: 71n }));
     db.spSmtQuote.findUnique.mockResolvedValue({ envelope: JSON.stringify(told) });
-    expect(await loadSmtParent('bom', 1800n)).toMatchObject({ pcbLeadTime: null, oldParts: old });
+    expect(await loadSmtParent('bom', 1800n)).toMatchObject({ pcbLeadTime: null, oldParts: old, newQuote: null });
     expect(oldParts).toHaveBeenCalledExactlyOnceWith(told, 1800n);
-    db.spSmtQuote.findUnique.mockClear();
+    expect(partsDiff).not.toHaveBeenCalled();
+    oldParts.mockClear();
     db.spSmtPart.findFirst.mockResolvedValue(part(null, { quoteRefId: 69n }));
     expect(await loadSmtParent('bom', 1800n)).toMatchObject({ pcbLeadTime: null, oldParts: null });
-    expect(db.spSmtQuote.findUnique).not.toHaveBeenCalled();
+    expect(oldParts).not.toHaveBeenCalled();
+  });
+
+  it('앞 견적의 부품 파트는 지금 견적과 다른가 — 부품만 바뀐 줄 수, 줄 자체가 달라졌으면 null(§34)', async () => {
+    const [before, now] = [{ header: { was: 1 } }, { header: { now: 1 } }];
+    db.spSmtPart.findFirst.mockResolvedValue(part(null, { quoteRefId: 69n }));
+    db.spSmtQuote.findUnique.mockImplementation(({ where }: { where: { id: bigint } }) => Promise.resolve({ envelope: JSON.stringify(where.id === 71n ? now : before) }));
+    expect(await loadSmtParent('bom', 1800n)).toMatchObject({ newQuote: null });
+    expect(partsDiff).toHaveBeenCalledExactlyOnceWith(1800n, before, now);
+    partsDiff.mockResolvedValue({ changed: [{}, {}] });
+    expect(await loadSmtParent('bom', 1800n)).toMatchObject({ newQuote: { changedLines: 2 } });
+    partsDiff.mockResolvedValue({ changed: null });
+    expect(await loadSmtParent('bom', 1800n)).toMatchObject({ newQuote: { changedLines: null } });
+    // 만든 견적이 지워졌으면 견줄 수 없다.
+    partsDiff.mockClear();
+    db.spSmtQuote.findUnique.mockImplementation(({ where }: { where: { id: bigint } }) => Promise.resolve(where.id === 71n ? { envelope: '{}' } : null));
+    expect(await loadSmtParent('bom', 1800n)).toMatchObject({ newQuote: null });
+    expect(partsDiff).not.toHaveBeenCalled();
   });
 
   it('메탈마스크 · 읽을 수 없는 견적서 · 지워진 견적은 알릴 것이 없다 — Case 는 그대로 열린다', async () => {
-    const none = { pcbLeadTime: null, oldParts: null };
+    const none = { pcbLeadTime: null, oldParts: null, newQuote: null };
     db.spSmtPart.findFirst.mockResolvedValue(part(null, { kind: 'stencil' }));
     expect(await loadSmtParent('pcb', 1n)).toMatchObject(none);
     expect(db.spSmtQuote.findUnique).not.toHaveBeenCalled();
     db.spSmtPart.findFirst.mockResolvedValue(part(null, { kind: 'pcb' }));
-    expect(await loadSmtParent('pcb', 1n)).toMatchObject({ ...none, quoteRowId: 70 });
+    expect(await loadSmtParent('pcb', 1n)).toMatchObject({ ...none, quoteRowId: 71 });
     db.spSmtQuote.findUnique.mockResolvedValue({ envelope: '{깨진 글' });
-    expect(await loadSmtParent('pcb', 1n)).toMatchObject({ ...none, quoteRowId: 70 });
+    expect(await loadSmtParent('pcb', 1n)).toMatchObject({ ...none, quoteRowId: 71 });
   });
 });
 

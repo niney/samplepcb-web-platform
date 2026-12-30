@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { SMT_PART_KIND_LABELS, type AdminSmtTrackPriceType } from '@sp/api-contract';
+import { SMT_PART_KIND_LABELS, smtChangedPartsText, type AdminSmtPartType, type AdminSmtTrackPriceType } from '@sp/api-contract';
 import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import NoticeBand from '@/next/components/common/NoticeBand.vue';
@@ -28,24 +28,38 @@ const maskText = (track: AdminSmtTrackPriceType): string => {
   if (track.line !== null && props.draft.isTrackedLine(track.line)) return `${amount} (공급가, 간접비 · 이윤 별도)`;
   return props.draft.locked ? `${amount} — 주문 금액에는 들어가지 않습니다` : `${amount} — 견적서에 메탈마스크 줄이 없습니다`;
 };
+const trackText = (track: AdminSmtTrackPriceType, stale: AdminSmtPartType | undefined): string => {
+  if (stale !== undefined) {
+    return stale.changedParts === null
+      ? '지금 견적과 다른 진행 건입니다 — 다시 만들어 맞춰 주세요'
+      : `${smtChangedPartsText(stale.changedParts.length)} — 다시 만들기나 지금 부품 유지를 골라 주세요`;
+  }
+  if (track.kind === 'stencil') return maskText(track);
+  if (track.state === 'confirmed') {
+    const amount = money(track.amount ?? 0);
+    return track.kind === 'pcb' ? `${amount} (확정가 ${money(track.trackPrice ?? 0)}, 부가세 포함)` : amount;
+  }
+  if (track.setMismatch !== null) {
+    return `${String(track.setMismatch.caseSets)}세트 기준의 진행 건입니다(견적은 ${String(track.setMismatch.quoteSets)}세트) — 다시 만들어 맞춰 주세요`;
+  }
+  return track.state === 'pending'
+    ? `확정 전 — ${track.kind === 'pcb' ? 'PCB 진행 건' : '스마트 BOM 진행 건'}에서 가격을 확정해 주세요`
+    : '이어진 진행 건 없음 — 견적서 표에서 직접 넣습니다';
+};
+// 메탈마스크의 '등록 전'은 막는 일이 아니다 — 주의색을 쓰지 않는다.
+const trackVariant = (track: AdminSmtTrackPriceType): 'success' | 'warning' | 'secondary' =>
+  track.state === 'confirmed' ? 'success' : track.state === 'pending' && track.kind !== 'stencil' ? 'warning' : 'secondary';
 const trackRows = computed(() =>
-  props.draft.tracks.map((track) => ({
-    track,
-    label: SMT_PART_KIND_LABELS[track.kind],
-    // 메탈마스크의 '등록 전'은 막는 일이 아니다 — 주의색을 쓰지 않는다.
-    stale: props.draft.staleKinds.includes(track.kind),
-    variant: props.draft.staleKinds.includes(track.kind) ? ('warning' as const) : track.state === 'confirmed' ? ('success' as const) : track.state === 'pending' && track.kind !== 'stencil' ? ('warning' as const) : ('secondary' as const),
-    text: props.draft.staleKinds.includes(track.kind) ? '지금 견적과 다른 진행 건입니다 — 다시 만들어 맞춰 주세요' : track.kind === 'stencil' ? maskText(track) :
-      track.state === 'confirmed'
-        ? track.kind === 'pcb'
-          ? `${money(track.amount ?? 0)} (확정가 ${money(track.trackPrice ?? 0)}, 부가세 포함)`
-          : money(track.amount ?? 0)
-        : track.setMismatch !== null
-          ? `${String(track.setMismatch.caseSets)}세트 기준의 진행 건입니다(견적은 ${String(track.setMismatch.quoteSets)}세트) — 다시 만들어 맞춰 주세요`
-        : track.state === 'pending'
-          ? `확정 전 — ${track.kind === 'pcb' ? 'PCB 진행 건' : '스마트 BOM 진행 건'}에서 가격을 확정해 주세요`
-          : '이어진 진행 건 없음 — 견적서 표에서 직접 넣습니다',
-  })),
+  props.draft.tracks.map((track) => {
+    const stale = props.draft.staleParts.find((part) => part.kind === track.kind);
+    return {
+      track,
+      label: SMT_PART_KIND_LABELS[track.kind],
+      stale: stale !== undefined,
+      variant: stale === undefined ? trackVariant(track) : ('warning' as const),
+      text: trackText(track, stale),
+    };
+  }),
 );
 const rows = computed(() => {
   const { base, totals } = props.draft;
@@ -79,6 +93,7 @@ const stateText = computed(() => smtDraftStateText(props.draft));
       <!-- 막지 않는 주의(§31) — 확정하기 전에 담당자가 보고 정할 것. -->
       <NoticeBand v-if="draft.oldPartsText !== ''" tone="warning" data-testid="smt-panel-old-parts">{{ draft.oldPartsText }}.</NoticeBand>
       <NoticeBand v-if="draft.leadTimeText !== ''" tone="warning" data-testid="smt-panel-lead-time">{{ draft.leadTimeText }}.</NoticeBand>
+      <NoticeBand v-if="draft.stencilBoardText !== ''" tone="warning" data-testid="smt-panel-stencil-board">{{ draft.stencilBoardText }}.</NoticeBand>
       <NoticeBand v-if="draft.partsGapText !== ''" :tone="draft.partsGapBlocks ? 'warning' : 'info'" data-testid="smt-panel-parts-gap">
         {{ draft.partsGapText }}.
         <Button v-if="draft.partsGapBlocks" variant="link" size="xs" data-testid="smt-panel-parts-gap-note" @click="emit('sheet')">안내 글 적기</Button>

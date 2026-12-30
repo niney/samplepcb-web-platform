@@ -14,6 +14,7 @@ import {
   AdminSmtPartCreateBody,
   AdminSmtBomBuildResponse,
   AdminSmtPartCreateResponse,
+  AdminSmtPartKeepBody,
   AdminSmtPaymentListQuery,
   AdminSmtBadgeCountsResponse,
   AdminSmtPaymentListResponse,
@@ -51,6 +52,7 @@ import {
   SMT_REVIEW_CHANGED,
   SMT_REVIEW_CHANGED_MESSAGE,
   SMT_PART_BLOCK_LABELS,
+  SMT_PART_KEEP_ERRORS,
   SMT_PART_KIND_LABELS,
   SMT_INSPECTION_ERROR_LABELS,
   SMT_INSPECTION_KINDS,
@@ -61,9 +63,11 @@ import {
   confirmedPartsCase,
   smartsmtPartsGap,
   smartsmtPartsGapText,
+  smartsmtStencilTwice,
+  smartsmtStencilTwiceText,
   smartsmtPartsQtyMismatch,
   smtSetMismatchText,
-  smtStaleKinds,
+  smtStaleParts,
   smtStaleText,
   pickSmartsmtSheetEdits,
   readSmartsmtPartLineEdits,
@@ -89,7 +93,7 @@ import { deleteSmartsmtOrders } from '../lib/smartsmt-delete';
 import { readSmtRecipient, readSmtSupplier } from '../lib/smartsmt-parties';
 import { getSmtBomBuild, startSmtBomBuild } from '../lib/smartsmt-bom-build';
 import { smartsmtStaffViewUrl } from '../lib/smartsmt-open';
-import { createSmtPart, loadSmtParts, settleSmtParts } from '../lib/smartsmt-parts';
+import { createSmtPart, keepSmtParts, loadSmtParts, settleSmtParts } from '../lib/smartsmt-parts';
 import { loadSmtPartsOfCase, smtPartLineRefs } from '../lib/smartsmt-part-selections';
 import { readSmtPartsBom } from '../lib/smartsmt-parts-bom';
 import { smtSetsOfQuote } from '../lib/smartsmt-quote-sets';
@@ -461,6 +465,18 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         return reply.status(502).send({ error: result.error, message: '제조 파일의 사본을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.' });
       }
       return reply.status(409).send({ error: result.error, message: SMT_PART_BLOCK_LABELS[result.error] });
+    },
+  );
+
+  // [지금 부품 유지](§34) — 새 견적에서 부품만 바뀌었을 때, 부품 진행 건을 협력사 견적 · 확정가째 그대로 두고 새 견적에 잇는다.
+  fastify.post(
+    '/smt/orders/:id/parts/keep',
+    { schema: { params: IdParams, body: AdminSmtPartKeepBody, response: { 200: AdminSmtPartCreateResponse, 404: ApiError, 409: ApiError } } },
+    async (request, reply) => {
+      const result = await keepSmtParts(request.params.id, request.body.seen, request.user.mbId, request.log);
+      if (result.ok) return { result: true as const, data: { part: result.part } };
+      if (result.error === 'NOT_FOUND') return reply.notFound('의뢰를 찾을 수 없습니다');
+      return reply.status(409).send({ error: result.error, message: SMT_PART_KEEP_ERRORS[result.error] });
     },
   );
 
@@ -954,9 +970,12 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       if (request.body.confirm && trackPrices.length > 0) {
         // 새 견적과 달라진 진행 건의 확정가로는 확정하지 않는다(§29.5) — 옛 사양 · 옛 부품의 값이고, 발주도 옛것으로 나간다.
         // 내용은 같은데 앞 견적에 이어진 채인 진행 건은 여기서 지금 견적으로 잇는다(받을 때 잇지 못한 것).
-        const stale = smtStaleKinds(await settleSmtParts(quote.order.id), trackPrices);
+        const stale = smtStaleParts(await settleSmtParts(quote.order.id), trackPrices);
         if (stale.length > 0) return reply.status(409).send({ error: 'SMT_CASE_STALE', message: smtStaleText(stale) });
       }
+      // 제작 규격이 STENCIL 인 의뢰 — 메탈마스크 값이 PCB 금액과 메탈마스크 줄에 두 번 들어갔으면 확정하지 않는다(§34.3).
+      const twice = request.body.confirm ? smartsmtStencilTwice(envelope, { input, edits }) : null;
+      if (twice !== null) return reply.status(409).send({ error: 'STENCIL_TWICE', message: smartsmtStencilTwiceText(twice) });
       if (request.body.confirm && !totals.complete) {
         // 트랙이 아직 값을 정하지 않은 블록은 어디서 정하는지 알린다.
         const waiting = trackPrices.filter((price) => price.state === 'pending' && price.block !== null && totals.unknownBlocks.includes(price.block));

@@ -18,8 +18,8 @@ import { readSmtPoTableRows, smtPoCountText, smtPoDueTitle, smtPoMissingText, sm
 // 발주 현황 — 의뢰 하나의 자재(PCB · 부품 · 메탈마스크)를 한 표로(docs/SMARTSMT_INTEGRATION.md §21).
 // 업체 · 발주일 · 납기 · EQ · 입고일 · 발주가와 판매가가 한 줄에 선다. 부품은 업체별 발주서를 펴 보인다.
 //
-// 발주 · EQ 승인 · 구매 확인은 그 Case 에서 한다. 여기서 하는 것은 Case 만들기와, 시킨 메탈마스크를 만들지 않기로 하는 [받지 않음…]
-// (발주 대신 하는 결정)뿐이다. 자재의 입고는 「선적·입고」 탭(SmtLogisticsTable, §22), 생산과 배송은 「생산·납품」 탭(SmtProductionCard, §23)에서 적는다 — 같은 단추를 두 탭에 두지 않는다.
+// 발주 · EQ 승인 · 구매 확인은 그 Case 에서 한다. 여기서 하는 것은 Case 만들기와, 시킨 메탈마스크 · Case 없는 PCB(§34.4)를 만들지 않기로 하는
+// [받지 않음…](발주 대신 하는 결정)뿐이다. 자재의 입고는 「선적·입고」 탭(SmtLogisticsTable, §22), 생산과 배송은 「생산·납품」 탭(SmtProductionCard, §23)에서 적는다 — 같은 단추를 두 탭에 두지 않는다.
 const props = defineProps<{
   detail: AdminSmtPoDetailType;
   /** 묶음마다의 판매가(공급가) — 「주요 내용」과 같은 합. */
@@ -43,7 +43,7 @@ const noteOf = (kind: SmtPoMaterialKind): string => {
   if (kind === 'stencil' && props.stencilNote !== '') return props.stencilNote;
   if (part === null) return '';
   if (part.to !== null) return '';
-  return part.part.creatable ? '아직 진행 건이 없습니다' : part.reason;
+  return part.reason;
 };
 const suppliedOf = (kind: SmtPoMaterialKind): AdminSmtSuppliedType | null => fulfillment.partOf(kind)?.supplied ?? null;
 
@@ -56,7 +56,7 @@ const closed = computed(() => props.detail.item.bucket === 'closed');
 /** 사지 않았거나 모자란 부품 — 자재 검수에서 처음 알게 되면 늦다(§23.6). */
 const missing = computed(() => smtPoMissingText(props.progress?.assembly ?? null, rows.value));
 
-/** 그 줄에서 할 수 있는 일 — 시킨 메탈마스크만 여기서 적는다(만들지 않기로 했을 때). 사급과 입고는 「선적·입고」 탭이다. */
+/** 그 줄에서 할 수 있는 일 — 시킨 메탈마스크 · Case 없는 PCB 만 여기서 적는다(만들지 않기로 했을 때). 사급과 입고는 「선적·입고」 탭이다. */
 const controlsOf = (entry: SmtPoTableRow) => {
   const part = fulfillment.partOf(entry.kind);
   const supplied = part?.supplied ?? null;
@@ -65,9 +65,11 @@ const controlsOf = (entry: SmtPoTableRow) => {
     supplied,
     waive: editable && supplied.status === 'waiting' && supplied.waivable,
     undo: editable && supplied.status === 'waived',
-    /** Case 없이 직접 산 메탈마스크 — 들어오면 「선적·입고」에서 적는다. */
+    /** Case 없이 들이는 메탈마스크 · PCB — 들어오면 「선적·입고」에서 적는다. */
     toReceive: editable && supplied.status === 'waiting' && !supplied.tracked,
     create: part !== null && part.part.refId === null && part.part.creatable,
+    /** 만들지 말지를 담당자에게 맡긴 파트(제작 규격 STENCIL 의 PCB) — 만들기를 권하지 않는다. */
+    held: part !== null && part.part.holdReason !== null,
     // 기록이 Case 보다 앞서는 메탈마스크(받지 않음)도 Case 가 남아 있으면 그리로 간다.
     caseTo: entry.row.refId === null ? (part?.to ?? null) : entry.action.confirmOnly ? (part?.to ?? null) : entry.action.to,
   };
@@ -167,8 +169,8 @@ const won = (value: number | null): string => (value === null ? '—' : smtAmoun
                   되돌리기
                 </Button>
                 <Button v-if="entry.controls.waive" variant="ghost" size="xs" :disabled="fulfillment.supplying" data-testid="smt-po-line-waive" @click="void fulfillment.recordSupplied(entry.controls.supplied, 'waived')">받지 않음…</Button>
-                <Button v-if="entry.controls.toReceive" variant="ghost" size="xs" title="직접 산 메탈마스크의 입고는 「선적·입고」 탭에서 적습니다" data-testid="smt-po-line-to-receive" @click="emit('logistics')">입고 적기</Button>
-                <Button v-if="entry.controls.create" size="xs" :variant="entry.row.state === 'no_case' ? 'default' : 'outline'" :disabled="fulfillment.creating" data-testid="smt-po-line-create" @click="void fulfillment.make(entry.kind)">
+                <Button v-if="entry.controls.toReceive" variant="ghost" size="xs" title="진행 건 없이 들이는 자재의 입고는 「선적·입고」 탭에서 적습니다" data-testid="smt-po-line-to-receive" @click="emit('logistics')">입고 적기</Button>
+                <Button v-if="entry.controls.create" size="xs" :variant="entry.row.state === 'no_case' && !entry.controls.held ? 'default' : 'outline'" :disabled="fulfillment.creating" data-testid="smt-po-line-create" @click="void fulfillment.make(entry.kind)">
                   <Spinner v-if="fulfillment.pendingKind === entry.kind" />
                   진행 건 만들기
                 </Button>

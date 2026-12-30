@@ -20,7 +20,7 @@ import { SHIPPED_OD } from './smartsmt-paid-lines';
 // 저장 없음: 결제된 SMT 의뢰(「발주·EQ」 「전체」와 같은 바탕)마다 자재가 어디 있는지를 각 트랙의 선적에서 읽는다.
 //
 // 트랙의 선적 목록은 **선적 문서**를 세므로 문서가 없는 자재 — 구매만 끝난 공급사 부품 · 고객이 보내는 자재 · Case 없는
-// 메탈마스크 — 가 어디에도 나오지 않는다. 조립을 막고 있는 것은 그 자재들이라, 여기서는 시킨 것과 받을 것을 모두 세운다.
+// 메탈마스크 · PCB — 가 어디에도 나오지 않는다. 조립을 막고 있는 것은 그 자재들이라, 여기서는 시킨 것과 받을 것을 모두 세운다.
 // 선적 처리 · 입고 확인은 그 트랙의 Case 에서 하고, 말해 줄 Case 가 없는 자재의 입고만 SMT 상세에서 적는다.
 
 /** 선적 문서 한 장 — PCB 와 부품이 같은 코드 사전을 쓴다. */
@@ -142,7 +142,7 @@ export function smtTrackRowOf(kind: SmtLogiKind, refId: number, pos: readonly Sm
   return { ...emptyRow(kind, state, refId), late: legs.some((leg) => leg.late), legs };
 }
 
-/** 순수 — 담당자가 적는 자재 한 줄(사급 · Case 없는 메탈마스크 · 받지 않기로 한 메탈마스크). */
+/** 순수 — 담당자가 적는 자재 한 줄(사급 · Case 없는 메탈마스크와 PCB · 받지 않기로 한 메탈마스크). */
 export function smtRecordRowOf(item: AdminSmtSuppliedType, refId: number | null): AdminSmtLogiRowType {
   const customer = item.reason !== 'in_house';
   const state: SmtLogiState =

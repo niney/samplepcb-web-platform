@@ -119,7 +119,7 @@ export type AdminSmtShopOrderType = z.infer<typeof AdminSmtShopOrder>;
 // (PCB · 메탈마스크 = sp_order_spec, 부품 = sp_bom_quote 의 복제본)를 만들고, 그 Case 에서 하던 대로 협력사 견적 → 발주 → 입고를 한다.
 // 그 Case 는 자기 카트 줄이 없다 — 결제 · 취소는 상위 SMT 주문으로 읽고, 고객 화면에는 보이지 않는다.
 // 메탈마스크(§19)는 PCB 와 같은 프로세스를 타되 관리자 「메탈마스크」 메뉴에서 다룬다. 금액은 견적 줄(STN-01)이고 SMT 견적 발송을 막지 않는다.
-// Case 가 없는 메탈마스크(제조 파일 없음 · 기존 것 재사용 · 옛 의뢰)는 SMT 상세에서 입고를 적는다(SMT_SUPPLIED_REASONS 의 in_house).
+// Case 가 없는 메탈마스크 · PCB(제조 파일 없음 · 기존 것 재사용 · 제작 규격이 STENCIL · 옛 의뢰)는 SMT 상세에서 입고를 적는다(SMT_SUPPLIED_REASONS 의 in_house).
 
 export const SMT_PART_KINDS = ['pcb', 'stencil', 'parts'] as const;
 export type SmtPartKind = (typeof SMT_PART_KINDS)[number];
@@ -141,7 +141,7 @@ export const SMT_PART_KIND_LABELS: Readonly<Record<SmtPartKind, string>> = {
  *  IN_PROGRESS     다시 만들기 — 주문된 의뢰이거나 그 Case 에 발주가 있다
  *  CHANGED         다시 만들기 — 화면을 연 뒤나 만드는 사이에 의뢰가 바뀌었다(새 견적 · 장바구니 · 다른 사람이 먼저 만듦), 이미 지금 견적에 맞는 Case 다(§29.7 · §29.9)
  *  IN_CART         다시 만들기 — 고객이 장바구니에 담아 두었다(결제가 겹칠 수 있다, §29.9)
- *  SETTLED         메탈마스크 — SMT 상세에서 이미 입고 확인 · 받지 않음으로 적었다(§19)
+ *  SETTLED         메탈마스크 · PCB — SMT 상세에서 이미 입고 확인 · 받지 않음으로 적었다(§19 · §34.4)
  * (NOT_PAID · ORDER_CLOSED 는 파트를 결제 뒤에 만들던 때의 이유다 — 지금은 견적서를 받을 때 만들어 쓰지 않는다, §13.8)
  */
 export const SMT_PART_BLOCK_REASONS = [
@@ -189,6 +189,45 @@ export const AdminSmtOldParts = z.object({
 });
 export type AdminSmtOldPartsType = z.infer<typeof AdminSmtOldParts>;
 
+/** 고른 부품 하나 — 견적서의 부품 줄과 부품 진행 건의 행을 같은 모양으로 놓는다(§34). 없는 값은 빈 글자. */
+export const AdminSmtPickedPart = z.object({
+  /** 품번. 부품을 찾지 못한 줄은 견적서에 적힌 품명. */
+  mpn: z.string(),
+  manufacturer: z.string(),
+  supplier: z.string(),
+  supplierSku: z.string(),
+});
+export type AdminSmtPickedPartType = z.infer<typeof AdminSmtPickedPart>;
+
+/** 새 견적에서 부품이 바뀐 줄 하나(§34). */
+export const AdminSmtChangedPart = z.object({
+  refs: z.array(z.string()),
+  /** 부품 진행 건이 지금 갖고 있는 부품. */
+  mine: AdminSmtPickedPart,
+  /** 새 견적의 부품. */
+  quoted: AdminSmtPickedPart,
+});
+export type AdminSmtChangedPartType = z.infer<typeof AdminSmtChangedPart>;
+
+/**
+ * 부품 진행 건이 새 견적과 무엇이 다른가 — SMT 견적 상세 · 스마트 BOM 진행 건 · 확정 단추가 같은 글을 쓴다. lines 는 부품만 바뀐 줄 수이고,
+ * 줄 자체(자리 · 수량 …)가 달라졌으면 null 이다. 누가 바꿨는지는 말하지 않는다 — 고객이 골랐거나 SmartSMT 가 다시 고른 것이다.
+ */
+export const smtChangedPartsText = (lines: number | null): string =>
+  lines === null
+    ? '새 견적의 부품 줄(자리 · 수량 · 고객 제공 · 미실장)이 이 진행 건과 다릅니다'
+    : lines === 0
+      ? '새 견적이 다른 부품 견적(BOM)을 가리킵니다(부품 줄은 같습니다)'
+      : `새 견적에서 부품 ${String(lines)}줄이 바뀌었습니다`;
+
+/**
+ * 자동으로 만들지 않고 담당자에게 맡긴 까닭 — 만들 수는 있다.
+ *  STENCIL_BOARD  제작 규격이 STENCIL 로 왔다(§34) — PCB 블록의 금액이 메탈마스크 값이라 PCB 를 만드는 의뢰인지 알 수 없다
+ */
+export const SMT_PART_HOLD_LABELS: Readonly<Record<string, string>> = {
+  STENCIL_BOARD: '제작 규격이 STENCIL 인 의뢰라 PCB 진행 건을 자동으로 만들지 않았습니다 — PCB 제작이 필요한지 고객에게 확인해 주세요',
+};
+
 export const AdminSmtPart = z.object({
   kind: z.enum(SMT_PART_KINDS),
   /** 이 의뢰에서 시킨 공정인가(header.processes). */
@@ -209,8 +248,15 @@ export const AdminSmtPart = z.object({
   received: z.boolean().default(false),
   /** 새 견적이 와서 이 파트의 내용(사양 · 제조 파일 · 부품 줄)이 Case 를 만든 견적과 달라졌다 — 다시 만들어 맞춘다(§13.8). 그때까지 견적을 확정하지 못한다(§29.5). */
   stale: z.boolean().default(false),
+  /**
+   * 새 견적에서 부품이 바뀐 줄(§34) — 부품 파트가 stale 이고 줄 자체(자리 · 수량 · 제공 · 실장)는 그대로일 때만. 그때는 담당자가 다시 만들거나 지금 부품을
+   * 그대로 두는 것을 고른다. 빈 목록이면 줄은 모두 같고 가리키는 BOM 견적만 바뀌었다. null 이면 다시 만드는 길뿐이다.
+   */
+  changedParts: z.array(AdminSmtChangedPart).nullable().default(null),
   /** 고른 부품이 옛 수량 때의 것이다 — 부품 파트일 때만. 부품 금액을 확정했거나 stale 이면 null. */
   oldParts: AdminSmtOldParts.nullable().default(null),
+  /** 자동으로 만들지 않고 담당자에게 맡긴 까닭(SMT_PART_HOLD_LABELS 의 키). 없으면 null. */
+  holdReason: z.string().nullable().default(null),
   /** Case 의 지금 모습(상태 · 고친 시각 · 협력사 견적요청)을 적은 글 — 뜻은 읽지 않는다. 다시 만들 때 seen 으로 되돌려 보낸다(§31.4). Case 가 없으면 null. */
   stamp: z.string().nullable().default(null),
 });
@@ -273,20 +319,25 @@ export const AdminSmtParent = z.object({
   pcbLeadTime: z.object({ days: z.number(), urgent: z.boolean() }).nullable().default(null),
   /** 고른 부품이 옛 수량 때의 것이다(§31.3) — 부품 파트일 때만. SMT 상세의 AdminSmtPart.oldParts 와 같은 판정. */
   oldParts: AdminSmtOldParts.nullable().default(null),
+  /** 앞 견적으로 만든 진행 건이고 지금 견적의 부품이 다르다(§34) — 부품 파트일 때만. changedLines 는 smtChangedPartsText 의 lines. */
+  newQuote: z.object({ changedLines: z.number().int().nullable() }).nullable().default(null),
 });
 export type AdminSmtParentType = z.infer<typeof AdminSmtParent>;
+
+/**
+ * 누른 사람이 화면에서 본 진행 건과 지금 견적(AdminSmtPart 의 refId · quoteRowId · stamp). 서버의 지금 값과 다르거나 보내지 않으면 CHANGED 다: 오래
+ * 열어 둔 화면이 다른 담당자가 새로 만들어 확정까지 한 진행 건이나(§29.9), 그 뒤에 보낸 견적요청을 모르고 바꾸지 않게(§31.4).
+ */
+export const AdminSmtPartSeen = z.object({ refId: z.number().int(), quoteRowId: z.number().int(), stamp: z.string().max(400) });
+export type AdminSmtPartSeenType = z.infer<typeof AdminSmtPartSeen>;
 
 /** POST /api/admin/smt/orders/:id/parts — 그 파트의 Case 를 만든다. :id 는 의뢰 행 번호(sp_smt_order.id). */
 export const AdminSmtPartCreateBody = z.object({
   kind: z.enum(SMT_PART_KINDS),
   /** 이미 있는 Case 를 지우고 지금 견적으로 다시 만든다(협력사 견적 · 확정가째 지워진다). 발주가 있거나 주문된 의뢰는 안 된다. */
   recreate: z.boolean().optional(),
-  /**
-   * 다시 만들 때 — 누른 사람이 화면에서 본 진행 건과 지금 견적(AdminSmtPart 의 refId · quoteRowId · stamp). 서버의 지금 값과 다르거나 보내지 않으면
-   * CHANGED 다: 오래 열어 둔 화면이 다른 담당자가 새로 만들어 확정까지 한 진행 건이나(§29.9), 그 뒤에 보낸 견적요청을 모르고 지우지 않게(§31.4).
-   * stamp 만 빠진 것(배포 전에 연 화면)은 그것을 견주지 않는다.
-   */
-  seen: z.object({ refId: z.number().int(), quoteRowId: z.number().int(), stamp: z.string().max(400).optional() }).optional(),
+  /** 다시 만들 때 필요하다. stamp 만 빠진 것(배포 전에 연 화면)은 그것을 견주지 않는다. */
+  seen: AdminSmtPartSeen.partial({ stamp: true }).optional(),
 });
 export type AdminSmtPartCreateBodyType = z.infer<typeof AdminSmtPartCreateBody>;
 
@@ -295,6 +346,20 @@ export const AdminSmtPartCreateResponse = z.object({
   data: z.object({ part: AdminSmtPart }),
 });
 export type AdminSmtPartCreateResponseType = z.infer<typeof AdminSmtPartCreateResponse>;
+
+/**
+ * POST /api/admin/smt/orders/:id/parts/keep — [지금 부품 유지](§34): 부품 진행 건을 협력사 견적 · 확정가째 그대로 두고 지금 견적에 잇는다. 부품만 바뀐
+ * 새 견적(changedParts)에서만 된다. 응답은 만들기와 같다.
+ */
+export const AdminSmtPartKeepBody = z.object({ seen: AdminSmtPartSeen });
+export type AdminSmtPartKeepBodyType = z.infer<typeof AdminSmtPartKeepBody>;
+
+/** 그대로 둘 수 없는 까닭. */
+export const SMT_PART_KEEP_ERRORS = {
+  CHANGED: '그사이 의뢰가 바뀌어 잇지 않았습니다(새 견적 · 다른 담당자의 확정이나 견적요청 등) — 진행 건의 지금 상태를 확인하세요',
+  LINES_CHANGED: '새 견적의 부품 줄(자리 · 수량 · 고객 제공 · 미실장)까지 바뀌어 지금 부품을 그대로 둘 수 없습니다 — [다시 만들기]로 맞춰 주세요',
+} as const;
+export type SmtPartKeepError = keyof typeof SMT_PART_KEEP_ERRORS;
 
 // ── 관리자 — 부품 견적(BOM) 만들기: 로컬 개발 전용 (docs §13.18) ─────────────────
 // 다른 환경의 SmartSMT 에서 받은 견적서는 부품 견적 번호(quote_ref)가 그 환경의 것이라 이 환경에 없다. 붙어 있는 BOM 파일로
@@ -352,19 +417,27 @@ export const smtSetMismatchText = (mismatch: { caseSets: number; quoteSets: numb
  * 순수 — 지금 견적과 달라진 진행 건이 견적 금액을 정하고 있는가(§29.5). 그 확정가는 옛 사양 · 옛 부품의 값이라 확정을 막는다.
  * 세트 수가 어긋난 부품은 따로 말한다(smtSetMismatchText). 메탈마스크는 확정가가 견적 줄에 들어갈 때만 — 등록 전이면 SmartSMT 금액으로 보낸다.
  */
-export const smtStaleKinds = (
-  parts: readonly Pick<AdminSmtPartType, 'kind' | 'stale'>[],
+export const smtStaleParts = <T extends Pick<AdminSmtPartType, 'kind' | 'stale'>>(
+  parts: readonly T[],
   prices: readonly Pick<AdminSmtTrackPriceType, 'kind' | 'block' | 'state' | 'setMismatch'>[],
-): SmtPartKind[] =>
-  parts.flatMap((part) => {
+): T[] =>
+  parts.filter((part) => {
     const price = prices.find((row) => row.kind === part.kind);
-    if (!part.stale || price?.setMismatch !== null) return [];
-    return price.state === 'confirmed' || (price.state === 'pending' && price.block !== null) ? [part.kind] : [];
+    if (!part.stale || price?.setMismatch !== null) return false;
+    return price.state === 'confirmed' || (price.state === 'pending' && price.block !== null);
   });
 
-/** 그 안내 — 확정 단추를 막는 까닭으로 서버와 화면이 같은 글을 쓴다. */
-export const smtStaleText = (kinds: readonly SmtPartKind[]): string =>
-  `${kinds.map((kind) => SMT_PART_KIND_LABELS[kind]).join(' · ')} 진행 건이 지금 견적과 다릅니다(사양 · 제조 파일 · 부품이 바뀐 새 견적) — [다시 만들기]로 맞춘 뒤 가격을 확정해 주세요`;
+/** 그 안내 — 확정 단추를 막는 까닭으로 서버와 화면이 같은 글을 쓴다. 부품만 바뀐 부품 파트는 담당자가 고를 것이 둘이라 따로 말한다(§34). */
+export const smtStaleText = (parts: readonly Pick<AdminSmtPartType, 'kind' | 'changedParts'>[]): string => {
+  const changed = parts.find((part) => part.kind === 'parts')?.changedParts ?? null;
+  const rest = parts.filter((part) => part.kind !== 'parts' || changed === null);
+  return [
+    ...(rest.length === 0
+      ? []
+      : [`${rest.map((part) => SMT_PART_KIND_LABELS[part.kind]).join(' · ')} 진행 건이 지금 견적과 다릅니다(사양 · 제조 파일 · 부품이 바뀐 새 견적) — [다시 만들기]로 맞춘 뒤 가격을 확정해 주세요`]),
+    ...(changed === null ? [] : [`${smtChangedPartsText(changed.length)} — 「주요 내용」의 부품에서 [다시 만들기]나 [지금 부품 유지]를 골라 주세요`]),
+  ].join('. ');
+};
 
 // ── 관리자 — SMT 생산 (docs §13.7 · §23) ──────────────────────────────────────────────────
 // SMT 생산(조립)은 samplepcb 가 직접 한다 — 협력 트랙이 없어 단계를 의뢰(sp_smt_order.assemblyStatus)에 직접 적는다.
@@ -447,12 +520,13 @@ export const AdminSmtAssemblyEvent = z.object({
 });
 export type AdminSmtAssemblyEventType = z.infer<typeof AdminSmtAssemblyEvent>;
 
-// ── 직접 적는 자재 입고 — 사급(§13.13) · Case 없는 메탈마스크(§19) ───────────────────────────
+// ── 직접 적는 자재 입고 — 사급(§13.13) · Case 없는 메탈마스크(§19) · PCB(§34.4) ──────────────────
 // 트랙에 맡긴 파트(PCB · 메탈마스크 · 부품)의 입고는 그 트랙의 입고 확인을 읽는다. 읽을 데가 없는 자재는 담당자가 직접 적는다. 조립 시작 게이트가 함께 본다.
 //   not_ordered     조립은 시켰는데 그 공정(PCB · 메탈마스크 · 부품)을 시키지 않았다 — 고객이 보낸다(사급)
 //   customer_lines  부품을 시켰지만 일부 줄은 사급이다(PARTS 블록의 customer_line_count)
 //   in_house        메탈마스크를 시켰다 — samplepcb 가 들인다(사급이 아니다). 협력 Case 가 있으면(tracked) 그 Case 의 입고 확인이 말하고,
-//                   여기서는 발주 전에 "받지 않음"(보유한 것 재사용)만 적는다. Case 가 없으면 입고도 여기서 적는다
+//                   여기서는 발주 전에 "받지 않음"(보유한 것 재사용)만 적는다. Case 가 없으면 입고도 여기서 적는다.
+//                   PCB 는 시켰는데 Case 가 없을 때만 여기 온다(§34.4) — 제작 규격이 STENCIL 이라 만들지 않았거나 제조 파일이 없는 의뢰다
 
 export const SMT_SUPPLIED_REASONS = ['not_ordered', 'customer_lines', 'in_house'] as const;
 export type SmtSuppliedReason = (typeof SMT_SUPPLIED_REASONS)[number];
@@ -469,6 +543,12 @@ export const SMT_SUPPLIED_STATUS_LABELS: Readonly<Record<SmtSuppliedStatus, stri
 
 /** 고객이 보내는 자재(사급)인가 — in_house(직접 조달)는 아니다. 문구 · 큐의 "사급" 표시가 가른다. */
 export const isSmtCustomerSupplied = (reason: SmtSuppliedReason): boolean => reason !== 'in_house';
+
+/**
+ * 협력 Case 없이 들어온 자재(in_house)를 어디서 왔다고 적는가. 메탈마스크는 직접 산 것이다. PCB 는 고객이 보냈을 수도 있어(제작 규격이 STENCIL 인 의뢰)
+ * 단정하지 않는다 — 입고를 적은 메모가 말한다.
+ */
+export const smtInHouseSourceText = (kind: (typeof SMT_PART_KINDS)[number]): string => (kind === 'pcb' ? '진행 건 없이 입고' : '직접 구매');
 
 /** 직접 적는 자재의 이름 — 파트(일)의 이름(PCB 제작 · 부품 구매)이 아니라 물건의 이름이다. */
 export const SMT_SUPPLIED_KIND_LABELS: Readonly<Record<(typeof SMT_PART_KINDS)[number], string>> = {
@@ -535,7 +615,7 @@ export const AdminSmtSupplied = z.object({
 });
 export type AdminSmtSuppliedType = z.infer<typeof AdminSmtSupplied>;
 
-/** POST /api/admin/smt/orders/:id/supplied — 직접 적는 자재(사급 · Case 없는 메탈마스크)의 입고를 적는다. 응답은 조립 카드(AdminSmtAssemblyResponse). */
+/** POST /api/admin/smt/orders/:id/supplied — 직접 적는 자재(사급 · Case 없는 메탈마스크 · PCB)의 입고를 적는다. 응답은 조립 카드(AdminSmtAssemblyResponse). */
 export const AdminSmtSuppliedBody = z.object({
   kind: z.enum(SMT_PART_KINDS),
   action: z.enum(SMT_SUPPLIED_ACTIONS),
@@ -578,9 +658,9 @@ export const AdminSmtAssembly = z.object({
   materialTotal: z.number(),
   /** 자재가 모두 들어왔는가 — 트랙의 파트는 입고 확인, 직접 적는 자재(사급 · 메탈마스크)는 입고 확인 또는 받지 않음(§13.13 · §19). */
   materialsReady: z.boolean(),
-  /** 아직 입고되지 않은 시킨 파트 — 트랙의 파트와 Case 없는 메탈마스크. */
+  /** 아직 입고되지 않은 시킨 파트 — 트랙의 파트와 Case 없는 메탈마스크 · PCB. */
   waiting: z.array(z.enum(SMT_PART_KINDS)),
-  /** 직접 적는 자재와 그 입고 — 사급(§13.13)과 시킨 메탈마스크(§19, Case 가 있으면 tracked). 없으면 빈 목록. */
+  /** 직접 적는 자재와 그 입고 — 사급(§13.13), 시킨 메탈마스크(§19, Case 가 있으면 tracked), Case 없는 PCB(§34.4). 없으면 빈 목록. */
   supplied: z.array(AdminSmtSupplied).default([]),
   /** 아직 들어오지 않은 사급 자재(고객이 보내는 것만 — 직접 조달은 waiting 에). */
   waitingSupplied: z.array(z.enum(SMT_PART_KINDS)).default([]),

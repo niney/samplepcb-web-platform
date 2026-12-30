@@ -203,7 +203,7 @@ export function smtPoTotals(rows: readonly SmtPoTableRow[]): SmtPoTotals {
     saleUnknown: rows.some(({ sale }) => (sale?.sum?.unknown ?? 0) > 0),
     note: [
       before.length === 0 ? null : `발주 전이라 발주가에 없음: ${before.join(' · ')}`,
-      bought.length === 0 ? null : `직접 구매해 발주가 없음: ${bought.join(' · ')}`,
+      bought.length === 0 ? null : `진행 건 없이 들여 발주가 없음: ${bought.join(' · ')}`,
       unpriced.length === 0 ? null : `원화 환산 발주가 없음: ${unpriced.join(' · ')}`,
     ]
       .filter((part) => part !== null)

@@ -69,7 +69,7 @@ const emptyRow = (kind: AdminSmtPoRowType['kind'], state: SmtPoRowState, refId: 
   customerLines: null,
 });
 
-/** 시키지 않은 자재 · 기록으로 끝낸 메탈마스크 — 담당자가 적은 입고가 곧 상태다. */
+/** 시키지 않은 자재 · 기록으로 끝낸 메탈마스크와 PCB — 담당자가 적은 입고가 곧 상태다. */
 const suppliedStateOf = (item: AdminSmtSuppliedType): SmtPoRowState => {
   if (item.status === 'waived') return 'waived';
   if (item.reason === 'in_house') return 'received';
@@ -296,7 +296,8 @@ export async function loadSmtPoBoard(
 
     const partRow = (kind: SmtPartKind): AdminSmtPoRowType | null => {
       const record = supplied.find((entry) => entry.kind === kind && entry.reason !== 'customer_lines');
-      // 시키지 않은 자재 — 고객이 보낸다. 시킨 메탈마스크를 이미 적었으면(입고 · 받지 않음) 그 기록이 Case 보다 앞선다(§19).
+      // 시키지 않은 자재 — 고객이 보낸다. 시킨 메탈마스크를 이미 적었으면(입고 · 받지 않음) 그 기록이 Case 보다 앞선다(§19). Case 없는 PCB 도 적은
+      // 뒤에는 그 기록이 말한다(§34.4).
       if (record !== undefined && (record.reason === 'not_ordered' || record.status !== 'waiting')) return emptyRow(kind, suppliedStateOf(record));
       if (!requested.includes(kind)) return null;
       const refId = order.refIdOf(kind);

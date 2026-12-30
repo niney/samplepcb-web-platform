@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyBaseLogger } from 'fastify';
 import type { BomQuoteItemInputType } from '@sp/api-contract';
 
@@ -8,14 +8,18 @@ import type { BomQuoteItemInputType } from '@sp/api-contract';
 
 const prismaMocks = vi.hoisted(() => ({
   quoteFindUnique: vi.fn(),
+  partFindUnique: vi.fn(),
   candidateFindMany: vi.fn(),
+  eventFindMany: vi.fn(),
   transaction: vi.fn(),
 }));
 
 vi.mock('./prisma', () => ({
   prisma: {
+    spPart: { findUnique: prismaMocks.partFindUnique },
     spBomQuote: { findUnique: prismaMocks.quoteFindUnique },
     spBomQuoteCandidate: { findMany: prismaMocks.candidateFindMany },
+    spBomQuoteSelectionEvent: { findMany: prismaMocks.eventFindMany },
     $transaction: prismaMocks.transaction,
   },
 }));
@@ -29,6 +33,7 @@ import {
   reevaluateQuoteCandidates,
   repriceCandidateSelections,
   selectEngineMatch,
+  selectQuotedParts,
   stampUnselectedOrderQty,
 } from './bom-quote';
 
@@ -439,6 +444,101 @@ describe('reevaluateQuoteCandidates — 후보만 지금 수량으로(SMT 부품
     engineFetchMock.mockRejectedValue(new Error('ECONNREFUSED'));
     expect(await reevaluateQuoteCandidates(9n, [0, 1])).toEqual({ needed: 2, updated: 0, errorCodes: ['batch-request-failed'] });
     expect(transactionMock).not.toHaveBeenCalled();
+  });
+});
+
+// ── selectQuotedParts ────────────────────────────────────────────────────────
+
+describe('selectQuotedParts — 행을 견적서에 적힌 부품으로(SMT 부품 진행 건의 복제, docs/SMARTSMT_INTEGRATION.md §34.2)', () => {
+  const quote = { id: 9n, setQty: 6, spareQty: 0, procurementMode: 'sample', usdKrwRateUsed: null };
+  /** 고객이 직접 고른 기록. */
+  const chose = (...events: { selectedCandidateKey: string | null; selectedOfferKey: string | null }[]) =>
+    prismaMocks.eventFindMany.mockResolvedValue(events.map((event) => ({ quoteItemId: 1n, ...event })));
+  beforeEach(() => {
+    chose();
+  });
+  /** 견적서의 부품은 digikey(엔진 추천)였고, 지금 원본은 고객이 나중에 고른 mouser 다. */
+  const wasDigikey = buildDecision('component-1', 'MPN-1', 'digikey', 10, 1, 6);
+  const nowMouser = buildDecision('component-1', 'MPN-2', 'mouser', 25, 1, 6);
+  const rowOf = (over: Record<string, unknown> = {}) =>
+    ({
+      ...autoSelectedItem('1', 0, 'component-1', nowMouser, 1),
+      id: 1n, quoteId: 9n, partId: 5n, matchStatus: 'manual', selectionSource: 'customer', selectedRfqItemId: null, lineTotalKrw: null, fulfillment: 'normal',
+      fulfillmentOn: null, analysisComponentId: null, searchRequirements: null, createdAt: new Date(0), updatedAt: new Date(0), ...over,
+    }) as unknown as Parameters<typeof selectQuotedParts>[1][number]['row'];
+  const partOf = (mpn: string, supplier: string) => ({ mpn, manufacturer: 'TEST MFR', supplier, supplierSku: `${supplier}-${mpn}` });
+  /** 지금 판정이 없는 후보 — 엔진의 추천이 아니거나 판정한 수량이 다르다. */
+  const unjudged = (decision: ReturnType<typeof buildDecision>, over: Record<string, unknown> = {}) => ({ ...firstSnapshot(decision), procurementDecision: null, ...over });
+  const pick = async (part: Parameters<typeof selectQuotedParts>[1][number]['part'], row = rowOf()) => (await selectQuotedParts(quote, [{ row, part }])).get(1n);
+
+  it('엔진이 추천한 부품이면 자동 선정으로 되돌린다 — 고객이 고른 것으로 적으면 담당자 확인이 빠진다', async () => {
+    mockStoredCandidates([{ id: '1', candidate: firstSnapshot(wasDigikey) }]);
+    prismaMocks.partFindUnique.mockResolvedValue({ id: 77n });
+    const row = await pick(partOf('mpn-1', 'DIGIKEY'));
+    expect(row).toMatchObject({
+      id: 1n, rowIdx: 0, mpn: 'MPN-1', manufacturerName: 'Test Mfr', partId: 77n, matchStatus: 'auto', selectionSource: 'auto', selectedCandidateKey: wasDigikey.candidateKey, orderQty: 6,
+      selectedOffer: { supplier: 'digikey', supplierSku: 'digikey-MPN-1', unitPriceKrw: 10, pinned: false },
+      matchEvidence: { selectedMpn: 'MPN-1', selectionApplicationState: 'automatic_selected', confirmationRequired: false, decisionReasonCodes: ['engine-procurement-recommendation'] },
+    });
+    expect(Number(row?.lineTotalKrw)).toBe(60);
+  });
+
+  it('추천과 같아도 고객이 직접 고른 기록이 있으면 고객이 고른 것이다 — 다른 구매 조건을 고른 기록은 상관없다', async () => {
+    mockStoredCandidates([{ id: '1', candidate: firstSnapshot(wasDigikey) }]);
+    chose({ selectedCandidateKey: wasDigikey.candidateKey, selectedOfferKey: wasDigikey.offerKey });
+    expect(await pick(partOf('MPN-1', 'digikey'))).toMatchObject({
+      matchStatus: 'manual', selectionSource: 'customer', selectedOffer: { pinned: true }, matchEvidence: { decisionReasonCodes: ['customer-choice', 'offer-choice'] },
+    });
+    chose({ selectedCandidateKey: nowMouser.candidateKey, selectedOfferKey: nowMouser.offerKey }, { selectedCandidateKey: wasDigikey.candidateKey, selectedOfferKey: 'ok1:other' });
+    expect(await pick(partOf('MPN-1', 'digikey'))).toMatchObject({ matchStatus: 'auto', selectionSource: 'auto' });
+    const { where } = prismaMocks.eventFindMany.mock.calls[0]?.[0] as { where: unknown };
+    expect(where).toEqual({ quoteId: 9n, quoteItemId: { in: [1n] } });
+  });
+
+  it('고른 기록이 없는데 지금 추천이 아니면 그때의 자동 선정이다 — 담당자가 확인하게 둔다', async () => {
+    mockStoredCandidates([{ id: '1', candidate: unjudged(wasDigikey) }, { id: '1', candidate: unjudged(nowMouser) }]);
+    expect(await pick(partOf('MPN-1', 'digikey'))).toMatchObject({
+      mpn: 'MPN-1', matchStatus: 'auto', selectionSource: 'auto', orderQty: 6, selectedOffer: { supplier: 'digikey', pinned: false, unitPriceKrw: 10 },
+      matchEvidence: { selectionApplicationState: 'provisional_selected', confirmationRequired: true, decisionReasonCodes: ['engine-manual-review'] },
+    });
+  });
+
+  it('지금은 재고가 모자라거나 판정한 수량이 달라도 되돌린다 — 최소 수량 · 가격 구간은 저장된 구매 조건으로 센다', async () => {
+    const snapshot = firstSnapshot(wasDigikey);
+    const [offer] = snapshot.offers;
+    const offers = [{ ...offer, stock: 3, moq: 20, priceBreaks: [{ qty: 1, price: 10, currency: 'KRW' }, { qty: 20, price: 8, currency: 'KRW' }], procurementDecision: null }];
+    mockStoredCandidates([{ id: '1', candidate: { ...snapshot, offers } }]);
+    const row = await pick(partOf('MPN-1', 'digikey'));
+    expect(row).toMatchObject({ mpn: 'MPN-1', orderQty: 20, selectedOffer: { stock: 3, unitPriceKrw: 8, breakQty: 20 } });
+    expect(Number(row?.lineTotalKrw)).toBe(160);
+  });
+
+  it('포장만 다른 같은 번호가 여럿이면 고객이 고른 기록이 있는 것, 없으면 엔진이 추천한 것을 고른다', async () => {
+    const snapshot = firstSnapshot(wasDigikey);
+    const reel = { ...snapshot.offers[0], offerKey: 'ok1:reel', packaging: 'Tape & Reel', procurementDecision: null };
+    mockStoredCandidates([{ id: '1', candidate: { ...snapshot, offers: [reel, ...snapshot.offers] } }]);
+    expect(await pick(partOf('MPN-1', 'digikey'))).toMatchObject({ selectionSource: 'auto', selectedOffer: { packaging: 'Cut Tape' } });
+    mockStoredCandidates([{ id: '1', candidate: { ...snapshot, offers: [...snapshot.offers, reel] } }]);
+    chose({ selectedCandidateKey: wasDigikey.candidateKey, selectedOfferKey: 'ok1:reel' });
+    expect(await pick(partOf('MPN-1', 'digikey'))).toMatchObject({ selectionSource: 'customer', selectedOffer: { packaging: 'Tape & Reel' } });
+  });
+
+  it('구매 조건 없이 온 줄은 고르지 않은 행이다 — 품번은 견적서에 적힌 글, 수량은 필요한 수량', async () => {
+    mockStoredCandidates([]);
+    const row = await pick({ mpn: 'GRN/1608', manufacturer: '', supplier: '', supplierSku: '' }, rowOf({ bomQty: 2, orderQty: 500, lineTotalKrw: 9 }));
+    expect(row).toMatchObject({
+      mpn: 'GRN/1608', manufacturerName: null, partId: null, matchStatus: 'none', selectionSource: 'none', selectedCandidateKey: null, selectedOffer: null, orderQty: 12, lineTotalKrw: null,
+      matchEvidence: { selectedMpn: null, selectedSupplier: null, selectedCandidateKey: null, priceEvidence: null },
+    });
+  });
+
+  it('후보에 없는 부품은 결과에 없다 — 품번 · 제조사 · 판매처 · 판매처 번호가 모두 같아야 한다. 맡긴 행이 없으면 읽지 않는다', async () => {
+    mockStoredCandidates([{ id: '1', candidate: firstSnapshot(wasDigikey) }]);
+    const right = partOf('MPN-1', 'digikey');
+    for (const wrong of [{ mpn: 'MPN-9' }, { manufacturer: 'VCC' }, { supplier: 'mouser' }, { supplierSku: 'digikey-MPN-9' }]) expect(await pick({ ...right, ...wrong })).toBeUndefined();
+    candidateFindManyMock.mockClear();
+    expect((await selectQuotedParts(quote as never, [])).size).toBe(0);
+    expect(candidateFindManyMock).not.toHaveBeenCalled();
   });
 });
 

@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { TriangleAlertIcon } from '@lucide/vue';
 import { Alert, AlertDescription } from '@/next/components/ui/alert';
 import CaseCustomerCard from '@/next/components/common/CaseCustomerCard.vue';
 import SmtParentNotice from '@/next/components/smt/SmtParentNotice.vue';
+import { smtFpcbNotice } from '@/next/components/smt/smt-pcb';
 import AsCasePanel from '@/next/components/pcb/AsCasePanel.vue';
 import CaseExternalDialogs from './case/CaseExternalDialogs.vue';
 import CaseHeader from './case/CaseHeader.vue';
@@ -26,6 +28,13 @@ import { providePcbCase } from './case/usePcbCase';
 // 상태·조작은 case/usePcbCase(core·rfq·po·shipment)가 한 곳에 들고, 섹션 컴포넌트는 그리기만 한다.
 // 모양은 피그마 Samplepcb_Admin 「02-1-1 PCB_진행현황 상세」(276:122089, 2026-12-06) — 카드 대신 평평한 섹션을 24px 간격으로 쌓는다.
 const { detail, specId, actionError, collapsed, expandSection, shipEntry } = providePcbCase();
+
+/** SMT 의뢰의 FPCB — SmartSMT 가 보낸 일반 PCB 의 두께가 그대로다(§34). */
+const smtCaution = computed(() => {
+  const { category, orderCategory, spec, smtParent } = detail.value ?? {};
+  if (smtParent?.kind !== 'pcb') return '';
+  return smtFpcbNotice({ category, orderCategory, kindPcb: String(spec?.kindPcb ?? '') }, String(spec?.pcbThickness ?? ''));
+});
 </script>
 
 <template>
@@ -39,7 +48,7 @@ const { detail, specId, actionError, collapsed, expandSection, shipEntry } = pro
       </Alert>
 
       <!-- SMT 의뢰의 파트(§13.8) — 같은 건이 SMT 메뉴에도 있다. 이 Case 에는 자기 주문 · 고객이 없다. -->
-      <SmtParentNotice v-if="detail !== null && detail.smtParent !== null" :parent="detail.smtParent" />
+      <SmtParentNotice v-if="detail !== null && detail.smtParent !== null" :parent="detail.smtParent" :caution="smtCaution" />
     </div>
     <CaseCustomerCard v-if="detail !== null" :customer="detail.customer" variant="adm" />
     <CaseSummary />

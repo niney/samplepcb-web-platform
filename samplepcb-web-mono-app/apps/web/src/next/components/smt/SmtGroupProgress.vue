@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, Undo2Icon } from '@lucide/vue';
+import { smtChangedPartsText } from '@sp/api-contract';
 import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
 import { Spinner } from '@/next/components/ui/spinner';
@@ -9,14 +10,16 @@ import SmtSuppliedRow from './SmtSuppliedRow.vue';
 import { smtDateTime } from './smt-format';
 import type { SmtFulfillment } from './smt-fulfillment';
 import type { SmtOrderGroupKey } from './smt-order-items';
-import { smtOldPartsBadge, smtOldPartsText } from './smt-parts';
+import { smtRefsHeadline } from './smt-nc';
+import { smtOldPartsBadge, smtOldPartsText, smtPickedPartText } from './smt-parts';
 import { smtEventTitle } from './smt-production';
 
 // 「주요 내용」 묶음의 진행 줄 — 그 묶음의 일이 지금 어디까지 왔고 다음에 무엇을 하는가(docs/SMARTSMT_INTEGRATION.md §18).
 //   · PCB · PARTS  그 트랙의 Case(번호 · 입고 · 진행 한 줄)와 [Case 열기]. 시키지 않았으면 고객이 보내는 자재의 입고.
-//                  부품을 시켰지만 일부가 사급이면 줄이 하나 더 선다.
+//                  부품을 시켰지만 일부가 사급이면 줄이 하나 더 선다. 새 견적에서 부품만 바뀌었으면 바뀐 줄을 보이고, 다시 만들지 지금 부품을
+//                  유지할지 고른다(§34).
 //   · 메탈마스크   PCB 와 같이 그 Case 를 보인다(§19). 발주 전이면 [받지 않음…](보유한 것 재사용)을 적을 수 있다. Case 가 없거나 고객이
-//                  보내면 입고를 여기서 적는다.
+//                  보내면 입고를 여기서 적는다. 주문된 의뢰의 Case 없는 PCB 도 같다(§34.4).
 //   · PCBA         생산 단계 → 고객 배송(「생산·납품」 탭과 같은 단추, §23). 지난 이력은 접어 둔다.
 // 보일 것이 없는 묶음(주문 전의 시키지 않은 공정 · 주문 전의 생산)은 아무것도 그리지 않는다.
 const props = defineProps<{ group: SmtOrderGroupKey; progress: SmtFulfillment }>();
@@ -26,6 +29,10 @@ const extras = computed(() => props.progress.extraOf(props.group));
 const assembly = computed(() => (props.group === 'pcba' ? props.progress.assembly : null));
 const errorText = computed(() => (props.progress.error?.group === props.group ? props.progress.error.text : ''));
 const historyOpen = ref(false);
+const SHOWN_CHANGES = 5;
+const changedParts = computed(() => row.value?.part.changedParts ?? null);
+const allChangesOpen = ref(false);
+const shownChanges = computed(() => (allChangesOpen.value ? changedParts.value : changedParts.value?.slice(0, SHOWN_CHANGES)) ?? []);
 </script>
 
 <template>
@@ -42,10 +49,21 @@ const historyOpen = ref(false);
         </Badge>
         <span class="text-muted-foreground min-w-40 flex-1" data-testid="smt-part-summary">{{ row.part.summary ?? '' }}</span>
         <Button
+          v-if="changedParts !== null"
+          variant="ghost"
+          size="xs"
+          :disabled="progress.keeping || progress.creating"
+          data-testid="smt-part-keep"
+          @click="void progress.keep()"
+        >
+          <Spinner v-if="progress.keeping" />
+          지금 부품 유지
+        </Button>
+        <Button
           v-if="row.part.stale || (row.part.oldParts?.changedLines ?? null) !== null"
           variant="ghost"
           size="xs"
-          :disabled="progress.creating"
+          :disabled="progress.creating || progress.keeping"
           data-testid="smt-part-recreate"
           @click="void progress.make(row.part.kind, true)"
         >
@@ -70,10 +88,11 @@ const historyOpen = ref(false);
           </RouterLink>
         </Button>
       </template>
-      <!-- 시키지 않은 파트(사급, §13.13) · Case 없이 받거나 받지 않기로 한 메탈마스크(§19) — 입고를 여기서 적는다. -->
+      <!-- 시키지 않은 파트(사급, §13.13) · Case 없이 받거나 받지 않기로 한 메탈마스크(§19) · PCB(§34.4) — 입고를 여기서 적는다. -->
       <template v-else-if="row.supplied !== null">
         <SmtSuppliedRow
           :item="row.supplied"
+          :reason="row.caseReason"
           :editable="progress.suppliedEditable"
           :busy="progress.supplying"
           @record="(action) => void progress.recordSupplied(row?.supplied ?? null, action)"
@@ -98,7 +117,7 @@ const historyOpen = ref(false);
       </template>
       <template v-else>
         <span class="text-muted-foreground min-w-40 flex-1" data-testid="smt-part-reason">
-          {{ row.part.creatable ? '아직 진행 건이 없습니다' : row.reason }}
+          {{ row.reason }}
         </span>
         <!-- 다른 환경의 SmartSMT 에서 받은 견적 — 붙어 있는 BOM 파일로 이 환경의 견적을 만든다(로컬 개발 전용, §13.18). -->
         <SmtBomBuild
@@ -107,6 +126,7 @@ const historyOpen = ref(false);
         />
         <Button
           size="xs"
+          :variant="row.part.holdReason === null ? 'default' : 'outline'"
           :disabled="!row.part.creatable || progress.creating"
           data-testid="smt-part-create"
           @click="void progress.make(row.part.kind)"
@@ -115,6 +135,22 @@ const historyOpen = ref(false);
           진행 건 만들기
         </Button>
       </template>
+    </li>
+
+    <!-- 새 견적에서 부품이 바뀐 줄(§34) — 진행 건의 지금 부품 → 새 견적의 부품. -->
+    <li v-if="changedParts !== null" class="flex flex-col gap-1 border-l-2 pl-3" data-testid="smt-changed-parts">
+      <span>{{ smtChangedPartsText(changedParts.length) }}{{ changedParts.length > 0 ? ' — 이 진행 건에는 아직 들어 있지 않습니다' : '' }}.</span>
+      <ul v-if="shownChanges.length > 0" class="flex flex-col gap-0.5">
+        <li v-for="(line, index) in shownChanges" :key="index" class="flex flex-wrap items-center gap-x-2" data-testid="smt-changed-part">
+          <span class="min-w-16 font-medium" :title="line.refs.join(', ')">{{ smtRefsHeadline(line.refs, 2) }}</span>
+          <span class="text-muted-foreground">{{ smtPickedPartText(line.mine) }}</span>
+          <ArrowRightIcon class="text-muted-foreground size-3" />
+          <span>{{ smtPickedPartText(line.quoted) }}</span>
+        </li>
+      </ul>
+      <Button v-if="changedParts.length > SHOWN_CHANGES" variant="link" size="xs" class="w-fit" :aria-expanded="allChangesOpen" @click="allChangesOpen = !allChangesOpen">
+        {{ allChangesOpen ? '접기' : `모두 보기(${String(changedParts.length)}줄)` }}
+      </Button>
     </li>
 
     <!-- 부품을 시켰지만 일부 줄은 사급 — 시킨 부품(위의 Case)과 따로 들어온다. -->

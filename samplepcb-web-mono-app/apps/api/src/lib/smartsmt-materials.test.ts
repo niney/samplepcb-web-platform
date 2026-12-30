@@ -136,6 +136,10 @@ describe('의뢰의 자재', () => {
       // 부품 Case 가 지워졌다.
       { kind: 'parts', refId: null, received: false, shortLabel: '준비 중' },
     ]);
+    // Case 없는 PCB 도 싣지 않는다(§34.4) — 만들지 않았거나 지워졌다.
+    expect(await loadSmtMaterials(['pcb'], [])).toEqual([]);
+    db.spOrderSpec.findUnique.mockResolvedValue({ status: 'deleted', category: 'standard' });
+    expect(await loadSmtMaterials(['pcb'], [{ kind: 'pcb', refId: 21n }])).toEqual([]);
     // 메탈마스크도 Case 가 있으면 PCB 와 같은 판정으로 말한다.
     db.spOrderSpec.findUnique.mockResolvedValue({ status: 'active', category: 'metalMask' });
     expect(await loadSmtMaterials(['stencil'], [{ kind: 'stencil', refId: 22n }])).toEqual([

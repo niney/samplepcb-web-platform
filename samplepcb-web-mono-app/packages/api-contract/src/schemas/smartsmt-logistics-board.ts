@@ -12,7 +12,7 @@ export type SmtLogiKind = (typeof SMT_LOGI_KINDS)[number];
 /**
  * 자재의 지금 — 보내기 앞에서 들어올 때까지.
  *  not_ordered       아직 발주하지 않았거나 공급사 발주서의 구매 확인 전 — 「발주·EQ」의 일이다
- *  direct_waiting    Case 가 없는 메탈마스크 — 직접 사서 들인다
+ *  direct_waiting    Case 가 없는 메탈마스크 · PCB — 직접 들이고 입고를 적는다
  *  making            발주했다 — 협력사가 확인 · 제조한다
  *  to_ship           협력사가 보낼 차례(생산 완료 · 발주 확인, 선적 준비 포함)
  *  purchased         공급사에서 샀다 — 우리 쪽에 선적을 알려 줄 사람이 없다

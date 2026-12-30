@@ -11,6 +11,7 @@ import {
 import { fmtPcbAmount } from '@/lib/pcb-money';
 import { PCB_SPEC_LABELS, pcbSpecFormFields } from '@/lib/pcb-spec';
 import Panel from '@/next/components/common/Panel.vue';
+import { smtThicknessNotice } from '@/next/components/smt/smt-pcb';
 import { Alert, AlertDescription, AlertTitle } from '@/next/components/ui/alert';
 import { Badge } from '@/next/components/ui/badge';
 import { Button } from '@/next/components/ui/button';
@@ -40,6 +41,8 @@ const props = defineProps<{
   orderCategory?: string | null | undefined;
   finalPrice: number | null;
   autoPrice: number | null;
+  /** SMT 의뢰의 PCB 인가 — 고친 사양이 SmartSMT 의 고객 화면에 보인다. */
+  smt?: boolean;
 }>();
 const emit = defineEmits<{ close: []; saved: [] }>();
 
@@ -142,6 +145,12 @@ const changed = computed(() =>
 );
 const qtyChanged = computed(() => Number(qtyDraft.value) !== props.qty);
 const touchedGerber = computed(() => changed.value.some((c) => c.gerber));
+/** 두께를 바꿨는데 그 규격의 목록에 없다 — 지금 값을 그대로 두면 말하지 않는다. */
+const thicknessNotice = computed(() => {
+  const { category, orderCategory } = props;
+  const isTyped = props.smt && changed.value.some((c) => c.key === 'pcbThickness');
+  return isTyped ? smtThicknessNotice({ category, orderCategory, kindPcb: draft.value.kindPcb }, draft.value.pcbThickness ?? '') : '';
+});
 
 // 사유는 선택 입력 — 바뀐 게 있고 수량이 유효하면 저장할 수 있다.
 const canSave = computed(
@@ -392,6 +401,10 @@ const previewPriceLabel = computed(() => {
                 있습니다 — 파일이 바뀐 것이라면 거버를 다시 받는 편이 안전합니다.
               </p>
             </AlertDescription>
+          </Alert>
+          <Alert v-if="thicknessNotice !== ''" variant="warning" size="sm" data-testid="spec-smt-thickness">
+            <TriangleAlertIcon />
+            <AlertDescription>{{ thicknessNotice }}</AlertDescription>
           </Alert>
           <p v-if="finalPrice !== null" class="text-muted-foreground text-xs">
             확정가 {{ fmtPcbAmount('KRW', finalPrice) }} 가 매겨져 있습니다 — 사양이 바뀌면 다시 매겨야 합니다.

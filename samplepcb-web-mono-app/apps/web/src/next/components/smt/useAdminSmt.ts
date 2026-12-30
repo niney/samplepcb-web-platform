@@ -28,6 +28,7 @@ import {
   AdminSmtWorkOrderResponse,
   apiRoutes,
   type AdminSmtAssemblyBodyType,
+  type AdminSmtPartSeenType,
   type AdminSmtSuppliedBodyType,
   type AdminSmtEqCreateBodyType,
   type AdminSmtEqTab,
@@ -183,6 +184,18 @@ export function useCreateSmtPart() {
         AdminSmtPartCreateResponse,
       ),
     // 거절됐을 때도 다시 부른다 — 대개 화면이 낡아서다.
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: SMT_KEY });
+    },
+  });
+}
+
+/** [지금 부품 유지](§34) — 새 견적에서 부품만 바뀐 부품 진행 건을 그대로 두고 새 견적에 잇는다. seen 은 다시 만들 때와 같다. */
+export function useKeepSmtParts() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { orderRowId: number; seen: AdminSmtPartSeenType }) =>
+      apiSend('POST', `${base}/orders/${String(input.orderRowId)}/parts/keep`, { seen: input.seen }, AdminSmtPartCreateResponse),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: SMT_KEY });
     },

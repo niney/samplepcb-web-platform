@@ -92,6 +92,16 @@ describe('무엇이 사급인가', () => {
     expect(expectedSmtSupplied(['pcb', 'parts', 'smt'], 0)).toEqual([{ kind: 'stencil', reason: 'not_ordered', lines: null }]);
   });
 
+  it('시킨 PCB 는 협력 Case 가 없을 때만 싣는다(§34.4) — 조립을 시키지 않았어도, 공정 목록이 없어도', () => {
+    const pcb = { kind: 'pcb', reason: 'in_house', lines: null };
+    expect(expectedSmtSupplied(['pcb', 'parts', 'smt'], 0, false)).toEqual([pcb, { kind: 'stencil', reason: 'not_ordered', lines: null }]);
+    expect(expectedSmtSupplied(['pcb'], 0, false)).toEqual([pcb]);
+    expect(expectedSmtSupplied(null, 0, false)).toEqual([pcb, { kind: 'stencil', reason: 'in_house', lines: null }]);
+    expect(expectedSmtSupplied(['pcb'], 0, true)).toEqual([]);
+    // 시키지 않은 PCB 는 Case 가 없어도 고객이 보낸다.
+    expect(expectedSmtSupplied(['parts', 'stencil', 'smt'], 0, false)[0]).toEqual({ kind: 'pcb', reason: 'not_ordered', lines: null });
+  });
+
   it('시킨 메탈마스크는 samplepcb 가 들인다(in_house, §19) — 조립을 시키지 않았어도 싣는다', () => {
     expect(expectedSmtSupplied(['pcb', 'parts', 'stencil', 'smt'], 0)).toEqual([{ kind: 'stencil', reason: 'in_house', lines: null }]);
     expect(expectedSmtSupplied(['stencil'], 0)).toEqual([{ kind: 'stencil', reason: 'in_house', lines: null }]);
@@ -159,21 +169,26 @@ describe('협력 Case 가 있는 메탈마스크(§19)', () => {
     expect(stencilOf([], true)).toMatchObject({ status: 'waiting', tracked: true, waivable: false });
     // 이미 적은 기록은 Case 가 생겨도 그대로 선다.
     expect(stencilOf([event('stencil', 'received', 1)], false)).toMatchObject({ status: 'received', tracked: true, waivable: false });
-    // 사급 자재와는 상관없다.
+    // 사급 자재 · Case 없는 PCB 와는 상관없다.
     expect(resolveSmtSupplied(expects, [], { poIssued: true }).find((row) => row.kind === 'parts')).toMatchObject({ tracked: false, waivable: true });
+    const [pcb] = resolveSmtSupplied(expectedSmtSupplied(['pcb', 'stencil'], 0, false), [], { poIssued: true });
+    expect(pcb).toMatchObject({ kind: 'pcb', reason: 'in_house', tracked: false, waivable: true });
   });
 });
 
+/** PCB 는 협력 Case 가 있다 — 여기 나오지 않는다. */
+const WITH_PCB = { stencil: null, pcb: true };
+
 describe('의뢰의 사급 자재 읽기', () => {
   it('견적이 없거나 받을 자재가 없으면 기록을 읽지 않는다', async () => {
-    expect(await loadSmtSupplied(7n, null)).toEqual([]);
-    expect(await loadSmtSupplied(7n, { id: 70n, ...noSupply, processes: ['pcb', 'parts'], suppliedPartLines: 0 })).toEqual([]);
+    expect(await loadSmtSupplied(7n, null, WITH_PCB)).toEqual([]);
+    expect(await loadSmtSupplied(7n, { id: 70n, ...noSupply, processes: ['pcb', 'parts'], suppliedPartLines: 0 }, WITH_PCB)).toEqual([]);
     expect(db.spSmtSupplied.findMany).not.toHaveBeenCalled();
   });
 
   it('기록을 오래된 것부터 읽어 지금 상태를 준다', async () => {
     db.spSmtSupplied.findMany.mockResolvedValue([event('pcb', 'received', 1)]);
-    const rows = await loadSmtSupplied(7n, { id: 70n, ...noSupply, processes: ['parts', 'stencil', 'smt'], suppliedPartLines: 2 });
+    const rows = await loadSmtSupplied(7n, { id: 70n, ...noSupply, processes: ['parts', 'stencil', 'smt'], suppliedPartLines: 2 }, WITH_PCB);
     expect(rows).toEqual([
       { kind: 'pcb', reason: 'not_ordered', lines: null, status: 'received', at: '2026-12-05T01:01:00.000Z', by: 'admin', note: null, tracked: false, waivable: false },
       // 시킨 메탈마스크 — 협력 Case 가 없으면 여기서 적는다(§19).
@@ -187,7 +202,7 @@ describe('의뢰의 사급 자재 읽기', () => {
 
   it('사급 줄 수 칸이 비어 있으면 견적서에서 뽑아 채운다 — 부품을 시킨 견적에서만', async () => {
     db.spSmtQuote.findUnique.mockResolvedValue({ envelope: JSON.stringify(withCustomerLines(5)) });
-    const rows = await loadSmtSupplied(7n, { id: 70n, ...noSupply, processes: ['pcb', 'parts', 'smt'], suppliedPartLines: null });
+    const rows = await loadSmtSupplied(7n, { id: 70n, ...noSupply, processes: ['pcb', 'parts', 'smt'], suppliedPartLines: null }, WITH_PCB);
     expect(rows).toEqual([
       { kind: 'stencil', reason: 'not_ordered', lines: null, status: 'waiting', at: null, by: null, note: null, tracked: false, waivable: true },
       { kind: 'parts', reason: 'customer_lines', lines: 5, status: 'waiting', at: null, by: null, note: null, tracked: false, waivable: true },
@@ -195,8 +210,16 @@ describe('의뢰의 사급 자재 읽기', () => {
     expect(db.spSmtQuote.updateMany).toHaveBeenCalledWith({ where: { id: 70n, suppliedPartLines: null }, data: { suppliedPartLines: 5 } });
 
     vi.clearAllMocks();
-    await loadSmtSupplied(7n, { id: 70n, ...noSupply, processes: ['pcb', 'stencil', 'smt'], suppliedPartLines: null });
+    await loadSmtSupplied(7n, { id: 70n, ...noSupply, processes: ['pcb', 'stencil', 'smt'], suppliedPartLines: null }, WITH_PCB);
     expect(db.spSmtQuote.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('시킨 PCB 에 Case 가 없으면 적은 입고를 읽는다(§34.4)', async () => {
+    db.spSmtSupplied.findMany.mockResolvedValue([event('pcb', 'received', 1, '고객이 보낸 PCB')]);
+    const quote = { id: 70n, ...noSupply, processes: ['pcb', 'stencil', 'smt'], suppliedPartLines: 0 };
+    const pcbOf = async (pcb: boolean) => (await loadSmtSupplied(7n, quote, { stencil: null, pcb })).find((row) => row.kind === 'pcb');
+    expect(await pcbOf(false)).toMatchObject({ reason: 'in_house', status: 'received', note: '고객이 보낸 PCB' });
+    expect(await pcbOf(true), 'Case 가 있으면 그 Case 의 입고 확인만 본다').toBeUndefined();
   });
 
   it('채우지 못해도 값은 준다 — 지워진 견적은 0', async () => {
@@ -258,7 +281,7 @@ describe('고객이 통째로 보내는 자재(§25)', () => {
 
   it('고객 제공 메탈마스크는 사급 입고로 기다린다', async () => {
     db.spSmtSupplied.findMany.mockResolvedValue([]);
-    const rows = await loadSmtSupplied(7n, { id: 70n, processes: ['pcb', 'parts', 'stencil', 'smt'], metalMaskSupply: 'CUSTOMER', partsCustomerAll: false, suppliedPartLines: 0 });
+    const rows = await loadSmtSupplied(7n, { id: 70n, processes: ['pcb', 'parts', 'stencil', 'smt'], metalMaskSupply: 'CUSTOMER', partsCustomerAll: false, suppliedPartLines: 0 }, WITH_PCB);
     expect(rows).toEqual([
       { kind: 'stencil', reason: 'not_ordered', lines: null, status: 'waiting', at: null, by: null, note: null, tracked: false, waivable: true },
     ]);

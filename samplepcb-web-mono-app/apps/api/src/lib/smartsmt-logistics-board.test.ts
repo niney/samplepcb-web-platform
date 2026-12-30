@@ -221,10 +221,21 @@ describe('묶음 만들기', () => {
     expect(db.spSmtOrder.findMany).not.toHaveBeenCalled();
   });
 
-  it('Case 가 없어도 시킨 자재는 모두 선다 — 메탈마스크는 직접 들이는 것으로', async () => {
+  it('Case 가 없어도 시킨 자재는 모두 선다 — 메탈마스크 · PCB 는 직접 들이는 것으로', async () => {
     const [item] = await loadSmtLogiBoard();
-    expect(states(item)).toEqual([['pcb', 'order', 'not_ordered'], ['parts', 'order', 'not_ordered'], ['stencil', 'order', 'direct_waiting']]);
+    expect(states(item)).toEqual([['pcb', 'order', 'direct_waiting'], ['parts', 'order', 'not_ordered'], ['stencil', 'order', 'direct_waiting']]);
     expect(item).toMatchObject({ orderRowId: 1, quoteRowId: 10, bucket: 'before' });
+  });
+
+  it('Case 없는 PCB 는 담당자가 적은 입고가 말한다 — 지워진 Case 도 없는 것이다. 살아 있는 Case 가 있으면 그 Case 가 말한다(§34.4)', async () => {
+    db.spSmtOrder.findMany.mockResolvedValue([order(1n, [{ kind: 'pcb', refId: 21n }])]);
+    db.spSmtQuote.findMany.mockResolvedValue([quote(10n, ['pcb'])]);
+    db.spSmtSupplied.findMany.mockResolvedValue([event('pcb', 'received')]);
+    const [item] = await loadSmtLogiBoard();
+    expect(states(item)).toEqual([['pcb', 'order', 'received']]);
+    expect(item).toMatchObject({ bucket: 'arrived', rows: [{ refId: null, record: { by: 'admin', note: '메모' } }] });
+    db.spOrderSpec.findMany.mockResolvedValue([{ id: 21n }]);
+    expect(states((await loadSmtLogiBoard())[0])).toEqual([['pcb', 'order', 'not_ordered']]);
   });
 
   it('트랙의 선적을 읽는다 — 최신 회차 발주서 · 관리자가 받는 선적 · 업체마다의 부품 · 일부 사급', async () => {

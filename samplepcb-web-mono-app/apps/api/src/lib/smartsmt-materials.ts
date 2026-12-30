@@ -10,7 +10,8 @@ import { prisma } from './prisma';
 //   · PCB · 메탈마스크 → 최상위 발주(최신 회차)의 관리자향 선적이 입고 확인됨(고객 진행 카드와 같은 판정)
 //   · 부품 → 발주서가 있고, 모든 발주서가 입고 확인됐고, 풀리지 않은 공급 부족이 없다(스마트 BOM 고객 배송 게이트와 같은 판정)
 // 문구는 고객에게도 보인다 — 협력사 이름 · 발주 건수 · 금액은 싣지 않는다.
-// Case 없는 메탈마스크(제조 파일 없음 · 재사용 · 옛 의뢰)는 여기서 말하지 않는다 — lib/smartsmt-supplied.ts 의 기록(in_house)이 말한다(§19).
+// Case 없는 메탈마스크 · PCB(제조 파일 없음 · 재사용 · 제작 규격이 STENCIL · 옛 의뢰)는 여기서 말하지 않는다 — lib/smartsmt-supplied.ts 의 기록(in_house)이
+// 말한다(§19 · §34.4).
 
 export interface SmtMaterialSignal {
   /** 입고 확인이 끝났는가. */
@@ -73,7 +74,7 @@ export async function bomMaterial(quoteId: bigint): Promise<SmtMaterialSignal | 
 }
 
 /**
- * 시킨 파트마다의 자재 상태 — 시키지 않은 파트는 싣지 않는다. Case 가 없으면 '준비 중'이고, Case 없는 메탈마스크는 싣지 않는다
+ * 시킨 파트마다의 자재 상태 — 시키지 않은 파트는 싣지 않는다. 부품은 Case 가 없으면 '준비 중'이고, Case 없는 메탈마스크 · PCB 는 싣지 않는다
  * (담당자가 적는 기록이 대신 말한다).
  */
 export async function loadSmtMaterials(
@@ -84,7 +85,7 @@ export async function loadSmtMaterials(
   for (const kind of requested) {
     const part = parts.find((row) => row.kind === kind);
     const signal = part === undefined ? null : kind === 'parts' ? await bomMaterial(part.refId) : await specMaterial(part.refId);
-    if (kind === 'stencil' && signal === null) continue;
+    if (kind !== 'parts' && signal === null) continue;
     rows.push(
       part === undefined || signal === null
         ? { kind, refId: null, received: false, shortLabel: '준비 중' }

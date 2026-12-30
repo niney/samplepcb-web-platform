@@ -1,10 +1,26 @@
 import { createHash } from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
 import { Prisma } from '@prisma/client';
-import { SMT_PART_KINDS, SMT_PART_KIND_LABELS, clampPcbProjectName, readSmartsmtPcbSpec, smartsmtPartsQtyMismatch, smartsmtQuoteSets } from '@sp/api-contract';
-import type { AdminSmtPartType, SmtPartBlockReason, SmtPartKind, SmtShopOrderState } from '@sp/api-contract';
+import {
+  SMT_PART_KINDS,
+  SMT_PART_KIND_LABELS,
+  clampPcbProjectName,
+  readSmartsmtPcbSpec,
+  smartsmtBoardKind,
+  smartsmtPartsQtyMismatch,
+  smartsmtQuoteSets,
+} from '@sp/api-contract';
+import type {
+  AdminSmtChangedPartType,
+  AdminSmtPartSeenType,
+  AdminSmtPartType,
+  SmtPartBlockReason,
+  SmtPartKeepError,
+  SmtPartKind,
+  SmtShopOrderState,
+} from '@sp/api-contract';
 import { computeTotals, neededQty } from '@sp/utils';
-import { filterActiveQuoteItems, reevaluateQuoteCandidates } from './bom-quote';
+import { filterActiveQuoteItems, reevaluateQuoteCandidates, selectQuotedParts, type QuoteItemRow } from './bom-quote';
 import { closeRfqsForQuote } from './bom-rfq';
 import { deleteFromFileServer, downloadFromFileServer, uploadToFileServer } from './file-server';
 import { prisma } from './prisma';
@@ -12,26 +28,38 @@ import { isServiceMbId } from './service-actor';
 import { SMARTSMT_FILE_REF_TYPE, stableJson } from './smartsmt';
 import { bomMaterial, requestedSmtKinds, specMaterial } from './smartsmt-materials';
 import { loadSmtOldParts } from './smartsmt-old-parts';
+import { loadSmtPartsDiff } from './smartsmt-part-changes';
 import { SMT_BOM_OWNER_MB_ID } from './smartsmt-part-gate';
 import { smtOrderTitle } from './smartsmt-orders';
 import { readSmtPartsRef } from './smartsmt-parts-bom';
-import { smtBomSetMismatch, smtCloneRowState, smtCloneSourceRow, smtEnvelopeLineEdits, smtEnvelopePartLines } from './smartsmt-parts-lines';
+import {
+  isSameSmtPick,
+  smtBomSetMismatch,
+  smtCloneRowState,
+  smtCloneSourceRow,
+  smtEnvelopeLineEdits,
+  smtEnvelopePartLines,
+  smtPickOfRow,
+  type SmtEnvelopePartLine,
+} from './smartsmt-parts-lines';
 import { draftSmtReview } from './smartsmt-pricing';
 import { smtPartLineRefs, smtPartRefsDiffer } from './smartsmt-part-selections';
-import { smtCurrentQuoteOf, smtShopLinkOf, withSmtOrder } from './smartsmt-shop-order';
-import { SMT_SUPPLY_SELECT, isSmtStencilSettled, orderedSmtProcesses } from './smartsmt-supplied';
+import { smtCurrentQuoteOf, smtShopLinkOf, withSmtOrder, type LockedSmtOrder } from './smartsmt-shop-order';
+import { SMT_SUPPLY_SELECT, isSmtInHouseSettled, orderedSmtProcesses } from './smartsmt-supplied';
 
 // ── SMT 의뢰의 파트 — 만들기와 요약 (docs/SMARTSMT_INTEGRATION.md §13.6 · §13.8) ─────────────────
 // SMT 의뢰의 PCB · 메탈마스크 · 부품을 기존 트랙에 맡긴다. 파트마다 그 트랙의 Case 하나를 만든다.
 // **의뢰(견적서)를 받을 때** 만든다(§13.8 — 견적부터 그 트랙의 프로세스를 탄다). 결제 뒤가 아니다.
 //   · PCB → PCB 프로젝트(sp_quote + sp_order_spec + 제조 파일 사본). 자동 견적가 없이 '견적 대기(rfq)'로 만든다 —
-//     관리자가 PCB 협력 Case 에서 하던 대로 협력사 견적 → 발주 → EQ · 생산 → 선적 → 입고를 한다.
+//     관리자가 PCB 협력 Case 에서 하던 대로 협력사 견적 → 발주 → EQ · 생산 → 선적 → 입고를 한다. 제작 규격이 STENCIL 로 온 의뢰는 자동으로 만들지
+//     않는다(§34 — PCB 를 만드는 의뢰인지 고객에게 물어야 안다).
 //   · 메탈마스크(§19) → PCB 프로젝트(category metalMask). 프로세스는 PCB 와 같고 관리자 「메탈마스크」 메뉴에서 다룬다. 제작 사양은
 //     견적서에 없어 기본값으로 채운다(smtStencilSpecOf) — 담당자가 Case 에서 고친다. 기존 것을 다시 쓰는 의뢰(REUSE)는 자동으로 만들지 않는다.
 //     고객이 보내는 메탈마스크(CUSTOMER)는 시킨 것이 아니라 만들 수도 없다 — 사급으로 받는다(§25).
 //   · 부품 → 견적서가 가리키는 BOM 견적(서비스 계정의 초안)의 **복제본**. 원본은 smteyes 가 계속 고칠 수 있어 그대로 둔다.
 //     복제본은 견적 줄과 그 줄의 후보(다른 공급 조건)를 가진다 — 분석 · 원본 파일은 옮기지 않는다. 후보가 있어야 그 Case 에서
 //     관리자가 다른 후보로 바꿀 수 있다(§13.12). 줄은 견적서의 부품 줄(고객 제공 · NC · 수량)에 맞춘다(§25, smartsmt-parts-lines.ts).
+//     **부품도 견적서의 것이다**(§34.2) — 견적을 요청한 뒤 고객이 원본에서 바꾼 부품은 받은 것이 아니라 옮기지 않는다(alignToQuote).
 //     세트 수는 견적의 세트 수다 — 부품 줄이 다른 세트 수로 계산돼 왔으면(§29) 줄의 수량 대신 견적의 세트 수로 다시 센다.
 //     부품 줄이 모두 고객 제공이면 시킨 것이 아니다 — 만들지 않고 사급으로 받는다.
 // 그 Case 는 **자기 카트 줄이 없고**(ctId null) 고객에게 보이지 않는다(스펙은 mbId null, BOM 은 내부 소유자).
@@ -128,11 +156,17 @@ export function smtPcbSpecOf(envelope: JsonRecord, fallbackQty: number | null): 
     if (text !== null) spec[SPEC_KEY_RENAMES[key] ?? key] = text;
   }
 
-  const kind = (asText(source.currentKind) ?? '').toLowerCase();
+  const board = smartsmtBoardKind(envelope);
+  if (board === 'flexible') {
+    // SmartSMT 는 FPCB 에도 일반 PCB 의 기본값(FR-4 · TG130-140 · 1.6mm …)을 보낸다(12-30 실측). 종류와 재질은 FPCB 의 것으로 바꾼다(우리 FPCB 의
+    // 재질은 POLYAMIDE 하나다). 두께 · 표면처리 · 색상은 받은 대로 둔다 — 고객에게 물어야 안다(진행 건의 화면이 알린다, §34).
+    if (/^(?:fr-?4)?$/i.test(spec.kindPcb ?? '')) spec.kindPcb = 'FPCB';
+    if (/^(?:tg.*)?$/i.test(spec.material ?? '')) spec.material = 'POLYAMIDE';
+  }
   const quantities = asRecord(header.quantities);
   const qty = asNumber(block.source_qty) ?? asNumber(source.qty) ?? asNumber(quantities.price_set_qty) ?? asNumber(quantities.total_set_qty) ?? fallbackQty;
   return {
-    category: kind.startsWith('adv') ? 'advance' : kind.startsWith('flex') ? 'flexible' : 'standard',
+    category: board === 'stencil' ? 'standard' : board,
     orderCategory: orderCategoryOf(header, source),
     qty: qty !== null && qty >= 1 ? Math.round(qty) : 1,
     spec,
@@ -159,6 +193,9 @@ export function smtStencilSpecOf(envelope: JsonRecord): SmtPartSpec {
     spec: { ...STENCIL_DEFAULT_SPEC, ...(side === undefined ? {} : { stencilSide: side }) },
   };
 }
+
+/** PCB 진행 건을 자동으로 만들지 않고 담당자에게 맡기는 까닭(계약 SMT_PART_HOLD_LABELS). 없으면 null. */
+const pcbHoldOf = (envelope: JsonRecord): string | null => (smartsmtBoardKind(envelope) === 'stencil' ? 'STENCIL_BOARD' : null);
 
 /** 고객이 가진 메탈마스크를 다시 쓰는 의뢰인가 — 협력사에 시킬 일이 없어 Case 를 자동으로 만들지 않는다(단추로는 만들 수 있다). */
 const reusesStencil = (envelope: JsonRecord): boolean => asRecord(envelope.header).metal_mask_supply === 'REUSE';
@@ -292,15 +329,18 @@ async function buildPartViews(order: PartsOrder, source: PartSource): Promise<Ad
   const stamps = new Map(await Promise.all(order.parts.map(async (part) => [part.kind, await caseStampOf(prisma, part.kind, part.refId)] as const)));
   const live = await livePartSummaries(order);
   const stale = await stalePartKinds(order, source, live);
-  // Case 없이 입고 확인 · 받지 않음으로 적은 메탈마스크 — 협력사에 시킬 일이 없다(§19).
-  const stencilSettled = !live.has('stencil') && source.requested.has('stencil') && (await isSmtStencilSettled(order.id));
+  // Case 없이 입고 확인 · 받지 않음으로 적은 메탈마스크 · PCB — 협력사에 시킬 일이 없다(§19 · §34.4).
+  const settled = new Set<SmtPartKind>();
+  for (const kind of ['pcb', 'stencil'] as const) {
+    if (!live.has(kind) && source.requested.has(kind) && (await isSmtInHouseSettled(order.id, kind))) settled.add(kind);
+  }
   // 고른 부품이 옛 수량 때의 것인가(§31.3) — 새 견적과 다르면 그것부터 맞춘다. 주문된 의뢰는 묻지 않는다.
   const partsCase = live.get('parts');
   const oldParts =
     partsCase === undefined || source.ordered || stale.has('parts') || !source.requested.has('parts') ? null : await loadSmtOldParts(source.envelope, partsCase.refId);
   return SMT_PART_KINDS.map((kind) => {
     const made = live.get(kind);
-    const blockReason = made === undefined ? (partBlockOf(kind, source) ?? (kind === 'stencil' && stencilSettled ? 'SETTLED' : null)) : null;
+    const blockReason = made === undefined ? (partBlockOf(kind, source) ?? (settled.has(kind) ? 'SETTLED' : null)) : null;
     return {
       kind,
       requested: source.requested.has(kind),
@@ -311,7 +351,9 @@ async function buildPartViews(order: PartsOrder, source: PartSource): Promise<Ad
       summary: made?.summary ?? null,
       received: made?.received ?? false,
       stale: stale.has(kind),
+      changedParts: stale.get(kind) ?? null,
       oldParts: kind === 'parts' ? oldParts : null,
+      holdReason: kind === 'pcb' && source.requested.has('pcb') ? pcbHoldOf(source.envelope) : null,
       stamp: made === undefined ? null : (stamps.get(kind) ?? null),
     };
   });
@@ -319,8 +361,8 @@ async function buildPartViews(order: PartsOrder, source: PartSource): Promise<Ad
 
 // ── 새 견적이 오면 — 파트의 내용이 바뀌었는가 (§13.8) ──────────────────────────────────────
 // 주문 전에는 SmartSMT 가 같은 의뢰의 견적을 다시 보낼 수 있다. 파트는 자기를 만든 견적(quoteRefId)을 기억한다 —
-// 그 견적과 지금 견적의 "그 파트가 쓰는 내용"(PCB = 사양 · 수량 · 제조 파일, 메탈마스크 = 조립 면 · 세트 수 · 제조 파일,
-// 부품 = 가리키는 BOM 견적 · 부품 줄의 자리 · 품명 · 수량)을 견준다. 금액 · 재고처럼 흔들리는 값은 보지 않는다.
+// 그 견적과 지금 견적의 "그 파트가 쓰는 내용"(PCB = 제작 규격 · 사양 · 수량 · 제조 파일, 메탈마스크 = 조립 면 · 세트 수 · 제조 파일,
+// 부품 = 가리키는 BOM 견적 · 부품 줄의 자리 · 수량 · 고른 부품, lib/smartsmt-part-changes.ts)을 견준다. 금액 · 재고처럼 흔들리는 값은 보지 않는다.
 
 interface PartContent {
   body: string;
@@ -339,19 +381,9 @@ const gerberShaOf = (files: Prisma.JsonValue | null): string | null => {
   return asText(entry.sha256);
 };
 
-function partContentOf(kind: SmtPartKind, quote: PartQuoteRow): PartContent {
+function specContentOf(kind: 'pcb' | 'stencil', quote: PartQuoteRow): PartContent {
   const envelope = parseEnvelope(quote.envelope);
-  if (kind === 'parts') {
-    const blocks: unknown = asRecord(asRecord(envelope.quote).integrated).blocks;
-    const block = asRecord((Array.isArray(blocks) ? blocks : []).find((entry) => asRecord(entry).block === 'PARTS'));
-    const lines: unknown = asRecord(block.detail).lines;
-    const rows = (Array.isArray(lines) ? lines : []).map((line) => {
-      const row = asRecord(line);
-      return { refs: row.refs ?? null, name: row.name ?? null, qty: row.qty ?? null, supply: row.supply ?? null, mount: row.mount ?? null };
-    });
-    return { body: stableJson({ ref: block.quote_ref ?? null, rows }), sha: null };
-  }
-  const spec = kind === 'stencil' ? smtStencilSpecOf(envelope) : smtPcbSpecOf(envelope, quote.quantity);
+  const spec = kind === 'stencil' ? smtStencilSpecOf(envelope) : { ...smtPcbSpecOf(envelope, quote.quantity), board: smartsmtBoardKind(envelope) };
   return { body: stableJson(spec), sha: gerberShaOf(quote.files) };
 }
 
@@ -378,15 +410,15 @@ async function hasRefMismatch(source: PartSource, live: ReadonlyMap<SmtPartKind,
   return smtPartRefsDiffer(lineRefs, await prisma.spBomQuoteItem.findMany({ where: { quoteId: part.refId }, select: { rowIdx: true, sourceRow: true } }));
 }
 
-/** 살아 있는 파트 가운데 지금 견적과 내용이 달라진 것 — 그 파트를 만든 견적과 견준다. */
+/** 살아 있는 파트 가운데 지금 견적과 내용이 달라진 것 — 그 파트를 만든 견적과 견준다. 값은 부품만 바뀐 줄(§34)이고, 그 밖에는 null 이다. */
 async function stalePartKinds(
   order: PartsOrder,
   source: PartSource,
   live: ReadonlyMap<SmtPartKind, { refId: bigint }>,
-): Promise<Set<SmtPartKind>> {
-  const out = new Set<SmtPartKind>();
+): Promise<Map<SmtPartKind, AdminSmtChangedPartType[] | null>> {
+  const out = new Map<SmtPartKind, AdminSmtChangedPartType[] | null>();
   if (source.quoteRowId === null || source.quote === null) return out;
-  if ((await hasSetMismatch(source, live)) || (await hasRefMismatch(source, live))) out.add('parts');
+  if ((await hasSetMismatch(source, live)) || (await hasRefMismatch(source, live))) out.set('parts', null);
   const behind = order.parts.filter(
     (part) => part.quoteRefId !== null && part.quoteRefId !== source.quoteRowId && SMT_PART_KINDS.some((kind) => kind === part.kind && live.has(kind)),
   );
@@ -399,8 +431,11 @@ async function stalePartKinds(
     const kind = SMT_PART_KINDS.find((value) => value === part.kind);
     const before = made.find((row) => row.id === part.quoteRefId);
     // 그 견적이 지워졌으면(이력 정리) 견줄 수 없다 — 달라졌다고 보지 않는다.
-    if (kind === undefined || before === undefined) continue;
-    if (!sameContent(partContentOf(kind, before), partContentOf(kind, source.quote))) out.add(kind);
+    if (kind === undefined || before === undefined || out.has(kind)) continue;
+    if (kind === 'parts') {
+      const diff = await loadSmtPartsDiff(part.refId, parseEnvelope(before.envelope), source.envelope);
+      if (diff !== null) out.set(kind, diff.changed);
+    } else if (!sameContent(specContentOf(kind, before), specContentOf(kind, source.quote))) out.set(kind, null);
   }
   return out;
 }
@@ -408,13 +443,16 @@ async function stalePartKinds(
 /** 손대지 않은 Case 인가 — 협력사 견적 · 확정가 · 발주가 하나도 없다. 새 견적이 오면 이런 Case 는 조용히 다시 만든다. */
 async function isUntouchedPart(kind: SmtPartKind, refId: bigint): Promise<boolean> {
   if (kind === 'parts') {
-    const [quote, rfqs, pos] = await Promise.all([
+    const [quote, ...traces] = await Promise.all([
       prisma.spBomQuote.findUnique({ where: { id: refId }, select: { status: true } }),
       prisma.spBomRfq.count({ where: { quoteId: refId } }),
       prisma.spBomPo.count({ where: { quoteId: refId } }),
+      // 담당자는 [검토 시작] 전에도 부품을 바꾸거나 줄을 확인할 수 있다 — 복제할 때는 옮기지 않는 기록이라 하나라도 있으면 손댄 것이다(§34).
+      prisma.spBomQuoteSelectionEvent.count({ where: { quoteId: refId } }),
+      prisma.spBomQuoteItemReview.count({ where: { quoteId: refId } }),
     ]);
     // [검토 시작]을 누르기 전(요청) — 그 뒤는 담당자가 손댄 것으로 본다.
-    return quote?.status === 'requested' && rfqs === 0 && pos === 0;
+    return quote?.status === 'requested' && traces.every((count) => count === 0);
   }
   const [spec, rfqs, pos] = await Promise.all([
     prisma.spOrderSpec.findUnique({ where: { id: refId }, select: { quoteStatus: true, finalPrice: true } }),
@@ -715,6 +753,41 @@ async function copyBomCandidates(
 
 const decimalOrNull = (value: Prisma.Decimal | null | undefined): number | null => (value === null || value === undefined ? null : Number(value));
 
+/** 진행 건의 메모에 적는 줄 이름 — 줄마다 첫 자리, 다섯 줄까지. */
+const lineNamesOf = (lines: readonly QuoteItemRow[]): string => {
+  const names = lines.map((row) => {
+    const refs = asRecord(row.sourceRow).referenceDesignators;
+    return (Array.isArray(refs) ? asText(refs[0]) : null) ?? `${String(row.rowIdx + 1)}번째 줄`;
+  });
+  return `${names.slice(0, 5).join(' · ')}${names.length > 5 ? ` 외 ${String(names.length - 5)}줄` : ''}`;
+};
+
+/**
+ * 원본의 행을 받은 견적서의 부품으로 맞춘다(§34.2). 원본 BOM 은 고객이 견적을 요청한 뒤에도 바꿀 수 있고, 다시 요청하지 않은 변경은 우리가 받은 것이
+ * 아니다(12-31 실측: 받고 14분 뒤 C7 이 바뀐 의뢰에서 [다시 만들기]를 누르면 그 변경까지 들어왔다). 견적서와 다른 줄은 그 줄의 후보에서 견적서의 부품을
+ * 찾아 되돌린다. 찾지 못한 줄은 원본대로 두고 알린다. 사지 않는 줄(고객 제공 · 미실장 · 빼 둔 줄)과 부품 칸이 없던 옛 견적서는 견주지 않는다. 구매 조건
+ * 없이 온 줄은 고르지 않은 것이라, 원본에도 구매 조건이 없으면 같다 — 품번 칸의 글은 보지 않는다(12-31 실측: 견적마다 십여 줄이 빈 품번으로 온다).
+ */
+async function alignToQuote(
+  original: Parameters<typeof selectQuotedParts>[0],
+  rows: readonly QuoteItemRow[],
+  lines: ReadonlyMap<number, SmtEnvelopePartLine>,
+): Promise<{ rows: QuoteItemRow[]; restored: QuoteItemRow[]; missed: QuoteItemRow[] }> {
+  const wanted = rows.flatMap((row) => {
+    const line = lines.get(row.rowIdx);
+    const part = line?.pick ?? null;
+    if (!row.included || part === null || line?.supply === 'CUSTOMER' || line?.mount === 'NC' || line?.qty === 0) return [];
+    const mine = smtPickOfRow(row);
+    return (part.supplier === '' ? mine.supplier === '' : isSameSmtPick(mine, part)) ? [] : [{ row, part }];
+  });
+  const picked = await selectQuotedParts(original, wanted);
+  return {
+    rows: rows.map((row) => picked.get(row.id) ?? row),
+    restored: wanted.flatMap(({ row }) => (picked.has(row.id) ? [row] : [])),
+    missed: wanted.flatMap(({ row }) => (picked.has(row.id) ? [] : [row])),
+  };
+}
+
 /** 부품 — 견적서가 가리키는 BOM 견적을 복제한다(견적 줄 · 그 줄의 후보 · 시트 · 활성 분석). 만든 견적 번호를 준다. */
 async function cloneBomPart(order: PartsOrder, source: PartSource, log: FastifyBaseLogger): Promise<bigint | null> {
   if (source.bomQuoteId === null) return null;
@@ -725,15 +798,18 @@ async function cloneBomPart(order: PartsOrder, source: PartSource, log: FastifyB
     include: { items: { orderBy: { rowIdx: 'asc' } }, sheets: { orderBy: { sheetIndex: 'asc' } } },
   });
   if (original === null) return null;
-  // 고른 시트의 줄(과 수동 줄)만 옮긴다.
-  const rows = filterActiveQuoteItems(original.items, original.sheets);
-  // 견적서의 부품 줄로 행을 맞춘다(§25) — 고객 제공 · NC 는 사지 않고, 주문 수량은 견적서가 고객에게 낸 수량이다.
   const lines = smtEnvelopePartLines(source.envelope);
   const edits = smtEnvelopeLineEdits(source.envelope);
   const usdKrwRate = decimalOrNull(original.usdKrwRateUsed);
   // 세트 수는 견적의 것이다. 고객이 수량을 바꾼 직후의 견적서는 부품 줄이 바꾸기 전 세트 수로 와서(§29) 줄의 수량을 쓰지 않고 다시 센다.
   const sets = source.quantity !== null && source.quantity >= 1 ? source.quantity : null;
-  const resizeTo = smartsmtPartsQtyMismatch(source.envelope) === null ? null : sets;
+  const isMismatched = smartsmtPartsQtyMismatch(source.envelope) !== null;
+  const resizeTo = isMismatched ? sets : null;
+  // 고른 시트의 줄(과 수동 줄)만 옮긴다. 부품은 견적서의 것으로 맞춘다 — 부품 줄이 다른 세트 수로 계산돼 온 견적만 예외다: SmartSMT 가 새 수량으로 다시
+  // 고른 원본이 맞다(§29 · §31.3).
+  const sourceRows = filterActiveQuoteItems(original.items, original.sheets);
+  const { rows, restored, missed } = isMismatched ? { rows: sourceRows, restored: [], missed: [] } : await alignToQuote(original, sourceRows, lines);
+  // 견적서의 부품 줄로 행을 맞춘다(§25) — 고객 제공 · NC 는 사지 않고, 주문 수량은 견적서가 고객에게 낸 수량이다.
   const states = rows.map((row) =>
     smtCloneRowState(
       { ...row, lineTotalKrw: decimalOrNull(row.lineTotalKrw) },
@@ -751,7 +827,7 @@ async function cloneBomPart(order: PartsOrder, source: PartSource, log: FastifyB
     return state.changed && !(state.priceDropped && row?.included === state.included && row.bomQty === state.bomQty && row.orderQty === state.orderQty);
   }).length;
   // 행을 맞췄으면 합계도 다시 센다(운송료 · 관리비는 원본 그대로). 맞춘 것이 없으면 원본 합계 그대로.
-  const totals = adjusted === 0
+  const totals = adjusted === 0 && restored.length === 0
     ? { itemsTotal: original.itemsTotal, finalTotal: original.finalTotal, uncostedCount: original.uncostedCount }
     : computeTotals(states.map((state) => ({ included: state.included, lineTotalKrw: state.lineTotalKrw })), original.shippingFee, original.managementFee);
   const setQty = sets === null ? original.setQty : Math.max(1, sets - original.spareQty);
@@ -779,6 +855,10 @@ async function cloneBomPart(order: PartsOrder, source: PartSource, log: FastifyB
         partnerFxRates: jsonOrDbNull(original.partnerFxRates),
         uncostedCount: totals.uncostedCount,
         adminMemo: `${provenance(order, 'parts')} 원본 BOM 견적 #${String(original.id)}(SmartSMT 가 만든 초안)의 복제본 — 줄 · 후보 · 분석을 옮겼습니다.${
+          restored.length === 0 ? '' : ` 견적을 받은 뒤 원본에서 바뀐 ${String(restored.length)}줄(${lineNamesOf(restored)})은 견적서의 부품으로 되돌렸습니다.`
+        }${
+          missed.length === 0 ? '' : ` 원본의 부품이 견적서와 다른 ${String(missed.length)}줄(${lineNamesOf(missed)})은 견적서의 부품을 후보에서 찾지 못해 원본대로입니다 — 확인하십시오.`
+        }${
           fitted === 0 ? '' : ` 견적서의 부품 줄(고객 제공 · 미실장 · 수량)에 맞춰 ${String(fitted)}행을 고쳤습니다.`
         }${
           priceDropped.length === 0 ? '' : ` 디지키 대체품 ${String(priceDropped.length)}행은 옛 방식으로 받은 단가(달러 한 개 값)라 가격을 비웠습니다 — 후보에서 다시 고르십시오.`
@@ -917,9 +997,12 @@ async function caseStampOf(
  * 그 Case 의 행을 잠그고 지금 모습을 읽는다. 확정 · 견적요청은 그 행을 고치거나 잠그므로, 이 앞에 끝나 여기 보이거나 이 트랜잭션이 끝나기를 기다린다.
  */
 async function lockCase(tx: Prisma.TransactionClient, kind: SmtPartKind, refId: bigint): Promise<string> {
+  await lockCaseRow(tx, kind, refId);
+  return caseStampOf(tx, kind, refId);
+}
+async function lockCaseRow(tx: Prisma.TransactionClient, kind: SmtPartKind, refId: bigint): Promise<void> {
   const table = kind === 'parts' ? Prisma.sql`sp_bom_quote` : Prisma.sql`sp_order_spec`;
   await tx.$queryRaw(Prisma.sql`SELECT id FROM ${table} WHERE id = ${refId} FOR UPDATE`);
-  return caseStampOf(tx, kind, refId);
 }
 
 /**
@@ -944,13 +1027,24 @@ interface MadePart {
   actor: string;
 }
 
-/** 새 Case 를 파트로 잇는다. 같은 파트를 두 번 누른 경합이면 먼저 이은 쪽이 이긴다 — 방금 만든 Case 는 되돌린다. */
-async function linkNewPart(order: PartsOrder, part: MadePart, log: FastifyBaseLogger): Promise<'ALREADY_EXISTS' | null> {
+/**
+ * 잠근 의뢰의 지금 견적이 아직 그 견적인가(§34.5). 견적을 받을 때마다 파트를 맞추는데(syncSmtParts), 앞 견적의 일이 늦게 끝날 수 있다 — 12-31 에 앞 견적의
+ * 일을 새 견적 뒤에 돌리자 진행 건이 앞 견적에 이어지고 「Any Vendor」 동의가 되돌아갔다. 새 견적의 것은 새 견적이 맞춘다.
+ */
+const isStillCurrent = (now: LockedSmtOrder | null, quoteRowId: bigint | null): now is LockedSmtOrder =>
+  now !== null && smtCurrentQuoteOf(now, now).quoteRowId === quoteRowId;
+
+/** 새 Case 를 파트로 잇는다. 같은 파트를 두 번 누른 경합이면 먼저 이은 쪽이 이긴다. 만드는 사이 새 견적이 왔으면 잇지 않는다. 잇지 못한 Case 는 되돌린다. */
+async function linkNewPart(order: PartsOrder, part: MadePart, log: FastifyBaseLogger): Promise<'ALREADY_EXISTS' | 'CHANGED' | null> {
+  const data = { orderRefId: order.id, kind: part.kind, refId: part.refId, quoteRefId: part.quoteRowId, createdBy: part.actor.slice(0, 60) };
   try {
-    await prisma.spSmtPart.create({
-      data: { orderRefId: order.id, kind: part.kind, refId: part.refId, quoteRefId: part.quoteRowId, createdBy: part.actor.slice(0, 60) },
+    const isLinked = await withSmtOrder({ id: order.id }, async (tx, now) => {
+      if (!isStillCurrent(now, part.quoteRowId)) return false;
+      await tx.spSmtPart.create({ data });
+      return true;
     });
-    return null;
+    if (!isLinked) await discardPart(part.kind, part.refId, log);
+    return isLinked ? null : 'CHANGED';
   } catch (err) {
     await discardPart(part.kind, part.refId, log);
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') return 'ALREADY_EXISTS';
@@ -1058,8 +1152,9 @@ export async function createSmtPart(
     if (options.untouched === true && !(await isUntouchedPart(kind, old))) return { ok: false, error: 'CHANGED' };
   } else {
     if (!view.creatable) return { ok: false, error: (view.blockReason as SmtPartBlockReason | null) ?? 'NOT_REQUESTED' };
-    // 지워진 Case 를 가리키던 낡은 파트 줄(있다면)을 먼저 치운다 — 위에서 살아 있는 Case 가 없다고 확인했다.
-    await prisma.spSmtPart.deleteMany({ where: { orderRefId: order.id, kind } });
+    // 지워진 Case 를 가리키던 낡은 파트 줄(있다면)을 먼저 치운다 — 위에서 살아 있는 Case 가 없다고 확인한 그 줄만. 그사이 다른 일이 이어 둔 줄은 두고 진다.
+    const dead = order.parts.find((row) => row.kind === kind);
+    if (dead !== undefined) await prisma.spSmtPart.deleteMany({ where: { id: dead.id, refId: dead.refId } });
   }
 
   const refId = kind === 'parts' ? await cloneBomPart(order, source, log) : await createSpecPart(order, kind, source, log);
@@ -1071,6 +1166,55 @@ export async function createSmtPart(
   if (failed !== null) return { ok: false, error: failed };
   log.info({ orderId: order.orderId, kind, refId: Number(refId), replaced: view.refId, by: actor }, 'smartsmt: 이행 파트 만들기');
   const fresh = (await loadSmtParts(order.id)).find((part) => part.kind === kind);
+  return fresh === undefined ? { ok: false, error: 'NOT_FOUND' } : { ok: true, part: fresh };
+}
+
+// ── 지금 부품 유지(§34) ────────────────────────────────────────────────────────────────────────
+// 새 견적에서 고른 부품만 바뀌었는데 진행 건에는 이미 협력사 견적이나 확정가가 있다. 담당자는 그 진행 건을 지금 부품 그대로 새 견적에 이을 수 있다 —
+// 확정하면 새 견적과 다른 줄은 「담당자가 바꾼 부품」으로 고객에게 보인다(§14.2). 말없이 이으면 고객의 새 선택이 사라진다(12-30 실측).
+
+/**
+ * 부품 진행 건의 「Any Vendor」 표시를 그 견적서에 맞춘다 — 부품 · 수량 · 금액은 그대로다. 표시가 바뀐 줄의 담당자 확인은 다시 받아야 할 수 있다
+ * (lib/bom-admin-review.ts 의 지문이 이 표시를 본다). 견적 행을 먼저 잠근다: 담당자가 줄을 고치는 저장과 겹치면 한쪽이 덮인다.
+ */
+async function syncAgreedMarks(tx: Prisma.TransactionClient, refId: bigint, envelope: JsonRecord): Promise<void> {
+  await lockCaseRow(tx, 'parts', refId);
+  const lines = smtEnvelopePartLines(envelope);
+  for (const row of await tx.spBomQuoteItem.findMany({ where: { quoteId: refId }, select: { id: true, rowIdx: true, sourceRow: true } })) {
+    const sourceRow = smtCloneSourceRow(row.sourceRow, lines.get(row.rowIdx));
+    if (sourceRow !== row.sourceRow) await tx.spBomQuoteItem.update({ where: { id: row.id }, data: { sourceRow: jsonOrDbNull(sourceRow as Prisma.JsonValue) } });
+  }
+}
+
+/** [지금 부품 유지] — 부품 진행 건을 그대로 두고 지금 견적에 잇는다. seen 은 누른 사람이 본 진행 건과 견적이다(createSmtPart 와 같다). */
+export async function keepSmtParts(
+  orderRowId: bigint,
+  seen: AdminSmtPartSeenType,
+  actor: string,
+  log: FastifyBaseLogger,
+): Promise<{ ok: true; part: AdminSmtPartType } | { ok: false; error: SmtPartKeepError | 'NOT_FOUND' }> {
+  const order = await prisma.spSmtOrder.findUnique({ where: { id: orderRowId }, select: ORDER_SELECT });
+  if (order === null) return { ok: false, error: 'NOT_FOUND' };
+  const source = await loadPartSource(order);
+  const view = (await buildPartViews(order, source)).find((part) => part.kind === 'parts');
+  const part = order.parts.find((row) => row.kind === 'parts');
+  if (view === undefined || part === undefined || view.refId !== seen.refId || view.quoteRowId !== seen.quoteRowId || view.stamp !== seen.stamp) {
+    return { ok: false, error: 'CHANGED' };
+  }
+  // 두 번 눌렀거나 다른 담당자가 먼저 골랐다 — 이미 지금 견적에 맞는다.
+  if (!view.stale) return { ok: true, part: view };
+  if (view.changedParts === null) return { ok: false, error: 'LINES_CHANGED' };
+  const kept = await withSmtOrder({ id: order.id }, async (tx, now) => {
+    const unchanged = now?.ctId === order.ctId && now.orderedQuoteId === order.orderedQuoteId && now.latestQuoteId === order.latestQuoteId;
+    if (!unchanged || (await lockCase(tx, 'parts', part.refId)) !== view.stamp) return false;
+    const moved = await tx.spSmtPart.updateMany({ where: { id: part.id, refId: part.refId, quoteRefId: part.quoteRefId }, data: { quoteRefId: source.quoteRowId } });
+    if (moved.count === 0) return false;
+    await syncAgreedMarks(tx, part.refId, source.envelope);
+    return true;
+  });
+  if (!kept) return { ok: false, error: 'CHANGED' };
+  log.info({ orderId: order.orderId, refId: view.refId, changed: view.changedParts.length, by: actor }, 'smartsmt: 새 견적에서 바뀐 부품을 옮기지 않고 지금 부품을 유지');
+  const fresh = (await loadSmtParts(order.id)).find((row) => row.kind === 'parts');
   return fresh === undefined ? { ok: false, error: 'NOT_FOUND' } : { ok: true, part: fresh };
 }
 
@@ -1107,24 +1251,50 @@ export async function discardSmtCases(parts: readonly SmtPartCaseRef[], log: Fas
 /** 견적서를 받을 때 자동으로 만든 파트의 만든 사람 칸. */
 export const SMT_PART_AUTO_ACTOR = 'auto';
 
-/** 시키지 않게 된 파트의 Case 를 치운다 — 손대지 않았고 주문 전일 때만. 실패해도 견적 수신을 막지 않는다. */
-async function discardUnrequestedPart(order: PartsOrder, kind: SmtPartKind, refId: bigint, log: FastifyBaseLogger): Promise<void> {
+/**
+ * 시키지 않게 된 파트의 Case 를 치운다 — 손대지 않았고 주문 전일 때만. 판정한 뒤로 새 견적이 왔거나 누가 그 Case 에 손댔으면 두고, 다시 만들 때처럼
+ * 닫은 다음에 지운다(movePartTo). 실패해도 견적 수신을 막지 않는다.
+ */
+async function discardUnrequestedPart(order: PartsOrder, source: PartSource, view: AdminSmtPartType, log: FastifyBaseLogger): Promise<void> {
+  const { kind } = view;
+  const part = order.parts.find((row) => row.kind === kind);
+  if (part === undefined || view.refId === null) return;
   try {
-    if (!(await isUntouchedPart(kind, refId)) || (await recreateBlockOf(kind, refId, (await smtShopLinkOf(order))?.state ?? 'none')) === 'IN_PROGRESS') return;
-    await prisma.spSmtPart.deleteMany({ where: { orderRefId: order.id, kind, refId } });
-    await discardPart(kind, refId, log);
-    log.info({ orderId: order.orderId, kind, refId: Number(refId) }, 'smartsmt: 새 견적에서 시키지 않게 된 파트를 치웠다');
+    if (!(await isUntouchedPart(kind, part.refId))) return;
+    const isUnlinked = await withSmtOrder({ id: order.id }, async (tx, now) => {
+      if (!isStillCurrent(now, source.quoteRowId) || (await recreateBlockOf(kind, part.refId, now.state)) === 'IN_PROGRESS') return false;
+      if ((await lockCase(tx, kind, part.refId)) !== view.stamp) return false;
+      const { count } = await tx.spSmtPart.deleteMany({ where: { id: part.id, refId: part.refId } });
+      if (count > 0) await closeCase(tx, kind, part.refId);
+      return count > 0;
+    });
+    if (!isUnlinked) return;
+    await discardPart(kind, part.refId, log);
+    log.info({ orderId: order.orderId, kind, refId: view.refId }, 'smartsmt: 새 견적에서 시키지 않게 된 파트를 치웠다');
   } catch (err) {
     log.warn({ err, orderId: order.orderId, kind }, 'smartsmt: 시키지 않게 된 파트를 치우지 못했습니다');
   }
 }
 
-/** 내용이 같은 새 견적이면 그 파트를 그 견적으로 이어 둔다(quoteRefId 만 옮긴다). 이미 이어졌거나 달라진 파트는 그대로다. */
+/**
+ * 내용이 같은 새 견적이면 그 파트를 그 견적으로 이어 둔다(quoteRefId 와, 부품이면 「Any Vendor」 표시만 옮긴다). 이미 이어졌거나 달라진 파트는 그대로다.
+ * 판정한 뒤로 새 견적이 왔거나 파트가 바뀌었으면 잇지 않는다.
+ */
 async function relinkSamePart(order: PartsOrder, source: PartSource, view: AdminSmtPartType): Promise<void> {
   const part = order.parts.find((row) => row.kind === view.kind);
   if (part === undefined || view.refId === null || !view.requested || view.stale) return;
   if (source.quoteRowId === null || part.quoteRefId === source.quoteRowId) return;
-  await prisma.spSmtPart.update({ where: { id: part.id }, data: { quoteRefId: source.quoteRowId } });
+  await withSmtOrder({ id: order.id }, async (tx, now) => {
+    if (!isStillCurrent(now, source.quoteRowId)) return;
+    const { count } = await tx.spSmtPart.updateMany({ where: { id: part.id, refId: part.refId, quoteRefId: part.quoteRefId }, data: { quoteRefId: source.quoteRowId } });
+    if (count > 0 && view.kind === 'parts') await syncAgreedMarks(tx, part.refId, source.envelope);
+  });
+}
+
+/** 그 파트를 만든 견적도 자동으로 만들지 않는 의뢰였는가 — 그러면 담당자가 일부러 만든 것이다. */
+async function wasHeldPcb(quoteRefId: bigint | null): Promise<boolean> {
+  const made = quoteRefId === null ? null : await prisma.spSmtQuote.findUnique({ where: { id: quoteRefId }, select: { envelope: true } });
+  return made !== null && pcbHoldOf(parseEnvelope(made.envelope)) !== null;
 }
 
 /**
@@ -1143,8 +1313,8 @@ export async function settleSmtParts(orderRowId: bigint): Promise<AdminSmtPartTy
 /**
  * 의뢰의 파트를 지금 견적에 맞춘다 — 견적서를 받을 때마다 부른다(§13.8).
  *  · 시킨 공정인데 Case 가 없으면 만든다.
- *  · Case 가 있고 새 견적과 내용이 같으면 그 견적으로 이어 둔다(quoteRefId 만 옮긴다).
- *  · 그 품목을 더는 시키지 않으면(고객 제공으로 바꿨다 · 공정을 뺐다) 손대지 않은 Case 는 치운다(§25).
+ *  · Case 가 있고 새 견적과 내용이 같으면 그 견적으로 이어 둔다(relinkSamePart).
+ *  · 그 품목을 더는 시키지 않으면(고객 제공으로 바꿨다 · 공정을 뺐다) 손대지 않은 Case 는 치운다(§25). 제작 규격이 STENCIL 로 바뀐 PCB 도 같다(§34).
  *  · 내용이 달라졌고 손대지 않은 Case 면 다시 만든다. 손댄 Case(협력사 견적 · 확정가)는 그대로 두고 화면이 "새 견적과 다름"을 알린다.
  * 파트 하나가 실패해도 나머지는 맞춘다. 주문된 의뢰는 새 견적을 받지 않으므로 여기 오지 않는다.
  */
@@ -1158,17 +1328,18 @@ export async function syncSmtParts(orderRowId: bigint, log: FastifyBaseLogger): 
     if (!view.requested) {
       // 새 견적에서 그 품목을 더는 시키지 않는다(고객 제공으로 바꿨다 · 공정을 뺐다, §25) — 손대지 않은 Case 는 치운다.
       // 손댄 Case(협력사 견적 · 확정가 · 발주)는 담당자가 정리하도록 그대로 둔다.
-      if (view.refId !== null) await discardUnrequestedPart(order, kind, BigInt(view.refId), log);
+      if (view.refId !== null) await discardUnrequestedPart(order, source, view, log);
       continue;
     }
     try {
       if (view.refId === null) {
-        if (view.creatable && !(kind === 'stencil' && reusesStencil(source.envelope))) await createSmtPart(order.id, kind, SMT_PART_AUTO_ACTOR, log);
+        if (view.creatable && view.holdReason === null && !(kind === 'stencil' && reusesStencil(source.envelope))) await createSmtPart(order.id, kind, SMT_PART_AUTO_ACTOR, log);
         continue;
       }
       const part = order.parts.find((row) => row.kind === view.kind);
       if (part === undefined || part.quoteRefId === source.quoteRowId) continue;
       if (!view.stale) await relinkSamePart(order, source, view);
+      else if (view.holdReason !== null && !(await wasHeldPcb(part.quoteRefId))) await discardUnrequestedPart(order, source, view, log);
       else await createSmtPart(order.id, kind, SMT_PART_AUTO_ACTOR, log, { recreate: true, untouched: true });
     } catch (err) {
       log.warn({ err, orderId: order.orderId, kind: view.kind }, 'smartsmt: 파트를 새 견적에 맞추지 못했습니다');

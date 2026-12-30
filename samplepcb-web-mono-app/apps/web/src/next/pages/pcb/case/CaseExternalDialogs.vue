@@ -52,6 +52,7 @@ const {
     :order-category="detail.orderCategory"
     :final-price="detail.finalPrice"
     :auto-price="detail.quote?.autoPrice ?? null"
+    :smt="detail.smtParent?.kind === 'pcb'"
     @close="specEditOpen = false"
     @saved="specEditSaved"
   />

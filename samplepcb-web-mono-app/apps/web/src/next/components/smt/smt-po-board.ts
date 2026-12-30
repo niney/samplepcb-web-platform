@@ -1,5 +1,5 @@
 import type { RouteLocationRaw } from 'vue-router';
-import { smtPoRowTurn, type AdminSmtPoBoardItemType, type AdminSmtPoRowType, type SmtPoRowKind, type SmtPoRowState } from '@sp/api-contract';
+import { smtInHouseSourceText, smtPoRowTurn, type AdminSmtPoBoardItemType, type AdminSmtPoRowType, type SmtPoRowKind, type SmtPoRowState } from '@sp/api-contract';
 import { fmtKstDate, kstToday } from '@sp/utils';
 import type { BadgeVariant, StatusBadge } from '@/next/components/common/badge-types';
 import { pcbEqReviewBadge, pcbEqReworkBadge, pcbEqRowTitle } from '@/next/components/pcb/pos/pos-badges';
@@ -55,7 +55,7 @@ export const smtPoPartnerText = (row: AdminSmtPoRowType): string => {
   if (row.partnerName !== null) return row.partnerCount > 1 ? `${row.partnerName} 외 ${String(row.partnerCount - 1)}곳` : row.partnerName;
   if (row.rfq !== null && row.rfq.sent > 0) return `견적 회신 ${String(row.rfq.replied)} / ${String(row.rfq.sent)}곳`;
   if (row.state === 'customer_waiting' || row.state === 'customer_received') return '고객';
-  return row.state === 'received' && row.refId === null ? '직접 구매' : '';
+  return row.kind !== 'smt' && row.state === 'received' && row.refId === null ? smtInHouseSourceText(row.kind) : '';
 };
 
 /** EQ · 확인 칸 — 되돌아온 까닭 · 고객 회신 회차 · 승인 여부. 말할 것이 없으면 null. */

@@ -292,7 +292,7 @@ export interface SmtJourneyAssembly {
   history: { from: string; to: string; by: string; note: string | null; forced: boolean; shipped: boolean; shippedHeld: string | null }[];
 }
 export interface SmtJourneyDetail {
-  parts: { kind: string; requested: boolean; refId: number | null; creatable: boolean; received: boolean; summary: string | null; stale: boolean }[];
+  parts: { kind: string; requested: boolean; refId: number | null; creatable: boolean; blockReason: string | null; received: boolean; summary: string | null; stale: boolean }[];
   trackPrices: { kind: string; block: string | null; line: string | null; refId: number | null; state: string; amount: number | null; trackPrice: number | null }[];
   assembly: SmtJourneyAssembly | null;
   review: { status: string; totals: { total: number | null } } | null;

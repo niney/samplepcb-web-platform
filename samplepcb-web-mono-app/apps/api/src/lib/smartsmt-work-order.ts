@@ -1,4 +1,4 @@
-import { smartsmtLineNcRefs, smartsmtNcOverrides, smtWorkNeedsNote } from '@sp/api-contract';
+import { smartsmtLineNcRefs, smartsmtNcOverrides, smtInHouseSourceText, smtWorkNeedsNote } from '@sp/api-contract';
 import type { AdminSmtSuppliedType, AdminSmtWorkLineType, AdminSmtWorkNcLineType, AdminSmtWorkProgressType, SmtWorkLineState } from '@sp/api-contract';
 import { filterActiveQuoteItems } from './bom-quote';
 import { prisma } from './prisma';
@@ -131,7 +131,7 @@ export interface SmtWorkBoardSource {
   requested: boolean;
   /** 발주한 업체와 수량 — 발주 전이면 null. */
   po: { vendor: string; qty: number } | null;
-  /** 담당자가 적은 입고(사급 · Case 없는 메탈마스크 · 받지 않음). */
+  /** 담당자가 적은 입고(사급 · Case 없는 메탈마스크와 PCB · 받지 않음). */
   record: Pick<AdminSmtSuppliedType, 'status' | 'note'> | null;
 }
 
@@ -163,7 +163,7 @@ const stateOf = (need: number, bought: number): SmtWorkLineState => (bought === 
 
 type LineDraft = Omit<AdminSmtWorkLineType, 'basis' | 'check'>;
 
-/** PCB · 메탈마스크 줄 — 담당자가 적은 입고가 있으면 그것이 앞선다(§19). */
+/** PCB · 메탈마스크 줄 — 담당자가 적은 입고가 있으면 그것이 앞선다(§19 · §34.4). */
 function boardLine(kind: 'pcb' | 'stencil', need: number, source: SmtWorkBoardSource): LineDraft {
   const base: LineDraft = {
     key: kind,
@@ -186,7 +186,7 @@ function boardLine(kind: 'pcb' | 'stencil', need: number, source: SmtWorkBoardSo
   };
   const settled = source.record !== null && source.record.status !== 'waiting' ? source.record : null;
   if (!source.requested) return { ...base, supply: 'customer', vendor: settled?.status === 'waived' ? '받지 않음' : '고객', state: 'customer' };
-  if (settled !== null) return { ...base, vendor: settled.status === 'waived' ? '보유한 것 사용' : '직접 구매' };
+  if (settled !== null) return { ...base, vendor: settled.status === 'received' ? smtInHouseSourceText(kind) : kind === 'pcb' ? '받지 않음' : '보유한 것 사용' };
   if (source.po === null) return { ...base, state: 'unordered' };
   const { vendor, qty } = source.po;
   return { ...base, vendor, boughtQty: qty, leftQty: qty - need, state: stateOf(need, qty) };
@@ -369,7 +369,8 @@ export async function loadSmtWorkLines(orderRowId: bigint): Promise<SmtWorkOrder
   const requested = requestedSmtKinds(orderedSmtProcesses(quote));
   const refOf = (kind: string): bigint | undefined => order.parts.find((part) => part.kind === kind)?.refId;
   const [supplied, pcbPo, stencilPo, bom, checks] = await Promise.all([
-    loadSmtSupplied(order.id, quote),
+    // 적어 둔 기록만 쓴다(boardLine) — Case 가 있는지는 발주서가 말한다.
+    loadSmtSupplied(order.id, quote, { stencil: null, pcb: false }),
     requested.includes('pcb') ? boardPoOf(refOf('pcb')) : null,
     requested.includes('stencil') ? boardPoOf(refOf('stencil')) : null,
     bomOf(requested.includes('parts') ? refOf('parts') : undefined),

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { smartsmtQuoteSets } from './smartsmt-part-lines';
+import { SMARTSMT_STENCIL_LINE } from './smartsmt-shop-order';
 
 // SmartSMT 견적의 관리자 확정 — 항목별 가격 수정 (docs/SMARTSMT_INTEGRATION.md §9).
 //
@@ -930,6 +931,37 @@ export function readSmartsmtPcbSpec(envelope: unknown): {
   const isEmpty = (value: unknown): boolean => value === undefined || value === null || value === '';
   return { from, spec: { ...sent, ...Object.fromEntries(Object.entries(priced).filter(([key]) => isEmpty(sent[key]))) } };
 }
+
+/**
+ * 고객이 고른 PCB 제작 규격(사양의 currentKind) — smteyes 는 Standard · Advance · FPCB · Stencil 넷을 보낸다(12-30 실측). 오지 않았거나 모르는 값이면
+ * standard. **stencil 이면 PCB 를 만드는 의뢰인지 알 수 없다**(§34): PCB 블록의 금액이 메탈마스크 값이고 메탈마스크 줄(STN-01)은 0원으로 온다.
+ */
+export function smartsmtBoardKind(envelope: unknown): 'standard' | 'advance' | 'flexible' | 'stencil' {
+  const { currentKind } = readSmartsmtPcbSpec(envelope).spec;
+  const kind = typeof currentKind === 'string' ? currentKind.trim().toLowerCase() : '';
+  if (kind.startsWith('adv')) return 'advance';
+  if (kind.startsWith('flex') || kind.includes('fpcb')) return 'flexible';
+  return kind.includes('stencil') ? 'stencil' : 'standard';
+}
+
+/**
+ * 순수 — 메탈마스크 값이 두 번 들어간 견적인가(§34.3). 제작 규격이 STENCIL 이면 SmartSMT 는 메탈마스크 값을 PCB 금액으로 보내고 메탈마스크 줄은 0원으로
+ * 보낸다. PCB 금액을 **받은 그대로 둔 채** 메탈마스크 줄에도 금액이 들어가면(진행 건의 공급가 · 직접 넣은 값) 같은 것을 두 번 받는다 — 두 금액을 준다.
+ * PCB 금액을 담당자가 정했으면(직접 넣었거나 PCB 진행 건의 확정가) 정말 둘 다 만드는 의뢰로 본다. sheet 는 트랙의 값을 끼운 뒤의 것이다(applySmartsmtTrackAmounts).
+ */
+export function smartsmtStencilTwice(envelope: unknown, { input, edits }: { input: SmartsmtSheetInput; edits: SmartsmtSheetEdits }): { pcb: number; stencil: number } | null {
+  if (smartsmtBoardKind(envelope) !== 'stencil' || edits.blockAmounts.PCB !== undefined) return null;
+  const pcb = input.blocks.find((block) => block.block === 'PCB' && block.included)?.amount ?? 0;
+  const received = input.lines.find((line) => line.code === SMARTSMT_STENCIL_LINE)?.amount;
+  const stencil = edits.lineAmounts[SMARTSMT_STENCIL_LINE] ?? 0;
+  return received === 0 && pcb > 0 && stencil > 0 ? { pcb, stencil } : null;
+}
+
+/** 그 안내 — 서버(409)와 화면이 같은 글을 쓴다. */
+export const smartsmtStencilTwiceText = ({ pcb, stencil }: { pcb: number; stencil: number }): string => {
+  const won = (value: number): string => `${value.toLocaleString('ko-KR')}원`;
+  return `메탈마스크 금액이 두 번 들어갑니다 — 제작 규격이 STENCIL 인 의뢰라 SmartSMT 가 메탈마스크 값 ${won(pcb)}을 PCB 금액으로 보냈는데, 메탈마스크 줄에도 ${won(stencil)}이 들어 있습니다. PCB 금액을 정해 주세요(PCB 를 만들지 않으면 0원)`;
+};
 
 /** 반영본에서 고친 PCB 사양 칸 → 고객이 보낸 값(오지 않은 칸이면 null). 고친 것이 없거나 받은 견적서면 빈 객체. */
 export function readSmartsmtPcbSpecSource(envelope: unknown): Readonly<Record<string, unknown>> {

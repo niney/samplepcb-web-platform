@@ -266,6 +266,20 @@ describe('묶음 만들기', () => {
     expect(item?.bucket).toBe('ordered');
   });
 
+  it('Case 없는 PCB — 입고 확인 · 받지 않음으로 적으면 할 일이 아니다. Case 가 있으면 그 Case 가 말한다(§34.4)', async () => {
+    db.spSmtOrder.findMany.mockResolvedValue([order(1n, [{ kind: 'pcb', refId: 21n }])]);
+    db.spSmtQuote.findMany.mockResolvedValue([quote(10n, ['pcb'])]);
+    for (const [action, state] of [['received', 'received'], ['waived', 'waived'], ['undone', 'no_case']] as const) {
+      db.spSmtSupplied.findMany.mockResolvedValue([{ orderRefId: 1n, kind: 'pcb', action, note: null, actor: 'admin', createdAt: new Date() }]);
+      const [item] = await loadSmtPoBoard();
+      expect(kinds(item)).toEqual([['pcb', state]]);
+      expect(item?.bucket).toBe(state === 'no_case' ? 'todo' : 'ordered');
+    }
+    db.spOrderSpec.findMany.mockResolvedValue([{ id: 21n }]);
+    db.spSmtSupplied.findMany.mockResolvedValue([{ orderRefId: 1n, kind: 'pcb', action: 'received', note: null, actor: 'admin', createdAt: new Date() }]);
+    expect(kinds((await loadSmtPoBoard())[0])).toEqual([['pcb', 'rfq_none']]);
+  });
+
   it('조립도 시키지 않은 공정은 줄이 없다', async () => {
     db.spSmtQuote.findMany.mockResolvedValue([quote(10n, ['pcb'])]);
     expect(kinds((await loadSmtPoBoard())[0])).toEqual([['pcb', 'no_case']]);

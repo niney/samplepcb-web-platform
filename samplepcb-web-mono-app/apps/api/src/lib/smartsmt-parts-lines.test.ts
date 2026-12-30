@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { smtBomSetMismatch, smtCloneRowState, smtCloneSourceRow, smtEnvelopeLineEdits, smtEnvelopePartLines } from './smartsmt-parts-lines';
+import {
+  isSameSmtPick,
+  smtBomSetMismatch,
+  smtCloneRowState,
+  smtCloneSourceRow,
+  smtEnvelopeLineEdits,
+  smtEnvelopePartLines,
+  smtPerSetQty,
+  smtPickOfLine,
+  smtPickOfRow,
+} from './smartsmt-parts-lines';
 import type { SmtCloneRowInput, SmtEnvelopeLineEdits } from './smartsmt-parts-lines';
 
 // 부품 Case 의 줄을 견적서의 부품 줄에 맞춘다(docs/SMARTSMT_INTEGRATION.md §25). 12-18 옵션 시험(q55 · q56 · q80)의 모양을 줄였다.
@@ -75,7 +85,7 @@ const noEdits: SmtEnvelopeLineEdits = { qtyOverrides: new Map() };
 describe('견적서의 부품 줄 읽기', () => {
   it('row_idx 로 줄을 찾는다 — 번호가 아닌 줄은 건너뛴다', () => {
     expect([...lines.keys()]).toEqual([0, 3, 4, 110, 126]);
-    expect(lines.get(3)).toEqual({ rowIdx: 3, supply: 'CUSTOMER', mount: 'SMT', qty: 22, ncRefs: [], anyVendorAgreed: false });
+    expect(lines.get(3)).toEqual({ rowIdx: 3, supply: 'CUSTOMER', mount: 'SMT', qty: 22, ncRefs: [], anyVendorAgreed: false, pick: null });
     expect(lines.get(0)?.anyVendorAgreed).toBe(true);
     expect(smtEnvelopePartLines({}).size).toBe(0);
   });
@@ -83,6 +93,39 @@ describe('견적서의 부품 줄 읽기', () => {
   it('고객이 고친 수량 · NC — 숫자가 아닌 수량 · false 인 NC 는 버린다', () => {
     expect([...edits.qtyOverrides]).toEqual([['112985', 2]]);
     expect(lines.get(110)?.ncRefs).toEqual(['U20']);
+  });
+});
+
+describe('고른 부품(§34)', () => {
+  it('견적서의 줄과 BOM 견적의 행을 같은 모양으로 놓는다 — 대소문자 · 앞뒤 빈칸 · 빈 값의 표기는 다른 것이 아니다', () => {
+    const line = { name: '100nF', mpn: ' CL05A104 ', manufacturer: 'Samsung', supplier: 'digikey', supplier_sku: 'S-1' };
+    const mine = { mpn: 'cl05a104', manufacturerName: 'SAMSUNG', selectedOffer: { supplier: 'digikey', supplierSku: 's-1', unitPrice: 3 } };
+    expect(smtPickOfLine(line)).toEqual({ mpn: 'CL05A104', manufacturer: 'Samsung', supplier: 'digikey', supplierSku: 'S-1' });
+    expect(isSameSmtPick(smtPickOfLine(line), smtPickOfRow(mine))).toBe(true);
+    for (const over of [{ mpn: 'X' }, { manufacturerName: null }, { selectedOffer: null }, { selectedOffer: { supplier: 'digikey', supplierSku: 'S-2' } }]) {
+      expect(isSameSmtPick(smtPickOfLine(line), smtPickOfRow({ ...mine, ...over }))).toBe(false);
+    }
+    // 부품을 찾지 못한 줄은 품명으로 본다.
+    expect(smtPickOfLine({ name: '100nF', mpn: null, supplier: null })).toEqual({ mpn: '100nF', manufacturer: '', supplier: '', supplierSku: '' });
+    const withPick = { quote: { integrated: { blocks: [{ block: 'PARTS', detail: { lines: [{ row_idx: 0, ...line }] } }] } } };
+    expect(smtEnvelopePartLines(withPick).get(0)?.pick).toEqual(smtPickOfLine(line));
+    // 칸 하나라도 없는 견적서는 부품을 모르는 것이다 — 빈 칸(부품을 고르지 않은 줄)과 다르다.
+    const pickOf = (over: Record<string, unknown>, ...drop: string[]) => {
+      const sent = Object.fromEntries(Object.entries({ row_idx: 0, ...line, ...over }).filter(([key]) => !drop.includes(key)));
+      return smtEnvelopePartLines({ quote: { integrated: { blocks: [{ block: 'PARTS', detail: { lines: [sent] } }] } } }).get(0)?.pick;
+    };
+    expect([pickOf({}, 'mpn'), pickOf({}, 'supplier')]).toEqual([null, null]);
+    expect(pickOf({ supplier: null, supplier_sku: null })).toMatchObject({ mpn: 'CL05A104', supplier: '', supplierSku: '' });
+    expect(pickOf({ mpn: '', manufacturer: '', supplier: null, supplier_sku: null }), '품명으로 채우지 않는다').toEqual({ mpn: '', manufacturer: '', supplier: '', supplierSku: '' });
+  });
+
+  it('한 세트에 필요한 수 — 고객이 고친 수량이 먼저고, 없으면 미실장으로 뺀 자리만큼 줄인다', () => {
+    const two = { id: 7n, bomQty: 2, sourceRow: { referenceDesignators: ['U16', 'U20'] } };
+    expect(smtPerSetQty(two, lines.get(110), noEdits)).toBe(1);
+    expect(smtPerSetQty(two, undefined, noEdits)).toBe(2);
+    expect(smtPerSetQty({ ...two, id: 112985n }, lines.get(110), edits)).toBe(2);
+    // 자리 수와 수량이 다른 행은 미실장을 빼지 않는다.
+    expect(smtPerSetQty({ ...two, bomQty: 5 }, lines.get(110), noEdits)).toBe(5);
   });
 });
 
@@ -94,6 +137,13 @@ describe('「Any Vendor」로 바꾼 줄의 표시', () => {
     expect(smtCloneSourceRow(source, lines.get(4))).toBe(source);
     expect(smtCloneSourceRow(source, undefined)).toBe(source);
     expect(smtCloneSourceRow(null, lines.get(0))).toEqual({ anyVendorAgreed: true });
+  });
+
+  it('이미 표시가 있는 줄은 그대로, 동의를 거둔 줄은 표시만 뗀다(§34)', () => {
+    const marked = { ...source, anyVendorAgreed: true };
+    expect(smtCloneSourceRow(marked, lines.get(0))).toBe(marked);
+    expect(smtCloneSourceRow(marked, lines.get(4))).toEqual(source);
+    expect(smtCloneSourceRow(marked, undefined)).toBe(marked);
   });
 });
 
