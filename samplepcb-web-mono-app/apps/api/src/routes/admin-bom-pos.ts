@@ -105,6 +105,9 @@ const CREATE_ERROR_MESSAGE: Record<string, string> = {
   NOT_PAID: '결제 확인(입금) 후에 발주할 수 있습니다.',
   NO_ELIGIBLE_ROWS: '선정 구매조건이 없는 구매처가 포함되어 있습니다.',
   CONFIRM_PENDING: '고객 부품 확인 요청이 끝나지 않은 품목이 든 구매처가 포함되어 있습니다. 고객 회신·적용 뒤 발주하세요.',
+  ITEM_REVIEW_PENDING:
+    '담당자 확인이 남은 품목이 든 구매처가 있어 발주하지 않았습니다. 「관리자 품목 확인」에서 확인한 뒤 발주해 주세요 — 다른 구매처는 따로 발주할 수 있습니다.',
+  STALE_QUOTE: '그사이 진행 건이 바뀌어 발주하지 않았습니다 — 화면을 새로 고쳐 확인한 뒤 다시 발주해 주세요.',
   ALREADY_ISSUED: '이미 발주서가 발행된 구매처가 포함되어 있습니다(재발행은 삭제 후).',
   PARTNER_COUNTRY_REQUIRED: '발주 전에 선택한 협력사의 국가를 등록해 주세요.',
   FX_RATE_UNAVAILABLE: '외화 발주에 쓸 환율을 가져오지 못했습니다 — 견적요청 비교 화면에서 환율을 입력해 주세요.',
@@ -285,7 +288,7 @@ export const adminBomPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
         return reply.status(409).send({
           error: result.error,
           message:
-            (result.error === 'PARTNER_COUNTRY_REQUIRED' || result.error === 'FX_RATE_UNAVAILABLE') &&
+            (result.error === 'PARTNER_COUNTRY_REQUIRED' || result.error === 'FX_RATE_UNAVAILABLE' || result.error === 'ITEM_REVIEW_PENDING') &&
             result.detail !== undefined
               ? `${CREATE_ERROR_MESSAGE[result.error] ?? '협력사 국가를 먼저 등록해 주세요.'} (${result.detail})`
               : (CREATE_ERROR_MESSAGE[result.error] ?? '발주서 생성에 실패했습니다.'),

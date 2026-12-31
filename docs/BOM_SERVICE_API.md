@@ -114,7 +114,10 @@ BOM 파일을 올리면 부품을 추출하고 공급사 후보를 선정해 **�
 | `bomQty` `orderQty` | BOM 수량 · 실제 주문 수량(MOQ·주문배수 반영) |
 | `included` | 합계 집계 대상 여부 |
 | `matchStatus` | `auto`(자동 선정) \| `manual`(수동 선택) \| `none`(미선정) |
-| `lineTotalKrw` | 라인 금액(KRW) |
+| `selectionSource` | 누가 골랐나 — `auto`(엔진) \| `customer`(선정 API 로 고른 것) \| `catalog`(부품 검색에서 고른 것) \| `admin`(샘플피씨비 담당자) \| `partner`(협력사 회신) \| `none` |
+| `recommendedCandidateKey` | **지금** 엔진이 추천하는 부품. 예전에 고른 부품의 기록이 아니다 — 수량을 바꾸거나 다시 조회하면 바뀔 수 있다. 추천이 없으면 `null` |
+| `selectedCandidateKey` | 지금 골라져 있는 부품 |
+| `lineTotalKrw` | 라인 금액(KRW) — 필요한 수량이 아니라 실제로 사는 `orderQty` 의 금액이다 |
 | `selectedOffer` | 적용된 구매 조건(아래) |
 | `quantityState` | `verified` \| `missing` \| `confirmed` \| `excluded` — 수량 값 자체의 상태 |
 | `sourceRow` | 원본 근거: `referenceDesignators` `packageCode` `valueRaw` `inputPartNumber` `inputManufacturer` · `quantityResolution`(`verified` \| `conflict`) · `procurementDisposition`(`eligible` \| `quantity_confirmation_required` …) |
@@ -124,13 +127,15 @@ BOM 파일을 올리면 부품을 추출하고 공급사 후보를 선정해 **�
 ### selectedOffer
 
 ```json
-{ "supplier": "digikey", "supplierSku": "311-10.0KHRCT-ND",
+{ "offerKey": "ok2:…", "supplier": "digikey", "supplierSku": "311-10.0KHRCT-ND",
   "packaging": "컷 테이프(CT)", "breakQty": 1,
   "unitPrice": 155, "currency": "KRW", "unitPriceKrw": 155,
   "moq": 1, "orderMultiple": null, "stock": 4030053,
   "priceBreaks": [{ "qty": 1, "price": 155 }, { "qty": 10, "price": 38.7 }],
   "fetchedAt": "2026-08-27T05:41:16.926Z", "pinned": false }
 ```
+
+`offerKey` 는 이 구매 조건의 키다. `pinned` 는 부품만이 아니라 구매 조건까지 골라 정한 것인지를 말한다.
 
 ### candidates — 후보를 골라도 되는지
 
@@ -142,7 +147,35 @@ BOM 파일을 올리면 부품을 추출하고 공급사 후보를 선정해 **�
 | `manual_review` | false | true | **사람이 확인하고 골라야 한다** — BOM 에 조건이 빠졌거나(예: 유전체), 같은 기능인지 확인하지 못했다. 공급사가 대체품으로 권한 다른 종류의 부품도 여기에 온다 |
 | `blocked` | false | false | 고를 수 없다. 선정 API 가 거절한다 |
 
-까닭은 `selectionReasonCodes` 에 있다(`relationship_unresolved` · `missing:…` · `category_coverage_missing:…` 등). 비교표(`/comparison`)에는 `autoEligible` 이 없으니 `selectionEligibility` 를 본다. 선정 API 는 `manual_review` 후보도 받는다 — 막지 않고, 담당자가 확정하기 전에 확인한다.
+까닭은 `selectionReasonCodes` 에 있다(`relationship_unresolved` · `missing:…` · `category_coverage_missing:…` 등). 비교표(`/comparison`)에는 `autoEligible` 이 없으니 `selectionEligibility` 를 본다. 선정 API 는 `manual_review` 후보도 받는다 — 막지 않고, 샘플피씨비 담당자가 확정하기 전에 한 줄씩 확인한다.
+
+### candidates — 키와 금액
+
+`GET /bom/quotes/{id}/items/{itemId}/candidates` 의 `data`.
+
+| 필드 | 설명 |
+| --- | --- |
+| `neededQty` | 필요한 수량 = 한 세트 수량 × (세트 수 + 예비 세트 수) |
+| `recommendedCandidateKey` | 지금 엔진이 추천하는 부품 |
+| `selectedCandidateKey` `selectedOfferKey` | 지금 골라져 있는 부품과 구매 조건 |
+| `candidates[].bestOfferKey` `bestLineTotalKrw` | 그 부품에서 **우리가 추천하는** 구매 조건과 그 금액. **가장 싼 금액이 아니다** — 남는 수량까지 보고 고르므로 `offers[]` 에 더 싼 조건이 있을 수 있다 |
+| `candidates[].offers[].applied` | 그 조건으로 살 때의 수량과 금액. `orderQty` 는 최소 주문 수량 · 배수로 올린 수량이고 `lineTotalKrw` 는 그 수량의 금액이다. 금액을 계산하지 못한 조건은 `null` 이다 |
+| `candidates[].offers[].purchasable` | 지금 살 수 있는 조건인가. 재고가 모자라 `false` 인 조건에도 `applied` 는 있을 수 있으니 둘을 함께 본다 |
+
+### 선정
+
+`POST /bom/quotes/{id}/items/{itemId}/selection` · `application/json`
+
+```json
+{ "candidateKey": "ik1:…", "offerKey": null }
+```
+
+- `offerKey` 가 `null` 이면 그 부품에서 우리가 추천하는 구매 조건(`bestOfferKey`)으로 고른다. 판매처까지 정하려면 그 조건의 `offerKey` 를 넣는다.
+- 고른 행은 `selectionSource=customer` · `matchStatus=manual` 이 된다. 응답은 합계를 다시 계산한 견적 상세다.
+- **골랐던 부품으로 되돌리기** — 바꾸기 전의 `selectedCandidateKey` 와 `selectedOfferKey` 를 함께 보내면 제조사 · 판매처까지 돌아온다(그사이 수량이나 시세가 바뀌었으면 금액은 지금 것으로 계산한다). 부품 키만 보내면 판매처는 추천하는 것이 된다. 엔진이 추천하는 부품으로 두려면 `recommendedCandidateKey` 를 보낸다.
+- 품번만으로는 후보를 가릴 수 없다 — 같은 품번을 여러 제조사가 만들기도 한다.
+
+**409** `CANDIDATE_NOT_FOUND` \| `CANDIDATE_BLOCKED` \| `OFFER_NOT_FOUND` \| `OFFER_NOT_PRICED`(살 수 없는 조건) · 견적요청 뒤이거나 공급사 조회 중일 때도 `409`
 
 ---
 

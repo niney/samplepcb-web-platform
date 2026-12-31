@@ -32,6 +32,8 @@ export type BomQuoteAdminAttentionReason =
   | 'replacement_withheld'
   | 'bulk_vendor_choice'
   | 'quoted_part_missing'
+  | 'customer_pick_other_maker'
+  | 'customer_pick_unverified'
   | 'confirmation_required'
   | 'engine_review'
   | 'lifecycle_attention'
@@ -51,6 +53,21 @@ export type BomQuoteAdminAttentionReason =
 export function isBomQuoteAdminEditable(quote: { status: string; serviceOwned?: boolean }): boolean {
   if (quote.status === 'requested' || quote.status === 'reviewing') return true;
   return quote.status === 'draft' && quote.serviceOwned === true;
+}
+
+/**
+ * 관리자가 품목 확인을 **기록**할 수 있는 견적인가 — 부품을 바꿀 수 있는 견적이면 된다. SMT 의뢰의 부품 진행 건(smtCase)은 회신한 뒤에도 확인은 한다:
+ * 확인이 남은 줄은 발주를 막는데(docs/SMARTSMT_INTEGRATION.md §35.2) 회신한 뒤에 확인할 줄이 생기기도 한다. 부품 · 금액 · 회신은 그대로다.
+ */
+export function isBomQuoteReviewable(quote: { status: string; serviceOwned?: boolean; smtCase?: boolean }): boolean {
+  return isBomQuoteAdminEditable(quote) || (quote.smtCase === true && (quote.status === 'answered' || quote.status === 'closed'));
+}
+
+/** 안내에 적는 줄 이름 — 'U3 TLV75733PDBVR'(BOM 의 첫 자리와 품번). 자리가 없으면 품번만. */
+export function bomQuoteItemRefName(item: Pick<BomQuoteItemType, 'mpn' | 'sourceRow'>): string {
+  const refs = item.sourceRow?.referenceDesignators;
+  const ref: unknown = Array.isArray(refs) ? refs[0] : null;
+  return [typeof ref === 'string' ? ref : '', item.mpn === '' ? '품번 미기재' : item.mpn].filter((text) => text !== '').join(' ');
 }
 
 export interface BomQuoteAdminAttention {
@@ -277,6 +294,22 @@ export function bomQuoteMissingQuotedPart(
   return { mpn: part.mpn ?? '', manufacturer: part.manufacturer ?? '', supplier: part.supplier ?? '', supplierSku: part.supplierSku ?? '' };
 }
 
+/**
+ * SMT 의뢰에서 **고객이 고른 부품인데 엔진이 골라도 된다고 하지 않은 줄**인가(docs/SMARTSMT_INTEGRATION.md §35). SmartSMT 는 「Any Vendor」를 끄기만 해도
+ * 가장 싼 후보를 다시 골라 보내고, 그것도 고객이 고른 것으로 온다 — 줄마다 보고 골랐는지 가릴 수 없어 동의 표시와 관계없이 담당자가 확인한다.
+ * 담당자가 직접 고르거나 협력사 회신을 고르면 끝난다.
+ */
+export function isBomQuoteUncheckedCustomerPick(
+  item: Pick<BomQuoteItemType, 'included' | 'selectionSource' | 'customerPickUnchecked'>,
+): boolean {
+  return item.customerPickUnchecked === true && item.included && item.selectionSource === 'customer';
+}
+
+/** 여러 줄을 한꺼번에 확인할 때 넣지 않는 줄 — 부품을 보고 한 줄씩 확인한다. 서버와 화면이 같은 식을 쓴다. */
+export function isBomQuoteIndividualReview(item: BomQuoteItemType): boolean {
+  return bomQuoteMissingQuotedPart(item) !== null || isBomQuoteUncheckedCustomerPick(item);
+}
+
 /** 지금 고른 것이 엔진의 추천 그대로일 때만, 그보다 훨씬 싼 후보가 있다는 알림을 준다. 사람이 고른 줄에는 다시 알리지 않는다. */
 export function bomQuoteLowerPriceAlternative(
   item: Pick<BomQuoteItemType, 'matchStatus' | 'matchEvidence' | 'selectedCandidateKey' | 'recommendedCandidateKey'>,
@@ -369,6 +402,11 @@ export function bomQuoteAdminAttention(item: BomQuoteItemType): BomQuoteAdminAtt
   if (item.catalogInquiry) reasons.push('catalog_inquiry');
   // 알림일 뿐이라 아래의 확인 대상 판정에는 쓰지 않는다. 화면은 앞의 두 사유만 보이므로 맨 앞에 둔다.
   if (bomQuoteLowerPriceAlternative(item) !== null) reasons.unshift('lower_price_available');
+  const uncheckedPick = isBomQuoteUncheckedCustomerPick(item);
+  if (uncheckedPick) {
+    const otherMaker = Array.isArray(evidence?.conflicts) && evidence.conflicts.includes('manufacturer_mismatch');
+    reasons.unshift(otherMaker ? 'customer_pick_other_maker' : 'customer_pick_unverified');
+  }
   const quotedPartMissing = bomQuoteMissingQuotedPart(item) !== null;
   if (quotedPartMissing) reasons.unshift('quoted_part_missing');
 
@@ -385,6 +423,7 @@ export function bomQuoteAdminAttention(item: BomQuoteItemType): BomQuoteAdminAtt
     group === 'review'
     || bulkVendorChoicePending
     || quotedPartMissing
+    || uncheckedPick
     || (evidence?.selectionMode === 'review' && !technicalDecisionAccepted)
     || lifecycleNeedsAdminAttention(item)
     || unresolvedRequirementEvidence

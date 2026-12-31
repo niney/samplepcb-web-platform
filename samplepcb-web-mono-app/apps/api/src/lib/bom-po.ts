@@ -45,6 +45,7 @@ import type {
   PartnerPoShortageUpdateBodyType,
   PartnerShipmentAdvanceBodyType,
 } from '@sp/api-contract';
+import { bomQuoteItemRefName } from '@sp/utils';
 import { prisma } from './prisma';
 import { loadMdPoViewsByPo } from './bom-md-po';
 import { loadBomRemittanceRowsByPo, summarizeBomRemittances } from './bom-remittance';
@@ -58,9 +59,10 @@ import {
 } from './bom-fx';
 import { filterActiveQuoteItems, toItemDto } from './bom-quote';
 import { getBusinessInfo, getOrderInfoByCtId } from './g5-db';
-import { loadSmtTags, orderGateCtId } from './smartsmt-part-gate';
+import { SMT_BOM_OWNER_MB_ID, loadSmtTags, orderGateCtId } from './smartsmt-part-gate';
 import { isBomOrderFulfillmentClosed, isBomOrderLinePaid } from './bom-order-cancel';
 import { loadOpenConfirmItemIds } from './bom-confirm-gates';
+import { loadPendingReviewItems } from './bom-review-gate';
 import { buildPartnerQuotationDocument } from './bom-trade-documents';
 import {
   MOUSER_CART_WEB_URL,
@@ -813,12 +815,39 @@ export type CreatePosResult =
         | 'NOT_PAID'
         | 'NO_ELIGIBLE_ROWS'
         | 'CONFIRM_PENDING'
+        // SMT 부품 — 담당자 확인이 남은 품목이 든 구매처가 있다(detail = 구매처와 품목).
+        | 'ITEM_REVIEW_PENDING'
+        // SMT 부품 — 확인을 본 뒤로 진행 건이 바뀌었다.
+        | 'STALE_QUOTE'
         | 'ALREADY_ISSUED'
         | 'PARTNER_COUNTRY_REQUIRED'
         // 외화 발주인데 발행 시점 환율을 구하지 못했다(고시 캐시도, 견적에 굳힌 값도 없다).
         | 'FX_RATE_UNAVAILABLE';
       detail?: string;
     };
+
+/**
+ * SMT 의뢰의 부품 진행 건에서 담당자 확인이 남은 품목이 든 구매처와 그 품목 — 'DigiKey(U3 TLV75733PDBVR)'. 없으면 null(docs/SMARTSMT_INTEGRATION.md §35.2).
+ * BOM 을 확정하면 확인이 모두 끝나 있지만, 회신한 뒤에 확인할 줄이 생기거나 결제 뒤에 만든 진행 건은 확정 없이도 발주까지 온다.
+ */
+async function reviewHoldText(
+  quoteId: bigint,
+  wanted: readonly bigint[],
+  groups: ReadonlyMap<bigint, readonly PoDraftLine[]>,
+): Promise<string | null> {
+  const quote = await prisma.spBomQuote.findUnique({ where: { id: quoteId }, include: { items: true, sheets: true } });
+  const pending = new Map((quote === null ? [] : await loadPendingReviewItems(quote)).map((item) => [item.id, bomQuoteItemRefName(item)]));
+  const held = wanted.flatMap((partnerId) => {
+    const names = (groups.get(partnerId) ?? []).flatMap((line) => pending.get(String(line.quoteItemId)) ?? []);
+    return names.length === 0 ? [] : [{ partnerId, names }];
+  });
+  if (held.length === 0) return null;
+  const partners = await prisma.spPartner.findMany({ where: { id: { in: held.map(({ partnerId }) => partnerId) } }, select: { id: true, name: true } });
+  const nameOf = new Map(partners.map((partner) => [partner.id, partner.name]));
+  return held
+    .map(({ partnerId, names }) => `${nameOf.get(partnerId) ?? String(partnerId)}(${names.slice(0, 5).join(', ')}${names.length > 5 ? ` 외 ${String(names.length - 5)}개` : ''})`)
+    .join(' · ');
+}
 
 export const createBomPos = async (
   quoteId: bigint,
@@ -867,6 +896,10 @@ export const createBomPos = async (
       };
     }
   }
+  // SMT 부품 — 같은 까닭으로 구매처를 통째로 보류한다. 고객이 직접 올린 BOM 은 회신을 확정해야 주문할 수 있어 여기 오기 전에 확인이 끝난다.
+  const isSmtCase = quote.mbId === SMT_BOM_OWNER_MB_ID;
+  const reviewHold = isSmtCase ? await reviewHoldText(quoteId, wanted, groups) : null;
+  if (reviewHold !== null) return { ok: false, error: 'ITEM_REVIEW_PENDING', detail: reviewHold };
   const existing = await prisma.spBomPo.findMany({
     where: { quoteId, partnerId: { in: wanted } },
     select: { partnerId: true },
@@ -933,7 +966,13 @@ export const createBomPos = async (
     });
   }
 
-  await prisma.$transaction(async (tx) => {
+  const isIssued = await prisma.$transaction(async (tx) => {
+    if (isSmtCase) {
+      // 확인을 본 뒤로 진행 건이 바뀌었으면 내지 않는다 — 부품을 바꾸거나 확인을 되돌리는 일은 모두 견적 행을 고친다.
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM sp_bom_quote WHERE id = ${quoteId} FOR UPDATE`);
+      const now = await tx.spBomQuote.findUnique({ where: { id: quoteId }, select: { updatedAt: true } });
+      if (now?.updatedAt.getTime() !== quote.updatedAt.getTime()) return false;
+    }
     for (const partnerId of wanted) {
       const money = poMoneyByPartner.get(partnerId);
       const lines = money?.lines ?? [];
@@ -1018,8 +1057,9 @@ export const createBomPos = async (
         });
       }
     }
+    return true;
   });
-  return { ok: true, partners };
+  return isIssued ? { ok: true, partners } : { ok: false, error: 'STALE_QUOTE' };
 };
 
 // ── 조달 차질·잔량 대체발주(D31) ───────────────────────────────────────────

@@ -11,7 +11,8 @@ import type { QuoteItemRow } from '../lib/bom-quote';
 import type * as SmtPartGate from '../lib/smartsmt-part-gate';
 import { adminBomQuoteRoutes } from './admin-bom-quotes';
 
-// 견적서의 부품을 후보에서 찾지 못해 다른 부품으로 남은 줄(docs/SMARTSMT_INTEGRATION.md §34.2)은 **한 줄씩만** 확인을 받는다.
+// 견적서의 부품을 후보에서 찾지 못해 다른 부품으로 남은 줄(docs/SMARTSMT_INTEGRATION.md §34.2)과 고객이 고른 부품을 사람이 확인해야 하는 줄(§35)은
+// **한 줄씩만** 확인을 받는다.
 // 화면은 그 줄을 일괄 확인에서 빼지만, 열어 둔 옛 화면이나 직접 부른 요청은 서버가 막아야 한다. 확인할 줄인지는 진짜 판정
 // 함수(toItemDto · bomQuoteAdminAttention · loadBomQuoteItemReviewStates)로 보고, DB 만 흉내로 바꾼다.
 
@@ -19,6 +20,7 @@ const { db } = vi.hoisted(() => ({
   db: {
     spBomQuote: { findUnique: vi.fn(), updateMany: vi.fn() },
     spBomQuoteItemReview: { groupBy: vi.fn(), findMany: vi.fn(), createMany: vi.fn() },
+    spBomQuoteCandidate: { findMany: vi.fn() },
     spBomRfq: { updateMany: vi.fn() },
     spFile: { findFirst: vi.fn() },
     $transaction: vi.fn(),
@@ -73,6 +75,12 @@ const UNCOSTED = row(3n, { lineTotalKrw: null });
 /** 사지 않는 줄 — 확인할 것이 없다. */
 const EXCLUDED = row(4n, { included: false });
 const LOST_TOO = row(5n, { sourceRow: { quotedPart: { ...quotedPart, mpn: 'RC0603FR-0710KL' } } });
+/** 고객이 고른 것으로 왔는데 엔진은 사람이 확인하라고 한 후보 — 「Any Vendor」 동의 표시는 없다(§35). */
+const UNCHECKED = row(6n, { selectedCandidateKey: 'manual-one' });
+/** 고른 후보가 지워져 엔진의 판정을 알 수 없는 줄. */
+const LOST_CANDIDATE = row(7n, { selectedCandidateKey: 'gone' });
+/** 엔진이 골라도 된다고 한 후보 — 줄 6 에도 하나 있지만 고객이 고른 것은 다른 후보다. */
+const trustedCandidates = [1n, 2n, 3n, 4n, 5n, 6n].map((quoteItemId) => ({ quoteItemId, candidateKey: 'chosen' }));
 
 interface Review { id: bigint; quoteItemId: bigint; action: string; fingerprint: string; actorMbId: string; reason: string | null; createdAt: Date }
 let quote: { id: bigint; items: QuoteItemRow[]; sheets: never[]; updatedAt: Date; status: string; mbId: string; answeredAt: Date | null };
@@ -92,11 +100,15 @@ beforeEach(() => {
   quote = { id: 9n, items: [LOST, READY, UNCOSTED, EXCLUDED, LOST_TOO], sheets: [], updatedAt: MADE_AT, status: 'reviewing', mbId: 'smt-order', answeredAt: null };
   reviews = [];
   db.spBomQuote.findUnique.mockImplementation(() => Promise.resolve(quote));
+  db.spBomQuote.updateMany.mockReset();
   db.spBomQuote.updateMany.mockImplementation(({ data }: { data: Partial<typeof quote> }) => {
     quote = { ...quote, ...data };
     return Promise.resolve({ count: 1 });
   });
   db.spBomRfq.updateMany.mockResolvedValue({ count: 0 });
+  db.spBomQuoteCandidate.findMany.mockReset();
+  db.spBomQuoteCandidate.findMany.mockImplementation(({ where }: { where: { quoteItemId: { in: bigint[] }; candidateKey: { in: string[] }; autoEligible: boolean } }) =>
+    Promise.resolve(where.autoEligible ? trustedCandidates.filter(({ quoteItemId, candidateKey }) => where.quoteItemId.in.includes(quoteItemId) && where.candidateKey.in.includes(candidateKey)) : []));
   db.spFile.findFirst.mockResolvedValue(null);
   db.spBomQuoteItemReview.groupBy.mockImplementation(() => Promise.resolve(reviews.map(({ id }) => ({ _max: { id } }))));
   db.spBomQuoteItemReview.findMany.mockImplementation(() => Promise.resolve(reviews));
@@ -159,5 +171,72 @@ describe('PUT /bom-quotes/:id/item-reviews — 견적서의 부품을 찾지 못
   it('확인을 되돌리는 것은 여러 줄이어도 받는다', async () => {
     expect((await review([LOST, UNCOSTED], false)).status).toBe(200);
     expect(reviews.map(({ quoteItemId, action }) => [quoteItemId, action])).toEqual([[1n, 'reopened'], [3n, 'reopened']]);
+  });
+});
+
+describe('PUT /bom-quotes/:id/item-reviews — 고객이 고른 부품을 사람이 확인해야 하는 줄(§35)', () => {
+  it('한 줄만 확인하면 기록하고, 그제야 BOM 을 확정할 수 있다 — 고르지 않은 후보의 판정은 묻지 않는다', async () => {
+    quote.items = [UNCHECKED, READY];
+    expect(await complete()).toEqual({ status: 409, error: 'BOM_ITEM_REVIEW_REQUIRED' });
+    expect((await review([UNCHECKED])).status).toBe(200);
+    expect(reviewed()).toEqual([6n]);
+    expect((await complete()).status).toBe(200);
+  });
+
+  it.each([
+    ['다른 까닭으로 확인할 줄', [UNCHECKED, UNCOSTED]],
+    ['확인할 것이 없는 줄', [UNCHECKED, READY]],
+    ['견적서의 부품을 찾지 못한 줄', [UNCHECKED, LOST]],
+  ])('%s과 함께 보내면 받지 않는다', async (_name, rows) => {
+    quote.items = rows;
+    expect(await review(rows)).toEqual({ status: 409, error: 'INDIVIDUAL_REVIEW_REQUIRED' });
+    expect([reviews, quote.updatedAt]).toEqual([[], MADE_AT]);
+    expect(await complete()).toEqual({ status: 409, error: 'BOM_ITEM_REVIEW_REQUIRED' });
+  });
+
+  it('SmartSMT 가 만든 원본 BOM 도 같다', async () => {
+    quote = { ...quote, mbId: 'apibot', items: [UNCHECKED, UNCOSTED] };
+    expect(await review([UNCHECKED, UNCOSTED])).toEqual({ status: 409, error: 'INDIVIDUAL_REVIEW_REQUIRED' });
+    expect((await review([UNCHECKED])).status).toBe(200);
+  });
+
+  it('고객이 직접 올린 BOM 은 전과 같다 — 고객이 고른 줄을 다시 묻지 않고, 후보를 읽지도 않는다', async () => {
+    quote = { ...quote, mbId: 'hong', items: [UNCHECKED, UNCOSTED] };
+    expect((await review([UNCHECKED, UNCOSTED])).status).toBe(200);
+    expect(reviewed()).toEqual([3n]);
+    expect((await complete()).status).toBe(200);
+    expect(db.spBomQuoteCandidate.findMany).not.toHaveBeenCalled();
+  });
+
+  it('고른 후보가 지워져 판정을 모르는 줄도 확인을 받는다', async () => {
+    quote.items = [LOST_CANDIDATE, READY];
+    expect(await complete()).toEqual({ status: 409, error: 'BOM_ITEM_REVIEW_REQUIRED' });
+    expect((await review([LOST_CANDIDATE])).status).toBe(200);
+    expect(reviewed()).toEqual([7n]);
+  });
+
+  // §35.2 — 확인이 남은 줄은 발주를 막는다. 회신한 뒤에 생긴 줄도 풀 길이 있어야 한다.
+  it.each(['answered', 'closed'])('SMT 의뢰의 부품 진행 건은 회신한 뒤(%s)에도 확인만은 한다 — 상태 · 금액은 그대로다', async (status) => {
+    quote = { ...quote, status, items: [UNCHECKED, READY] };
+    expect((await review([UNCHECKED])).status).toBe(200);
+    expect(reviewed()).toEqual([6n]);
+    expect(db.spBomQuote.updateMany.mock.calls.map(([call]) => Object.keys((call as { data: object }).data))).toEqual([['updatedAt']]);
+    expect(quote.status).toBe(status);
+    // 되돌리는 것도 된다 — 발주를 다시 막는다.
+    expect((await review([UNCHECKED], false)).status).toBe(200);
+    expect(reviews.at(-1)).toMatchObject({ quoteItemId: 6n, action: 'reopened' });
+  });
+
+  it('고객이 직접 올린 BOM 과 취소한 진행 건은 전처럼 막는다', async () => {
+    quote = { ...quote, status: 'answered', mbId: 'hong', items: [UNCOSTED] };
+    expect(await review([UNCOSTED])).toEqual({ status: 409, error: 'INVALID_QUOTE_STATUS' });
+    quote = { ...quote, status: 'canceled', mbId: 'smt-order' };
+    expect(await review([UNCOSTED])).toEqual({ status: 409, error: 'INVALID_QUOTE_STATUS' });
+    expect(reviews).toEqual([]);
+  });
+
+  it('담당자가 다시 고른 줄은 묻지 않는다', async () => {
+    quote.items = [{ ...UNCHECKED, selectionSource: 'admin' }, READY];
+    expect((await complete()).status).toBe(200);
   });
 });

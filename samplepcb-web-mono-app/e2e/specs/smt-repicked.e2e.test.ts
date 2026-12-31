@@ -14,6 +14,8 @@
 //   ⑨ 제작 규격 STENCIL — 받은 PCB 금액을 그대로 둔 채 메탈마스크 공급가까지 들어가면 확정하지 못한다. PCB 금액을 정하면 된다
 //   ⑩ 진행 건 없는 PCB — 주문된 뒤 담당자가 입고를 적는다. 적으면 할 일에서 빠지고 생산이 사유 없이 열린다
 //   ⑪ 견적서의 부품을 후보에서 찾지 못한 줄 — 일괄 확인에 들어가지 않고, 그 줄을 확인해야 BOM 을 확정한다. 상품번호만 바뀐 줄은 번호를 보인다
+//   ⑫ 고객이 고른 부품을 사람이 확인해야 하는 줄(§35) — 「Any Vendor」 동의 표시가 없어도 담당자가 한 줄씩 확인한다. SMT 상세도 확인할 줄로 센다
+//   ⑬ 확인이 남은 줄이 든 구매처에는 발주하지 못한다(§35.2) — 회신하고 결제한 뒤에도 확인만 하면 낼 수 있다
 //
 // 실행: cd e2e && PORTAL_E2E=1 NODE_OPTIONS=--use-system-ca npx vitest run smt-repicked
 // 사전: API(3333) · 웹(5173) · 파일서버 · apps/api/.env 의 SMARTSMT_SHARED_SECRET · 협력1 조직 · e2e 고객 계정
@@ -66,6 +68,14 @@ interface Envelope {
 const TI: Pick = { manufacturer: 'TI', supplier: 'digikey', sku: 'TI-1' };
 const VCC: Pick = { manufacturer: 'VCC', supplier: 'unikeyic', sku: 'VCC-1' };
 const UTC: Pick = { manufacturer: 'UTC', supplier: 'mouser', sku: 'UTC-1' };
+const HJKE: Pick = { manufacturer: 'HJKE', supplier: 'unikeyic', sku: 'HJKE-1' };
+/** 원본 줄의 선정 근거 — 고르면 고른 후보의 것(제조사가 다르다 등)이 여기에 얹힌다. */
+const EVIDENCE = {
+  policyVersion: 'engine-procurement-projection-v13', componentId: 'e2e-maker', componentStatus: 'verified_exact', selectionApplicationState: 'automatic_selected', confirmationRequired: false, identityFallback: false,
+  candidateStatus: 'verified_exact', selectionMode: 'exact', candidateCount: 2, eligibleCandidateCount: 1, selectedMpn: null, selectedManufacturer: null, selectedSupplier: null, selectedSupplierSku: null,
+  identityConfidence: 1, specificationConfidence: 1, conflicts: [], missingRequirements: [], reasons: [], corroboratingSuppliers: [], groupedCandidateCount: 2, alternativeCandidateCount: 1,
+  recommendedCandidateKey: null, selectedCandidateKey: null, selectedTechnicalRank: null, recommendationType: 'none', decisionReasonCodes: [], verifiedRequirementCount: 0, requiredRequirementCount: 0, priceEvidence: null,
+};
 
 /** 버전 "21" 견적서 — 부품 두 줄이 이 부품이다(자리 · 수량은 늘 같다). */
 const quoted = (picks: readonly [Pick, Pick]) => (envelope: Envelope): void => {
@@ -77,6 +87,18 @@ const quoted = (picks: readonly [Pick, Pick]) => (envelope: Envelope): void => {
     any_vendor_agreed: pick.agreed === true, spec: pick.manufacturer, mount: 'SMT', match: 'MATCHED', supply: 'TURNKEY', qty: 5, unit_price: 12, amount: 60,
   }));
   Object.assign(parts, { source_qty: 5, amount: 120, reason: null, detail: { items_total_krw: 120, management_fee_krw: 0, shipping_fee_krw: 0, lines, customer_line_count: 0 } });
+};
+/** 엔진의 구매 판정 — 필요한 5개를 그대로 사고 그 부품에서 추천하는 조건이다. 사내 BOM API 의 선정은 이 판정이 있는 조건만 받는다. */
+const DECISION = {
+  component: {
+    procurement_policy_version: 'supplier-procurement-decision-v1', selection_application_policy_version: 'supplier-selection-application-v1', status: 'automatic_recommended', selection_application_state: 'automatic_selected',
+    confirmation_required: false, required_quantity: 5, target_currency: 'KRW', currency_rate_snapshot_id: 'e2e', currency_rate_as_of: '2026-12-31T00:00:00+00:00', currency_rate_source: 'e2e',
+  },
+  offer: (offerKey: string, unitPrice: number) => ({
+    procurement_policy_version: 'supplier-procurement-decision-v1', procurement_mode: 'sample', offer_key_version: 'supplier-offer-key-v2', rank_scope: 'identity_and_technical_evidence', offer_key: offerKey,
+    calculation_status: 'calculated', required_quantity: 5, order_quantity: 5, applied_price_break_quantity: 1, source_unit_price: unitPrice, source_currency: 'KRW', target_currency: 'KRW', converted_unit_price: unitPrice,
+    line_total: unitPrice * 5, stock_short: false, price_rank: 1, purchase_fit_rank: 1, purchasable: true, recommendation: 'none',
+  }),
 };
 /** 제작 규격이 이것인 견적서 — STENCIL 이면 SmartSMT 는 메탈마스크 값을 PCB 금액에 넣고 메탈마스크 줄은 0원으로 보낸다(12-30 실측 #279). */
 const board = (currentKind: 'Standard' | 'FPCB' | 'Stencil') => (envelope: Envelope): void => {
@@ -91,6 +113,8 @@ describe.skipIf(!RUN)('새 견적에서 부품만 바뀌었다', () => {
   let session: E2eSession;
   let journey: SmtJourney;
   let boards: SmtJourney;
+  /** ⑬ 이 만든 유니키IC 조직 — 시험 DB 에 없을 때만 만들고 끝나면 지운다. */
+  let madeOrg: bigint | null = null;
 
   const textOf = async (testId: string): Promise<string> => (await session.page.getByTestId(testId).innerText()).replace(/\s+/g, ' ').trim();
   const countOf = (testId: string): Promise<number> => session.page.getByTestId(testId).count();
@@ -115,26 +139,33 @@ describe.skipIf(!RUN)('새 견적에서 부품만 바뀌었다', () => {
       });
     }
   };
-  /** 원본의 그 줄에 이 부품을 후보로 심고, 고객이 직접 고른 기록을 남긴다 — SmartSMT 가 찾아 둔 다른 공급 조건이다(엔진 판정은 없다). */
-  const offerInSource = async (rowIdx: 0 | 1, pick: Pick, unitPrice: number): Promise<void> => {
+  /** 원본의 그 줄에 이 부품을 후보로 심는다 — SmartSMT 가 찾아 둔 다른 공급 조건이다. manual 은 BOM 의 제조사와 달라 엔진이 자동으로 고르지 않는 후보. */
+  const candidateInSource = async (rowIdx: 0 | 1, pick: Pick, unitPrice: number, manual: boolean): Promise<{ itemId: bigint; candidateKey: string }> => {
     const row = (await prisma.spBomQuoteItem.findFirst({ where: { quoteId: journey.bomFixtureId, rowIdx }, select: { id: true } })) as { id: bigint };
     const [candidateKey, mpn] = [`e2e-${pick.sku}`, MPNS[rowIdx]];
-    const shared = { candidateKey, technicalRank: 1, status: 'verified_exact', selectionMode: 'exact', safety: 'safe', autoEligible: true, mpn, manufacturerName: pick.manufacturer };
+    const shared = { candidateKey, technicalRank: manual ? 2 : 1, status: 'verified_exact', selectionMode: 'exact', safety: manual ? 'caution' : 'safe', autoEligible: !manual, mpn, manufacturerName: pick.manufacturer };
     await prisma.spBomQuoteCandidate.create({
       data: {
         ...shared, quoteId: journey.bomFixtureId, quoteItemId: row.id,
         payload: {
           ...shared, manualSelectable: true, description: '고객이 고른 부품', category: null, packageCode: null, lifecycleStatus: null, datasheetUrl: null, identityConfidence: 1, specificationConfidence: 1,
-          conflicts: [], missingRequirements: [], reasons: [], corroboratingSuppliers: [], verifiedRequirementCount: 0, requiredRequirementCount: 0, normalizedSpecs: {}, specComparisons: {}, packageComparison: null,
+          conflicts: manual ? ['manufacturer_mismatch'] : [], missingRequirements: [], reasons: [], corroboratingSuppliers: [], verifiedRequirementCount: 0, requiredRequirementCount: 0, normalizedSpecs: {}, specComparisons: {}, packageComparison: null,
           offers: [{
             offerKey: `ok2:${candidateKey}`, supplier: pick.supplier, supplierSku: pick.sku, packaging: null, stock: 5000, moq: 1, orderMultiple: null, productUrl: null, leadTime: null,
             fetchedAt: '2026-12-31T00:00:00.000Z', priceBreaks: [{ qty: 1, price: unitPrice, currency: 'KRW' }],
+            ...(manual ? { procurementDecision: DECISION.offer(`ok2:${candidateKey}`, unitPrice) } : {}),
           }],
+          ...(manual ? { procurementDecision: DECISION.component } : {}),
         },
       },
     });
+    return { itemId: row.id, candidateKey };
+  };
+  /** 그 후보에 고객이 직접 고른 기록까지 남긴다(엔진 판정은 없다). */
+  const offerInSource = async (rowIdx: 0 | 1, pick: Pick, unitPrice: number): Promise<void> => {
+    const { itemId, candidateKey } = await candidateInSource(rowIdx, pick, unitPrice, false);
     await prisma.spBomQuoteSelectionEvent.create({
-      data: { quoteId: journey.bomFixtureId, quoteItemId: row.id, source: 'customer', selectedCandidateKey: candidateKey, selectedMpn: mpn, selectedOfferKey: `ok2:${candidateKey}` },
+      data: { quoteId: journey.bomFixtureId, quoteItemId: itemId, source: 'customer', selectedCandidateKey: candidateKey, selectedMpn: MPNS[rowIdx], selectedOfferKey: `ok2:${candidateKey}` },
     });
   };
   interface Row {
@@ -170,6 +201,7 @@ describe.skipIf(!RUN)('새 견적에서 부품만 바뀌었다', () => {
         const left = await cleanupSmtJourney(j);
         expect(smtResidueTotal(left), JSON.stringify(left)).toBe(0);
       }
+      if (madeOrg !== null) await prisma.spPartner.deleteMany({ where: { id: madeOrg } });
     } finally {
       await session?.close();
       await closeBrowser();
@@ -505,6 +537,142 @@ describe.skipIf(!RUN)('새 견적에서 부품만 바뀌었다', () => {
     await page.getByTestId('smt-part-stale').waitFor({ state: 'detached' });
     const kept = (await prisma.spBomQuoteItem.findFirst({ where: { quoteId: id, rowIdx: 1 }, select: { sourceRow: true } })) as { sourceRow: Record<string, unknown> };
     expect('quotedPart' in kept.sourceRow).toBe(false);
+    expect(session.pageErrors).toEqual([]);
+  });
+
+  test('⑫ 고객이 고른 부품을 사람이 확인해야 하는 줄 — 「Any Vendor」 동의가 없어도 한 줄씩 확인하고, SMT 상세도 확인할 줄로 센다', async () => {
+    const { page } = session;
+    // BOM 의 둘째 줄에는 TI 라고 적혀 있다. 고객이 「Any Vendor」를 켰다 끄면 SmartSMT 는 같은 품번의 가장 싼 후보를 다시 고른다 — 사내 BOM API 로 고르고, 동의 표시 없이 보낸다.
+    const { itemId, candidateKey } = await candidateInSource(1, HJKE, 80, true);
+    const source = (await prisma.spBomQuoteItem.findUnique({ where: { id: itemId }, select: { sourceRow: true } })) as { sourceRow: Record<string, unknown> };
+    await prisma.spBomQuoteItem.update({ where: { id: itemId }, data: { matchEvidence: EVIDENCE, sourceRow: { ...source.sourceRow, inputManufacturer: 'TI' } } });
+    const picked = await api(null, 'POST', `/api/svc/bom/quotes/${String(journey.bomFixtureId)}/items/${String(itemId)}/selection`, { candidateKey, offerKey: null });
+    expect(picked.status, JSON.stringify(picked.json)).toBe(200);
+    // 고객이 보는 견적에는 이 표시가 없다 — 관리자 화면의 것이다.
+    expect(JSON.stringify(picked.json)).not.toContain('customerPickUnchecked');
+    await receiveSmtQuote(journey, quoted([UTC, HJKE]));
+
+    // SMT 상세 — 부품 줄에 「확인 1」이 뜨고, 부품 품목 확인에서도 한 줄씩만 확인한다.
+    await openQuote();
+    expect(await textOf('smt-parts-card-warn')).toBe('확인 1');
+    await page.getByTestId('smt-parts-card-open').click();
+    await page.getByTestId('smt-parts-review-open').click();
+    const review = page.getByTestId('smt-parts-review');
+    await review.getByTestId('bom-unchecked-pick').waitFor();
+    expect(await textOf('bom-unchecked-pick')).toContain('고객이 고른 부품 가운데 사람이 확인해야 하는 품목이 1건 있습니다');
+    expect(await textOf('bom-item-bom-maker')).toBe('BOM 에 적힌 제조사: TI');
+    expect(await review.getByRole('button', { name: /표시된 \d+건 확인 완료/ }).count()).toBe(0);
+    await snap(page, 'smt-unchecked-pick-source');
+
+    // 부품 진행 건을 새 견적으로 다시 만든다.
+    await page.getByTestId('smt-part-recreate').click();
+    await dialog().getByRole('button', { name: '다시 만들기' }).click();
+    await page.getByTestId('smt-part-stale').waitFor({ state: 'detached' });
+    const id = (await smtPartRefs(journey.orderId)).get('parts') ?? 0n;
+    journey.cloneId = id;
+    expect(await caseRows(id)).toEqual({ makers: ['UTC', 'HJKE'], suppliers: ['mouser', 'unikeyic'], agreed: [false, false] });
+    // 고객이 고른 것으로 온다 — 자동 선정이 아니라서 전에는 묻지 않고 지나갔다.
+    expect(await prisma.spBomQuoteItem.findFirst({ where: { quoteId: id, rowIdx: 1 }, select: { selectionSource: true, matchStatus: true, selectedCandidateKey: true } }))
+      .toEqual({ selectionSource: 'customer', matchStatus: 'manual', selectedCandidateKey: candidateKey });
+    const first = (await prisma.spBomQuoteItem.findFirst({ where: { quoteId: id, rowIdx: 0 }, select: { id: true } })) as { id: bigint };
+    await prisma.spBomQuoteItem.update({ where: { id: first.id }, data: { lineTotalKrw: null } });
+    const at = `/api/admin/bom-quotes/${String(id)}`;
+    expect((await api(journey.A(), 'PATCH', at, { status: 'reviewing' })).status).toBe(200);
+    const complete = () => api(journey.A(), 'POST', `${at}/complete`, { confirmedTotal: 20_000, sendEmail: false });
+    const detail = async () =>
+      (await api(journey.A(), 'GET', at)).json.data as { updatedAt: string; items: { id: string; customerPickUnchecked?: boolean; adminReview: { required: boolean; completed: boolean } }[] };
+    const before = await detail();
+    expect(before.items.map((item) => [item.customerPickUnchecked === true, item.adminReview.required])).toEqual([[false, true], [true, true]]);
+    const both = await api(journey.A(), 'PUT', `${at}/item-reviews`, { itemIds: before.items.map((item) => item.id), completed: true, expectedQuoteUpdatedAt: before.updatedAt });
+    expect([both.status, (both.json as { error: string }).error]).toEqual([409, 'INDIVIDUAL_REVIEW_REQUIRED']);
+
+    // BOM 진행 건 — 일괄 확인은 금액 없는 줄만 확인하고, 남은 줄이 확정을 막는다. 이전 화면도 같다.
+    await gotoApp(page, `/admin/smartbom/cases/${String(id)}?_t=${String(Date.now())}`);
+    await page.getByTestId('bom-unchecked-pick').waitFor();
+    expect(await textOf('bom-item-bom-maker')).toBe('BOM 에 적힌 제조사: TI');
+    expect(await page.getByTestId('bom-quoted-part-missing').count()).toBe(0);
+    await snap(page, 'smt-unchecked-pick');
+    await page.getByRole('button', { name: '표시된 1건 확인 완료' }).click();
+    await page.getByRole('button', { name: /표시된 \d+건 확인 완료/ }).waitFor({ state: 'detached' });
+    expect((await detail()).items.map((item) => item.adminReview.completed)).toEqual([true, false]);
+    const early = await complete();
+    expect([early.status, (early.json as { error: string }).error]).toEqual([409, 'BOM_ITEM_REVIEW_REQUIRED']);
+    await gotoApp(page, `/admin/legacy/smartbom/cases/${String(id)}?_t=${String(Date.now())}`);
+    await page.getByTestId('bom-unchecked-pick').waitFor();
+    expect(await textOf('bom-unchecked-pick')).toContain('품목이 1건 있습니다');
+    expect(await textOf('bom-item-bom-maker')).toBe('BOM 에 적힌 제조사: TI');
+    expect(await page.getByRole('button', { name: /표시된 \d+건 확인 완료/ }).count()).toBe(0);
+    await snap(page, 'smt-unchecked-pick-old');
+    await page.getByRole('button', { name: '확인 완료', exact: true }).click();
+    await page.getByTestId('bom-unchecked-pick').waitFor({ state: 'detached' });
+    expect((await complete()).status).toBe(200);
+
+    // 담당자가 SMT 상세의 원본에서 부품을 직접 고르면 그 줄은 묻지 않는다.
+    const sourceAt = `/api/admin/bom-quotes/${String(journey.bomFixtureId)}`;
+    const { updatedAt } = (await api(journey.A(), 'GET', sourceAt)).json.data as { updatedAt: string };
+    const chosen = await api(journey.A(), 'POST', `${sourceAt}/items/${String(itemId)}/selection`, { kind: 'candidate', candidateKey, offerKey: null, expectedQuoteUpdatedAt: updatedAt });
+    expect(chosen.status, JSON.stringify(chosen.json).slice(0, 300)).toBe(200);
+    await openQuote();
+    expect(await countOf('smt-parts-card-warn')).toBe(0);
+    expect(session.pageErrors).toEqual([]);
+  });
+
+  test('⑬ 확인이 남은 줄이 든 구매처에는 발주하지 못한다 — 회신하고 결제한 뒤에도 확인만 하면 낼 수 있다', async () => {
+    const { page } = session;
+    const id = journey.cloneId ?? 0n;
+    const at = `/api/admin/bom-quotes/${String(id)}`;
+    // 발주서만 내는 공급사로 본다 — 마우저 · 디지키는 발주서를 내면 실제 카트에 담는다.
+    const found = (await prisma.spPartner.findUnique({ where: { supplierCode: 'unikeyic' }, select: { id: true } })) as { id: bigint } | null;
+    if (found === null) {
+      const made = await prisma.spPartner.create({ data: { type: 'supplier', name: `E2E-유니키-${TAG}`, supplierCode: 'unikeyic', country: 'HK', capabilities: [], status: 'approved' }, select: { id: true } });
+      madeOrg = made.id as bigint;
+    }
+    const orgId = Number(found?.id ?? madeOrg);
+    await confirmSmtReview(journey);
+    await orderSmtByFixture(journey, `E2E-발주-${TAG}`);
+    const quoteOf = async () =>
+      (await prisma.spBomQuote.findUnique({ where: { id }, select: { status: true, confirmedTotal: true, itemsTotal: true, answeredAt: true } })) as Record<string, unknown>;
+    const answered = await quoteOf();
+    expect(answered.status).toBe('answered');
+    const row = (await prisma.spBomQuoteItem.findFirst({ where: { quoteId: id, rowIdx: 1 }, select: { id: true } })) as { id: bigint };
+    const openCase = async (legacy = false): Promise<void> => {
+      await gotoApp(page, `/admin/${legacy ? 'legacy/' : ''}smartbom/cases/${String(id)}?_t=${String(Date.now())}`);
+      await page.getByText(MPNS[1]).first().waitFor();
+    };
+    const group = () => page.getByTestId(`bom-po-group-${String(orgId)}`);
+
+    // 회신하고 결제까지 끝난 진행 건 — 담당자가 확인을 되돌리면 그 구매처의 발주가 막힌다. 상태 · 금액은 그대로다.
+    await openCase();
+    await page.getByTestId(`bom-item-${String(row.id)}`).getByRole('button', { name: '재검토', exact: true }).click();
+    await page.getByTestId('bom-unchecked-pick').waitFor();
+    expect(await quoteOf()).toEqual(answered);
+    await page.getByRole('button', { name: '발주서 생성' }).click();
+    await group().waitFor();
+    expect((await group().innerText()).replace(/\s+/g, ' ')).toContain('확인 남음 1건');
+    expect(await textOf('bom-po-held')).toBe(`담당자 확인이 남은 품목 — R1 ${MPNS[1]}. 「관리자 품목 확인」에서 확인하면 발주할 수 있습니다.`);
+    // 고를 수 없는 구매처가 미리 골라져 있으면 다른 구매처까지 409 로 막힌다.
+    expect([await group().getByRole('checkbox').isDisabled(), await group().getByRole('checkbox').isChecked()]).toEqual([true, false]);
+    await snap(page, 'smt-po-held');
+    const issue = () => api(journey.A(), 'POST', `${at}/pos`, { partnerIds: [orgId] });
+    const held = await issue();
+    expect([held.status, (held.json as { error: string }).error]).toEqual([409, 'ITEM_REVIEW_PENDING']);
+    expect((held.json as { message: string }).message).toContain(`(R1 ${MPNS[1]})`);
+    expect(await prisma.spBomPo.count({ where: { quoteId: id } })).toBe(0);
+
+    // 확인만 하면 발주할 수 있다 — 회신한 진행 건의 확인은 이전 화면에서도 된다(SMT 부품의 발주는 새 화면에서만 낸다).
+    await openCase(true);
+    await page.getByTestId('bom-unchecked-pick').waitFor();
+    await page.getByRole('button', { name: '확인 완료', exact: true }).click();
+    await page.getByTestId('bom-unchecked-pick').waitFor({ state: 'detached' });
+    expect(await quoteOf()).toEqual(answered);
+    await openCase();
+    await page.getByRole('button', { name: '발주서 생성' }).click();
+    await group().waitFor();
+    expect(await group().getByTestId('bom-po-held').count()).toBe(0);
+    expect([await group().getByRole('checkbox').isDisabled(), await group().getByRole('checkbox').isChecked()]).toEqual([false, true]);
+    const issued = await issue();
+    expect(issued.status, JSON.stringify(issued.json).slice(0, 300)).toBe(200);
+    expect(await prisma.spBomPo.count({ where: { quoteId: id, partnerId: BigInt(orgId) } })).toBe(1);
     expect(session.pageErrors).toEqual([]);
   });
 });

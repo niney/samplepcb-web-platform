@@ -109,7 +109,7 @@ import {
   supplierSearchLimitReasons,
 } from './bom-supplier-operations';
 import { applyLocalCatalogFallback } from './bom-local-catalog';
-import { loadBomQuoteItemReviewStates } from './bom-admin-review';
+import { loadBomQuoteItemReviewStates, markUncheckedCustomerPicks } from './bom-admin-review';
 import { singleSearchPartnerComparisonTarget } from './bom-single-search-comparison';
 
 // 고객 BOM 견적 핵심 로직 — 회원/관리자 라우트가 공유. 설계: docs/BOM_QUOTE.md.
@@ -8104,7 +8104,8 @@ export async function toAdminDetailDto(
     orderer,
   });
   const activeRows = filterActiveQuoteItems(items, sheets);
-  const reviewStates = await loadBomQuoteItemReviewStates(activeRows, detail.items);
+  const detailItems = await markUncheckedCustomerPicks(quote, detail.items);
+  const reviewStates = await loadBomQuoteItemReviewStates(activeRows, detailItems);
   return {
     ...detail,
     serviceOwned: isServiceMbId(quote.mbId),
@@ -8114,7 +8115,7 @@ export async function toAdminDetailDto(
     confirmedManagementFee: quote.confirmedManagementFee,
     confirmedTotal: quote.confirmedTotal,
     answerNote: quote.answerNote,
-    items: detail.items.map((item) => ({
+    items: detailItems.map((item) => ({
       ...item,
       adminReview: reviewStates.get(item.id) ?? {
         required: false,

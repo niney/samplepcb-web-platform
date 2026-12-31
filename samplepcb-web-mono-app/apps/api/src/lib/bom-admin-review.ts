@@ -6,6 +6,8 @@ import type {
 import { bomQuoteAdminAttention } from '@sp/utils';
 import { prisma } from './prisma';
 import type { QuoteItemRow } from './bom-quote';
+import { isServiceMbId } from './service-actor';
+import { SMT_BOM_OWNER_MB_ID } from './smartsmt-part-gate';
 
 // 판정 정책 자체가 바뀌어 재확인이 필요하면 이 값을 올린다.
 const ADMIN_ITEM_REVIEW_POLICY_VERSION = 1;
@@ -88,6 +90,34 @@ export function resolveBomQuoteItemReviewState(
     reviewedAt: validConfirmation ? latest.createdAt.toISOString() : null,
     reason: validConfirmation ? latest.reason : null,
   };
+}
+
+/**
+ * SMT 의뢰의 BOM(부품 진행 건 · SmartSMT 가 만든 원본)에서 고객이 고른 부품인데 엔진이 골라도 된다고 하지 않은 줄에 표시를 단다
+ * (docs/SMARTSMT_INTEGRATION.md §35) — 관리자 화면과 서버 가드가 확인 대상을 가리기 전에 부른다. 다른 BOM 은 그대로 준다.
+ * 엔진의 판정은 줄이 아니라 후보에 있어(`autoEligible`) 저장하지 않고 읽을 때마다 본다. 그래서 이미 있는 진행 건에도 듣는다.
+ * 고른 후보를 찾지 못해 판정을 모르는 줄도 표시한다.
+ */
+export async function markUncheckedCustomerPicks(
+  quote: { id: bigint; mbId: string },
+  items: readonly BomQuoteItemType[],
+): Promise<BomQuoteItemType[]> {
+  const picked = quote.mbId === SMT_BOM_OWNER_MB_ID || isServiceMbId(quote.mbId)
+    ? items.filter((item) => item.selectionSource === 'customer')
+    : [];
+  if (picked.length === 0) return [...items];
+  const trusted = await prisma.spBomQuoteCandidate.findMany({
+    where: {
+      quoteId: quote.id,
+      quoteItemId: { in: picked.map((item) => BigInt(item.id)) },
+      candidateKey: { in: [...new Set(picked.flatMap((item) => item.selectedCandidateKey ?? []))] },
+      autoEligible: true,
+    },
+    select: { quoteItemId: true, candidateKey: true },
+  });
+  const trustedKeys = new Set(trusted.map((candidate) => `${String(candidate.quoteItemId)} ${candidate.candidateKey}`));
+  const unchecked = new Set(picked.flatMap((item) => (trustedKeys.has(`${item.id} ${item.selectedCandidateKey ?? ''}`) ? [] : [item.id])));
+  return items.map((item) => (unchecked.has(item.id) ? { ...item, customerPickUnchecked: true } : item));
 }
 
 /** 활성 관리자 상세 품목별 현재 확인 상태. 과거 버전의 확인은 stale로만 알리고 완료로 보지 않는다. */

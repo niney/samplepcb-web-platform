@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type { AdminBomPoCoverageType, AdminBomPoViewType, AdminBomRfqViewType, BomQuoteItemType } from '@sp/api-contract';
+import type { AdminBomPoCoverageType, AdminBomPoViewType, AdminBomQuoteItemType, AdminBomRfqViewType } from '@sp/api-contract';
 import { ApiRequestError } from '@sp/shared';
+import { bomQuoteItemRefName } from '@sp/utils';
 import { partnerAmountText } from '@/admin/bom-partner-money';
 import { useCreateBomPos } from '@/admin/useAdminBomPos';
 import { useAdminPartnerList, type AdminPartnerFilters } from '@/admin/useAdminPartners';
@@ -30,9 +31,11 @@ import PoGapList from './po/PoGapList.vue';
 const props = defineProps<{
   open: boolean;
   quoteId: string;
-  scopeItems: BomQuoteItemType[];
+  scopeItems: AdminBomQuoteItemType[];
   rfqs: AdminBomRfqViewType[];
   existingPos: AdminBomPoViewType[];
+  /** SMT 의뢰의 부품 진행 건 — 담당자 확인이 남은 품목이 든 구매처는 발주하지 않는다(docs/SMARTSMT_INTEGRATION.md §35.2). 서버도 막는다. */
+  holdUnreviewed?: boolean;
   /** 발주서에 들어가지 않는 구매 줄(§6.47) — 발주서 목록 응답의 것. */
   coverage?: AdminBomPoCoverageType | null;
 }>();
@@ -56,6 +59,8 @@ interface DraftGroup {
   lines: DraftLine[];
   total: number;
   alreadyIssued: boolean;
+  /** 담당자 확인이 남아 이 구매처를 보류하게 하는 품목('U3 TLV75733PDBVR'). */
+  unreviewed: string[];
 }
 
 // 공급사 조직(supplierCode → partnerId) — 시드 조직 조회(D20 매핑).
@@ -92,7 +97,7 @@ const issuedPartnerIds = computed(() => new Set(props.existingPos.map((po) => po
 
 const groups = computed<DraftGroup[]>(() => {
   const byPartner = new Map<number, DraftGroup>();
-  const push = (key: number, name: string, kind: DraftGroup['kind'], line: DraftLine): void => {
+  const push = (item: AdminBomQuoteItemType, key: number, name: string, kind: DraftGroup['kind'], line: DraftLine): void => {
     const group = byPartner.get(key) ?? {
       partnerId: key,
       partnerName: name,
@@ -100,9 +105,11 @@ const groups = computed<DraftGroup[]>(() => {
       lines: [],
       total: 0,
       alreadyIssued: issuedPartnerIds.value.has(key),
+      unreviewed: [],
     };
     group.lines.push(line);
     group.total += line.lineTotal;
+    if (props.holdUnreviewed && item.adminReview.required && !item.adminReview.completed) group.unreviewed.push(bomQuoteItemRefName(item));
     byPartner.set(key, group);
   };
 
@@ -119,7 +126,7 @@ const groups = computed<DraftGroup[]>(() => {
       if (partner === undefined) continue;
       const unitPrice = offer?.unitPrice ?? 0;
       const source = offer?.sourcePrice ?? null;
-      push(partner.partnerId, partner.partnerName, 'partner', {
+      push(item, partner.partnerId, partner.partnerName, 'partner', {
         mpn,
         qty,
         unitPrice,
@@ -141,7 +148,7 @@ const groups = computed<DraftGroup[]>(() => {
     const supplierPartner = supplierPartners.value.get(offer.supplier);
     if (supplierPartner === undefined) continue;
     const unitPrice = offer.unitPriceKrw ?? 0;
-    push(supplierPartner.partnerId, supplierPartner.name, AUTOMATED.has(offer.supplier) ? 'supplier-auto' : 'supplier-manual', {
+    push(item, supplierPartner.partnerId, supplierPartner.name, AUTOMATED.has(offer.supplier) ? 'supplier-auto' : 'supplier-manual', {
       mpn,
       qty,
       unitPrice,
@@ -156,6 +163,9 @@ const groups = computed<DraftGroup[]>(() => {
 // 같은 분류로 센 값을 그대로 보인다(예전에는 미등록 공급사만 클라이언트에서 세어 구매처 미정 줄이 조용히 빠졌다).
 const gapCount = computed(() => (props.coverage?.gaps ?? []).reduce((sum, gap) => sum + gap.items.length, 0));
 
+/** 발주할 수 있는 구매처 — 이미 냈거나 담당자 확인이 남은 구매처는 고를 수 없다. */
+const isSelectable = (group: DraftGroup): boolean => !group.alreadyIssued && group.unreviewed.length === 0;
+
 const selected = ref<Set<number>>(new Set());
 const memo = ref('');
 const error = ref('');
@@ -164,8 +174,8 @@ watch(
   () => props.open,
   (open) => {
     if (!open) return;
-    // 미발행 그룹 전부 기본 선택
-    selected.value = new Set(groups.value.filter((g) => !g.alreadyIssued).map((g) => g.partnerId));
+    // 발주할 수 있는 그룹 전부 기본 선택
+    selected.value = new Set(groups.value.filter(isSelectable).map((g) => g.partnerId));
     memo.value = '';
     error.value = '';
   },
@@ -173,7 +183,7 @@ watch(
 
 function toggle(partnerId: number): void {
   const group = groups.value.find((g) => g.partnerId === partnerId);
-  if (group?.alreadyIssued === true) return;
+  if (group === undefined || !isSelectable(group)) return;
   const next = new Set(selected.value);
   if (next.has(partnerId)) next.delete(partnerId);
   else next.add(partnerId);
@@ -230,11 +240,15 @@ const groupId = (partnerId: number): string => `next-po-create-${String(partnerI
             </EmptyDescription>
           </Empty>
           <FieldLabel v-for="group in groups" :key="group.partnerId" :for="groupId(group.partnerId)">
-            <Field orientation="horizontal" :data-disabled="group.alreadyIssued ? 'true' : undefined">
+            <Field
+              orientation="horizontal"
+              :data-disabled="isSelectable(group) ? undefined : 'true'"
+              :data-testid="`bom-po-group-${String(group.partnerId)}`"
+            >
               <Checkbox
                 :id="groupId(group.partnerId)"
                 :model-value="selected.has(group.partnerId)"
-                :disabled="group.alreadyIssued"
+                :disabled="!isSelectable(group)"
                 @update:model-value="toggle(group.partnerId)"
               />
               <FieldContent>
@@ -244,6 +258,7 @@ const groupId = (partnerId: number): string => `next-po-create-${String(partnerI
                     <Badge v-if="group.kind === 'supplier-auto'" variant="info">발행 시 자동 실행</Badge>
                     <Badge v-else-if="group.kind === 'supplier-manual'" variant="secondary">수동 진행</Badge>
                     <Badge v-if="group.alreadyIssued" variant="secondary">발행됨</Badge>
+                    <Badge v-else-if="group.unreviewed.length > 0" variant="warning">확인 남음 {{ group.unreviewed.length }}건</Badge>
                     <span class="text-muted-foreground ml-auto text-xs font-normal">
                       {{ group.lines.length }}개 품목 · <b class="text-foreground tabular-nums">{{ fmt(group.total) }}원</b> (VAT 별도)
                     </span>
@@ -267,6 +282,9 @@ const groupId = (partnerId: number): string => `next-po-create-${String(partnerI
                     </span>
                   </li>
                 </ul>
+                <p v-if="!group.alreadyIssued && group.unreviewed.length > 0" class="text-warning text-xs" data-testid="bom-po-held">
+                  담당자 확인이 남은 품목 — {{ group.unreviewed.join(', ') }}. 「관리자 품목 확인」에서 확인하면 발주할 수 있습니다.
+                </p>
               </FieldContent>
             </Field>
           </FieldLabel>

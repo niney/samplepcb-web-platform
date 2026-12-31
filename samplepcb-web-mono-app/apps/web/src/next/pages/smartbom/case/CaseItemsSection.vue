@@ -16,7 +16,7 @@ import { Button } from '@/next/components/ui/button';
 import { Checkbox } from '@/next/components/ui/checkbox';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import type { ItemRfqBadgeTone } from '@/next/components/smartbom/smartbom-badges';
-import { smtMissingQuotedPartNotice, smtMissingQuotedPartTexts } from '@/next/components/smt/smt-parts';
+import { smtBomMakerText, smtMissingQuotedPartNotice, smtMissingQuotedPartTexts, smtUncheckedPickNotice } from '@/next/components/smt/smt-parts';
 import {
   ADMIN_ITEM_FILTER_OPTIONS,
   isManualQuoteItem,
@@ -78,6 +78,7 @@ const {
   visibleAdminItemViews,
   visiblePendingReviewIds,
   missingQuotedPartCount,
+  uncheckedPickCount,
   canUpdateItemReview,
   adminReviewSummaryLabel,
   adminReviewSummaryVariant,
@@ -168,6 +169,9 @@ function moveTable(direction: -1 | 1): void {
     <template #notice>
       <NoticeBand v-if="missingQuotedPartCount > 0" tone="warning" data-testid="bom-quoted-part-missing">
         {{ smtMissingQuotedPartNotice(missingQuotedPartCount) }}
+      </NoticeBand>
+      <NoticeBand v-if="uncheckedPickCount > 0" tone="warning" data-testid="bom-unchecked-pick">
+        {{ smtUncheckedPickNotice(uncheckedPickCount) }}
       </NoticeBand>
       <NoticeBand v-if="itemReviewError !== ''" tone="destructive" class="font-medium">{{ itemReviewError }}</NoticeBand>
       <NoticeBand v-if="partRemoveError !== ''" tone="destructive" class="font-medium">{{ partRemoveError }}</NoticeBand>
@@ -365,6 +369,15 @@ function moveTable(direction: -1 | 1): void {
                 >
                   <span class="block">견적서: {{ smtMissingQuotedPartTexts(view.item)?.quoted }}</span>
                   <span class="block">지금: {{ smtMissingQuotedPartTexts(view.item)?.mine }}</span>
+                </p>
+                <!-- 고객이 고른 부품의 제조사가 BOM 과 다른 줄(§35). -->
+                <p
+                  v-if="smtBomMakerText(view.item) !== null"
+                  class="text-xs leading-4 break-words"
+                  :class="view.pending ? 'text-adm-chip-warning font-medium' : 'text-adm-ink-4'"
+                  data-testid="bom-item-bom-maker"
+                >
+                  {{ smtBomMakerText(view.item) }}
                 </p>
               </TableCell>
               <TableCell class="text-sm leading-5 whitespace-normal">

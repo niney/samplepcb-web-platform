@@ -18,6 +18,9 @@ import type {
 import {
   bomQuoteAdminAttention,
   bomQuoteMissingQuotedPart,
+  isBomQuoteIndividualReview,
+  isBomQuoteReviewable,
+  isBomQuoteUncheckedCustomerPick,
   neededQty,
   type BomQuoteAdminAttention,
   type BomQuoteAdminAttentionKind,
@@ -86,7 +89,7 @@ import AdminCaseCustomerCard from '../../components/admin/AdminCaseCustomerCard.
 import RfqReplyForm, { type RfqReplyFormRow } from '../../components/smartbom/RfqReplyForm.vue';
 import { confirmDialog } from '../../lib/confirmDialog';
 import { formatDate } from '../../lib/format';
-import { smtMissingQuotedPartNotice, smtMissingQuotedPartTexts } from '../../next/components/smt/smt-parts';
+import { smtBomMakerText, smtMissingQuotedPartNotice, smtMissingQuotedPartTexts, smtUncheckedPickNotice } from '../../next/components/smt/smt-parts';
 
 // 스마트 BOM Case 상세 — 고객 견적요청 1건의 운영 화면(docs/SMARTBOM_PARTNER_RFQ.md §3.4).
 // 데이터·검토 로직은 BOM 모듈 공통 /api/admin/bom-quotes 계약을 사용한다.
@@ -1337,6 +1340,8 @@ const ADMIN_ATTENTION_REASON_LABEL: Record<BomQuoteAdminAttentionReason, string>
   replacement_withheld: '확인 안 된 대체품 · 직접 선택',
   bulk_vendor_choice: 'Any Vendor 일괄 변경 확인',
   quoted_part_missing: '견적서의 부품을 찾지 못함',
+  customer_pick_other_maker: 'BOM 과 제조사가 다름',
+  customer_pick_unverified: '고객이 고른 부품 확인 필요',
   confirmation_required: '엔진 선정 확인 필요',
   engine_review: '엔진 검토 대상',
   lifecycle_attention: '단종·수명주기 확인',
@@ -1439,18 +1444,24 @@ const visibleAdminItemViews = computed(() => {
   });
 });
 
-/** 견적서의 부품을 찾지 못해 다른 부품으로 남은 줄(docs/SMARTSMT_INTEGRATION.md §34.2)은 넣지 않는다 — 새 화면처럼 한 줄씩 보고 확인한다. */
+/** 견적서의 부품을 찾지 못한 줄(docs/SMARTSMT_INTEGRATION.md §34.2)과 고객이 고른 부품을 사람이 확인해야 하는 줄(§35)은 넣지 않는다 — 새 화면처럼 한 줄씩 보고 확인한다. */
 const visiblePendingReviewIds = computed(() =>
   visibleAdminItemViews.value
-    .filter((view) => view.pending && bomQuoteMissingQuotedPart(view.item) === null)
+    .filter((view) => view.pending && !isBomQuoteIndividualReview(view.item))
     .map((view) => view.item.id),
 );
 const missingQuotedPartCount = computed(() =>
   adminItemViews.value.filter((view) => view.pending && bomQuoteMissingQuotedPart(view.item) !== null).length,
 );
+const uncheckedPickCount = computed(() =>
+  adminItemViews.value.filter(
+    (view) => view.pending && isBomQuoteUncheckedCustomerPick(view.item) && bomQuoteMissingQuotedPart(view.item) === null,
+  ).length,
+);
 
+// SMT 의뢰의 부품 진행 건은 회신한 뒤에도 확인은 한다 — 확인이 남은 줄은 발주를 막는다(docs/SMARTSMT_INTEGRATION.md §35.2).
 const canUpdateItemReview = computed(() =>
-  detail.value?.status === 'requested' || detail.value?.status === 'reviewing',
+  detail.value !== null && isBomQuoteReviewable({ status: detail.value.status, smtCase: detail.value.smtParent !== null }),
 );
 
 const adminReviewSummaryLabel = computed(() => {
@@ -2307,6 +2318,9 @@ async function downloadOriginal(): Promise<void> {
             <p v-if="missingQuotedPartCount > 0" class="text-[11px] font-semibold text-amber-700" data-testid="bom-quoted-part-missing">
               {{ smtMissingQuotedPartNotice(missingQuotedPartCount) }}
             </p>
+            <p v-if="uncheckedPickCount > 0" class="text-[11px] font-semibold text-amber-700" data-testid="bom-unchecked-pick">
+              {{ smtUncheckedPickNotice(uncheckedPickCount) }}
+            </p>
             <p v-if="itemReviewError !== ''" class="text-[11px] font-semibold text-red-600">{{ itemReviewError }}</p>
           </div>
           <!-- RFQ 행 선택 툴바(§6.13) — 체크는 이 표에서, 발송 모달은 확인만.
@@ -2484,6 +2498,15 @@ async function downloadOriginal(): Promise<void> {
                     >
                       <span class="block">견적서: {{ smtMissingQuotedPartTexts(view.item)?.quoted }}</span>
                       <span class="block">지금: {{ smtMissingQuotedPartTexts(view.item)?.mine }}</span>
+                    </div>
+                    <!-- 고객이 고른 부품의 제조사가 BOM 과 다른 줄(§35). -->
+                    <div
+                      v-if="smtBomMakerText(view.item) !== null"
+                      class="mt-0.5 text-[11px] leading-4 break-words"
+                      :class="view.pending ? 'font-semibold text-amber-700' : 'text-gray-400'"
+                      data-testid="bom-item-bom-maker"
+                    >
+                      {{ smtBomMakerText(view.item) }}
                     </div>
                   </td>
                   <td class="px-3 py-2">

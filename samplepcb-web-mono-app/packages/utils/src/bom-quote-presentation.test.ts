@@ -3,14 +3,18 @@ import type { BomQuoteCandidateOfferType, BomQuoteItemType } from '@sp/api-contr
 import {
   bomQuoteAdminAttention,
   bomQuoteItemMatchGroup,
+  bomQuoteItemRefName,
   bomQuoteLowerPriceAlternative,
   bomQuoteMissingQuotedPart,
   hasBomQuotePurchasableOffer,
   isBomQuoteAdminEditable,
   isBomQuoteAlternativePendingReview,
   isBomQuoteBulkVendorChoicePending,
+  isBomQuoteIndividualReview,
   isBomQuotePendingReview,
+  isBomQuoteReviewable,
   isBomQuoteStockShort,
+  isBomQuoteUncheckedCustomerPick,
   summarizeBomQuoteCandidateOfferIssues,
   summarizeBomQuoteItems,
 } from './bom-quote-presentation';
@@ -540,6 +544,73 @@ describe('BOM 견적 화면 표시 집계', () => {
     });
   });
 
+  // docs/SMARTSMT_INTEGRATION.md §35 — 고객이 고른 것으로 왔는데 엔진은 사람이 확인하라고 한 후보(서버가 customerPickUnchecked 로 알린다).
+  describe('SMT — 고객이 고른 부품을 사람이 확인해야 하는 줄', () => {
+    const evidence = (over: Record<string, unknown> = {}) =>
+      ({ selectionMode: 'exact', selectionApplicationState: 'automatic_selected', confirmationRequired: false, conflicts: ['manufacturer_mismatch'], ...over }) as unknown as BomQuoteItemType['matchEvidence'];
+    // 진행 건 #2455 의 U3 — BOM 은 TI 인데 「Any Vendor」를 껐더니 HJKE 로 왔다. 동의 표시는 없다.
+    const picked = (overrides: Partial<BomQuoteItemType> = {}) => item({
+      matchStatus: 'manual',
+      selectionSource: 'customer',
+      lineTotalKrw: 399,
+      selectedCandidateKey: 'chosen',
+      selectedOffer: { supplier: 'unikeyic' } as BomQuoteItemType['selectedOffer'],
+      sourceRow: { inputManufacturer: 'TI' },
+      matchEvidence: evidence(),
+      customerPickUnchecked: true,
+      ...overrides,
+    });
+
+    it('「Any Vendor」 동의가 있든 없든 담당자가 한 줄씩 확인한다 — 까닭을 맨 앞에 보인다', () => {
+      for (const sourceRow of [{ inputManufacturer: 'TI' }, { anyVendorAgreed: true }, null]) {
+        const row = picked({ sourceRow });
+        expect(isBomQuoteUncheckedCustomerPick(row)).toBe(true);
+        expect(isBomQuoteIndividualReview(row)).toBe(true);
+        expect(bomQuoteAdminAttention(row)).toMatchObject({ kind: 'technical', reviewRequired: true });
+        expect(bomQuoteAdminAttention(row).reasons[0]).toBe('customer_pick_other_maker');
+      }
+    });
+
+    it('제조사가 같으면 「고객이 고른 부품 확인 필요」다 — 근거가 없는 줄도', () => {
+      for (const matchEvidence of [evidence({ conflicts: [], missingRequirements: ['voltage_v'] }), evidence({ conflicts: ['package_mismatch'] }), evidence({ conflicts: undefined }), null]) {
+        const attention = bomQuoteAdminAttention(picked({ matchEvidence }));
+        expect(attention).toMatchObject({ kind: 'technical', reviewRequired: true });
+        expect(attention.reasons[0]).toBe('customer_pick_unverified');
+      }
+    });
+
+    it('담당자가 다시 고르거나 협력사 회신을 고르면 끝난다. 엔진이 믿는 후보 · 사지 않는 줄은 묻지 않는다', () => {
+      const ready: Partial<BomQuoteItemType>[] = [
+        { selectionSource: 'admin' }, { selectionSource: 'partner' }, { selectionSource: 'catalog' }, { selectionSource: 'auto', matchStatus: 'auto' }, { customerPickUnchecked: false },
+      ];
+      for (const over of ready) {
+        expect(isBomQuoteIndividualReview(picked(over)), JSON.stringify(over)).toBe(false);
+        expect(bomQuoteAdminAttention(picked(over)), JSON.stringify(over)).toMatchObject({ kind: 'ready', reviewRequired: false });
+      }
+      // 서버가 표시를 주지 않은 줄(일반 BOM · 자동으로 믿는 후보)은 전과 같다.
+      const unmarked = picked();
+      delete unmarked.customerPickUnchecked;
+      expect(isBomQuoteUncheckedCustomerPick(unmarked)).toBe(false);
+      expect(bomQuoteAdminAttention(unmarked)).toMatchObject({ kind: 'ready', reviewRequired: false });
+      expect(isBomQuoteIndividualReview(picked({ included: false }))).toBe(false);
+      expect(bomQuoteAdminAttention(picked({ included: false }))).toEqual({ kind: 'excluded', reasons: [], reviewRequired: false });
+    });
+
+    it('더 급한 상태는 그대로 두고 까닭만 앞에 더한다 — 견적서의 부품을 찾지 못한 까닭이 먼저다', () => {
+      expect(bomQuoteAdminAttention(picked({ quantityState: 'missing' }))).toMatchObject({ kind: 'blocking', reviewRequired: true });
+      const both = picked({ sourceRow: { quotedPart: { mpn: 'X', manufacturer: 'TI', supplier: 'digikey', supplierSku: 'X-ND' } } });
+      expect(bomQuoteAdminAttention(both).reasons.slice(0, 2)).toEqual(['quoted_part_missing', 'customer_pick_other_maker']);
+    });
+
+    it('한 줄씩만 확인하는 것은 이 줄과 견적서의 부품을 찾지 못한 줄뿐이다 — 다른 확인은 전처럼 한꺼번에 할 수 있다', () => {
+      const agreed = picked({ customerPickUnchecked: false, sourceRow: { anyVendorAgreed: true } });
+      expect(bomQuoteAdminAttention(agreed)).toMatchObject({ kind: 'technical', reviewRequired: true });
+      expect(isBomQuoteIndividualReview(agreed)).toBe(false);
+      expect(isBomQuoteIndividualReview(item({ lineTotalKrw: null }))).toBe(false);
+      expect(isBomQuoteIndividualReview(picked({ customerPickUnchecked: false, sourceRow: { quotedPart: { mpn: 'X' } } }))).toBe(true);
+    });
+  });
+
   it('정상 산출 품목과 제외 품목은 관리자 확인 대상이 아니다', () => {
     expect(bomQuoteAdminAttention(item({
       matchStatus: 'auto',
@@ -567,5 +638,29 @@ describe('isBomQuoteAdminEditable — 관리자가 품목을 확인 · 변경할
     expect(isBomQuoteAdminEditable({ status: 'draft', serviceOwned: true })).toBe(true);
     expect(isBomQuoteAdminEditable({ status: 'answered', serviceOwned: true })).toBe(false);
     expect(isBomQuoteAdminEditable({ status: 'canceled', serviceOwned: true })).toBe(false);
+  });
+});
+
+// docs/SMARTSMT_INTEGRATION.md §35.2 — 확인이 남은 줄이 발주를 막으므로, 회신한 뒤에도 확인만은 할 수 있어야 한다.
+describe('isBomQuoteReviewable — 품목 확인을 기록할 수 있는 견적', () => {
+  it('부품을 바꿀 수 있는 견적이면 확인도 한다', () => {
+    for (const quote of [{ status: 'requested' }, { status: 'reviewing' }, { status: 'draft', serviceOwned: true }]) expect(isBomQuoteReviewable(quote)).toBe(true);
+    for (const status of ['draft', 'answered', 'closed', 'canceled']) expect(isBomQuoteReviewable({ status, smtCase: false }), status).toBe(false);
+  });
+
+  it('SMT 의뢰의 부품 진행 건은 회신한 뒤에도 확인은 한다 — 취소한 건은 아니다', () => {
+    expect(isBomQuoteReviewable({ status: 'answered', smtCase: true })).toBe(true);
+    expect(isBomQuoteReviewable({ status: 'closed', smtCase: true })).toBe(true);
+    expect(isBomQuoteReviewable({ status: 'canceled', smtCase: true })).toBe(false);
+    expect(isBomQuoteAdminEditable({ status: 'answered' })).toBe(false);
+  });
+});
+
+describe('bomQuoteItemRefName — 안내에 적는 줄 이름', () => {
+  it('첫 자리와 품번을 잇는다 — 없는 것은 뺀다', () => {
+    expect(bomQuoteItemRefName({ mpn: 'TLV75733PDBVR', sourceRow: { referenceDesignators: ['U3', 'U4'] } })).toBe('U3 TLV75733PDBVR');
+    expect(bomQuoteItemRefName({ mpn: 'TLV75733PDBVR', sourceRow: null })).toBe('TLV75733PDBVR');
+    expect(bomQuoteItemRefName({ mpn: '', sourceRow: { referenceDesignators: ['U3'] } })).toBe('U3 품번 미기재');
+    expect(bomQuoteItemRefName({ mpn: 'X', sourceRow: { referenceDesignators: [] } })).toBe('X');
   });
 });

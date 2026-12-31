@@ -976,6 +976,10 @@ export const BomQuoteItem = BomQuoteItemInput.extend({
   identityPreview: BomQuoteIdentityPreview.nullable(),
   /** 업로드 분석 원본과 연결되지 않은 수동 행. 관리자는 이 행만 제거할 수 있다. */
   manualEntry: z.boolean().optional(),
+  /**
+   * 고객이 SmartSMT 에서 고른 부품인데 엔진은 사람이 확인하라고 한 후보다(docs/SMARTSMT_INTEGRATION.md §35) — SMT 의뢰의 BOM 을 관리자가 읽을 때만 온다.
+   */
+  customerPickUnchecked: z.boolean().optional(),
 });
 export type BomQuoteItemType = z.infer<typeof BomQuoteItem>;
 
@@ -1283,7 +1287,7 @@ export type BomQuoteBuildBodyType = z.infer<typeof BomQuoteBuildBody>;
 export const BomQuoteSheetSelectionBody = BomQuoteBuildBody;
 export type BomQuoteSheetSelectionBodyType = z.infer<typeof BomQuoteSheetSelectionBody>;
 
-/** 엔진 후보를 명시 선택. offerKey=null이면 해당 부품 안의 실효 총비용 최저 구매 조건. */
+/** 엔진 후보를 명시 선택. offerKey=null이면 그 부품에서 엔진이 추천하는 구매 조건(남는 수량까지 본 것이라 가장 싼 조건이 아닐 수 있다). */
 export const BomQuoteCandidateSelectionBody = z.object({
   candidateKey: z.string().min(1).max(64),
   offerKey: z.string().min(1).max(64).nullable(),

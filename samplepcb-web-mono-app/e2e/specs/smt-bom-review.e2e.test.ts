@@ -4,8 +4,8 @@
 // 아니므로 대체품 · 조건을 다 확인하지 못한 부품은 담당자 확인으로 남아야 한다(12-24 실측 견적 #206 — 119줄이 모두 확인에서 빠졌다).
 // 무엇을 지키는가:
 //   ① 견적서에 any_vendor_agreed 가 켜진 줄 — 대체품은 확인 대상으로 남고, 조건이 모두 확인된 줄은 묻지 않는다.
-//      고객이 그 줄만 골라 바꾼 것(any_vendor_agreed 꺼짐)은 원래대로 묻지 않는다
-//   ② 확인하기 전에는 BOM 을 확정하지 못하고, 확인하면 풀린다
+//      고객이 그 줄만 골라 바꾼 것(any_vendor_agreed 꺼짐)도 엔진이 골라도 된다고 한 후보가 아니면 남는다(docs/SMARTSMT_INTEGRATION.md §35)
+//   ② 확인하기 전에는 BOM 을 확정하지 못하고, 한 줄씩 확인하면 풀린다
 //   ③ 「훨씬 싼 후보 있음」은 알리기만 한다 — 확인 대상 수에 들지 않고, 화면에 「참고」로 보인다
 //   ④ 품번이 같아도 엔진이 확인을 요구한 줄은 남는다 — 그 줄만 빼고 확인하면 확정되지 않는다
 //   ⑤ 2026-12-27 전에 찾은 디지키 대체품의 단가(달러 한 개 값이 원화로 적힌 것)는 진행 건에 옮기지 않는다
@@ -38,26 +38,26 @@ const deleteStoredFile = async (pathToken: string): Promise<void> => {
 };
 const SETS = 5;
 /** 진행 건에서 담당자가 확인해야 하는 줄. */
-const PENDING = ['SN74HCT244NSR', 'STS321120B301', 'ACM2520-301-2P-T002'];
+const PENDING = ['SN74HCT244NSR', 'PE4320CS', 'STS321120B301', 'ACM2520-301-2P-T002'];
 
-/** 줄 — 고객이 고른 방식과 그 부품의 판정 근거. */
+/** 줄 — 고객이 고른 방식과 그 부품의 판정 근거. trusted 는 엔진이 자동으로 골라도 된다고 한 후보. */
 const LINES = [
-  { ref: 'U1', mpn: 'SN74HCT244NSR', price: 1000, anyVendor: true, manual: true, evidence: { selectionMode: 'review', selectedReplacementSources: ['engine_stock_fallback'], selectedReplacementForMpn: 'ADM2587EBRWZ' } },
-  { ref: 'R1', mpn: 'RC0402FR-0710KL', price: 10, anyVendor: true, manual: true, evidence: { selectionMode: 'spec-compatible' } },
-  { ref: 'D1', mpn: 'PE4320CS', price: 100, anyVendor: false, manual: true, evidence: { selectionMode: 'review', selectedReplacementSources: ['mouser_suggested'] } },
+  { ref: 'U1', mpn: 'SN74HCT244NSR', price: 1000, anyVendor: true, manual: true, trusted: false, evidence: { selectionMode: 'review', selectedReplacementSources: ['engine_stock_fallback'], selectedReplacementForMpn: 'ADM2587EBRWZ' } },
+  { ref: 'R1', mpn: 'RC0402FR-0710KL', price: 10, anyVendor: true, manual: true, trusted: true, evidence: { selectionMode: 'spec-compatible' } },
+  { ref: 'D1', mpn: 'PE4320CS', price: 100, anyVendor: false, manual: true, trusted: false, evidence: { selectionMode: 'review', selectedReplacementSources: ['mouser_suggested'] } },
   {
-    ref: 'C1', mpn: '600L200FT200T4K', price: 4000, anyVendor: false, manual: false,
+    ref: 'C1', mpn: '600L200FT200T4K', price: 4000, anyVendor: false, manual: false, trusted: true,
     evidence: {
       selectionMode: 'spec-compatible', selectionApplicationState: 'automatic_selected', confirmationRequired: false,
       lowerPriceAlternative: { candidateKey: 'ik1:cheap', mpn: 'TCC0402COG200J500AT', manufacturerName: 'CCTC', supplier: 'unikeyic', lineTotalKrw: 164 },
     },
   },
   {
-    ref: 'T5', mpn: 'STS321120B301', price: 240, anyVendor: true, manual: true,
+    ref: 'T5', mpn: 'STS321120B301', price: 240, anyVendor: true, manual: true, trusted: false,
     evidence: { selectionMode: 'exact', conflicts: ['capacitance_f_mismatch', 'part_type_source_conflict'], selectionApplicationState: 'provisional_selected', confirmationRequired: true },
   },
   {
-    ref: 'LF1', mpn: 'ACM2520-301-2P-T002', price: 0.8, anyVendor: true, manual: true, oldPrice: true,
+    ref: 'LF1', mpn: 'ACM2520-301-2P-T002', price: 0.8, anyVendor: true, manual: true, trusted: false, oldPrice: true,
     evidence: { selectionMode: 'review', selectedReplacementSources: ['digikey_substitution'], selectedReplacementForMpn: 'ACM2520-301-2P' },
   },
 ];
@@ -115,9 +115,18 @@ describe.skipIf(!RUN)('SMT 부품 진행 건 — 담당자가 확인할 줄', ()
           }),
         },
       },
-      select: { id: true },
-    })) as { id: bigint };
+      select: { id: true, items: { select: { id: true, rowIdx: true } } },
+    })) as { id: bigint; items: { id: bigint; rowIdx: number }[] };
     bomFixtureId = bom.id;
+    // 고른 후보 — 엔진이 골라도 된다고 했는지는 줄이 아니라 후보에 있다.
+    await getPrisma().spBomQuoteCandidate.createMany({
+      data: bom.items.flatMap(({ id, rowIdx }) => {
+        const line = LINES[rowIdx];
+        if (line === undefined) return [];
+        const shared = { candidateKey: `ik1:e2e-${String(rowIdx)}`, technicalRank: 1, status: 'verified_exact', selectionMode: line.evidence.selectionMode, safety: line.trusted ? 'safe' : 'caution', autoEligible: line.trusted, mpn: line.mpn, manufacturerName: null };
+        return [{ ...shared, quoteId: bom.id, quoteItemId: id, payload: { ...shared, offers: [] } }];
+      }),
+    });
 
     // SmartSMT 처럼 견적서를 보낸다 — 부품 줄에 고객의 Any Vendor 동의가 실려 온다.
     const quoteId = `Q-E2E-${RUN_TAG}-REV`;
@@ -174,7 +183,7 @@ describe.skipIf(!RUN)('SMT 부품 진행 건 — 담당자가 확인할 줄', ()
     expect([...made.values()].map((item) => [item.mpn, item.adminReview.required])).toEqual([
       ['SN74HCT244NSR', true],
       ['RC0402FR-0710KL', false],
-      ['PE4320CS', false],
+      ['PE4320CS', true],
       ['600L200FT200T4K', false],
       ['STS321120B301', true],
       ['ACM2520-301-2P-T002', true],
@@ -183,7 +192,7 @@ describe.skipIf(!RUN)('SMT 부품 진행 건 — 담당자가 확인할 줄', ()
     // SMT 견적 상세의 부품 줄도 같은 판정이다 — 두 화면이 다르게 말하지 않는다.
     const order = (await getPrisma().spSmtOrder.findUnique({ where: { orderId: ORDER }, select: { latestQuoteId: true } })) as { latestQuoteId: bigint };
     const detail = (await api(admin(), 'GET', `/api/admin/smt/quotes/${String(order.latestQuoteId)}`)).json as { data: { partsBom: { rows: { review: { required: boolean } }[] } } };
-    expect(detail.data.partsBom.rows.map((row) => row.review.required)).toEqual([true, false, false, false, true, true]);
+    expect(detail.data.partsBom.rows.map((row) => row.review.required)).toEqual([true, false, true, false, true, true]);
   });
 
   test('⑤ 옛 디지키 대체품 단가는 비우고, 합계에서도 뺀다 — 나머지 줄은 그대로다', async () => {
@@ -207,6 +216,7 @@ describe.skipIf(!RUN)('SMT 부품 진행 건 — 담당자가 확인할 줄', ()
     await row('SN74HCT244NSR').waitFor();
     expect(await row('SN74HCT244NSR').innerText()).toContain('Any Vendor 일괄 변경 확인');
     expect(await row('RC0402FR-0710KL').innerText()).not.toContain('Any Vendor');
+    expect(await row('PE4320CS').innerText()).toContain('고객이 고른 부품 확인 필요');
     const notice = row('600L200FT200T4K').getByText('참고 · 훨씬 싼 후보 있음');
     await notice.waitFor();
     expect(await notice.getAttribute('title')).toContain('TCC0402COG200J500AT(CCTC) 164원 · 지금보다 19,836원 저렴');
@@ -218,17 +228,18 @@ describe.skipIf(!RUN)('SMT 부품 진행 건 — 담당자가 확인할 줄', ()
     expect(started.status, JSON.stringify(started.json)).toBe(200);
     const refused = await complete();
     expect(refused.status, JSON.stringify(refused.json)).toBe(409);
-    expect(refused.json).toMatchObject({ error: 'BOM_ITEM_REVIEW_REQUIRED', message: expect.stringContaining('품목이 3개') as string });
+    expect(refused.json).toMatchObject({ error: 'BOM_ITEM_REVIEW_REQUIRED', message: expect.stringContaining('품목이 4개') as string });
 
     const review = async (mpns: readonly string[]) => {
       const rows = await items();
       const now = (await api(admin(), 'GET', `/api/admin/bom-quotes/${await caseId()}`)).json as { data: { updatedAt: string } };
       const reviewed = await api(admin(), 'PUT', `/api/admin/bom-quotes/${await caseId()}/item-reviews`, { itemIds: mpns.map((mpn) => rows.get(mpn)?.id), completed: true, expectedQuoteUpdatedAt: now.data.updatedAt });
-      expect(reviewed.status, JSON.stringify(reviewed.json)).toBe(200);
+      return { status: reviewed.status, error: (reviewed.json as { error?: string }).error };
     };
-    await review(PENDING.filter((mpn) => mpn !== 'STS321120B301'));
+    expect(await review(PENDING), '고객이 고른 부품은 한 줄씩 확인한다').toEqual({ status: 409, error: 'INDIVIDUAL_REVIEW_REQUIRED' });
+    for (const mpn of PENDING.filter((row) => row !== 'STS321120B301')) expect((await review([mpn])).status, mpn).toBe(200);
     expect((await complete()).status, '품번이 같아도 엔진이 확인을 요구한 줄이 남아 있다').toBe(409);
-    await review(['STS321120B301']);
+    expect((await review(['STS321120B301'])).status).toBe(200);
     const done = await complete();
     expect(done.status, JSON.stringify(done.json)).toBe(200);
   });

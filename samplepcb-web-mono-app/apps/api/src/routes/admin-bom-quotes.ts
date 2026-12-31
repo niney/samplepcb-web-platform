@@ -82,8 +82,10 @@ import {
 import {
   bomQuoteItemReviewFingerprint,
   loadBomQuoteItemReviewStates,
+  markUncheckedCustomerPicks,
 } from '../lib/bom-admin-review';
-import { bomQuoteMissingQuotedPart, isBomQuoteAdminEditable } from '@sp/utils';
+import { isBomQuoteIndividualReview, isBomQuoteReviewable } from '@sp/utils';
+import { loadPendingReviewItems } from '../lib/bom-review-gate';
 import { isServiceMbId } from '../lib/service-actor';
 import { SMT_BOM_OWNER_MB_ID, loadSmtParentCtIds, loadSmtSetMismatch, loadSmtTags } from '../lib/smartsmt-part-gate';
 import { unconfirmSmtQuoteOfPart } from '../lib/smartsmt-pricing';
@@ -463,8 +465,8 @@ export const adminBomQuoteRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
         message: '견적 내용이 변경되었습니다. 최신 품목 상태를 확인한 뒤 다시 검토해 주세요.',
       });
     }
-    // 서비스 계정(SmartSMT)의 견적은 작성 중에도 확인을 기록한다(§12.18).
-    if (!isBomQuoteAdminEditable({ status: quote.status, serviceOwned: isServiceMbId(quote.mbId) })) {
+    // 서비스 계정(SmartSMT)의 견적은 작성 중에도(§12.18), SMT 의뢰의 부품 진행 건은 회신한 뒤에도(§35.2) 확인을 기록한다.
+    if (!isBomQuoteReviewable({ status: quote.status, serviceOwned: isServiceMbId(quote.mbId), smtCase: quote.mbId === SMT_BOM_OWNER_MB_ID })) {
       return reply.status(409).send({
         error: 'INVALID_QUOTE_STATUS',
         message: statusGuardMessage(
@@ -480,16 +482,17 @@ export const adminBomQuoteRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
     if (targetRows.length !== requestedIds.size) {
       return reply.notFound('확인할 견적 항목을 찾을 수 없습니다');
     }
-    const itemDtos = targetRows.map((row) => toItemDto(row));
+    const itemDtos = await markUncheckedCustomerPicks(quote, targetRows.map((row) => toItemDto(row)));
     const states = await loadBomQuoteItemReviewStates(targetRows, itemDtos);
     const rowsToRecord = request.body.completed
       ? targetRows.filter((row) => states.get(String(row.id))?.required === true)
       : targetRows;
-    // 견적서의 부품을 찾지 못해 다른 부품으로 남은 줄(docs/SMARTSMT_INTEGRATION.md §34.2)은 한 줄씩만 확인을 받는다 — 여러 줄을 한꺼번에 확인하면 읽지 않고 지나간다.
-    if (request.body.completed && requestedIds.size > 1 && itemDtos.some((item) => bomQuoteMissingQuotedPart(item) !== null)) {
+    // 견적서의 부품을 찾지 못한 줄(docs/SMARTSMT_INTEGRATION.md §34.2)과 고객이 고른 부품을 사람이 확인해야 하는 줄(§35)은 한 줄씩만 확인을 받는다 —
+    // 여러 줄을 한꺼번에 확인하면 읽지 않고 지나간다.
+    if (request.body.completed && requestedIds.size > 1 && itemDtos.some((item) => isBomQuoteIndividualReview(item))) {
       return reply.status(409).send({
         error: 'INDIVIDUAL_REVIEW_REQUIRED',
-        message: '견적서의 부품을 찾지 못한 품목이 있습니다 — 그 품목은 한 줄씩 확인해 주세요.',
+        message: '한 줄씩 확인할 품목이 섞여 있습니다 — 견적서의 부품을 찾지 못했거나, 고객이 고른 부품을 사람이 확인해야 하는 품목입니다. 그 품목은 하나씩 확인해 주세요.',
       });
     }
     if (rowsToRecord.length > 0) {
@@ -837,13 +840,7 @@ export const adminBomQuoteRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
       return reply.status(409).send({ error: 'SMT_SET_MISMATCH', message: smtSetMismatchText(setMismatch) });
     }
 
-    const activeRows = filterActiveQuoteItems(quote.items, quote.sheets);
-    const itemDtos = activeRows.map((row) => toItemDto(row));
-    const reviewStates = await loadBomQuoteItemReviewStates(activeRows, itemDtos);
-    const pendingCount = itemDtos.filter((item) => {
-      const review = reviewStates.get(item.id);
-      return review?.required === true && !review.completed;
-    }).length;
+    const pendingCount = (await loadPendingReviewItems(quote)).length;
     if (pendingCount > 0) {
       return reply.status(409).send({
         error: 'BOM_ITEM_REVIEW_REQUIRED',

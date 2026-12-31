@@ -27,6 +27,7 @@ import {
   TableRow,
 } from '@/next/components/ui/table';
 import type { ItemRfqBadgeTone } from '@/next/components/smartbom/smartbom-badges';
+import { smtBomMakerText, smtUncheckedPickNotice } from '@/next/components/smt/smt-parts';
 import {
   ADMIN_ITEM_FILTER_OPTIONS,
   isManualQuoteItem,
@@ -88,6 +89,7 @@ const {
   adminReviewPendingCount,
   visibleAdminItemViews,
   visiblePendingReviewIds,
+  uncheckedPickCount,
   canUpdateItemReview,
   adminReviewSummaryLabel,
   adminReviewSummaryVariant,
@@ -191,6 +193,7 @@ function moveTable(direction: -1 | 1): void {
         </label>
       </div>
     </div>
+    <NoticeBand v-if="uncheckedPickCount > 0" tone="warning" data-testid="bom-unchecked-pick">{{ smtUncheckedPickNotice(uncheckedPickCount) }}</NoticeBand>
     <NoticeBand v-if="itemReviewError !== ''" tone="destructive" class="font-medium">{{ itemReviewError }}</NoticeBand>
 
     <!-- 다음 RFQ 발송 행 선택(§6.13) — 체크는 이 표에서, 발송 대화상자는 확인만. 선택이 없으면 전체 발송.
@@ -351,6 +354,15 @@ function moveTable(direction: -1 | 1): void {
                 </Badge>
               </div>
               <div class="text-muted-foreground text-xs">{{ view.item.manufacturerName }}</div>
+              <!-- 고객이 고른 부품의 제조사가 BOM 과 다른 줄(docs/SMARTSMT_INTEGRATION.md §35). -->
+              <div
+                v-if="smtBomMakerText(view.item) !== null"
+                class="text-xs"
+                :class="view.pending ? 'text-warning font-medium' : 'text-muted-foreground'"
+                data-testid="bom-item-bom-maker"
+              >
+                {{ smtBomMakerText(view.item) }}
+              </div>
               <div v-if="props.partsOnly && itemRefs(view.item) !== ''" class="text-muted-foreground text-xs">REF {{ itemRefs(view.item) }}</div>
             </TableCell>
             <TableCell class="whitespace-normal">

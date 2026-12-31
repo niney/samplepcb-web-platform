@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger } from 'fastify';
 import { SMARTSMT_PARTS_BLOCK, type AdminSmtPartsBomRowType, type AdminSmtPartsBomType, type BomQuoteItemType } from '@sp/api-contract';
 import { bomQuoteAdminAttention, isBomQuoteAdminEditable } from '@sp/utils';
-import { loadBomQuoteItemReviewStates } from './bom-admin-review';
+import { loadBomQuoteItemReviewStates, markUncheckedCustomerPicks } from './bom-admin-review';
 import { filterActiveQuoteItems, toItemDto, type QuoteItemRow, type QuoteSheetRow } from './bom-quote';
 import { prisma } from './prisma';
 import { isServiceMbId } from './service-actor';
@@ -77,8 +77,7 @@ const itemOf = (ref: SmtPartsRef, row: QuoteItemRow): BomQuoteItemType => {
   return ref.anyVendorRows.has(row.rowIdx) ? { ...item, sourceRow: { ...item.sourceRow, anyVendorAgreed: true } } : item;
 };
 
-function toRow(ref: SmtPartsRef, row: QuoteItemRow, line: number, reviews: SmtPartsBomReviews): AdminSmtPartsBomRowType {
-  const item = itemOf(ref, row);
+function toRow(item: BomQuoteItemType, row: QuoteItemRow, line: number, reviews: SmtPartsBomReviews): AdminSmtPartsBomRowType {
   const offer = item.selectedOffer;
   const attention = bomQuoteAdminAttention(item);
   const review = reviews.get(item.id);
@@ -103,11 +102,12 @@ function toRow(ref: SmtPartsRef, row: QuoteItemRow, line: number, reviews: SmtPa
   };
 }
 
-/** 찾은 BOM 견적으로 연결 상태와 줄별 요약을 만든다(DB 를 읽지 않는다). */
+/** 찾은 BOM 견적으로 연결 상태와 줄별 요약을 만든다(DB 를 읽지 않는다). checked — 확인 대상 표시까지 단 행(행 번호 → 행), 없으면 행에서 바로 읽는다. */
 export function buildSmtPartsBom(
   ref: SmtPartsRef,
   quote: SmtPartsBomQuote | null,
   reviews: SmtPartsBomReviews = new Map(),
+  checked: ReadonlyMap<string, BomQuoteItemType> = new Map(),
 ): AdminSmtPartsBomType {
   const none = (state: 'not_found' | 'not_service'): AdminSmtPartsBomType => ({ quoteRef: ref.quoteRef, state, bom: null, rows: [] });
   if (quote === null) return none('not_found');
@@ -138,7 +138,7 @@ export function buildSmtPartsBom(
       return mine.length === 0 || theirs.length === 0 || sameRefs(mine, theirs);
     });
   if (!aligned) return { quoteRef: ref.quoteRef, state: 'line_mismatch', bom, rows: [] };
-  return { quoteRef: ref.quoteRef, state: 'linked', bom, rows: items.map((row, index) => toRow(ref, row, index, reviews)) };
+  return { quoteRef: ref.quoteRef, state: 'linked', bom, rows: items.map((row, index) => toRow(checked.get(String(row.id)) ?? itemOf(ref, row), row, index, reviews)) };
 }
 
 /** 견적서의 부품 블록이 가리키는 BOM 견적 — 번호가 없으면 null. 읽기에 실패해도 화면은 뜨게 null. */
@@ -155,8 +155,9 @@ export async function readSmtPartsBom(envelope: Readonly<JsonRecord>, log: Fasti
     if (quote === null || !isServiceMbId(quote.mbId)) return buildSmtPartsBom(ref, quote);
     // 관리자 품목 확인 기록 — 관리자 BOM 상세와 같은 조회(행이 바뀌면 이전 확인은 stale).
     const active = filterActiveQuoteItems(quote.items, quote.sheets);
-    const reviews = await loadBomQuoteItemReviewStates(active, active.map((row) => itemOf(ref, row)));
-    return buildSmtPartsBom(ref, quote, reviews);
+    const items = await markUncheckedCustomerPicks(quote, active.map((row) => itemOf(ref, row)));
+    const reviews = await loadBomQuoteItemReviewStates(active, items);
+    return buildSmtPartsBom(ref, quote, reviews, new Map(items.map((item) => [item.id, item])));
   } catch (err) {
     log.warn({ err, quoteRef: ref.quoteRef }, 'smartsmt: 부품 블록의 BOM 견적을 읽지 못했습니다');
     return null;

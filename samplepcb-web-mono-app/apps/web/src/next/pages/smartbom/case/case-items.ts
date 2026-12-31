@@ -16,6 +16,9 @@ import {
   bomQuoteLowerPriceAlternative,
   bomQuoteMissingQuotedPart,
   isBomQuoteAdminEditable,
+  isBomQuoteIndividualReview,
+  isBomQuoteReviewable,
+  isBomQuoteUncheckedCustomerPick,
   neededQty,
   type BomQuoteAdminAttention,
   type OfferPick,
@@ -801,17 +804,27 @@ export function useCaseItems(core: CaseCore) {
   });
 
   /**
-   * [표시된 N건 확인 완료]의 대상. 견적서의 부품을 찾지 못해 다른 부품으로 남은 줄(docs/SMARTSMT_INTEGRATION.md §34.2)은 넣지 않는다 — 고객이 본 견적과
-   * 다른 부품이라 한 줄씩 보고 확인한다(서버도 그 줄이 든 여러 줄 요청은 받지 않는다).
+   * [표시된 N건 확인 완료]의 대상. 견적서의 부품을 찾지 못한 줄(docs/SMARTSMT_INTEGRATION.md §34.2)과 고객이 고른 부품을 사람이 확인해야 하는 줄(§35)은
+   * 넣지 않는다 — 한 줄씩 보고 확인한다(서버도 그 줄이 든 여러 줄 요청은 받지 않는다).
    */
   const visiblePendingReviewIds = computed(() =>
-    visibleAdminItemViews.value.filter((view) => view.pending && bomQuoteMissingQuotedPart(view.item) === null).map((view) => view.item.id),
+    visibleAdminItemViews.value.filter((view) => view.pending && !isBomQuoteIndividualReview(view.item)).map((view) => view.item.id),
   );
   const missingQuotedPartCount = computed(
     () => adminItemViews.value.filter((view) => view.pending && bomQuoteMissingQuotedPart(view.item) !== null).length,
   );
+  /** 고객이 고른 부품을 사람이 확인해야 하는 줄 — 위의 줄이기도 하면 위에서만 센다. */
+  const uncheckedPickCount = computed(
+    () =>
+      adminItemViews.value.filter(
+        (view) => view.pending && isBomQuoteUncheckedCustomerPick(view.item) && bomQuoteMissingQuotedPart(view.item) === null,
+      ).length,
+  );
 
-  const canUpdateItemReview = computed(() => detail.value !== null && isBomQuoteAdminEditable(detail.value));
+  // SMT 의뢰의 부품 진행 건은 회신한 뒤에도 확인은 한다 — 확인이 남은 줄은 발주를 막는다(docs/SMARTSMT_INTEGRATION.md §35.2).
+  const canUpdateItemReview = computed(
+    () => detail.value !== null && isBomQuoteReviewable({ ...detail.value, smtCase: detail.value.smtParent !== null }),
+  );
 
   const adminReviewSummaryLabel = computed(() => {
     if (adminReviewPendingCount.value === 0) return '확인 완료';
@@ -956,6 +969,7 @@ export function useCaseItems(core: CaseCore) {
     visibleAdminItemViews,
     visiblePendingReviewIds,
     missingQuotedPartCount,
+    uncheckedPickCount,
     canUpdateItemReview,
     adminReviewSummaryLabel,
     adminReviewSummaryVariant,

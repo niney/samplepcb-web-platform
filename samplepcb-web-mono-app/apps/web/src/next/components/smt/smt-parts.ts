@@ -10,7 +10,7 @@ import {
   smartsmtLineNcRefs,
   smartsmtNcOverrides,
 } from '@sp/api-contract';
-import { bomQuoteMissingQuotedPart } from '@sp/utils';
+import { bomQuoteMissingQuotedPart, isBomQuoteUncheckedCustomerPick } from '@sp/utils';
 import { supplierLabel } from '@/next/components/core/parts/part-format';
 import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
 import { smtSourceNote, type SmtSourceNote } from './smt-source';
@@ -135,6 +135,17 @@ export function smtMissingQuotedPartTexts(item: BomQuoteItemType): { mine: strin
 /** 그런 줄이 확인을 기다린다는 안내 — 위의 두 화면이 같은 글을 쓴다. */
 export const smtMissingQuotedPartNotice = (count: number): string =>
   `견적서의 부품을 후보에서 찾지 못해 다른 부품으로 둔 품목이 ${String(count)}건 있습니다 — 고객이 본 견적과 다릅니다. 부품을 다시 고르거나, 지금 부품이 맞으면 한 줄씩 [확인 완료]해 주세요(일괄 확인에는 들어가지 않습니다).`;
+
+/** 고객이 고른 부품의 제조사가 BOM 에 적힌 것과 다른 줄(§35) — BOM 에 적힌 제조사. 그런 줄이 아니면 null. 진행 건의 새 화면 · 이전 화면과 SMT 상세의 부품 표가 같이 쓴다. */
+export function smtBomMakerText(item: BomQuoteItemType): string | null {
+  const maker = item.sourceRow?.inputManufacturer;
+  if (!isBomQuoteUncheckedCustomerPick(item) || !asArray(item.matchEvidence?.conflicts).includes('manufacturer_mismatch')) return null;
+  return typeof maker === 'string' && maker.trim() !== '' ? `BOM 에 적힌 제조사: ${maker.trim()}` : null;
+}
+
+/** 고객이 고른 부품을 사람이 확인해야 하는 줄(§35)의 안내 — 위의 세 화면이 같은 글을 쓴다. */
+export const smtUncheckedPickNotice = (count: number): string =>
+  `고객이 고른 부품 가운데 사람이 확인해야 하는 품목이 ${String(count)}건 있습니다 — BOM 에 적힌 제조사와 다르거나, 조건을 다 확인하지 못한 부품입니다. 고객이 「Any Vendor」를 켰다 끄면서 바뀐 것일 수 있습니다. 부품을 다시 고르거나, 맞으면 한 줄씩 [확인 완료]해 주세요(일괄 확인에는 들어가지 않습니다).`;
 
 const refsOf = (value: unknown): string[] =>
   asArray(value).flatMap((ref) => (typeof ref === 'string' && ref !== '' ? [ref] : []));

@@ -2,13 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyBaseLogger } from 'fastify';
 import type { QuoteItemRow } from './bom-quote';
 import { buildSampleEnvelope } from './smartsmt-sample';
-import { loadBomQuoteItemReviewStates } from './bom-admin-review';
+import { loadBomQuoteItemReviewStates, markUncheckedCustomerPicks } from './bom-admin-review';
 import { buildSmtPartsBom, readSmtPartsBom, readSmtPartsRef, type SmtPartsBomQuote } from './smartsmt-parts-bom';
 
 const { db } = vi.hoisted(() => ({ db: { spBomQuote: { findUnique: vi.fn() } } }));
 vi.mock('./prisma', () => ({ prisma: db }));
-vi.mock('./bom-admin-review', () => ({ loadBomQuoteItemReviewStates: vi.fn() }));
+vi.mock('./bom-admin-review', () => ({ loadBomQuoteItemReviewStates: vi.fn(), markUncheckedCustomerPicks: vi.fn() }));
 const reviewStates = vi.mocked(loadBomQuoteItemReviewStates);
+const markPicks = vi.mocked(markUncheckedCustomerPicks);
 const log = { warn: vi.fn() } as unknown as FastifyBaseLogger;
 
 // 가격 없는 행의 선정 근거 — 실견적(BOM 1740, 2026-12-03)의 것을 줄였다: 후보는 4개 찾았지만 살 수 있다고 본 것은 없다.
@@ -130,6 +131,7 @@ const refOf = (partsQuoteRef = '1740') => {
 beforeEach(() => {
   vi.clearAllMocks();
   reviewStates.mockResolvedValue(new Map());
+  markPicks.mockImplementation((_quote, items) => Promise.resolve([...items]));
 });
 
 describe('readSmtPartsRef — 부품 블록의 BOM 견적 번호', () => {
@@ -290,6 +292,18 @@ describe('readSmtPartsBom — 견적서에서 BOM 견적 찾기', () => {
     db.spBomQuote.findUnique.mockResolvedValue(bomQuote({ mbId: 'hong123' }));
     await expect(readSmtPartsBom(envelope('1740'), log)).resolves.toMatchObject({ state: 'not_service', rows: [] });
     expect(reviewStates).not.toHaveBeenCalled();
+  });
+
+  it('고객이 고른 부품을 사람이 확인해야 하는 줄(§35)은 확인할 줄로 싣는다', async () => {
+    const items = rows().map((row) => (row.rowIdx === 1 ? { ...row, matchStatus: 'manual', selectionSource: 'customer' } : row));
+    db.spBomQuote.findUnique.mockResolvedValue(bomQuote({ items }));
+    expect((await readSmtPartsBom(envelope('1740'), log))?.rows[1]).toMatchObject({ attention: { kind: 'ready' }, review: { required: false } });
+    markPicks.mockImplementation((quote, dtos) => Promise.resolve(dtos.map((dto) => (quote.id === 1740n && dto.id === '9001' ? { ...dto, customerPickUnchecked: true } : dto))));
+    const result = await readSmtPartsBom(envelope('1740'), log);
+    expect(result?.rows[1]).toMatchObject({ attention: { kind: 'technical', reasons: ['customer_pick_unverified'] }, review: { required: true, completed: false } });
+    expect(result?.rows[0]).toMatchObject({ attention: { kind: 'ready' }, review: { required: false } });
+    // 확인 기록도 같은 표시를 단 줄로 읽는다.
+    expect(reviewStates.mock.lastCall?.[1].filter((dto) => dto.customerPickUnchecked === true).map((dto) => dto.id)).toEqual(['9001']);
   });
 
   it('번호가 없으면 찾지 않고 null', async () => {

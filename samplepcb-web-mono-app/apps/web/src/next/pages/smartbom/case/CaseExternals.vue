@@ -119,6 +119,7 @@ function pickRfqRows(): void {
       :rfqs="rfqs"
       :existing-pos="pos"
       :coverage="poCoverage"
+      :hold-unreviewed="detail !== null && detail.smtParent !== null"
       @close="poCreateOpen = false"
     />
   </template>
