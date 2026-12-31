@@ -1,4 +1,4 @@
-import { computed, type Ref } from 'vue';
+import { computed, watch, type Ref } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { ApiRequestError, apiGet, apiSend } from '@sp/shared';
 import {
@@ -52,7 +52,8 @@ export function useAdminSupplierOfferRefresh(
   quoteId: Ref<string | null>,
   enabled: Ref<boolean>,
 ) {
-  return useQuery({
+  const qc = useQueryClient();
+  const query = useQuery({
     queryKey: computed(() => ['admin', 'bom-rfqs', quoteId.value, 'supplier-offers']),
     queryFn: () => apiGet(
       `${base}/${quoteId.value ?? ''}/supplier-offer-refresh`,
@@ -63,6 +64,17 @@ export function useAdminSupplierOfferRefresh(
     refetchInterval: (query) =>
       query.state.data?.data.status === 'running' ? 2_000 : false,
   });
+  // 일부 공급사 조회가 실패해도 다른 쪽 구매 조건은 바뀔 수 있다. 같은 실행의 완료 응답은 한 번만 반영한다.
+  let lastRun: string | null = null;
+  watch(() => query.data.value?.data, (data) => {
+    const id = quoteId.value;
+    if (!id || !data?.runId || data.runId === lastRun || (data.status !== 'completed' && data.status !== 'failed')) return;
+    lastRun = data.runId;
+    void qc.invalidateQueries({ queryKey: ['admin', 'bom-quotes', 'detail', id] });
+    void qc.invalidateQueries({ queryKey: ['admin', 'bom-quotes', 'candidates', id] });
+    void qc.invalidateQueries({ queryKey: ['admin', 'bom-pos', id], exact: true });
+  });
+  return query;
 }
 
 export function useStartAdminSupplierOfferRefresh() {
@@ -102,9 +114,10 @@ export function useApplyRfqSelections() {
   return useMutation({
     mutationFn: ({ quoteId, changes }: { quoteId: string; changes: AdminBomRfqSelectionBodyType[] }) =>
       apiSend('POST', `${base}/${quoteId}/rfq-selections`, { changes }, AdminBomRfqSelectionsResponse),
-    onSuccess: () => {
+    onSuccess: (_, { quoteId }) => {
       void qc.invalidateQueries({ queryKey: ['admin', 'bom-rfqs'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'bom-quotes'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'bom-pos', quoteId], exact: true });
     },
   });
 }
@@ -139,9 +152,10 @@ export function useSetBomPartnerFx() {
   return useMutation({
     mutationFn: ({ quoteId, body }: { quoteId: string; body: AdminBomPartnerFxBodyType }) =>
       apiSend('PUT', `${base}/${quoteId}/partner-fx`, body, AdminBomRfqListResponse),
-    onSuccess: () => {
+    onSuccess: (_, { quoteId }) => {
       void qc.invalidateQueries({ queryKey: ['admin', 'bom-rfqs'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'bom-quotes'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'bom-pos', quoteId], exact: true });
     },
   });
 }

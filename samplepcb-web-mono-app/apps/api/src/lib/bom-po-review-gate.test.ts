@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Prisma } from '@prisma/client';
 import type * as G5Db from './g5-db';
 import type * as SmtPartGate from './smartsmt-part-gate';
 
@@ -148,8 +149,12 @@ describe('createBomPos — 고객이 직접 올린 BOM', () => {
   });
 
   it.each([
+    { mpn: 'NEW-MPN' },
     { orderQty: 7 },
     { selectedOffer: { ...offer('digikey'), unitPriceKrw: 11 } },
+    { selectedOffer: { ...offer('digikey'), unitPriceKrw: 10.01 } }, // 반올림한 줄 금액은 같다.
+    { selectedOffer: { ...offer('digikey'), breakQty: 5 } },
+    { selectedOffer: { ...offer('digikey'), orderMultiple: 2 } },
     { selectedOffer: { ...offer('digikey'), offerKey: 'different' } },
     { selectedOffer: { ...offer('digikey'), supplierSku: 'new-sku' } },
     { selectedOffer: { ...offer('digikey'), packaging: 'reel' } },
@@ -159,12 +164,34 @@ describe('createBomPos — 고객이 직접 올린 BOM', () => {
     const versions = await preview();
     quote.items = [row(1, 'digikey', patch), UNCHECKED];
     expect(await issueWith(versions, DIGIKEY)).toEqual(['PO_PREVIEW_CHANGED', undefined]);
+    expect(db.$transaction).not.toHaveBeenCalled();
     expect(issuedTo()).toEqual([]);
+  });
+
+  it.each([
+    { rfqItemId: 102n, price: 0.01, moq: 1 },
+    { rfqItemId: 101n, price: 0.02, moq: 1 },
+    { rfqItemId: 101n, price: 0.01, moq: 2 },
+  ])('원화 표시가 같아도 회신 번호·외화 원본 단가·MOQ가 바뀌면 발행하지 않는다 (%#)', async (changed) => {
+    const selectReply = (rfqItemId: bigint, price: number, moq: number): void => {
+      db.spBomRfqItem.findMany.mockResolvedValue([{ id: rfqItemId, moq, rfq: { partnerId: DIGIKEY, currency: 'USD' } }]);
+      quote.items = [row(1, 'partner', {
+        selectionSource: 'partner', selectedRfqItemId: rfqItemId, selectedCandidateKey: null,
+        selectedOffer: { ...offer('partner'), offerKey: null, sourcePrice: { currency: 'USD', unitPrice: price, rate: 1000 } },
+      })];
+    };
+    selectReply(101n, 0.01, 1);
+    const versions = await preview();
+    selectReply(changed.rfqItemId, changed.price, changed.moq);
+    expect((await preview())[String(DIGIKEY)]).not.toBe(versions[String(DIGIKEY)]);
+    expect(await issueWith(versions, DIGIKEY)).toEqual(['PO_PREVIEW_CHANGED', undefined]);
+    expect(db.$transaction).not.toHaveBeenCalled();
   });
 
   it('버전 누락이나 다른 구매처의 버전은 거절한다. 고르지 않은 구매처의 변경은 허용한다', async () => {
     const versions = await preview();
-    expect(await issueWith({}, UNIKEY)).toEqual(['PO_PREVIEW_CHANGED', undefined]);
+    expect(await issueWith({}, UNIKEY)).toEqual(['PO_PREVIEW_REQUIRED', undefined]);
+    expect(await issueWith({ [String(DIGIKEY)]: versions[String(DIGIKEY)] ?? '' }, UNIKEY)).toEqual(['PO_PREVIEW_CHANGED', undefined]);
     expect(await issueWith({ [String(UNIKEY)]: versions[String(DIGIKEY)] ?? '' }, UNIKEY)).toEqual(['PO_PREVIEW_CHANGED', undefined]);
     quote.items = [row(1, 'digikey'), UNCHECKED];
     expect(await issueWith(versions, DIGIKEY)).toBe('ok');
@@ -189,5 +216,22 @@ describe('createBomPos — 고객이 직접 올린 BOM', () => {
     });
     expect(await issueWith(versions, DIGIKEY)).toEqual(['ALREADY_ISSUED', undefined]);
     expect(issuedTo()).toEqual([]);
+  });
+
+  it.each(['P2024', 'P2028', 'P2010'])('발행 대기 시간 초과(%s)는 자동 재시도하지 않는다', async (code) => {
+    db.$transaction.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError('timeout', {
+      code, clientVersion: 'test', meta: { code: '1205' },
+    }));
+    expect(await issue(DIGIKEY)).toEqual(['PO_ISSUE_TIMEOUT', undefined]);
+    expect(db.$transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { maxWait: 10_000, timeout: 60_000 });
+    expect(issuedTo()).toEqual([]);
+  });
+
+  it('다른 DB 오류를 잠금 대기로 처리하지 않는다', async () => {
+    const error = new Prisma.PrismaClientKnownRequestError('SQL error', {
+      code: 'P2010', clientVersion: 'test', meta: { code: '1064' },
+    });
+    db.$transaction.mockRejectedValueOnce(error);
+    await expect(issue(DIGIKEY)).rejects.toBe(error);
   });
 });

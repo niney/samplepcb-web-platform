@@ -201,7 +201,7 @@ function moveTable(direction: -1 | 1): void {
       <button
         type="button"
         class="ml-auto rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-40"
-        :disabled="!canIssue"
+        :disabled="!canIssue || busy"
         :title="canIssue ? '' : issueDisabledReason"
         @click="emit('create')"
       >

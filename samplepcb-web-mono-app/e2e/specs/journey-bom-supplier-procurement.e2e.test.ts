@@ -437,7 +437,8 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 7호 — 외부공급사 수동 �
     const quoteId = BigInt(seeded.quoteId);
     const at = `/api/admin/bom-quotes/${seeded.quoteId}/pos`;
     const oldClient = await api(A, 'POST', at, { partnerIds: [num(supplier.id)] });
-    expect([oldClient.status, oldClient.json.error]).toEqual([409, 'PO_PREVIEW_CHANGED']);
+    expect([oldClient.status, oldClient.json.error]).toEqual([409, 'PO_PREVIEW_REQUIRED']);
+    expect(oldClient.json.message).toContain('페이지를 새로 고쳐 주세요');
     const row = await db.spBomQuoteItem.findFirstOrThrow({ where: { quoteId, rowIdx: 1 } }) as { id: bigint; orderQty: number };
     const page = adminView.page;
     await page.goto(`${BASE_URL}/app/admin/${prefix}smartbom/cases/${seeded.quoteId}`);
@@ -462,6 +463,52 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 7호 — 외부공급사 수동 �
       expect(await db.spBomPo.count({ where: { quoteId } })).toBe(0);
     } finally {
       await db.spBomQuoteItem.update({ where: { id: row.id }, data: { orderQty: row.orderQty } });
+    }
+  });
+
+  test.each(['legacy/', ''])('G02c. 최신 목록을 못 읽으면 이전 발주 창을 열지 않고 재시도한다 (%s)', async (prefix) => {
+    if (seeded === null || odId === null) throw new Error('G02의 입금 완료 견적이 필요합니다.');
+    const page = adminView.page;
+    const at = `/api/admin/bom-quotes/${seeded.quoteId}/pos`;
+    const initial = page.waitForResponse((res) => res.url().endsWith(at) && res.ok());
+    await page.goto(`${BASE_URL}/app/admin/${prefix}smartbom/cases/${seeded.quoteId}`);
+    await initial;
+    const open = page.getByRole('button', { name: '발주서 생성', exact: true });
+    const dialog = page.getByRole('dialog').filter({ hasText: '발주서 생성' });
+    const url = `**${at}`;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let reads = 0;
+    let attempts = 0;
+    await page.route(url, async (route) => {
+      if (route.request().method() === 'POST') {
+        attempts++;
+        return route.fulfill({ status: 503, json: { error: 'PO_ISSUE_TIMEOUT', message: '발행 여부를 먼저 확인해 주세요.' } });
+      }
+      reads++;
+      if (reads !== 1) return route.continue();
+      await held;
+      await route.fulfill({ status: 503, json: { error: 'UNAVAILABLE', message: '조회 실패' } });
+    });
+    try {
+      await open.click();
+      await expect.poll(() => reads).toBe(1);
+      expect(await open.isDisabled()).toBe(true);
+      expect(await dialog.count()).toBe(0);
+      release();
+      await page.getByText(/최신 발주 목록을 확인하지 못했습니다/).waitFor();
+      expect(await dialog.count()).toBe(0);
+      await open.click();
+      await dialog.waitFor();
+      expect(reads).toBe(2);
+      const submit = dialog.getByRole('button', { name: /발주서 발행/ });
+      await submit.click();
+      await dialog.getByText('발행 여부를 먼저 확인해 주세요.').waitFor();
+      expect(await submit.isDisabled()).toBe(true);
+      expect([reads, attempts]).toEqual([3, 1]);
+    } finally {
+      release();
+      await page.unroute(url);
     }
   });
 

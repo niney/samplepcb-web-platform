@@ -84,6 +84,7 @@ export function useBomPoDraft(props: BomPoDraftProps, close: () => void) {
       });
       close();
     } catch (e) {
+      if (e instanceof ApiRequestError && e.payload?.error === 'PO_ISSUE_TIMEOUT') selected.value.clear();
       error.value = e instanceof ApiRequestError ? e.message : '발주서 생성에 실패했습니다.';
     }
   }

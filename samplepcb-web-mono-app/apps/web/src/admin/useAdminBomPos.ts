@@ -1,4 +1,4 @@
-import { computed, type Ref } from 'vue';
+import { computed, ref, watch, type Ref } from 'vue';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { ApiRequestError, apiGet, apiGetBlob, apiSend, apiSendBlob, apiSendForm } from '@sp/shared';
 import { useListOrigin, withOrigin } from '@/next/lib/admin-origin';
@@ -41,6 +41,37 @@ export function useAdminBomPos(quoteId: Ref<string | null>) {
     enabled: computed(() => quoteId.value !== null),
     retry: false,
   });
+}
+
+/** 두 관리자 화면에서 최신 미리보기를 읽은 뒤에만 구매처를 기본 선택한다. */
+export function useBomPoOpener(quoteId: Ref<string | null>, poQuery: Pick<ReturnType<typeof useAdminBomPos>, 'refetch'>) {
+  const poCreateOpen = ref(false);
+  const poOpening = ref(false);
+  const poError = ref('');
+  let generation = 0;
+
+  watch(quoteId, () => {
+    // 조회 도중 다른 진행 건으로 이동했다가 돌아온 경우에도 이전 응답을 무시한다.
+    generation++;
+    poCreateOpen.value = false;
+    poOpening.value = false;
+    poError.value = '';
+  }, { flush: 'sync' });
+
+  async function openPoCreate(): Promise<void> {
+    if (quoteId.value === null || poOpening.value || poCreateOpen.value) return;
+    const current = generation;
+    poOpening.value = true;
+    poError.value = '';
+    // 재조회에 실패해도 직전 데이터가 남아 있을 수 있다.
+    const result = await poQuery.refetch({ throwOnError: true }).catch(() => null);
+    if (current !== generation) return;
+    poOpening.value = false;
+    if (result?.isSuccess && result.fetchStatus === 'idle') poCreateOpen.value = true;
+    else poError.value = '최신 발주 목록을 확인하지 못했습니다. 발주서 생성을 다시 눌러 주세요.';
+  }
+
+  return { poCreateOpen, poOpening, poError, openPoCreate };
 }
 
 const invalidate = (qc: ReturnType<typeof useQueryClient>): void => {
@@ -161,7 +192,8 @@ export function useCreateBomPos() {
     mutationFn: ({ quoteId, body }: { quoteId: string; body: AdminBomPoCreateBodyType }) =>
       apiSend('POST', `${base}/${quoteId}/pos`, body, AdminBomPoCreateResponse),
     onError: async (error, { quoteId }) => {
-      if (!(error instanceof ApiRequestError) || error.status !== 409) return;
+      if (!(error instanceof ApiRequestError)) return;
+      if (error.status !== 409 && error.payload?.error !== 'PO_ISSUE_TIMEOUT') return;
       // 창을 연 사이 구매처·회신·확인 상태가 달라질 수 있다. 이 건만 다시 읽고 발행은 자동 재시도하지 않는다.
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['admin', 'bom-quotes', 'detail', quoteId], exact: true }),

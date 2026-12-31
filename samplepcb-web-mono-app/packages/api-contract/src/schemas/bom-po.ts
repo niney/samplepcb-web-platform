@@ -849,7 +849,7 @@ export type AdminBomPoListResponseType = z.infer<typeof AdminBomPoListResponse>;
 // (클라 계산 불신 — server-single-truth).
 export const AdminBomPoCreateBody = z.object({
   partnerIds: z.array(z.number().int().positive()).min(1).max(50).refine((ids) => new Set(ids).size === ids.length),
-  /** 구매처 ID → 발주 창에 표시된 버전. 옛 화면이 생략하면 서버가 409로 새 미리보기를 요구한다. */
+  /** 구매처 ID → 발주 창에 표시된 버전. 옛 화면이 생략하면 409 PO_PREVIEW_REQUIRED로 페이지 갱신을 안내한다. */
   draftVersions: z.record(z.string().regex(/^[1-9]\d*$/), BomPoDraftVersion).default({}),
   memo: z.string().trim().max(2000).nullish(), // 전 발주서 공통 메모(협력사 노출)
 });

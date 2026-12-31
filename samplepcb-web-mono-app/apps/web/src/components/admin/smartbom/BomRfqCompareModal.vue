@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { useQueryClient } from '@tanstack/vue-query';
 import {
   ADMIN_BOM_LIVE_SUPPLIERS,
   type AdminBomLiveSupplierType,
@@ -46,7 +45,6 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>();
 
 const quotedRfqs = computed(() => props.rfqs.filter((r) => r.status === 'quoted'));
-const queryClient = useQueryClient();
 const quoteIdRef = computed(() => props.quoteId);
 const fxEditor = useBomPartnerFxEditor(quoteIdRef, quotedRfqs);
 const refreshPolling = ref(false);
@@ -63,24 +61,6 @@ const refreshData = computed(
 );
 const refreshRunning = computed(
   () => startSupplierRefresh.isPending.value || refreshData.value?.status === 'running',
-);
-const invalidatedRefreshRunId = ref<string | null>(null);
-watch(
-  () => [refreshData.value?.runId ?? null, refreshData.value?.status ?? 'idle'] as const,
-  ([runId, status]) => {
-    if (
-      runId === null
-      || runId === invalidatedRefreshRunId.value
-      || (status !== 'completed' && status !== 'failed')
-    ) return;
-    invalidatedRefreshRunId.value = runId;
-    void queryClient.invalidateQueries({
-      queryKey: ['admin', 'bom-quotes', 'detail', props.quoteId],
-    });
-    void queryClient.invalidateQueries({
-      queryKey: ['admin', 'bom-quotes', 'candidates', props.quoteId],
-    });
-  },
 );
 const supplierOfferIndex = computed(() => {
   const best = new Map<string, AdminBomSupplierComparisonOfferType>();

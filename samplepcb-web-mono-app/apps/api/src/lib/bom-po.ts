@@ -866,7 +866,9 @@ export type CreatePosResult =
         | 'ORDER_CLOSED'
         | 'NOT_PAID'
         | 'NO_ELIGIBLE_ROWS'
+        | 'PO_PREVIEW_REQUIRED'
         | 'PO_PREVIEW_CHANGED'
+        | 'PO_ISSUE_TIMEOUT'
         | 'CONFIRM_PENDING'
         // SMT 부품 — 담당자 확인이 남은 품목이 든 구매처가 있다(detail = 구매처와 품목).
         | 'ITEM_REVIEW_PENDING'
@@ -924,6 +926,8 @@ export const createBomPos = async (
   if (orderInfo === null || !isBomOrderLinePaid(orderInfo.rowCtStatus)) {
     return { ok: false, error: 'NOT_PAID' };
   }
+  // 배포 전 화면은 구매처를 다시 선택해도 미리보기 버전을 보낼 수 없다.
+  if (Object.keys(draftVersions).length === 0) return { ok: false, error: 'PO_PREVIEW_REQUIRED' };
 
   const groups = await collectPoDraftGroups(quoteId);
   const wanted = partnerIds.map((id) => BigInt(id));
@@ -1124,6 +1128,13 @@ export const createBomPos = async (
       }
     }
     return null;
+  }, { maxWait: 10_000, timeout: 60_000 }).catch((error: unknown) => {
+    // 연결 대기, 트랜잭션 만료, MariaDB 행 잠금 대기 시간 초과. 불확실한 발행을 자동으로 재시도하지 않는다.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && (
+      error.code === 'P2024' || error.code === 'P2028'
+      || (error.code === 'P2010' && String(error.meta?.code) === '1205')
+    )) return 'PO_ISSUE_TIMEOUT' as const;
+    throw error;
   });
   return conflict === null ? { ok: true, partners } : { ok: false, error: conflict };
 };

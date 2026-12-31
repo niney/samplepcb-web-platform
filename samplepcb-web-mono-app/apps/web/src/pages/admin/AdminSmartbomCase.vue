@@ -59,7 +59,7 @@ import {
   useCheckExternalPo,
   useCloseBomPo,
   useConfirmSupplierBomPo,
-  useCreateBomPos,
+  useBomPoOpener,
   useDeleteBomPo,
   useExecuteExternalPo,
 } from '../../admin/useAdminBomPos';
@@ -894,15 +894,13 @@ async function confirmPartRemove(): Promise<void> {
 }
 
 // ── 발주(D18) — 결제 확인 후 발행, all-or-nothing ───────────────────────────
-const poCreateOpen = ref(false);
-const poError = ref('');
+const { poCreateOpen, poOpening, poError, openPoCreate } = useBomPoOpener(detailId, poQuery);
 // 선적 관리(D21) — 대상 발주서를 모달로
 const shipmentPo = ref<AdminBomPoViewType | null>(null);
 const shortageRecoveryTarget = ref<{
   po: AdminBomPoViewType;
   item: BomPoItemViewType;
 } | null>(null);
-const createPos = useCreateBomPos();
 const deletePo = useDeleteBomPo();
 const closePo = useCloseBomPo();
 const confirmSupplierPo = useConfirmSupplierBomPo();
@@ -910,7 +908,7 @@ const executeExternal = useExecuteExternalPo();
 const checkExternal = useCheckExternalPo();
 const poBusy = computed(
   () =>
-    createPos.isPending.value ||
+    poOpening.value ||
     deletePo.isPending.value ||
     closePo.isPending.value ||
     confirmSupplierPo.isPending.value ||
@@ -2241,7 +2239,7 @@ async function downloadOriginal(): Promise<void> {
         :issue-disabled-reason="issueDisabledReason"
         :busy="poBusy"
         :checking-po-id="checkingPoId"
-        @create="poCreateOpen = true; poError = '';"
+        @create="openPoCreate"
         @remove="removePo"
         @confirm-supplier="confirmSupplierPurchase"
         @close="closePoRow"

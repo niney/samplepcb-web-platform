@@ -212,7 +212,7 @@ function moveTable(direction: -1 | 1): void {
       <StatusChip v-if="openShortageCount > 0" variant="danger" class="ml-2 align-middle">대체발주 대기 {{ openShortageCount }}</StatusChip>
     </template>
     <template v-if="!shipEntry" #actions>
-      <Button variant="adm-primary" size="adm-xs" :disabled="!canIssue" :title="canIssue ? '' : issueDisabledReason" @click="emit('create')">
+      <Button variant="adm-primary" size="adm-xs" :disabled="!canIssue || busy" :title="canIssue ? '' : issueDisabledReason" @click="emit('create')">
         <img :src="icPlusWhite" alt="" width="14" height="14">
         발주서 생성
       </Button>

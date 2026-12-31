@@ -6,7 +6,7 @@ import {
   useCheckExternalPo,
   useCloseBomPo,
   useConfirmSupplierBomPo,
-  useCreateBomPos,
+  useBomPoOpener,
   useDeleteBomPo,
   useExecuteExternalPo,
 } from '@/admin/useAdminBomPos';
@@ -22,11 +22,9 @@ const PO_TERMINAL_LINE_STATUSES = new Set(['완료', '취소', '반품', '품절
 export function useCasePo(core: CaseCore) {
   const { detailId, detail, pos } = core;
 
-  const poCreateOpen = ref(false);
-  const poError = ref('');
+  const { poCreateOpen, poOpening, poError, openPoCreate } = useBomPoOpener(detailId, core.poQuery);
   const shipmentPo = ref<AdminBomPoViewType | null>(null);
   const shortageRecoveryTarget = ref<{ po: AdminBomPoViewType; item: BomPoItemViewType } | null>(null);
-  const createPos = useCreateBomPos();
   const deletePo = useDeleteBomPo();
   const closePo = useCloseBomPo();
   const confirmSupplierPo = useConfirmSupplierBomPo();
@@ -34,7 +32,7 @@ export function useCasePo(core: CaseCore) {
   const checkExternal = useCheckExternalPo();
   const poBusy = computed(
     () =>
-      createPos.isPending.value ||
+      poOpening.value ||
       deletePo.isPending.value ||
       closePo.isPending.value ||
       confirmSupplierPo.isPending.value ||
@@ -48,11 +46,6 @@ export function useCasePo(core: CaseCore) {
   const shipmentPoView = computed(
     () => pos.value.find((entry) => entry.poId === shipmentPo.value?.poId) ?? shipmentPo.value,
   );
-
-  function openPoCreate(): void {
-    poCreateOpen.value = true;
-    poError.value = '';
-  }
 
   // 외부 실행 재시도(실패 PO)·다시 담기(Mouser ok PO — 같은 CartKey 전체 교체, D41)
   async function retryExternalPo(po: AdminBomPoViewType): Promise<void> {
