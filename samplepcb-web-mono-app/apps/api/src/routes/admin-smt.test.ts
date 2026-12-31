@@ -1687,6 +1687,11 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
       expect((await call('PUT', '/smt/quotes/70/review', { body: { ...body, blockAmounts: { SHIPPING: 0, PCB: 0 }, confirm: true } })).statusCode).toBe(200);
       expect(saved()).toMatchObject({ status: 'draft' });
       expect(db.spSmtReview.upsert).toHaveBeenCalledTimes(2);
+      // 받은 것과 똑같은 금액은 정한 것이 아니다. PCB 진행 건에서 확정한 금액이면 받은 것과 같아도 된다.
+      const same = { ...body, blockAmounts: { SHIPPING: 0, PCB: 87000 }, confirm: true };
+      expect((await call('PUT', '/smt/quotes/70/review', { body: same })).json<{ error: string }>().error).toBe('STENCIL_TWICE');
+      trackPrices.mockResolvedValue([track('pcb', 87000), mask]);
+      expect((await call('PUT', '/smt/quotes/70/review', { body: same })).statusCode).toBe(200);
     });
 
     it('지난 견적에는 트랙을 끼우지 않는다 — 파트는 의뢰의 지금 견적에 이어져 있다', async () => {

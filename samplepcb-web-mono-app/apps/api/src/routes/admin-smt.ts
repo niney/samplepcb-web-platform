@@ -942,6 +942,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       // 메탈마스크 줄(STN-01)도 같다(§19). 다만 확정된 값이 있을 때만이다 — 없으면 화면이 보낸 값 · SmartSMT 금액으로 보낼 수 있다.
       const isCurrentQuote = smtCurrentQuoteOf(quote.order, await smtShopLinkOf(quote.order)).quoteRowId === quote.id;
       const trackPrices = isCurrentQuote ? await loadSmtTrackPrices(quote.order.id) : [];
+      const trackAmounts = smtTrackAmountsOf(trackPrices);
       // 이 견적에 없는 줄 · 사지 않는 블록 · 없는 부품 줄의 값은 버린다(화면이 옛 견적의 값을 들고 있었을 때).
       const { input, edits } = applySmartsmtTrackAmounts(
         received,
@@ -950,7 +951,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
           blockAmounts: request.body.blockAmounts,
           partLines: request.body.partLines,
         }),
-        smtTrackAmountsOf(trackPrices),
+        trackAmounts,
         smtTrackLineAmountsOf(trackPrices),
       );
       const totals = computeSmartsmtSheet(input, edits);
@@ -974,7 +975,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
         if (stale.length > 0) return reply.status(409).send({ error: 'SMT_CASE_STALE', message: smtStaleText(stale) });
       }
       // 제작 규격이 STENCIL 인 의뢰 — 메탈마스크 값이 PCB 금액과 메탈마스크 줄에 두 번 들어갔으면 확정하지 않는다(§34.3).
-      const twice = request.body.confirm ? smartsmtStencilTwice(envelope, { input, edits }) : null;
+      const twice = request.body.confirm ? smartsmtStencilTwice(envelope, { input, edits }, trackAmounts) : null;
       if (twice !== null) return reply.status(409).send({ error: 'STENCIL_TWICE', message: smartsmtStencilTwiceText(twice) });
       if (request.body.confirm && !totals.complete) {
         // 트랙이 아직 값을 정하지 않은 블록은 어디서 정하는지 알린다.

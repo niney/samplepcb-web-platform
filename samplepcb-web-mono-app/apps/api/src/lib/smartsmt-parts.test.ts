@@ -745,8 +745,35 @@ describe('이행 파트 만들기', () => {
       expect(await createSmtPart(7n, 'parts', 'admin', log)).toMatchObject({ ok: true });
       expect(madeRows().map((row) => row.mpn)).toEqual(Array.from({ length: 7 }, () => 'NOW'));
       expect(madeQuote()).toMatchObject({ itemsTotal: 4200 });
-      expect(madeQuote().adminMemo).toContain('7줄(C0 · C1 · C2 · C3 · C4 외 2줄)은 견적서의 부품을 후보에서 찾지 못해 원본대로입니다');
+      expect(madeQuote().adminMemo).toContain('7줄(C0 · C1 · C2 · C3 · C4 외 2줄)은 견적서의 부품을 후보에서 찾지 못해 원본대로입니다 — 그 줄을 확인해야 회신을 확정할 수 있습니다');
       expect(madeQuote().adminMemo).not.toContain('되돌렸습니다');
+      // 담당자가 그 줄을 확인해야 확정되게 견적서의 부품을 줄에 남긴다(@sp/utils bomQuoteMissingQuotedPart).
+      expect(madeRows().map((row) => row.sourceRow)).toEqual(Array.from({ length: 7 }, (_, index) => ({ referenceDesignators: [`C${String(index)}`], quotedPart: QUOTED })));
+    });
+
+    // 견적서의 주문 수량은 견적서의 부품을 최소 수량으로 올린 값이다 — 최소 5,000개짜리의 수량으로 다른 부품을 5,000개 사면 안 된다.
+    it('찾지 못한 줄은 견적서의 주문 수량을 쓰지 않고 필요한 수에서 다시 센다 — 부품이 같은 줄은 견적서의 수량 그대로다', async () => {
+      const same = { mpn: 'QUOTED', manufacturerName: 'Samsung', selectedOffer: priced(1), lineTotalKrw: new Prisma.Decimal(6) };
+      received(
+        [line(0, 'R1', { qty: 5000 }), line(1, 'R2', { qty: 5000 }), line(2, 'R3', { qty: 5000 }), line(3, 'R4', { refs: ['R4', 'R5'], nc_refs: ['R5'], qty: 5000 })],
+        // 원본은 견적 뒤에 10세트로 바뀌었다(주문 수량 10) — 첫 줄은 최소 1개, 둘째 줄은 최소 50개인 다른 부품이고, 넷째 줄은 두 자리 중 하나가 미실장이다.
+        [item(0, 'R1', { orderQty: 10 }), item(1, 'R2', { orderQty: 50, selectedOffer: { ...priced(2, 'unikeyic'), moq: 50 }, lineTotalKrw: new Prisma.Decimal(100) }), item(2, 'R3', same),
+          item(3, 'R4', { bomQty: 2, orderQty: 20, sourceRow: { referenceDesignators: ['R4', 'R5'] } })],
+      );
+      expect(await createSmtPart(7n, 'parts', 'admin', log)).toMatchObject({ ok: true });
+      expect(madeRows().map((row) => [row.mpn, row.orderQty, Number(row.lineTotalKrw)])).toEqual([['NOW', 6, 600], ['NOW', 50, 100], ['QUOTED', 5000, 5000], ['NOW', 6, 600]]);
+      expect(madeRows().map((row) => 'quotedPart' in (row.sourceRow as object))).toEqual([true, true, false, true]);
+    });
+
+    it('담당자가 SMT 상세에서 원본의 부품을 바꾼 줄(§12.18)은 되돌리지 않는다 — 담당자가 정한 것이라 다시 묻지도 않는다', async () => {
+      received(
+        [line(0, 'R1', { qty: 5000 }), line(1, 'R2'), line(2, 'R3')],
+        [item(0, 'R1', { selectionSource: 'admin' }), item(1, 'R2', { selectionSource: 'partner' }), item(2, 'R3', { selectionSource: 'customer' })],
+      );
+      expect(await createSmtPart(7n, 'parts', 'admin', log)).toMatchObject({ ok: true });
+      expect(wantedOf()).toEqual([[2, QUOTED]]);
+      expect(madeRows().map((row) => [row.mpn, row.orderQty, 'quotedPart' in (row.sourceRow as object)])).toEqual([['NOW', 6, false], ['NOW', 6, false], ['NOW', 6, true]]);
+      expect(madeQuote().adminMemo).toContain('1줄(R3)은 견적서의 부품을 후보에서 찾지 못해');
     });
 
     it('부품 줄이 다른 세트 수로 계산돼 온 견적은 원본이 맞다 — SmartSMT 가 새 수량으로 다시 고른 것이다(§29)', async () => {
@@ -1316,6 +1343,33 @@ describe('새 견적에서 부품만 바뀌었다(§34)', () => {
     db.spSmtPart.updateMany.mockClear();
     expect(await keepSmtParts(7n, seen, 'admin', log)).toMatchObject({ ok: true });
     expect(db.spSmtPart.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('견적서의 부품을 찾지 못했다는 표시 — 새 견적에도 그 부품이 그대로이고 진행 건이 아직 다른 부품일 때만 남는다(§34.2)', async () => {
+    const pickOf = (line: typeof U15) => ({ mpn: line.mpn, manufacturer: line.manufacturer, supplier: line.supplier, supplierSku: line.supplier_sku });
+    const rowOf = (line: typeof U15) => ({ rowIdx: 0, mpn: line.mpn, manufacturerName: line.manufacturer, selectedOffer: { supplier: line.supplier, supplierSku: line.supplier_sku } });
+    const marked = (mine: typeof U15, quotedPart: ReturnType<typeof pickOf>): void => {
+      tx.spBomQuoteItem.update.mockClear();
+      repicked([VCC]);
+      db.spBomQuoteItem.findMany.mockResolvedValue([rowOf(mine)]);
+      tx.spBomQuoteItem.findMany.mockResolvedValue([{ id: 11n, ...rowOf(mine), sourceRow: { componentId: 'a', quotedPart } }]);
+    };
+    const DROPPED = [[{ where: { id: 11n }, data: { sourceRow: { componentId: 'a' } } }]];
+    // 새 견적에도 그 부품(VCC)이 적혀 있고 진행 건은 아직 TI 다 — 담당자가 확인할 때까지 남는다.
+    marked(U15, pickOf(VCC));
+    expect(await keepSmtParts(7n, await seenNow(), 'admin', log)).toMatchObject({ ok: true });
+    expect(tx.spBomQuoteItem.update).not.toHaveBeenCalled();
+    // 새 견적의 부품이 또 바뀌었다 — 담당자가 바뀐 줄을 보고 지금 부품을 유지하기로 했다.
+    marked(U15, { ...pickOf(VCC), supplierSku: 'GONE' });
+    expect(await keepSmtParts(7n, await seenNow(), 'admin', log)).toMatchObject({ ok: true });
+    expect(tx.spBomQuoteItem.update.mock.calls).toEqual(DROPPED);
+    // 새 견적의 부품이 진행 건의 것과 같아졌다 — 묻지 않고 잇는다.
+    marked(VCC, { ...pickOf(VCC), supplierSku: 'GONE' });
+    await syncSmtParts(7n, log);
+    expect(tx.spBomQuoteItem.update.mock.calls).toEqual(DROPPED);
+    marked(VCC, pickOf(VCC));
+    await syncSmtParts(7n, log);
+    expect(tx.spBomQuoteItem.update.mock.calls).toEqual(DROPPED);
   });
 
   it('[지금 부품 유지] — 줄 자체가 달라졌으면 안 된다. 화면에서 본 것이 지금 것이 아니면 멈춘다', async () => {

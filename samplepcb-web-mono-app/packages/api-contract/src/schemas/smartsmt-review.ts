@@ -946,12 +946,19 @@ export function smartsmtBoardKind(envelope: unknown): 'standard' | 'advance' | '
 
 /**
  * 순수 — 메탈마스크 값이 두 번 들어간 견적인가(§34.3). 제작 규격이 STENCIL 이면 SmartSMT 는 메탈마스크 값을 PCB 금액으로 보내고 메탈마스크 줄은 0원으로
- * 보낸다. PCB 금액을 **받은 그대로 둔 채** 메탈마스크 줄에도 금액이 들어가면(진행 건의 공급가 · 직접 넣은 값) 같은 것을 두 번 받는다 — 두 금액을 준다.
- * PCB 금액을 담당자가 정했으면(직접 넣었거나 PCB 진행 건의 확정가) 정말 둘 다 만드는 의뢰로 본다. sheet 는 트랙의 값을 끼운 뒤의 것이다(applySmartsmtTrackAmounts).
+ * 보낸다. PCB 금액이 **받은 그대로인 채** 메탈마스크 줄에도 금액이 들어가면(진행 건의 공급가 · 직접 넣은 값) 같은 것을 두 번 받는다 — 두 금액을 준다.
+ * 다른 금액을 직접 넣었거나 PCB 진행 건이 금액을 정하면(tracked 에 PCB 가 있다) 정말 둘 다 만드는 의뢰로 본다. **받은 것과 똑같은 금액을 직접 넣은 것은 정한 것이
+ * 아니다** — 확정가가 받은 금액과 같은 PCB 진행 건과는 금액만으로 갈리지 않아 tracked 를 따로 받는다. sheet 는 트랙의 값을 끼운 뒤의 것이다
+ * (applySmartsmtTrackAmounts).
  */
-export function smartsmtStencilTwice(envelope: unknown, { input, edits }: { input: SmartsmtSheetInput; edits: SmartsmtSheetEdits }): { pcb: number; stencil: number } | null {
-  if (smartsmtBoardKind(envelope) !== 'stencil' || edits.blockAmounts.PCB !== undefined) return null;
+export function smartsmtStencilTwice(
+  envelope: unknown,
+  { input, edits }: { input: SmartsmtSheetInput; edits: SmartsmtSheetEdits },
+  tracked: SmartsmtTrackAmounts,
+): { pcb: number; stencil: number } | null {
+  if (smartsmtBoardKind(envelope) !== 'stencil' || 'PCB' in tracked) return null;
   const pcb = input.blocks.find((block) => block.block === 'PCB' && block.included)?.amount ?? 0;
+  if ((edits.blockAmounts.PCB ?? pcb) !== pcb) return null;
   const received = input.lines.find((line) => line.code === SMARTSMT_STENCIL_LINE)?.amount;
   const stencil = edits.lineAmounts[SMARTSMT_STENCIL_LINE] ?? 0;
   return received === 0 && pcb > 0 && stencil > 0 ? { pcb, stencil } : null;
@@ -960,7 +967,7 @@ export function smartsmtStencilTwice(envelope: unknown, { input, edits }: { inpu
 /** 그 안내 — 서버(409)와 화면이 같은 글을 쓴다. */
 export const smartsmtStencilTwiceText = ({ pcb, stencil }: { pcb: number; stencil: number }): string => {
   const won = (value: number): string => `${value.toLocaleString('ko-KR')}원`;
-  return `메탈마스크 금액이 두 번 들어갑니다 — 제작 규격이 STENCIL 인 의뢰라 SmartSMT 가 메탈마스크 값 ${won(pcb)}을 PCB 금액으로 보냈는데, 메탈마스크 줄에도 ${won(stencil)}이 들어 있습니다. PCB 금액을 정해 주세요(PCB 를 만들지 않으면 0원)`;
+  return `메탈마스크 금액이 두 번 들어갑니다 — 제작 규격이 STENCIL 인 의뢰라 SmartSMT 가 메탈마스크 값 ${won(pcb)}을 PCB 금액으로 보냈는데, 메탈마스크 줄에도 ${won(stencil)}이 들어 있습니다. PCB 를 만들지 않으면 PCB 금액을 0원으로 넣고, PCB 도 만들면 PCB 진행 건에서 가격을 확정해 주세요`;
 };
 
 /** 반영본에서 고친 PCB 사양 칸 → 고객이 보낸 값(오지 않은 칸이면 null). 고친 것이 없거나 받은 견적서면 빈 객체. */

@@ -999,7 +999,7 @@ describe.skipIf(!RUN || !JOURNEY)(
         partnerAView,
         '/app/partner/bom/shipments/done',
         'C07-domestic-shipment-received',
-        ['완료된 발송', `발송 #${String(shipmentAId)}`],
+        ['선적 완료 내역', `선적 #${String(shipmentAId)}`],
       );
     }, 180_000);
 
@@ -1154,7 +1154,7 @@ describe.skipIf(!RUN || !JOURNEY)(
         partnerBView,
         '/app/partner/bom/shipments/done',
         'C09-international-shipment-done',
-        ['완료된 발송', `발송 #${String(shipmentBId)}`],
+        ['선적 완료 내역', `선적 #${String(shipmentBId)}`],
       );
 
       const orderRows: { odStatus: string; odMisu: bigint | number }[] =

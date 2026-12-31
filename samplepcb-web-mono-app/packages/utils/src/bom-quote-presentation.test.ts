@@ -4,6 +4,7 @@ import {
   bomQuoteAdminAttention,
   bomQuoteItemMatchGroup,
   bomQuoteLowerPriceAlternative,
+  bomQuoteMissingQuotedPart,
   hasBomQuotePurchasableOffer,
   isBomQuoteAdminEditable,
   isBomQuoteAlternativePendingReview,
@@ -498,6 +499,44 @@ describe('BOM 견적 화면 표시 집계', () => {
       expect(isBomQuoteBulkVendorChoicePending(bulk(risky))).toBe(true);
       expect(isBomQuoteBulkVendorChoicePending(bulk(risky, { selectionSource: 'admin' }))).toBe(false);
       expect(bomQuoteAdminAttention(bulk(risky, { sourceRow: {} }))).toMatchObject({ kind: 'ready', reviewRequired: false });
+    });
+  });
+
+  // docs/SMARTSMT_INTEGRATION.md §34.2 — 견적서의 부품을 후보에서 찾지 못해 원본의 부품으로 남은 줄.
+  describe('SMT 견적서의 부품을 찾지 못한 줄', () => {
+    const quotedPart = { mpn: 'TLV75718PDBVR', manufacturer: 'TI', supplier: 'digikey', supplierSku: '497-6934-1-ND' };
+    const left = (overrides: Partial<BomQuoteItemType> = {}) => item({
+      matchStatus: 'manual',
+      selectionSource: 'customer',
+      lineTotalKrw: 2985,
+      selectedCandidateKey: 'chosen',
+      selectedOffer: { supplier: 'unikeyic' } as BomQuoteItemType['selectedOffer'],
+      sourceRow: { quotedPart },
+      ...overrides,
+    });
+
+    it.each(['customer', 'auto', 'catalog', 'none'] as const)('%s 로 남은 줄은 담당자가 확인해야 하고 까닭을 맨 앞에 보인다', (selectionSource) => {
+      const row = left({ selectionSource, matchStatus: selectionSource === 'auto' ? 'auto' : 'manual' });
+      expect(bomQuoteMissingQuotedPart(row)).toEqual(quotedPart);
+      expect(bomQuoteAdminAttention(row)).toMatchObject({ kind: 'technical', reviewRequired: true });
+      expect(bomQuoteAdminAttention(row).reasons[0]).toBe('quoted_part_missing');
+    });
+
+    it('더 급한 상태는 그대로 두고 까닭만 앞에 더한다', () => {
+      expect(bomQuoteAdminAttention(left({ matchStatus: 'none', selectionSource: 'none', selectedOffer: null, lineTotalKrw: null }))).toMatchObject({
+        kind: 'blocking', reviewRequired: true, reasons: ['quoted_part_missing', 'unmatched', 'uncosted'],
+      });
+      expect(bomQuoteAdminAttention(left({ lineTotalKrw: null }))).toMatchObject({ kind: 'technical', reasons: ['quoted_part_missing', 'uncosted'] });
+    });
+
+    it('담당자가 직접 고르거나 협력사 회신을 고르면 끝난다. 사지 않는 줄 · 표시가 없는 줄은 묻지 않는다', () => {
+      for (const over of [{ selectionSource: 'admin' as const }, { selectionSource: 'partner' as const }, { sourceRow: {} }, { sourceRow: null }, { sourceRow: { quotedPart: null } }]) {
+        expect(bomQuoteMissingQuotedPart(left(over)), JSON.stringify(over)).toBeNull();
+        expect(bomQuoteAdminAttention(left(over)), JSON.stringify(over)).toMatchObject({ kind: 'ready', reviewRequired: false });
+      }
+      expect(bomQuoteMissingQuotedPart(left({ included: false }))).toBeNull();
+      expect(bomQuoteAdminAttention(left({ included: false }))).toEqual({ kind: 'excluded', reasons: [], reviewRequired: false });
+      expect(bomQuoteMissingQuotedPart(left({ sourceRow: { quotedPart: { mpn: 'X' } } }))).toEqual({ mpn: 'X', manufacturer: '', supplier: '', supplierSku: '' });
     });
   });
 

@@ -4,6 +4,7 @@ import {
   smtBomSetMismatch,
   smtCloneRowState,
   smtCloneSourceRow,
+  smtQuotedPartMark,
   smtEnvelopeLineEdits,
   smtEnvelopePartLines,
   smtPerSetQty,
@@ -144,6 +145,20 @@ describe('「Any Vendor」로 바꾼 줄의 표시', () => {
     expect(smtCloneSourceRow(marked, lines.get(0))).toBe(marked);
     expect(smtCloneSourceRow(marked, lines.get(4))).toEqual(source);
     expect(smtCloneSourceRow(marked, undefined)).toBe(marked);
+  });
+
+  it('견적서의 부품을 찾지 못한 줄에는 그 부품을 남기고, 주지 않으면 뗀다 — 바꿀 것이 없으면 그대로다(§34.2)', () => {
+    const quotedPart = { mpn: 'Q-1', manufacturer: 'TI', supplier: 'digikey', supplierSku: 'S-1' };
+    const left = smtCloneSourceRow(source, lines.get(4), quotedPart);
+    expect(left).toEqual({ ...source, quotedPart });
+    expect(smtQuotedPartMark(left)).toEqual(quotedPart);
+    expect(smtCloneSourceRow(source, lines.get(0), quotedPart)).toEqual({ ...source, anyVendorAgreed: true, quotedPart });
+    // 같은 부품이면 대소문자가 달라도 그대로 두고, 다른 부품이면 바꾼다. 동의 표시만 달라져도 부품 표시는 남는다.
+    expect(smtCloneSourceRow(left, lines.get(4), { ...quotedPart, manufacturer: 'ti' })).toBe(left);
+    expect(smtCloneSourceRow(left, lines.get(4), { ...quotedPart, supplierSku: 'S-2' })).toEqual({ ...source, quotedPart: { ...quotedPart, supplierSku: 'S-2' } });
+    expect(smtCloneSourceRow(left, lines.get(0), quotedPart)).toEqual({ ...source, anyVendorAgreed: true, quotedPart });
+    expect(smtCloneSourceRow(left, lines.get(4))).toEqual(source);
+    expect([smtQuotedPartMark(source), smtQuotedPartMark(null)]).toEqual([null, null]);
   });
 });
 

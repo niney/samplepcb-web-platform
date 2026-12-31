@@ -11,7 +11,7 @@ import { smtDateTime } from './smt-format';
 import type { SmtFulfillment } from './smt-fulfillment';
 import type { SmtOrderGroupKey } from './smt-order-items';
 import { smtRefsHeadline } from './smt-nc';
-import { smtOldPartsBadge, smtOldPartsText, smtPickedPartText } from './smt-parts';
+import { smtOldPartsBadge, smtOldPartsText, smtPickChangeTexts } from './smt-parts';
 import { smtEventTitle } from './smt-production';
 
 // 「주요 내용」 묶음의 진행 줄 — 그 묶음의 일이 지금 어디까지 왔고 다음에 무엇을 하는가(docs/SMARTSMT_INTEGRATION.md §18).
@@ -32,7 +32,10 @@ const historyOpen = ref(false);
 const SHOWN_CHANGES = 5;
 const changedParts = computed(() => row.value?.part.changedParts ?? null);
 const allChangesOpen = ref(false);
-const shownChanges = computed(() => (allChangesOpen.value ? changedParts.value : changedParts.value?.slice(0, SHOWN_CHANGES)) ?? []);
+const shownChanges = computed(() => {
+  const lines = (allChangesOpen.value ? changedParts.value : changedParts.value?.slice(0, SHOWN_CHANGES)) ?? [];
+  return lines.map(({ refs, mine, quoted }) => ({ refs, ...smtPickChangeTexts(mine, quoted) }));
+});
 </script>
 
 <template>
@@ -143,9 +146,9 @@ const shownChanges = computed(() => (allChangesOpen.value ? changedParts.value :
       <ul v-if="shownChanges.length > 0" class="flex flex-col gap-0.5">
         <li v-for="(line, index) in shownChanges" :key="index" class="flex flex-wrap items-center gap-x-2" data-testid="smt-changed-part">
           <span class="min-w-16 font-medium" :title="line.refs.join(', ')">{{ smtRefsHeadline(line.refs, 2) }}</span>
-          <span class="text-muted-foreground">{{ smtPickedPartText(line.mine) }}</span>
+          <span class="text-muted-foreground">{{ line.mine }}</span>
           <ArrowRightIcon class="text-muted-foreground size-3" />
-          <span>{{ smtPickedPartText(line.quoted) }}</span>
+          <span>{{ line.quoted }}</span>
         </li>
       </ul>
       <Button v-if="changedParts.length > SHOWN_CHANGES" variant="link" size="xs" class="w-fit" :aria-expanded="allChangesOpen" @click="allChangesOpen = !allChangesOpen">

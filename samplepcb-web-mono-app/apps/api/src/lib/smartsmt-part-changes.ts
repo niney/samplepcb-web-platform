@@ -11,7 +11,7 @@ import { isSamePickText, isSameSmtPick, smtEnvelopeLineEdits, smtEnvelopePartLin
 //     수량을 정하는 것 — 세트 수 · 고객이 고친 한 세트 수량 · 미실장 자리 수 — 을 늘 견주고, 주문 수량은 부품이 그대로인 줄에서만 견준다.
 //   · 고른 부품 — 품명 · 품번 · 제조사 · 판매처 · 판매처 번호. 이것만 다르면 담당자가 고른다: 다시 만들기(새 견적의 부품) · 지금 부품 유지.
 //     12-30 까지는 품명만 견주었다 — 품번은 같고 제조사 · 판매처만 바꾼 고객의 새 선택이 진행 건에 들어오지 않고, 확정할 때 옛 부품으로 되돌아갔다.
-//   · 「Any Vendor」 동의만 바뀐 것은 다른 것이 아니다 — 진행 건의 표시만 맞춘다(lib/smartsmt-parts.ts syncAgreedMarks).
+//   · 「Any Vendor」 동의만 바뀐 것은 다른 것이 아니다 — 진행 건의 표시만 맞춘다(lib/smartsmt-parts.ts syncRowMarks).
 // 단가 · 재고 · 금액은 보지 않는다 — 흔들리는 값이다.
 //
 // PCB · BOM 트랙의 Case 상세(lib/smartsmt-part-gate.ts)도 부른다 — 그쪽으로 되돌아가는 의존을 만들지 않게 prisma 와 순수 함수만 쓴다.

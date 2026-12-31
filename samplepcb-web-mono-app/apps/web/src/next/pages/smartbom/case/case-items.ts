@@ -14,6 +14,7 @@ import type {
 import {
   bomQuoteAdminAttention,
   bomQuoteLowerPriceAlternative,
+  bomQuoteMissingQuotedPart,
   isBomQuoteAdminEditable,
   neededQty,
   type BomQuoteAdminAttention,
@@ -799,8 +800,15 @@ export function useCaseItems(core: CaseCore) {
     });
   });
 
+  /**
+   * [표시된 N건 확인 완료]의 대상. 견적서의 부품을 찾지 못해 다른 부품으로 남은 줄(docs/SMARTSMT_INTEGRATION.md §34.2)은 넣지 않는다 — 고객이 본 견적과
+   * 다른 부품이라 한 줄씩 보고 확인한다(서버도 그 줄이 든 여러 줄 요청은 받지 않는다).
+   */
   const visiblePendingReviewIds = computed(() =>
-    visibleAdminItemViews.value.filter((view) => view.pending).map((view) => view.item.id),
+    visibleAdminItemViews.value.filter((view) => view.pending && bomQuoteMissingQuotedPart(view.item) === null).map((view) => view.item.id),
+  );
+  const missingQuotedPartCount = computed(
+    () => adminItemViews.value.filter((view) => view.pending && bomQuoteMissingQuotedPart(view.item) !== null).length,
   );
 
   const canUpdateItemReview = computed(() => detail.value !== null && isBomQuoteAdminEditable(detail.value));
@@ -947,6 +955,7 @@ export function useCaseItems(core: CaseCore) {
     adminReviewPendingCount,
     visibleAdminItemViews,
     visiblePendingReviewIds,
+    missingQuotedPartCount,
     canUpdateItemReview,
     adminReviewSummaryLabel,
     adminReviewSummaryVariant,

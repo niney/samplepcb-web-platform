@@ -83,7 +83,7 @@ import {
   bomQuoteItemReviewFingerprint,
   loadBomQuoteItemReviewStates,
 } from '../lib/bom-admin-review';
-import { isBomQuoteAdminEditable } from '@sp/utils';
+import { bomQuoteMissingQuotedPart, isBomQuoteAdminEditable } from '@sp/utils';
 import { isServiceMbId } from '../lib/service-actor';
 import { SMT_BOM_OWNER_MB_ID, loadSmtParentCtIds, loadSmtSetMismatch, loadSmtTags } from '../lib/smartsmt-part-gate';
 import { unconfirmSmtQuoteOfPart } from '../lib/smartsmt-pricing';
@@ -485,6 +485,13 @@ export const adminBomQuoteRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
     const rowsToRecord = request.body.completed
       ? targetRows.filter((row) => states.get(String(row.id))?.required === true)
       : targetRows;
+    // 견적서의 부품을 찾지 못해 다른 부품으로 남은 줄(docs/SMARTSMT_INTEGRATION.md §34.2)은 한 줄씩만 확인을 받는다 — 여러 줄을 한꺼번에 확인하면 읽지 않고 지나간다.
+    if (request.body.completed && requestedIds.size > 1 && itemDtos.some((item) => bomQuoteMissingQuotedPart(item) !== null)) {
+      return reply.status(409).send({
+        error: 'INDIVIDUAL_REVIEW_REQUIRED',
+        message: '견적서의 부품을 찾지 못한 품목이 있습니다 — 그 품목은 한 줄씩 확인해 주세요.',
+      });
+    }
     if (rowsToRecord.length > 0) {
       const versionAdvanced = await prisma.$transaction(async (tx) => {
         // 품목 변경·다른 관리자의 확인·고객 회신과 같은 quote 버전으로 직렬화한다.

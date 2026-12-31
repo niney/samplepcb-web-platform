@@ -1,4 +1,5 @@
 import type {
+  AdminSmtPickedPartType,
   BomQuoteCandidateOfferType,
   BomQuoteItemType,
   BomQuoteLowerPriceAlternativeType,
@@ -30,6 +31,7 @@ export type BomQuoteAdminAttentionReason =
   | 'replacement_pending'
   | 'replacement_withheld'
   | 'bulk_vendor_choice'
+  | 'quoted_part_missing'
   | 'confirmation_required'
   | 'engine_review'
   | 'lifecycle_attention'
@@ -262,6 +264,19 @@ export function isBomQuoteBulkVendorChoicePending(item: BomQuoteItemType): boole
     || (conflicts.length > 0 && evidence.selectionApplicationState !== 'automatic_selected');
 }
 
+/**
+ * SMT 의뢰의 부품 진행 건에서 **견적서의 부품을 후보에서 찾지 못해 다른 부품으로 남은 줄**인가(docs/SMARTSMT_INTEGRATION.md §34.2) — 견적서의 부품을 준다.
+ * 고객이 본 견적과 다른 부품이라 matchStatus=manual 이어도 담당자가 확인해야 하고, 여러 줄을 한꺼번에 확인할 때 섞이지 않게 한 줄씩만 확인한다.
+ * 담당자가 직접 고르거나 협력사 회신을 고르면 끝난다.
+ */
+export function bomQuoteMissingQuotedPart(
+  item: Pick<BomQuoteItemType, 'included' | 'selectionSource' | 'sourceRow'>,
+): AdminSmtPickedPartType | null {
+  const part = item.sourceRow?.quotedPart as Partial<AdminSmtPickedPartType> | null | undefined;
+  if (!part || !item.included || item.selectionSource === 'admin' || item.selectionSource === 'partner') return null;
+  return { mpn: part.mpn ?? '', manufacturer: part.manufacturer ?? '', supplier: part.supplier ?? '', supplierSku: part.supplierSku ?? '' };
+}
+
 /** 지금 고른 것이 엔진의 추천 그대로일 때만, 그보다 훨씬 싼 후보가 있다는 알림을 준다. 사람이 고른 줄에는 다시 알리지 않는다. */
 export function bomQuoteLowerPriceAlternative(
   item: Pick<BomQuoteItemType, 'matchStatus' | 'matchEvidence' | 'selectedCandidateKey' | 'recommendedCandidateKey'>,
@@ -354,6 +369,8 @@ export function bomQuoteAdminAttention(item: BomQuoteItemType): BomQuoteAdminAtt
   if (item.catalogInquiry) reasons.push('catalog_inquiry');
   // 알림일 뿐이라 아래의 확인 대상 판정에는 쓰지 않는다. 화면은 앞의 두 사유만 보이므로 맨 앞에 둔다.
   if (bomQuoteLowerPriceAlternative(item) !== null) reasons.unshift('lower_price_available');
+  const quotedPartMissing = bomQuoteMissingQuotedPart(item) !== null;
+  if (quotedPartMissing) reasons.unshift('quoted_part_missing');
 
   if (item.quantityState === 'missing' || group === 'unmatched') {
     return { kind: 'blocking', reasons, reviewRequired: true };
@@ -367,6 +384,7 @@ export function bomQuoteAdminAttention(item: BomQuoteItemType): BomQuoteAdminAtt
   if (
     group === 'review'
     || bulkVendorChoicePending
+    || quotedPartMissing
     || (evidence?.selectionMode === 'review' && !technicalDecisionAccepted)
     || lifecycleNeedsAdminAttention(item)
     || unresolvedRequirementEvidence

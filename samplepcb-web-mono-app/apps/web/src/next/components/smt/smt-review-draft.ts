@@ -237,7 +237,7 @@ export function useSmtReviewDraft(source: SmtReviewDraftSource) {
   });
   /** 메탈마스크 값이 PCB 금액과 메탈마스크 줄에 두 번 들어 있다(§34.3) — 확정을 막는 까닭(서버와 같은 판정). */
   const stencilTwiceText = computed(() => {
-    const twice = locked.value ? null : smartsmtStencilTwice(envelope.value, applied.value);
+    const twice = locked.value ? null : smartsmtStencilTwice(envelope.value, applied.value, trackAmounts.value);
     return twice === null ? '' : smartsmtStencilTwiceText(twice);
   });
   /**

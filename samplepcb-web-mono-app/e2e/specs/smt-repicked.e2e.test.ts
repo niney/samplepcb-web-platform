@@ -13,6 +13,7 @@
 //   ⑧ 줄의 수량(주문 수량)이 그대로여도 고객이 한 세트 수량을 고쳤으면 다시 만들어야 한다 — 원래 수량으로 되돌려 적은 것은 다르지 않다
 //   ⑨ 제작 규격 STENCIL — 받은 PCB 금액을 그대로 둔 채 메탈마스크 공급가까지 들어가면 확정하지 못한다. PCB 금액을 정하면 된다
 //   ⑩ 진행 건 없는 PCB — 주문된 뒤 담당자가 입고를 적는다. 적으면 할 일에서 빠지고 생산이 사유 없이 열린다
+//   ⑪ 견적서의 부품을 후보에서 찾지 못한 줄 — 일괄 확인에 들어가지 않고, 그 줄을 확인해야 BOM 을 확정한다. 상품번호만 바뀐 줄은 번호를 보인다
 //
 // 실행: cd e2e && PORTAL_E2E=1 NODE_OPTIONS=--use-system-ca npx vitest run smt-repicked
 // 사전: API(3333) · 웹(5173) · 파일서버 · apps/api/.env 의 SMARTSMT_SHARED_SECRET · 협력1 조직 · e2e 고객 계정
@@ -379,9 +380,13 @@ describe.skipIf(!RUN)('새 견적에서 부품만 바뀌었다', () => {
     await quoteMaskByPartner(boards, { supply: 80_000 });
     const refused = await saveSmtReview(boards, true);
     expect([refused.status, (refused.json as { error: string }).error]).toEqual([409, 'STENCIL_TWICE']);
+    // 받은 것과 똑같은 금액을 직접 넣은 것은 정한 것이 아니다.
+    const received = Number(/메탈마스크 값 ([\d,]+)원을/.exec((refused.json as { message: string }).message)?.[1]?.replaceAll(',', ''));
+    const same = await saveSmtReview(boards, true, { blockAmounts: { PCB: received } });
+    expect([received > 0, same.status, (same.json as { error: string }).error]).toEqual([true, 409, 'STENCIL_TWICE']);
 
     await openQuote(boards);
-    expect(await textOf('smt-panel-stencil-board')).toMatch(/^메탈마스크 금액이 두 번 들어갑니다 — .* PCB 금액으로 보냈는데, 메탈마스크 줄에도 80,000원이 들어 있습니다\. PCB 금액을 정해 주세요\(PCB 를 만들지 않으면 0원\)\.$/);
+    expect(await textOf('smt-panel-stencil-board')).toMatch(/^메탈마스크 금액이 두 번 들어갑니다 — .* PCB 금액으로 보냈는데, 메탈마스크 줄에도 80,000원이 들어 있습니다\. PCB 를 만들지 않으면 PCB 금액을 0원으로 넣고, PCB 도 만들면 PCB 진행 건에서 가격을 확정해 주세요\.$/);
     expect(await session.page.getByTestId('smt-panel-confirm').getAttribute('title')).toContain('메탈마스크 금액이 두 번 들어갑니다');
     expect(await session.page.getByTestId('smt-panel-confirm').isDisabled()).toBe(true);
     await snap(session.page, 'smt-stencil-twice');
@@ -441,6 +446,65 @@ describe.skipIf(!RUN)('새 견적에서 부품만 바뀌었다', () => {
     expect(await smtAssembly(boards)).toMatchObject({ waiting: [], waitingSupplied: [], materialsReady: true, arrived: 3, materialTotal: 3 });
     // 생산 — 사유로 넘길 것이 없다. 남은 것은 작업지시서 확인이다.
     expect((await moveSmtAssembly(boards, 'kitting')).json).toMatchObject({ error: 'CHECK_INCOMPLETE' });
+    expect(session.pageErrors).toEqual([]);
+  });
+
+  test('⑪ 견적서의 부품을 찾지 못한 줄 — 일괄 확인에 들어가지 않고, 그 줄을 확인해야 BOM 을 확정한다. 상품번호만 바뀐 줄은 번호를 보인다', async () => {
+    const { page } = session;
+    // 고객이 견적을 요청한 뒤 원본을 또 바꿨다 — 견적서의 첫 줄(UTC)은 후보에 있고 둘째 줄(TI)은 없다. 손대지 않은 진행 건이라 말없이 다시 만든다.
+    await pickInSource([VCC, VCC]);
+    await receiveSmtQuote(journey, quoted([UTC, TI]));
+    const id = journey.cloneId ?? 0n;
+    expect((await caseRows(id)).makers).toEqual(['UTC', 'VCC']);
+    // 다른 까닭으로 확인할 줄도 하나 있다(금액 없음).
+    const first = (await prisma.spBomQuoteItem.findFirst({ where: { quoteId: id, rowIdx: 0 }, select: { id: true } })) as { id: bigint };
+    await prisma.spBomQuoteItem.update({ where: { id: first.id }, data: { lineTotalKrw: null } });
+    const at = `/api/admin/bom-quotes/${String(id)}`;
+    expect((await api(journey.A(), 'PATCH', at, { status: 'reviewing' })).status).toBe(200);
+    const complete = () => api(journey.A(), 'POST', `${at}/complete`, { confirmedTotal: 20_000, sendEmail: false });
+    const detail = async () =>
+      (await api(journey.A(), 'GET', at)).json.data as { updatedAt: string; items: { id: string; adminReview: { required: boolean; completed: boolean } }[] };
+
+    await gotoApp(page, `/admin/smartbom/cases/${String(id)}?_t=${String(Date.now())}`);
+    await page.getByTestId('bom-quoted-part-missing').waitFor();
+    expect(await textOf('bom-quoted-part-missing')).toContain('견적서의 부품을 후보에서 찾지 못해 다른 부품으로 둔 품목이 1건 있습니다');
+    expect(await textOf('bom-item-quoted-part')).toBe(`견적서: TI ${MPNS[1]} · DigiKey 지금: VCC ${MPNS[1]} · UniKeyIC`);
+    await snap(page, 'smt-quoted-part-missing');
+
+    const before = await detail();
+    expect(before.items.map((item) => item.adminReview.required)).toEqual([true, true]);
+    const both = await api(journey.A(), 'PUT', `${at}/item-reviews`, { itemIds: before.items.map((item) => item.id), completed: true, expectedQuoteUpdatedAt: before.updatedAt });
+    expect([both.status, (both.json as { error: string }).error]).toEqual([409, 'INDIVIDUAL_REVIEW_REQUIRED']);
+    await page.getByRole('button', { name: '표시된 1건 확인 완료' }).click();
+    await page.getByRole('button', { name: /표시된 \d+건 확인 완료/ }).waitFor({ state: 'detached' });
+    expect((await detail()).items.map((item) => item.adminReview.completed)).toEqual([true, false]);
+    const early = await complete();
+    expect([early.status, (early.json as { error: string }).error]).toEqual([409, 'BOM_ITEM_REVIEW_REQUIRED']);
+    // 이전 화면도 같다 — 그 줄만 남으면 일괄 확인 단추가 없고, 견적서의 부품과 지금 부품을 보인다.
+    await gotoApp(page, `/admin/legacy/smartbom/cases/${String(id)}?_t=${String(Date.now())}`);
+    await page.getByTestId('bom-quoted-part-missing').waitFor();
+    expect(await textOf('bom-quoted-part-missing')).toContain('다른 부품으로 둔 품목이 1건 있습니다');
+    expect(await textOf('bom-item-quoted-part')).toBe(`견적서: TI ${MPNS[1]} · DigiKey 지금: VCC ${MPNS[1]} · UniKeyIC`);
+    expect(await page.getByRole('button', { name: /표시된 \d+건 확인 완료/ }).count()).toBe(0);
+    expect(await page.getByRole('button', { name: '확인 완료', exact: true }).count()).toBe(1);
+    await snap(page, 'smt-quoted-part-missing-old');
+    await gotoApp(page, `/admin/smartbom/cases/${String(id)}?_t=${String(Date.now())}`);
+    await page.getByTestId('bom-quoted-part-missing').waitFor();
+    await page.getByRole('button', { name: '확인 완료', exact: true }).click();
+    await page.getByTestId('bom-quoted-part-missing').waitFor({ state: 'detached' });
+    expect((await complete()).status).toBe(200);
+
+    // 고객이 둘째 줄을 같은 판매처의 다른 상품번호(포장 단위)로 바꿨다. 유지하면 담당자가 정한 것이라 「찾지 못한 부품」 표시도 떨어진다.
+    await receiveSmtQuote(journey, quoted([UTC, { ...VCC, sku: 'VCC-2' }]));
+    expect([await stale(), journey.cloneId]).toEqual([true, id]);
+    await openQuote();
+    expect(await textOf('smt-changed-parts')).toContain(`R1 VCC ${MPNS[1]} · UniKeyIC VCC-1 VCC ${MPNS[1]} · UniKeyIC VCC-2`);
+    await snap(page, 'smt-changed-sku');
+    await page.getByTestId('smt-part-keep').click();
+    await dialog().getByRole('button', { name: '지금 부품 유지' }).click();
+    await page.getByTestId('smt-part-stale').waitFor({ state: 'detached' });
+    const kept = (await prisma.spBomQuoteItem.findFirst({ where: { quoteId: id, rowIdx: 1 }, select: { sourceRow: true } })) as { sourceRow: Record<string, unknown> };
+    expect('quotedPart' in kept.sourceRow).toBe(false);
     expect(session.pageErrors).toEqual([]);
   });
 });

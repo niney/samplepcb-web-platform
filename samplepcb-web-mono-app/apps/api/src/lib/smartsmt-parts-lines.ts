@@ -137,15 +137,29 @@ export function smtPerSetQty(row: Pick<SmtCloneRowInput, 'id' | 'bomQty' | 'sour
   return edits.qtyOverrides.get(String(row.id)) ?? (ncCount > 0 && refs.length === row.bomQty ? Math.max(0, row.bomQty - ncCount) : row.bomQty);
 }
 
+/** 행에 남긴 견적서의 부품(§34.2) — 후보에서 찾지 못해 다른 부품으로 남은 줄에만 있다. */
+export const smtQuotedPartMark = (sourceRow: unknown): AdminSmtPickedPartType | null => {
+  const part = asRecord(asRecord(sourceRow).quotedPart);
+  return Object.keys(part).length === 0
+    ? null
+    : { mpn: textOf(part.mpn), manufacturer: textOf(part.manufacturer), supplier: textOf(part.supplier), supplierSku: textOf(part.supplierSku) };
+};
+
 /**
- * 순수 — 복제한 행의 원본 줄 정보. 「Any Vendor」로 바꾼 줄이면 표시를 남긴다: 고객이 줄마다 보고 고른 것이 아니라서, 대체품이거나
- * 조건이 다 확인되지 않은 부품은 담당자 확인 대상으로 남는다(@sp/utils isBomQuoteBulkVendorChoicePending). 새 견적에서 동의를 거뒀으면 표시를
- * 뗀다(§34). 바꿀 것이 없으면 받은 것을 그대로 준다.
+ * 순수 — 진행 건의 행에 남기는 원본 줄 정보. 담당자가 확인할 까닭을 표시로 남긴다. 바꿀 것이 없으면 받은 것을 그대로 준다.
+ *  · anyVendorAgreed — 고객이 「Any Vendor」로 바꾼 줄. 줄마다 보고 고른 것이 아니라서, 대체품이거나 조건이 다 확인되지 않은 부품은 담당자 확인 대상으로 남는다
+ *    (@sp/utils isBomQuoteBulkVendorChoicePending). 새 견적에서 동의를 거뒀으면 뗀다(§34).
+ *  · quotedPart — 견적서의 부품을 후보에서 찾지 못한 줄(@sp/utils bomQuoteMissingQuotedPart). 주지 않으면 뗀다.
  */
-export function smtCloneSourceRow(sourceRow: unknown, line: SmtEnvelopePartLine | undefined): unknown {
+export function smtCloneSourceRow(sourceRow: unknown, line: SmtEnvelopePartLine | undefined, quotedPart: AdminSmtPickedPartType | null = null): unknown {
   const row = asRecord(sourceRow);
-  if (line === undefined || line.anyVendorAgreed === (row.anyVendorAgreed === true)) return sourceRow;
-  return line.anyVendorAgreed ? { ...row, anyVendorAgreed: true } : Object.fromEntries(Object.entries(row).filter(([key]) => key !== 'anyVendorAgreed'));
+  const wasAgreed = row.anyVendorAgreed === true;
+  const isAgreed = line === undefined ? wasAgreed : line.anyVendorAgreed;
+  const marked = smtQuotedPartMark(sourceRow);
+  const isSameMark = marked === null || quotedPart === null ? marked === quotedPart : isSameSmtPick(marked, quotedPart);
+  if (isAgreed === wasAgreed && isSameMark) return sourceRow;
+  const rest = Object.fromEntries(Object.entries(row).filter(([key]) => key !== 'anyVendorAgreed' && key !== 'quotedPart'));
+  return { ...rest, ...(isAgreed ? { anyVendorAgreed: true } : {}), ...(quotedPart === null ? {} : { quotedPart }) };
 }
 
 /**

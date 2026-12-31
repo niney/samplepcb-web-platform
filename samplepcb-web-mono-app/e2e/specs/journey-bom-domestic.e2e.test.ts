@@ -941,7 +941,7 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 1호 — 다양한 BOM → 국내 
       partnerView,
       '/app/partner/bom/shipments/done',
       'B12-partner-shipment-done',
-      ['완료된 발송', `발송 #${String(shipmentId)}`],
+      ['선적 완료 내역', `선적 #${String(shipmentId)}`],
     );
     const expectedMailKinds = [
       'bom_rfq_request',

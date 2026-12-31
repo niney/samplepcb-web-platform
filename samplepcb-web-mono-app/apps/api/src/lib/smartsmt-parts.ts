@@ -14,6 +14,7 @@ import type {
   AdminSmtChangedPartType,
   AdminSmtPartSeenType,
   AdminSmtPartType,
+  AdminSmtPickedPartType,
   SmtPartBlockReason,
   SmtPartKeepError,
   SmtPartKind,
@@ -39,7 +40,9 @@ import {
   smtCloneSourceRow,
   smtEnvelopeLineEdits,
   smtEnvelopePartLines,
+  smtPerSetQty,
   smtPickOfRow,
+  smtQuotedPartMark,
   type SmtEnvelopePartLine,
 } from './smartsmt-parts-lines';
 import { draftSmtReview } from './smartsmt-pricing';
@@ -762,29 +765,43 @@ const lineNamesOf = (lines: readonly QuoteItemRow[]): string => {
   return `${names.slice(0, 5).join(' · ')}${names.length > 5 ? ` 외 ${String(names.length - 5)}줄` : ''}`;
 };
 
+interface QuoteAlignment {
+  rows: readonly QuoteItemRow[];
+  /** 견적서의 부품으로 되돌린 줄. */
+  restored: readonly QuoteItemRow[];
+  /** 견적서의 부품(part)을 후보에서 찾지 못해 원본의 부품으로 남은 줄. */
+  missed: readonly { row: QuoteItemRow; part: AdminSmtPickedPartType }[];
+  /** 부품이 견적서와 다른 채로 남은 줄의 행 번호 — 찾지 못한 줄과 담당자가 원본에서 바꾼 줄. */
+  otherParts: ReadonlySet<number>;
+}
+
 /**
  * 원본의 행을 받은 견적서의 부품으로 맞춘다(§34.2). 원본 BOM 은 고객이 견적을 요청한 뒤에도 바꿀 수 있고, 다시 요청하지 않은 변경은 우리가 받은 것이
  * 아니다(12-31 실측: 받고 14분 뒤 C7 이 바뀐 의뢰에서 [다시 만들기]를 누르면 그 변경까지 들어왔다). 견적서와 다른 줄은 그 줄의 후보에서 견적서의 부품을
- * 찾아 되돌린다. 찾지 못한 줄은 원본대로 두고 알린다. 사지 않는 줄(고객 제공 · 미실장 · 빼 둔 줄)과 부품 칸이 없던 옛 견적서는 견주지 않는다. 구매 조건
+ * 찾아 되돌린다. 찾지 못한 줄은 원본의 부품으로 두되 담당자가 그 줄을 확인해야 확정된다(missed). **담당자가 SMT 상세에서 원본의 부품을 바꾼 줄**(§12.18)은
+ * 담당자가 정한 것이라 되돌리지 않는다. 사지 않는 줄(고객 제공 · 미실장 · 빼 둔 줄)과 부품 칸이 없던 옛 견적서는 견주지 않는다. 구매 조건
  * 없이 온 줄은 고르지 않은 것이라, 원본에도 구매 조건이 없으면 같다 — 품번 칸의 글은 보지 않는다(12-31 실측: 견적마다 십여 줄이 빈 품번으로 온다).
  */
 async function alignToQuote(
   original: Parameters<typeof selectQuotedParts>[0],
   rows: readonly QuoteItemRow[],
   lines: ReadonlyMap<number, SmtEnvelopePartLine>,
-): Promise<{ rows: QuoteItemRow[]; restored: QuoteItemRow[]; missed: QuoteItemRow[] }> {
-  const wanted = rows.flatMap((row) => {
+): Promise<QuoteAlignment> {
+  const differs = rows.flatMap((row) => {
     const line = lines.get(row.rowIdx);
     const part = line?.pick ?? null;
     if (!row.included || part === null || line?.supply === 'CUSTOMER' || line?.mount === 'NC' || line?.qty === 0) return [];
     const mine = smtPickOfRow(row);
     return (part.supplier === '' ? mine.supplier === '' : isSameSmtPick(mine, part)) ? [] : [{ row, part }];
   });
-  const picked = await selectQuotedParts(original, wanted);
+  const isStaffPick = ({ row }: { row: QuoteItemRow }): boolean => row.selectionSource === 'admin' || row.selectionSource === 'partner';
+  const picked = await selectQuotedParts(original, differs.filter((entry) => !isStaffPick(entry)));
+  const left = differs.filter(({ row }) => !picked.has(row.id));
   return {
     rows: rows.map((row) => picked.get(row.id) ?? row),
-    restored: wanted.flatMap(({ row }) => (picked.has(row.id) ? [row] : [])),
-    missed: wanted.flatMap(({ row }) => (picked.has(row.id) ? [] : [row])),
+    restored: differs.flatMap(({ row }) => (picked.has(row.id) ? [row] : [])),
+    missed: left.filter((entry) => !isStaffPick(entry)),
+    otherParts: new Set(left.map(({ row }) => row.rowIdx)),
   };
 }
 
@@ -808,12 +825,21 @@ async function cloneBomPart(order: PartsOrder, source: PartSource, log: FastifyB
   // 고른 시트의 줄(과 수동 줄)만 옮긴다. 부품은 견적서의 것으로 맞춘다 — 부품 줄이 다른 세트 수로 계산돼 온 견적만 예외다: SmartSMT 가 새 수량으로 다시
   // 고른 원본이 맞다(§29 · §31.3).
   const sourceRows = filterActiveQuoteItems(original.items, original.sheets);
-  const { rows, restored, missed } = isMismatched ? { rows: sourceRows, restored: [], missed: [] } : await alignToQuote(original, sourceRows, lines);
+  const { rows, restored, missed, otherParts }: QuoteAlignment = isMismatched
+    ? { rows: sourceRows, restored: [], missed: [], otherParts: new Set() }
+    : await alignToQuote(original, sourceRows, lines);
+  const missedParts = new Map(missed.map(({ row, part }) => [row.rowIdx, part]));
+  // 견적서의 주문 수량은 **견적서의 부품**을 최소 수량 · 배수로 올린 값이다 — 다른 부품으로 남은 줄은 필요한 수에서 다시 센다(최소 5,000개짜리 부품의 수량으로
+  // 다른 부품을 5,000개 사지 않게).
+  const lineOf = (row: QuoteItemRow): SmtEnvelopePartLine | undefined => {
+    const line = lines.get(row.rowIdx);
+    return line === undefined || sets === null || !otherParts.has(row.rowIdx) ? line : { ...line, qty: neededQty(smtPerSetQty(row, line, edits), sets, 0) };
+  };
   // 견적서의 부품 줄로 행을 맞춘다(§25) — 고객 제공 · NC 는 사지 않고, 주문 수량은 견적서가 고객에게 낸 수량이다.
   const states = rows.map((row) =>
     smtCloneRowState(
       { ...row, lineTotalKrw: decimalOrNull(row.lineTotalKrw) },
-      lines.get(row.rowIdx),
+      lineOf(row),
       edits,
       usdKrwRate,
       resizeTo,
@@ -857,7 +883,7 @@ async function cloneBomPart(order: PartsOrder, source: PartSource, log: FastifyB
         adminMemo: `${provenance(order, 'parts')} 원본 BOM 견적 #${String(original.id)}(SmartSMT 가 만든 초안)의 복제본 — 줄 · 후보 · 분석을 옮겼습니다.${
           restored.length === 0 ? '' : ` 견적을 받은 뒤 원본에서 바뀐 ${String(restored.length)}줄(${lineNamesOf(restored)})은 견적서의 부품으로 되돌렸습니다.`
         }${
-          missed.length === 0 ? '' : ` 원본의 부품이 견적서와 다른 ${String(missed.length)}줄(${lineNamesOf(missed)})은 견적서의 부품을 후보에서 찾지 못해 원본대로입니다 — 확인하십시오.`
+          missed.length === 0 ? '' : ` 원본의 부품이 견적서와 다른 ${String(missed.length)}줄(${lineNamesOf(missed.map(({ row }) => row))})은 견적서의 부품을 후보에서 찾지 못해 원본대로입니다 — 그 줄을 확인해야 회신을 확정할 수 있습니다.`
         }${
           fitted === 0 ? '' : ` 견적서의 부품 줄(고객 제공 · 미실장 · 수량)에 맞춰 ${String(fitted)}행을 고쳤습니다.`
         }${
@@ -899,7 +925,7 @@ async function cloneBomPart(order: PartsOrder, source: PartSource, log: FastifyB
           lineTotalKrw: state?.changed === true ? state.lineTotalKrw : row.lineTotalKrw,
           fulfillment: state?.fulfillment ?? row.fulfillment,
           fulfillmentOn: row.fulfillmentOn,
-          sourceRow: jsonOrDbNull(smtCloneSourceRow(row.sourceRow, lines.get(row.rowIdx)) as Prisma.JsonValue),
+          sourceRow: jsonOrDbNull(smtCloneSourceRow(row.sourceRow, lines.get(row.rowIdx), missedParts.get(row.rowIdx)) as Prisma.JsonValue),
           sourceSheetIndex: row.sourceSheetIndex,
           sourceSheetName: row.sourceSheetName,
           };
@@ -1174,14 +1200,20 @@ export async function createSmtPart(
 // 확정하면 새 견적과 다른 줄은 「담당자가 바꾼 부품」으로 고객에게 보인다(§14.2). 말없이 이으면 고객의 새 선택이 사라진다(12-30 실측).
 
 /**
- * 부품 진행 건의 「Any Vendor」 표시를 그 견적서에 맞춘다 — 부품 · 수량 · 금액은 그대로다. 표시가 바뀐 줄의 담당자 확인은 다시 받아야 할 수 있다
- * (lib/bom-admin-review.ts 의 지문이 이 표시를 본다). 견적 행을 먼저 잠근다: 담당자가 줄을 고치는 저장과 겹치면 한쪽이 덮인다.
+ * 부품 진행 건의 줄 표시(smtCloneSourceRow)를 그 견적서에 맞춘다 — 부품 · 수량 · 금액은 그대로다. 표시가 바뀐 줄의 담당자 확인은 다시 받아야 할 수 있다
+ * (lib/bom-admin-review.ts 의 지문이 이 표시를 본다). 견적서의 부품을 찾지 못했다는 표시는 새 견적서에도 그 부품이 그대로 적혀 있고 진행 건이 아직 다른 부품일
+ * 때만 남긴다 — 견적서의 부품이 바뀌었으면 진행 건의 것과 같아졌거나, 담당자가 바뀐 줄을 보고 [지금 부품 유지]로 정했다.
+ * 견적 행을 먼저 잠근다: 담당자가 줄을 고치는 저장과 겹치면 한쪽이 덮인다.
  */
-async function syncAgreedMarks(tx: Prisma.TransactionClient, refId: bigint, envelope: JsonRecord): Promise<void> {
+async function syncRowMarks(tx: Prisma.TransactionClient, refId: bigint, envelope: JsonRecord): Promise<void> {
   await lockCaseRow(tx, 'parts', refId);
   const lines = smtEnvelopePartLines(envelope);
-  for (const row of await tx.spBomQuoteItem.findMany({ where: { quoteId: refId }, select: { id: true, rowIdx: true, sourceRow: true } })) {
-    const sourceRow = smtCloneSourceRow(row.sourceRow, lines.get(row.rowIdx));
+  const select = { id: true, rowIdx: true, mpn: true, manufacturerName: true, selectedOffer: true, sourceRow: true };
+  for (const row of await tx.spBomQuoteItem.findMany({ where: { quoteId: refId }, select })) {
+    const line = lines.get(row.rowIdx);
+    const missed = smtQuotedPartMark(row.sourceRow);
+    const isStillMissed = missed !== null && line !== undefined && line.pick !== null && isSameSmtPick(line.pick, missed) && !isSameSmtPick(smtPickOfRow(row), missed);
+    const sourceRow = smtCloneSourceRow(row.sourceRow, line, isStillMissed ? missed : null);
     if (sourceRow !== row.sourceRow) await tx.spBomQuoteItem.update({ where: { id: row.id }, data: { sourceRow: jsonOrDbNull(sourceRow as Prisma.JsonValue) } });
   }
 }
@@ -1209,7 +1241,7 @@ export async function keepSmtParts(
     if (!unchanged || (await lockCase(tx, 'parts', part.refId)) !== view.stamp) return false;
     const moved = await tx.spSmtPart.updateMany({ where: { id: part.id, refId: part.refId, quoteRefId: part.quoteRefId }, data: { quoteRefId: source.quoteRowId } });
     if (moved.count === 0) return false;
-    await syncAgreedMarks(tx, part.refId, source.envelope);
+    await syncRowMarks(tx, part.refId, source.envelope);
     return true;
   });
   if (!kept) return { ok: false, error: 'CHANGED' };
@@ -1277,7 +1309,7 @@ async function discardUnrequestedPart(order: PartsOrder, source: PartSource, vie
 }
 
 /**
- * 내용이 같은 새 견적이면 그 파트를 그 견적으로 이어 둔다(quoteRefId 와, 부품이면 「Any Vendor」 표시만 옮긴다). 이미 이어졌거나 달라진 파트는 그대로다.
+ * 내용이 같은 새 견적이면 그 파트를 그 견적으로 이어 둔다(quoteRefId 와, 부품이면 줄 표시만 맞춘다). 이미 이어졌거나 달라진 파트는 그대로다.
  * 판정한 뒤로 새 견적이 왔거나 파트가 바뀌었으면 잇지 않는다.
  */
 async function relinkSamePart(order: PartsOrder, source: PartSource, view: AdminSmtPartType): Promise<void> {
@@ -1287,7 +1319,7 @@ async function relinkSamePart(order: PartsOrder, source: PartSource, view: Admin
   await withSmtOrder({ id: order.id }, async (tx, now) => {
     if (!isStillCurrent(now, source.quoteRowId)) return;
     const { count } = await tx.spSmtPart.updateMany({ where: { id: part.id, refId: part.refId, quoteRefId: part.quoteRefId }, data: { quoteRefId: source.quoteRowId } });
-    if (count > 0 && view.kind === 'parts') await syncAgreedMarks(tx, part.refId, source.envelope);
+    if (count > 0 && view.kind === 'parts') await syncRowMarks(tx, part.refId, source.envelope);
   });
 }
 

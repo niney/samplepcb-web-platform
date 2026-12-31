@@ -16,6 +16,7 @@ import { Button } from '@/next/components/ui/button';
 import { Checkbox } from '@/next/components/ui/checkbox';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/next/components/ui/table';
 import type { ItemRfqBadgeTone } from '@/next/components/smartbom/smartbom-badges';
+import { smtMissingQuotedPartNotice, smtMissingQuotedPartTexts } from '@/next/components/smt/smt-parts';
 import {
   ADMIN_ITEM_FILTER_OPTIONS,
   isManualQuoteItem,
@@ -76,6 +77,7 @@ const {
   adminReviewPendingCount,
   visibleAdminItemViews,
   visiblePendingReviewIds,
+  missingQuotedPartCount,
   canUpdateItemReview,
   adminReviewSummaryLabel,
   adminReviewSummaryVariant,
@@ -164,6 +166,9 @@ function moveTable(direction: -1 | 1): void {
       </Button>
     </template>
     <template #notice>
+      <NoticeBand v-if="missingQuotedPartCount > 0" tone="warning" data-testid="bom-quoted-part-missing">
+        {{ smtMissingQuotedPartNotice(missingQuotedPartCount) }}
+      </NoticeBand>
       <NoticeBand v-if="itemReviewError !== ''" tone="destructive" class="font-medium">{{ itemReviewError }}</NoticeBand>
       <NoticeBand v-if="partRemoveError !== ''" tone="destructive" class="font-medium">{{ partRemoveError }}</NoticeBand>
     </template>
@@ -351,6 +356,16 @@ function moveTable(direction: -1 | 1): void {
                   <StatusChip v-else-if="rfqEngineComponentType(view.item) === 'capacitor'" variant="secondary" outline title="sp-engine 분류">캐패시터</StatusChip>
                 </p>
                 <p class="text-adm-ink-4 text-xs leading-4">{{ view.item.manufacturerName }}</p>
+                <!-- 견적서의 부품을 찾지 못한 줄(docs/SMARTSMT_INTEGRATION.md §34.2) — 고객이 본 부품과 지금 부품. -->
+                <p
+                  v-if="smtMissingQuotedPartTexts(view.item) !== null"
+                  class="text-xs leading-4 break-words"
+                  :class="view.pending ? 'text-adm-chip-warning font-medium' : 'text-adm-ink-4'"
+                  data-testid="bom-item-quoted-part"
+                >
+                  <span class="block">견적서: {{ smtMissingQuotedPartTexts(view.item)?.quoted }}</span>
+                  <span class="block">지금: {{ smtMissingQuotedPartTexts(view.item)?.mine }}</span>
+                </p>
               </TableCell>
               <TableCell class="text-sm leading-5 whitespace-normal">
                 <template v-if="view.item.selectedOffer !== null">

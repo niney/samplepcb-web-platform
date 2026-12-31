@@ -5,10 +5,12 @@ import {
   type AdminSmtPartsBomType,
   type AdminSmtOldPartsType,
   type AdminSmtPickedPartType,
+  type BomQuoteItemType,
   type SmartsmtPartsBomState,
   smartsmtLineNcRefs,
   smartsmtNcOverrides,
 } from '@sp/api-contract';
+import { bomQuoteMissingQuotedPart } from '@sp/utils';
 import { supplierLabel } from '@/next/components/core/parts/part-format';
 import { asArray, asNumber, asRecord, asText, isRecord } from './smt-envelope';
 import { smtSourceNote, type SmtSourceNote } from './smt-source';
@@ -112,6 +114,27 @@ export const smtPickedPartText = ({ mpn, manufacturer, supplier }: AdminSmtPicke
   const name = [manufacturer, mpn].filter((text) => text !== '').join(' ');
   return [name === '' ? '부품 없음' : name, supplier === '' ? '' : supplierLabel(supplier)].filter((text) => text !== '').join(' · ');
 };
+
+/**
+ * 바뀐 부품의 앞 · 뒤(§34) — 판매처의 상품번호만 다르면 번호까지 적는다. 포장 단위만 바뀐 줄(DigiKey …DKR-ND → …TR-ND)은 번호를 빼면 앞뒤가 같은 글이다.
+ */
+export function smtPickChangeTexts(mine: AdminSmtPickedPartType, quoted: AdminSmtPickedPartType): { mine: string; quoted: string } {
+  const texts = { mine: smtPickedPartText(mine), quoted: smtPickedPartText(quoted) };
+  if (texts.mine.toLowerCase() !== texts.quoted.toLowerCase()) return texts;
+  return { mine: `${texts.mine} ${mine.supplierSku}`.trim(), quoted: `${texts.quoted} ${quoted.supplierSku}`.trim() };
+}
+
+/** 견적서의 부품을 후보에서 찾지 못해 다른 부품으로 남은 줄(§34.2) — 견적서의 부품과 지금 부품. 그런 줄이 아니면 null. BOM 진행 건의 새 화면과 이전 화면이 같이 쓴다. */
+export function smtMissingQuotedPartTexts(item: BomQuoteItemType): { mine: string; quoted: string } | null {
+  const quoted = bomQuoteMissingQuotedPart(item);
+  if (quoted === null) return null;
+  const { supplier = '', supplierSku } = item.selectedOffer ?? {};
+  return smtPickChangeTexts({ mpn: item.mpn, manufacturer: item.manufacturerName ?? '', supplier, supplierSku: supplierSku ?? '' }, quoted);
+}
+
+/** 그런 줄이 확인을 기다린다는 안내 — 위의 두 화면이 같은 글을 쓴다. */
+export const smtMissingQuotedPartNotice = (count: number): string =>
+  `견적서의 부품을 후보에서 찾지 못해 다른 부품으로 둔 품목이 ${String(count)}건 있습니다 — 고객이 본 견적과 다릅니다. 부품을 다시 고르거나, 지금 부품이 맞으면 한 줄씩 [확인 완료]해 주세요(일괄 확인에는 들어가지 않습니다).`;
 
 const refsOf = (value: unknown): string[] =>
   asArray(value).flatMap((ref) => (typeof ref === 'string' && ref !== '' ? [ref] : []));
