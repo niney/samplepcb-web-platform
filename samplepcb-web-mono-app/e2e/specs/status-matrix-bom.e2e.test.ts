@@ -17,6 +17,7 @@ import {
   BOM_ENGINE_URL,
   RUN,
   api,
+  issueBomPosFromPreview,
   closeBrowser,
   createJourneyReport,
   disconnectPrisma,
@@ -464,7 +465,7 @@ describe.skipIf(!RUN)('상태 매트릭스 실측 — BOM 전 구간(견적요�
 
   test('S10. 관리자: 발주', async (ctx) => {
     if (quoteId === null) return ctx.skip();
-    const r = await api(A, 'POST', `/api/admin/bom-quotes/${quoteId}/pos`, { partnerIds: [num(partner.id)], memo: `[SMB ${RUN_TAG}] 발주` });
+    const r = await issueBomPosFromPreview(A, `/api/admin/bom-quotes/${quoteId}/pos`, { partnerIds: [num(partner.id)], memo: `[SMB ${RUN_TAG}] 발주` });
     expect(r.status, errOf(r)).toBe(200);
     const po = (r.json?.data?.pos ?? []).find((e: any) => e.partnerId === num(partner.id));
     if (po === undefined) throw new Error('발주 응답에 협력사 발주서가 없습니다');

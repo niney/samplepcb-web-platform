@@ -14,6 +14,7 @@ import {
   BASE_URL,
   RUN,
   api,
+  issueBomPosFromPreview,
   closeBrowser,
   createJourneyReport,
   disconnectPrisma,
@@ -582,14 +583,14 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 4호 — 부분취소 → 재주�
     expect(Number(order?.receiptPrice ?? 0)).toBe(caseB.orderAmount);
     expect(Number(order?.misu ?? -1)).toBe(0);
 
-    const blocked = await api(A, 'POST', `/api/admin/bom-quotes/${caseA.quoteId}/pos`, {
+    const blocked = await issueBomPosFromPreview(A, `/api/admin/bom-quotes/${caseA.quoteId}/pos`, {
       partnerIds: [num(partner.id)],
       memo: '취소행 발주 차단 검증',
     });
     expect(blocked.status, JSON.stringify(blocked.json)).toBe(409);
     expect(blocked.json?.error).toBe('ORDER_CLOSED');
 
-    const issue = await api(A, 'POST', `/api/admin/bom-quotes/${caseB.quoteId}/pos`, {
+    const issue = await issueBomPosFromPreview(A, `/api/admin/bom-quotes/${caseB.quoteId}/pos`, {
       partnerIds: [num(partner.id)],
       memo: `[BOM 여정 4호 ${RUN_KEY}] 잔여 B 발주`,
     });
@@ -703,7 +704,7 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 4호 — 부분취소 → 재주�
     });
     expect(paid.status, JSON.stringify(paid.json)).toBe(200);
     expect(paid.json?.data?.skipped ?? []).toHaveLength(0);
-    const issue = await api(A, 'POST', `/api/admin/bom-quotes/${quoteA.quoteId}/pos`, {
+    const issue = await issueBomPosFromPreview(A, `/api/admin/bom-quotes/${quoteA.quoteId}/pos`, {
       partnerIds: [num(partner.id)],
       memo: `[BOM 여정 4호 ${RUN_KEY}] 재주문 A 발주`,
     });

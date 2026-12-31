@@ -26,7 +26,7 @@ vi.mock('./g5-db', async (original) => ({
 }));
 vi.mock('./smartsmt-part-gate', async (original) => ({ ...(await original<typeof SmtPartGate>()), orderGateCtId: vi.fn(() => Promise.resolve(77)) }));
 
-const { createBomPos } = await import('./bom-po');
+const { createBomPos, loadBomPoPlan } = await import('./bom-po');
 const { bomQuoteItemReviewFingerprint } = await import('./bom-admin-review');
 type Row = Parameters<typeof bomQuoteItemReviewFingerprint>[0];
 
@@ -72,10 +72,13 @@ beforeEach(() => {
   db.$transaction.mockImplementation((work: (tx: typeof db) => Promise<unknown>) => work(db));
 });
 
-const issue = async (...partnerIds: bigint[]) => {
-  const result = await createBomPos(9n, partnerIds.map(Number), null);
+const preview = async (): Promise<Record<string, string>> =>
+  Object.fromEntries((await loadBomPoPlan(9n)).drafts.map((draft) => [draft.partnerId, draft.version]));
+const issueWith = async (versions: Record<string, string>, ...partnerIds: bigint[]) => {
+  const result = await createBomPos(9n, partnerIds.map(Number), null, versions);
   return result.ok ? 'ok' : [result.error, result.detail];
 };
+const issue = async (...partnerIds: bigint[]) => issueWith(await preview(), ...partnerIds);
 const issuedTo = (): bigint[] => db.spBomPo.create.mock.calls.map(([call]) => (call as { data: { partnerId: bigint } }).data.partnerId);
 
 describe('createBomPos — SMT 의뢰의 부품 진행 건', () => {
@@ -122,11 +125,69 @@ describe('createBomPos — SMT 의뢰의 부품 진행 건', () => {
 });
 
 describe('createBomPos — 고객이 직접 올린 BOM', () => {
-  it('전과 같다 — 확인 상태를 읽지도, 견적을 잠그지도 않는다', async () => {
+  beforeEach(() => {
     quote = { ...quote, mbId: 'hong', ctId: 12 };
+  });
+
+  it('발행 전 품목을 잠가 대조하되 SMT 담당자 확인은 검사하지 않는다', async () => {
     lockedAt = new Date(READ_AT.getTime() + 1);
     expect(await issue(DIGIKEY, UNIKEY)).toBe('ok');
     expect(issuedTo()).toEqual([DIGIKEY, UNIKEY]);
-    expect([db.spBomQuoteCandidate.findMany.mock.calls.length, db.spBomQuoteItemReview.groupBy.mock.calls.length, db.$queryRaw.mock.calls.length]).toEqual([0, 0, 0]);
+    expect([db.spBomQuoteCandidate.findMany.mock.calls.length, db.spBomQuoteItemReview.groupBy.mock.calls.length, db.$queryRaw.mock.calls.length]).toEqual([0, 0, 1]);
+  });
+
+  it('양쪽에 품목이 남아도 공급처가 바뀌면 예전 선택으로 한 건도 발주하지 않는다', async () => {
+    const versions = await preview();
+    quote.items = [row(1, 'digikey'), row(2, 'digikey'), UNCHECKED];
+    expect(await issueWith(versions, DIGIKEY, UNIKEY)).toEqual(['PO_PREVIEW_CHANGED', undefined]);
+    expect(issuedTo()).toEqual([]);
+    expect(await issue(DIGIKEY)).toBe('ok');
+    expect(db.spBomPoItem.createMany).toHaveBeenCalledWith({ data: [
+      expect.objectContaining({ quoteItemId: 1n }), expect.objectContaining({ quoteItemId: 2n }),
+    ] });
+  });
+
+  it.each([
+    { orderQty: 7 },
+    { selectedOffer: { ...offer('digikey'), unitPriceKrw: 11 } },
+    { selectedOffer: { ...offer('digikey'), offerKey: 'different' } },
+    { selectedOffer: { ...offer('digikey'), supplierSku: 'new-sku' } },
+    { selectedOffer: { ...offer('digikey'), packaging: 'reel' } },
+    { manufacturerName: 'other' },
+    { selectedCandidateKey: 'other' },
+  ])('선택한 구매처의 품목·조건이 달라지면 차단한다 (%j)', async (patch) => {
+    const versions = await preview();
+    quote.items = [row(1, 'digikey', patch), UNCHECKED];
+    expect(await issueWith(versions, DIGIKEY)).toEqual(['PO_PREVIEW_CHANGED', undefined]);
+    expect(issuedTo()).toEqual([]);
+  });
+
+  it('버전 누락이나 다른 구매처의 버전은 거절한다. 고르지 않은 구매처의 변경은 허용한다', async () => {
+    const versions = await preview();
+    expect(await issueWith({}, UNIKEY)).toEqual(['PO_PREVIEW_CHANGED', undefined]);
+    expect(await issueWith({ [String(UNIKEY)]: versions[String(DIGIKEY)] ?? '' }, UNIKEY)).toEqual(['PO_PREVIEW_CHANGED', undefined]);
+    quote.items = [row(1, 'digikey'), UNCHECKED];
+    expect(await issueWith(versions, DIGIKEY)).toBe('ok');
+    expect(issuedTo()).toEqual([DIGIKEY]);
+  });
+
+  it('발행 직전 사급 전환으로 품목이 빠지면 같은 구매처의 나머지 줄도 함께 보류한다', async () => {
+    const versions = await preview();
+    db.$queryRaw.mockImplementationOnce(() => {
+      quote.items = [row(1, 'digikey'), row(2, 'unikeyic', { fulfillment: 'customer_supply' }), UNCHECKED];
+      return Promise.resolve([{ id: 9n }]);
+    });
+    expect(await issueWith(versions, DIGIKEY, UNIKEY)).toEqual(['PO_PREVIEW_CHANGED', undefined]);
+    expect(issuedTo()).toEqual([]);
+  });
+
+  it('먼저 발행한 구매처가 잠금 대기 중 생겨도 중복 발행하지 않는다', async () => {
+    const versions = await preview();
+    db.$queryRaw.mockImplementationOnce(() => {
+      db.spBomPo.findMany.mockResolvedValue([{ partnerId: DIGIKEY }]);
+      return Promise.resolve([{ id: 9n }]);
+    });
+    expect(await issueWith(versions, DIGIKEY)).toEqual(['ALREADY_ISSUED', undefined]);
+    expect(issuedTo()).toEqual([]);
   });
 });

@@ -817,9 +817,12 @@ export const AdminBomPoCoverage = z.object({
 });
 export type AdminBomPoCoverageType = z.infer<typeof AdminBomPoCoverage>;
 
+const BomPoDraftVersion = z.string().regex(/^[0-9a-f]{64}$/);
+
 /** 발주서에 들어갈 구매처별 품목. 고객 사급 등 제외 조건은 서버의 발주 대상 분류를 따른다. */
 export const AdminBomPoDraft = z.object({
   partnerId: z.number().int().positive(),
+  version: BomPoDraftVersion,
   partnerName: z.string(),
   kind: z.enum(['partner', 'supplier-auto', 'supplier-manual']),
   lines: z.array(z.object({
@@ -827,6 +830,7 @@ export const AdminBomPoDraft = z.object({
     mpn: z.string(),
     manufacturerName: z.string().nullable(),
     supplierSku: z.string().nullable(),
+    packaging: z.string().nullable(),
     qty: z.number().int().positive(),
     unitPrice: z.number(),
     lineTotal: z.number(),
@@ -844,7 +848,9 @@ export type AdminBomPoListResponseType = z.infer<typeof AdminBomPoListResponse>;
 // 발주서 생성 — 선택 협력사만. 대상 행(협력사 회신 선정)은 서버가 재집계·박제한다
 // (클라 계산 불신 — server-single-truth).
 export const AdminBomPoCreateBody = z.object({
-  partnerIds: z.array(z.number().int().positive()).min(1).max(50),
+  partnerIds: z.array(z.number().int().positive()).min(1).max(50).refine((ids) => new Set(ids).size === ids.length),
+  /** 구매처 ID → 발주 창에 표시된 버전. 옛 화면이 생략하면 서버가 409로 새 미리보기를 요구한다. */
+  draftVersions: z.record(z.string().regex(/^[1-9]\d*$/), BomPoDraftVersion).default({}),
   memo: z.string().trim().max(2000).nullish(), // 전 발주서 공통 메모(협력사 노출)
 });
 export type AdminBomPoCreateBodyType = z.infer<typeof AdminBomPoCreateBody>;

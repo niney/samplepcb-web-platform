@@ -56,8 +56,8 @@ const fmt = (v: number): string => v.toLocaleString('ko-KR');
           </div>
           <ul class="mt-2 space-y-0.5 text-[11px] text-gray-500">
             <li v-for="line in group.lines" :key="line.quoteItemId" class="flex justify-between gap-2">
-              <span class="truncate">
-                {{ line.mpn }}
+              <span class="min-w-0 break-words">
+                {{ [line.mpn, line.manufacturerName, line.packaging, line.supplierSku].filter(Boolean).join(' · ') }}
                 <span v-if="line.noSku === true" class="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-700" title="SKU 가 없어 자동 실행에서 제외됩니다">SKU 없음</span>
               </span>
               <span class="whitespace-nowrap tabular-nums">

@@ -11,6 +11,7 @@ import {
   BASE_URL,
   RUN,
   api,
+  issueBomPosFromPreview,
   closeBrowser,
   createJourneyReport,
   disconnectPrisma,
@@ -535,7 +536,7 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 5호 — 공급 차질 → 잔량 
       sendSms: false,
     });
     expect(paid.status, JSON.stringify(paid.json)).toBe(200);
-    const issued = await api(A, 'POST', `/api/admin/bom-quotes/${seeded.quoteId}/pos`, {
+    const issued = await issueBomPosFromPreview(A, `/api/admin/bom-quotes/${seeded.quoteId}/pos`, {
       partnerIds: [num(partnerA.id)],
       memo: `[BOM 여정 5호 ${RUN_KEY}] 원 협력사 발주`,
     });
@@ -565,10 +566,10 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 5호 — 공급 차질 → 잔량 
       waitUntil: 'domcontentloaded',
     });
     await page.getByRole('button', { name: '발주 확인', exact: true }).click();
-    await page.getByText('실제 공급할 수 없는 수량이 있으면').waitFor({ timeout: 30_000 });
+    await page.getByText('공급할 수 없는 수량이 있으면 선적 목록에 추가하기 전에').waitFor({ timeout: 30_000 });
     const targetRow = page.locator('tr').filter({ hasText: SHORTAGE_MPN }).first();
     await targetRow.getByRole('button', { name: '공급 부족 신고' }).click();
-    await expect.poll(() => page.getByText('수정하거나 취소할 수 있으며').count()).toBe(1);
+    await expect.poll(() => page.getByText('선적 목록에 추가되기 전까지만 수정·취소할 수 있습니다').count()).toBe(1);
     await page.getByLabel('부족 수량').fill(String(SHORTAGE_QTY));
     await page.getByLabel('사유').selectOption('insufficient_stock');
     await page.getByLabel('상세 메모 (선택)').fill('20개 중 13개만 확보되어 7개 대체 조달 요청');

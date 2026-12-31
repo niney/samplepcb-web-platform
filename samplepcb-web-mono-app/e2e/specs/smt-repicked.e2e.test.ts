@@ -25,6 +25,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
   RUN,
   api,
+  issueBomPosFromPreview,
   cleanupSmtJourney,
   closeBrowser,
   confirmSmtBomPart,
@@ -678,7 +679,7 @@ describe.skipIf(!RUN)('새 견적에서 부품만 바뀌었다', () => {
     // 고를 수 없는 구매처가 미리 골라져 있으면 다른 구매처까지 409 로 막힌다.
     expect([await group().getByRole('checkbox').isDisabled(), await group().getByRole('checkbox').isChecked()]).toEqual([true, false]);
     await snap(page, 'smt-po-held');
-    const issue = () => api(journey.A(), 'POST', `${at}/pos`, { partnerIds: [orgId] });
+    const issue = () => issueBomPosFromPreview(journey.A(), `${at}/pos`, { partnerIds: [orgId] });
     const held = await issue();
     expect([held.status, (held.json as { error: string }).error]).toEqual([409, 'ITEM_REVIEW_PENDING']);
     expect((held.json as { message: string }).message).toContain(`(R1 ${MPNS[1]})`);

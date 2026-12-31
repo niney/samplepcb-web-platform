@@ -12,6 +12,7 @@ import {
   BASE_URL,
   RUN,
   api,
+  issueBomPosFromPreview,
   closeBrowser,
   createJourneyReport,
   disconnectPrisma,
@@ -515,7 +516,7 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 8호 — 국내 묶음 거래문�
   test('H03. PO별 견적서 발행 스냅샷 → 관리자·협력사 동일 원본', async (ctx) => {
     if (caseA === null || caseB === null || odId === null) return ctx.skip();
     for (const fixture of [caseA, caseB]) {
-      const issued = await api(A, 'POST', `/api/admin/bom-quotes/${fixture.quoteId}/pos`, {
+      const issued = await issueBomPosFromPreview(A, `/api/admin/bom-quotes/${fixture.quoteId}/pos`, {
         partnerIds: [num(partner.id)],
         memo: `[BOM 여정 8호 ${RUN_KEY}] 국내 거래문서 발주`,
       });

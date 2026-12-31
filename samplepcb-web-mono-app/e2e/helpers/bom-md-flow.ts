@@ -6,7 +6,7 @@
 // facts 로 돌려준다 — 흔적 대장에 그대로 적힌다.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { expect } from 'vitest';
-import { api } from './api';
+import { issueBomPosFromPreview, api } from './api';
 import { getPrisma, num } from './db';
 import { placeOrderFromBomQuote, type JourneyReport, type JourneySession } from './journey';
 import { signJwt } from './jwt';
@@ -469,7 +469,7 @@ export class BomMdCase {
   // ── 08 발주 발행 — 세 통화 ───────────────────────────────────────────────────
   async issuePos(): Promise<string[]> {
     const { md, cny, krw } = this.stage;
-    const res = await api(this.A, 'POST', `/api/admin/bom-quotes/${this.quoteId}/pos`, {
+    const res = await issueBomPosFromPreview(this.A, `/api/admin/bom-quotes/${this.quoteId}/pos`, {
       partnerIds: [num(md.id), num(cny.id), num(krw.id)],
       memo: '세 통화 발주',
     });

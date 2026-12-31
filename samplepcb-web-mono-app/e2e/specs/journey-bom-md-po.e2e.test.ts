@@ -13,6 +13,7 @@ import {
   BASE_URL,
   RUN,
   api,
+  issueBomPosFromPreview,
   closeBrowser,
   createJourneyReport,
   disconnectPrisma,
@@ -354,7 +355,7 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 — 마스터딜러 중개(발주�
       sendSms: false,
     });
     expect(paid.status, JSON.stringify(paid.json)).toBe(200);
-    const issued = await api(A, 'POST', `/api/admin/bom-quotes/${quoteId}/pos`, {
+    const issued = await issueBomPosFromPreview(A, `/api/admin/bom-quotes/${quoteId}/pos`, {
       partnerIds: [num(md.id)],
       memo: `[BOM 여정 ${RUN_KEY}] 중개 발주`,
     });

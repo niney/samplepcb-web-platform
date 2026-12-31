@@ -12,6 +12,7 @@ import {
   BASE_URL,
   RUN,
   api,
+  issueBomPosFromPreview,
   closeBrowser,
   createJourneyReport,
   disconnectPrisma,
@@ -711,7 +712,7 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 6호 — RFQ 미응답 회수·재
       sendSms: false,
     });
     expect(paid.status, JSON.stringify(paid.json)).toBe(200);
-    const issued = await api(A, 'POST', `/api/admin/bom-quotes/${seeded.quoteId}/pos`, {
+    const issued = await issueBomPosFromPreview(A, `/api/admin/bom-quotes/${seeded.quoteId}/pos`, {
       partnerIds: [num(reassignedPartner.id)],
       memo: `[BOM 여정 6호 ${RUN_KEY}] 재배정 협력사 단독 발주`,
     });

@@ -431,6 +431,40 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 7호 — 외부공급사 수동 �
     }
   });
 
+  test.each(['legacy/', ''])('G02b. 발주 직전 같은 구매처의 주문 수량이 바뀌면 새 조건을 다시 확인한다 (%s)', async (prefix) => {
+    if (seeded === null || odId === null) throw new Error('G02의 입금 완료 견적이 필요합니다.');
+    const db = getPrisma();
+    const quoteId = BigInt(seeded.quoteId);
+    const at = `/api/admin/bom-quotes/${seeded.quoteId}/pos`;
+    const oldClient = await api(A, 'POST', at, { partnerIds: [num(supplier.id)] });
+    expect([oldClient.status, oldClient.json.error]).toEqual([409, 'PO_PREVIEW_CHANGED']);
+    const row = await db.spBomQuoteItem.findFirstOrThrow({ where: { quoteId, rowIdx: 1 } }) as { id: bigint; orderQty: number };
+    const page = adminView.page;
+    await page.goto(`${BASE_URL}/app/admin/${prefix}smartbom/cases/${seeded.quoteId}`);
+    await page.getByRole('button', { name: '발주서 생성', exact: true }).click();
+    const dialog = page.getByRole('dialog').filter({ hasText: '발주서 생성' });
+    const group = dialog.getByTestId(`bom-po-group-${String(supplier.id)}`);
+    const submit = dialog.getByRole('button', { name: /발주서 발행/ });
+    const memo = dialog.locator('input[type=text]');
+    await memo.fill('바뀐 수량 확인');
+    expect(await group.innerText()).toContain('12,100원');
+    try {
+      await db.spBomQuoteItem.update({ where: { id: row.id }, data: { orderQty: row.orderQty + 1 } });
+      const sent = page.waitForResponse((res) => res.request().method() === 'POST' && res.url().endsWith(at));
+      await submit.click();
+      const res = await sent;
+      expect([res.status(), (await res.json()).error]).toEqual([409, 'PO_PREVIEW_CHANGED']);
+      await dialog.getByText(/발주 미리보기와 현재 구매 조건/).waitFor();
+      expect(await group.innerText()).toContain('13,280원');
+      expect(await group.getByRole('checkbox').isChecked()).toBe(false);
+      expect(await submit.isDisabled()).toBe(true);
+      expect(await memo.inputValue()).toBe('바뀐 수량 확인');
+      expect(await db.spBomPo.count({ where: { quoteId } })).toBe(0);
+    } finally {
+      await db.spBomQuoteItem.update({ where: { id: row.id }, data: { orderQty: row.orderQty } });
+    }
+  });
+
   test('G03. 관리자 UI: 공급사 PO 발행 → SKU 누락 자동실행 실패 가시화', async (ctx) => {
     if (seeded === null || odId === null) return ctx.skip();
     const page = adminView.page;

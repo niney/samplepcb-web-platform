@@ -19,6 +19,7 @@ import {
   BOM_ENGINE_URL,
   RUN,
   api,
+  issueBomPosFromPreview,
   closeBrowser,
   createJourneyReport,
   disconnectPrisma,
@@ -980,7 +981,7 @@ describe.skipIf(!RUN || !JOURNEY)(
       expect(paid.json?.data?.skipped ?? []).toHaveLength(0);
       await waitForMailLog('order_deposit', 'order', odId);
 
-      const issue = await api(A, 'POST', `/api/admin/bom-quotes/${quoteId}/pos`, {
+      const issue = await issueBomPosFromPreview(A, `/api/admin/bom-quotes/${quoteId}/pos`, {
         partnerIds: [num(partner.id)],
         memo: `[BOM 여정 3호 ${RUN_KEY}] 수정 스냅샷 발주`,
       });

@@ -82,7 +82,7 @@ const groupId = (partnerId: number): string => `next-po-create-${String(partnerI
                 <ul class="text-muted-foreground flex w-full flex-col gap-0.5 text-xs">
                   <li v-for="line in group.lines" :key="line.quoteItemId" class="flex justify-between gap-2">
                     <span class="flex min-w-0 items-center gap-1">
-                      <span class="truncate">{{ line.mpn }}</span>
+                      <span class="break-words">{{ [line.mpn, line.manufacturerName, line.packaging, line.supplierSku].filter(Boolean).join(' · ') }}</span>
                       <Badge v-if="line.noSku === true" variant="warning" title="SKU 가 없어 자동 실행에서 제외됩니다">SKU 없음</Badge>
                     </span>
                     <span class="whitespace-nowrap tabular-nums">

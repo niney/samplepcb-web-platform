@@ -24,7 +24,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect } from 'vitest';
-import { api, type ApiResult } from './api';
+import { issueBomPosFromPreview, api, type ApiResult } from './api';
 import { getPrisma, num } from './db';
 import { API_URL, apiDir, requireCustomerCreds } from './env';
 import { deleteOrderHard } from './g5';
@@ -646,7 +646,7 @@ export async function fulfillMaskPart(j: SmtJourney): Promise<void> {
 
 /** 관리자가 부품 발주서를 낸다 — 결과를 그대로 돌려준다(입금 전에는 막힌다). */
 export function tryIssueBomPo(j: SmtJourney): Promise<ApiResult> {
-  return api(j.A(), 'POST', `/api/admin/bom-quotes/${String(need(j.cloneId, '부품 Case'))}/pos`, { partnerIds: [num(j.partner.id)], memo: `[SMT 여정 ${j.tag}] 부품 발주` });
+  return issueBomPosFromPreview(j.A(), `/api/admin/bom-quotes/${String(need(j.cloneId, '부품 Case'))}/pos`, { partnerIds: [num(j.partner.id)], memo: `[SMT 여정 ${j.tag}] 부품 발주` });
 }
 /** 발주 → 협력사 발주 확인. */
 export async function issueBomPo(j: SmtJourney): Promise<number> {

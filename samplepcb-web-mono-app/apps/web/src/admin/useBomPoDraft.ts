@@ -37,28 +37,33 @@ export function useBomPoDraft(props: BomPoDraftProps, close: () => void) {
     }));
   });
   const isSelectable = (group: (typeof groups.value)[number]): boolean => !group.alreadyIssued && group.unreviewed.length === 0;
-  const selected = ref<Set<number>>(new Set());
+  // 선택한 시점의 버전을 보관한다. 전송할 때 새로 읽은 값으로 바꿔 버리면 보지 않은 품목까지 발주된다.
+  const selected = ref<Map<number, string>>(new Map());
   const memo = ref('');
   const error = ref('');
   const create = useCreateBomPos();
 
   watch(() => props.open, (open) => {
     if (!open) return;
-    selected.value = new Set(groups.value.filter(isSelectable).map((group) => group.partnerId));
+    selected.value = new Map(groups.value.filter(isSelectable).map((group) => [group.partnerId, group.version]));
     memo.value = '';
     error.value = '';
   });
   // 보류·발행·구매처 이동으로 빠진 선택은 데이터가 다시 바뀌어도 자동으로 되살리지 않는다.
   watch(groups, (list) => {
-    const available = new Set(list.filter(isSelectable).map((group) => group.partnerId));
-    selected.value = new Set([...selected.value].filter((id) => available.has(id)));
+    const available = new Map(list.filter(isSelectable).map((group) => [group.partnerId, group.version]));
+    for (const [id, version] of selected.value) {
+      if (available.get(id) === version) continue;
+      selected.value.delete(id);
+      if (available.has(id)) error.value = '구매 조건이 바뀐 구매처는 선택에서 뺐습니다. 품목과 금액을 확인하고 다시 선택해 주세요.';
+    }
   });
 
   function toggle(partnerId: number): void {
     const group = groups.value.find((entry) => entry.partnerId === partnerId);
     if (!group || !isSelectable(group)) return;
     if (selected.value.has(partnerId)) selected.value.delete(partnerId);
-    else selected.value.add(partnerId);
+    else selected.value.set(partnerId, group.version);
   }
 
   async function submit(): Promise<void> {
@@ -71,7 +76,11 @@ export function useBomPoDraft(props: BomPoDraftProps, close: () => void) {
     try {
       await create.mutateAsync({
         quoteId: props.quoteId,
-        body: { partnerIds: [...selected.value], memo: memo.value.trim() || null },
+        body: {
+          partnerIds: [...selected.value.keys()],
+          draftVersions: Object.fromEntries(selected.value),
+          memo: memo.value.trim() || null,
+        },
       });
       close();
     } catch (e) {

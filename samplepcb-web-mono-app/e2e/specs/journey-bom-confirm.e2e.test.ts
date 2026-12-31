@@ -15,6 +15,7 @@ import {
   BASE_URL,
   RUN,
   api,
+  issueBomPosFromPreview,
   closeBrowser,
   completeBankTransferOrder,
   createJourneyReport,
@@ -653,7 +654,7 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 22호 — 결제 후 부품 확인
 
     const digikey = await getPrisma().spPartner.findFirst({ where: { type: 'supplier', supplierCode: 'digikey' } });
     if (digikey === null) throw new Error('DigiKey 공급사 파트너(supplierCode=digikey)가 없습니다');
-    const po = await api(adminToken, 'POST', `/api/admin/bom-quotes/${seeded.quoteId}/pos`, { partnerIds: [Number(digikey.id)] });
+    const po = await issueBomPosFromPreview(adminToken, `/api/admin/bom-quotes/${seeded.quoteId}/pos`, { partnerIds: [Number(digikey.id)] });
     expect(po.status, JSON.stringify(po.json)).toBe(409);
     expect(po.json?.error).toBe('CONFIRM_PENDING');
 

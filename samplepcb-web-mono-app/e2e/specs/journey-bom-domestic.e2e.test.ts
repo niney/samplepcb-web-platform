@@ -17,6 +17,7 @@ import {
   BOM_ENGINE_URL,
   RUN,
   api,
+  issueBomPosFromPreview,
   closeBrowser,
   createJourneyReport,
   disconnectPrisma,
@@ -746,7 +747,7 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 1호 — 다양한 BOM → 국내 
 
   test('B10. 관리자 발주 → 협력사 발주 확인', async (ctx) => {
     if (quoteId === null) return ctx.skip();
-    const issue = await api(A, 'POST', `/api/admin/bom-quotes/${quoteId}/pos`, {
+    const issue = await issueBomPosFromPreview(A, `/api/admin/bom-quotes/${quoteId}/pos`, {
       partnerIds: [num(partner.id)],
       memo: `[BOM 여정 1호 ${RUN_KEY}] 전 품목 국내 발주`,
     });

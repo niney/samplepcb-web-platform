@@ -104,6 +104,7 @@ const CREATE_ERROR_MESSAGE: Record<string, string> = {
   ORDER_CLOSED: '취소되었거나 완료된 BOM 주문에는 발주서를 추가할 수 없습니다.',
   NOT_PAID: '결제 확인(입금) 후에 발주할 수 있습니다.',
   NO_ELIGIBLE_ROWS: '선정 구매조건이 없는 구매처가 포함되어 있습니다.',
+  PO_PREVIEW_CHANGED: '발주 미리보기와 현재 구매 조건이 달라 발주하지 않았습니다. 품목·수량·금액을 확인한 뒤 구매처를 다시 선택해 주세요.',
   CONFIRM_PENDING: '고객 부품 확인 요청이 끝나지 않은 품목이 든 구매처가 포함되어 있습니다. 고객 회신·적용 뒤 발주하세요.',
   ITEM_REVIEW_PENDING:
     '담당자 확인이 남은 품목이 든 구매처가 있어 발주하지 않았습니다. 「관리자 품목 확인」에서 확인한 뒤 발주해 주세요 — 다른 구매처는 따로 발주할 수 있습니다.',
@@ -283,6 +284,7 @@ export const adminBomPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
         quote.id,
         request.body.partnerIds,
         request.body.memo ?? null,
+        request.body.draftVersions,
       );
       if (!result.ok) {
         return reply.status(409).send({

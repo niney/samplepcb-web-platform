@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type {
   SpBomPo,
   SpBomPoItem,
@@ -588,6 +589,11 @@ export const loadAdminShipmentCrossList = async (): Promise<AdminBomShipmentCros
 // 자사(house)는 발주 대상 아님, 매핑 안 되는 supplier(제조사 카탈로그 등)는 대상 외.
 export interface PoDraftLine {
   quoteItemId: bigint;
+  candidateKey: string | null;
+  offerKey: string | null;
+  packaging: string | null;
+  /** 단가가 같아도 공급사 가격 구간이나 구매 단위가 바뀌면 다시 확인한다. */
+  terms: { supplier: string; currency: string; unitPrice: number; breakQty: number; moq: number | null; multiple: number | null } | null;
   rfqItemId: bigint | null; // 협력사 발주만 보유
   mpn: string;
   manufacturerName: string | null;
@@ -624,8 +630,8 @@ export const collectPoDraftGroups = async (quoteId: bigint): Promise<Map<bigint,
   (await planPoRows(quoteId)).groups;
 
 /** 발주 대상 분류 — 미리보기, 누락 안내와 발행에 같은 판정을 쓴다. */
-async function planPoRows(quoteId: bigint): Promise<PoRowPlan> {
-  const quote = await prisma.spBomQuote.findUnique({
+async function planPoRows(quoteId: bigint, db: Prisma.TransactionClient = prisma): Promise<PoRowPlan> {
+  const quote = await db.spBomQuote.findUnique({
     where: { id: quoteId },
     include: { items: { orderBy: { rowIdx: 'asc' } }, sheets: true },
   });
@@ -646,14 +652,14 @@ async function planPoRows(quoteId: bigint): Promise<PoRowPlan> {
   const rfqItems =
     rfqRows.length === 0
       ? []
-      : await prisma.spBomRfqItem.findMany({
+      : await db.spBomRfqItem.findMany({
           where: { id: { in: rfqRows.map((entry) => entry.selectedRfqItemId) } },
           include: { rfq: true },
         });
   const rfqItemById = new Map(rfqItems.map((item) => [item.id, item]));
 
   // 공급사 구매 조건 선정 행의 supplier → 파트너 조직 매핑(supplierCode, house 제외 — D20).
-  const supplierPartners = await prisma.spPartner.findMany({
+  const supplierPartners = await db.spPartner.findMany({
     where: { supplierCode: { not: null }, type: 'supplier', status: 'approved' },
     select: { id: true, supplierCode: true },
   });
@@ -673,6 +679,15 @@ async function planPoRows(quoteId: bigint): Promise<PoRowPlan> {
     const qty = Math.max(1, row.orderQty);
     const dto = toItemDto(row);
     const offer = dto.selectedOffer;
+    const selection = {
+      candidateKey: row.selectedCandidateKey,
+      offerKey: offer?.offerKey ?? null,
+      packaging: offer?.packaging ?? null,
+      terms: offer === null ? null : {
+        supplier: offer.supplier, currency: offer.currency, unitPrice: offer.unitPrice,
+        breakQty: offer.breakQty, moq: offer.moq, multiple: offer.orderMultiple,
+      },
+    };
 
     // ① 협력사 회신 선정 — 단가 정본 = 선정 시 박제된 selectedOffer(회신가).
     //    원장(rfqItem)은 재회신으로 바뀔 수 있어 근거 참조로만 쓴다(D18-6).
@@ -690,6 +705,7 @@ async function planPoRows(quoteId: bigint): Promise<PoRowPlan> {
       const unitPrice =
         offer?.unitPrice ?? (rfqCurrency === 'KRW' ? Number(rfqItem.unitPrice ?? 0) : 0);
       push(rfqItem.rfq.partnerId, {
+        ...selection,
         quoteItemId: row.id,
         rfqItemId: rfqItem.id,
         mpn: row.mpn,
@@ -733,6 +749,7 @@ async function planPoRows(quoteId: bigint): Promise<PoRowPlan> {
     }
     const unitPrice = offer.unitPriceKrw ?? 0;
     push(partnerId, {
+      ...selection,
       quoteItemId: row.id,
       rfqItemId: null,
       mpn: row.mpn,
@@ -753,6 +770,17 @@ async function planPoRows(quoteId: bigint): Promise<PoRowPlan> {
     });
   }
   return { groups, rows, misses };
+}
+
+/** 담당자가 본 구매처별 발주 대상. 입력 순서와 발행 시점 장부 환율은 승인 조건에서 제외한다. */
+function poDraftVersion(quoteId: bigint, partnerId: bigint, lines: readonly PoDraftLine[]): string {
+  const items = lines.map((line) => ({
+    id: String(line.quoteItemId), rfq: line.rfqItemId?.toString() ?? null,
+    mpn: line.mpn, maker: line.manufacturerName, candidate: line.candidateKey, offer: line.offerKey,
+    sku: line.supplierSku, packaging: line.packaging, terms: line.terms, moq: line.moq,
+    qty: line.qty, unitPrice: line.unitPrice, original: line.original, lineTotal: line.lineTotal,
+  })).sort((a, b) => a.id.localeCompare(b.id));
+  return createHash('sha256').update(JSON.stringify([String(quoteId), String(partnerId), items])).digest('hex');
 }
 
 /**
@@ -779,10 +807,11 @@ export async function loadBomPoPlan(quoteId: bigint): Promise<{ coverage: AdminB
     const automated = EXTERNAL_AUTOMATED_SUPPLIERS.some((code) => code === partner.supplierCode);
     drafts.push({
       partnerId: Number(partnerId),
+      version: poDraftVersion(quoteId, partnerId, lines),
       partnerName: partner.name,
       kind: automated ? 'supplier-auto' : partner.supplierCode === null ? 'partner' : 'supplier-manual',
-      lines: lines.map(({ quoteItemId, mpn, manufacturerName, supplierSku, qty, unitPrice, lineTotal, original }) => ({
-        quoteItemId: String(quoteItemId), mpn, manufacturerName, supplierSku, qty, unitPrice, lineTotal, original,
+      lines: lines.map(({ quoteItemId, mpn, manufacturerName, supplierSku, packaging, qty, unitPrice, lineTotal, original }) => ({
+        quoteItemId: String(quoteItemId), mpn, manufacturerName, supplierSku, packaging, qty, unitPrice, lineTotal, original,
       })),
     });
   }
@@ -837,6 +866,7 @@ export type CreatePosResult =
         | 'ORDER_CLOSED'
         | 'NOT_PAID'
         | 'NO_ELIGIBLE_ROWS'
+        | 'PO_PREVIEW_CHANGED'
         | 'CONFIRM_PENDING'
         // SMT 부품 — 담당자 확인이 남은 품목이 든 구매처가 있다(detail = 구매처와 품목).
         | 'ITEM_REVIEW_PENDING'
@@ -876,6 +906,7 @@ export const createBomPos = async (
   quoteId: bigint,
   partnerIds: readonly number[],
   memo: string | null,
+  draftVersions: Readonly<Record<string, string>>,
 ): Promise<CreatePosResult> => {
   const quote = await prisma.spBomQuote.findUnique({ where: { id: quoteId } });
   if (quote === null) return { ok: false, error: 'QUOTE_NOT_FOUND' };
@@ -896,6 +927,11 @@ export const createBomPos = async (
 
   const groups = await collectPoDraftGroups(quoteId);
   const wanted = partnerIds.map((id) => BigInt(id));
+  const matchesPreview = (current: ReadonlyMap<bigint, readonly PoDraftLine[]>): boolean =>
+    wanted.every((id) => {
+      const lines = current.get(id);
+      return lines !== undefined && draftVersions[String(id)] === poDraftVersion(quoteId, id, lines);
+    });
 
   const missing = wanted.filter((id) => (groups.get(id) ?? []).length === 0);
   if (missing.length > 0) {
@@ -934,6 +970,7 @@ export const createBomPos = async (
       detail: existing.map((po) => String(po.partnerId)).join(','),
     };
   }
+  if (!matchesPreview(groups)) return { ok: false, error: 'PO_PREVIEW_CHANGED' };
 
   const partners = await prisma.spPartner.findMany({ where: { id: { in: wanted } } });
   const missingCountries = partners.filter(
@@ -989,13 +1026,19 @@ export const createBomPos = async (
     });
   }
 
-  const isIssued = await prisma.$transaction(async (tx) => {
+  const conflict = await prisma.$transaction(async (tx) => {
+    // 결제 후 공급처 변경과 사급 전환도 이 행을 잠근다. 상위 견적 시각은 그대로일 수 있어 품목도 다시 대조한다.
+    await tx.$queryRaw(Prisma.sql`SELECT id FROM sp_bom_quote WHERE id = ${quoteId} FOR UPDATE`);
     if (isSmtCase) {
-      // 확인을 본 뒤로 진행 건이 바뀌었으면 내지 않는다 — 부품을 바꾸거나 확인을 되돌리는 일은 모두 견적 행을 고친다.
-      await tx.$queryRaw(Prisma.sql`SELECT id FROM sp_bom_quote WHERE id = ${quoteId} FOR UPDATE`);
       const now = await tx.spBomQuote.findUnique({ where: { id: quoteId }, select: { updatedAt: true } });
-      if (now?.updatedAt.getTime() !== quote.updatedAt.getTime()) return false;
+      if (now?.updatedAt.getTime() !== quote.updatedAt.getTime()) return 'STALE_QUOTE' as const;
     }
+    const current = await planPoRows(quoteId, tx);
+    if (!matchesPreview(current.groups)) return 'PO_PREVIEW_CHANGED' as const;
+    const issued = await tx.spBomPo.findMany({
+      where: { quoteId, partnerId: { in: wanted } }, select: { partnerId: true },
+    });
+    if (issued.length > 0) return 'ALREADY_ISSUED' as const;
     for (const partnerId of wanted) {
       const money = poMoneyByPartner.get(partnerId);
       const lines = money?.lines ?? [];
@@ -1080,9 +1123,9 @@ export const createBomPos = async (
         });
       }
     }
-    return true;
+    return null;
   });
-  return isIssued ? { ok: true, partners } : { ok: false, error: 'STALE_QUOTE' };
+  return conflict === null ? { ok: true, partners } : { ok: false, error: conflict };
 };
 
 // ── 조달 차질·잔량 대체발주(D31) ───────────────────────────────────────────

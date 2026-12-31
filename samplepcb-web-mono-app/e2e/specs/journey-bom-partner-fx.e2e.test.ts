@@ -13,6 +13,7 @@ import {
   BASE_URL,
   RUN,
   api,
+  issueBomPosFromPreview,
   closeBrowser,
   createJourneyReport,
   disconnectPrisma,
@@ -576,7 +577,7 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 — 협력사 외화 회신(세 �
     });
     expect(paid.status, JSON.stringify(paid.json)).toBe(200);
 
-    const issued = await api(A, 'POST', `/api/admin/bom-quotes/${quoteId}/pos`, {
+    const issued = await issueBomPosFromPreview(A, `/api/admin/bom-quotes/${quoteId}/pos`, {
       partnerIds: [num(partners.usd.id), num(partners.cny.id), num(partners.krw.id)],
       memo: `[BOM 여정 ${RUN_KEY}] 세 통화 발주`,
     });

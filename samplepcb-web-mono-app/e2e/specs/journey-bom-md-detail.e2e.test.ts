@@ -18,6 +18,7 @@ import {
   FLOW_PRICES,
   RUN,
   api,
+  issueBomPosFromPreview,
   closeBrowser,
   createJourneyReport,
   disconnectPrisma,
@@ -391,7 +392,7 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 — 외화·마스터딜러 상세
     expect((await actAs(stage.A, stage.childAId, 'GET', '/api/partner/md-pos')).json?.data?.items?.some((item: any) => item.poId === flow.mdPoId) ?? false).toBe(false);
 
     // 다시 발행 — 흐름을 잇는다.
-    const reissued = await api(stage.A, 'POST', `/api/admin/bom-quotes/${flow.quoteId}/pos`, { partnerIds: [num(stage.md.id)] });
+    const reissued = await issueBomPosFromPreview(stage.A, `/api/admin/bom-quotes/${flow.quoteId}/pos`, { partnerIds: [num(stage.md.id)] });
     expect(reissued.status, JSON.stringify(reissued.json)).toBe(200);
     const mdPo = (reissued.json?.data?.pos ?? []).find((po: any) => po.partnerId === num(stage.md.id));
     flow.mdPoId = mdPo.poId;

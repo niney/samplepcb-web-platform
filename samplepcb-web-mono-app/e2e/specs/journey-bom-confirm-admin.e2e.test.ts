@@ -23,6 +23,7 @@ import {
   RUN,
   SECOND_CUSTOMER_ID,
   api,
+  issueBomPosFromPreview,
   closeBrowser,
   completeBankTransferOrder,
   createJourneyReport,
@@ -590,7 +591,7 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 23호 — 부품 확인 관리자 
     //   자동 실행 대상이 아닌 UniKeyIC 로 외부 호출 없이 같은 경로를 연다.
     const supplier = await getPrisma().spPartner.findFirst({ where: { type: 'supplier', supplierCode: 'unikeyic' } });
     if (supplier === null) throw new Error('UniKeyIC 공급사 파트너(supplierCode=unikeyic)가 없습니다');
-    const po = await api(adminToken, 'POST', `/api/admin/bom-quotes/${seeded.quoteId}/pos`, { partnerIds: [Number(supplier.id)] });
+    const po = await issueBomPosFromPreview(adminToken, `/api/admin/bom-quotes/${seeded.quoteId}/pos`, { partnerIds: [Number(supplier.id)] });
     expect(po.status, JSON.stringify(po.json)).toBe(200);
     const supplierPo = (po.json.data.pos as any[]).find((entry) => entry.partnerName === supplier.name);
     expect(supplierPo, 'UniKeyIC 발주서').toBeTruthy();
@@ -941,7 +942,7 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 23호 — 부품 확인 관리자 
 
     // 사급이 된 발주서 품목은 발주 초안에서 빠진다 — UniKeyIC 그룹이 비었다.
     const supplier = await getPrisma().spPartner.findFirst({ where: { type: 'supplier', supplierCode: 'unikeyic' } });
-    const again = await api(adminToken, 'POST', `/api/admin/bom-quotes/${seeded.quoteId}/pos`, { partnerIds: [Number(supplier?.id ?? 0)] });
+    const again = await issueBomPosFromPreview(adminToken, `/api/admin/bom-quotes/${seeded.quoteId}/pos`, { partnerIds: [Number(supplier?.id ?? 0)] });
     expect(again.status, JSON.stringify(again.json)).toBe(409);
     expect(again.json?.error).toBe('NO_ELIGIBLE_ROWS');
     F('C07', 'obs', `요청 #${r2} — 사급·입고 대기(모아서)·상담 적용, 감액→환불 기록(미수 0), 사급 품목 발주 초안 제외`);
