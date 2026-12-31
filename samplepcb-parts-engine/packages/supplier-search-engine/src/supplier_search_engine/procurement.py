@@ -49,6 +49,11 @@ CURRENT_OFFER_KEY_VERSION: OfferKeyVersion = "supplier-offer-key-v2"
 _REEL_PREMIUM_RATIO = Decimal("0.10")
 _REEL_PREMIUM_AMOUNT = {"KRW": Decimal("3000")}
 
+# 샘플에서 많이 남는 조건(excessive_order)은 줄 금액이 이만큼 넘게 싸야 고른다 — 몇 원 차이로 수십 개를 더
+# 사지 않게 한다. 같은 부품 안에서 조건을 고를 때만 쓴다: 부품을 고르는 금액에까지 얹으면 부품이 바뀌고
+# 도리어 비싸지는 줄이 생긴다(BOM 190개 · 6세트에서 107줄이 바뀌고 60줄이 비싸졌다).
+_SAMPLE_SURPLUS_MARGIN = {"KRW": Decimal("100")}
+
 # 확인된 조건이 모두 같고 수명 정보만 없는 후보가 이보다 훨씬 싸면 담당자에게 알린다.
 # 부품은 바꾸지 않는다 — 수명을 모르는 부품으로 바꿀지는 사람이 정한다.
 _LOWER_PRICE_NOTICE_RATIO = Decimal("2")
@@ -567,8 +572,10 @@ def _exceeds_automatic_selection_limit(
 ) -> bool:
     """Block only orders that exceed every configured surplus guard.
 
-    ``excessive_order`` intentionally remains the broad diagnostic/ranking signal:
-    a small cut-tape MOQ can exceed the ratio guard without being unreasonable.
+    ``excessive_order`` intentionally remains the broad diagnostic signal: a small
+    cut-tape MOQ can exceed the ratio guard without being unreasonable. It ranks an
+    offer behind the others in mass production, and only costs it a small margin in
+    sample mode (``_compared_total``).
     Automatic selection is suppressed only when both the absolute and relative
     surplus are large (or the sole configured guard is exceeded).
     """
@@ -737,6 +744,24 @@ def _offer_decision(
         purchasable=purchasable,
         reason_codes=list(dict.fromkeys(reasons)),
     )
+
+
+def _compared_total(
+    decision: OfferProcurementDecision,
+    policy: ProcurementPolicyInput,
+) -> Decimal:
+    """같은 부품의 조건끼리 견주는 줄 금액. 샘플에서 많이 남는 조건은 한도를 얹어 본다."""
+
+    if decision.line_total is None:
+        return Decimal("Infinity")
+    if (
+        policy.procurement_mode == ProcurementMode.SAMPLE
+        and decision.excessive_order is True
+    ):
+        return decision.line_total + _SAMPLE_SURPLUS_MARGIN.get(
+            policy.target_currency, Decimal("0")
+        )
+    return decision.line_total
 
 
 def _dense_ranks(values: list[tuple[int, Any]]) -> dict[int, int]:
@@ -1224,7 +1249,10 @@ def apply_procurement_decisions(
                 not decision.purchasable,
                 decision.stock_short is True,
                 not _automatic_selection_allowed(decision),
-                decision.excessive_order is True,
+                # 양산은 많이 남는 조건을 뒤로 보낸다. 샘플은 금액으로 가린다(_compared_total) —
+                # 부품은 남는 조건까지 본 최저 금액으로 골라 놓고 비싼 조건으로 사지 않게 한다.
+                policy.procurement_mode == ProcurementMode.MASS
+                and decision.excessive_order is True,
                 decision.stock_short is None,
                 decision.line_total is None,
             )
@@ -1252,11 +1280,7 @@ def apply_procurement_decisions(
                             lowest_total,
                             policy.target_currency,
                         ),
-                        (
-                            decision.line_total
-                            if decision.line_total is not None
-                            else Decimal("Infinity")
-                        ),
+                        _compared_total(decision, policy),
                         decision.order_quantity or 2**63,
                         offer.supplier.value,
                         decision.offer_key or "",

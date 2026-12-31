@@ -1425,6 +1425,147 @@ def test_same_evidence_group_chooses_purchase_fit_across_suppliers():
     )
 
 
+def recommended(candidates, component):
+    """고른 부품 · 판매처 · 구매 판정."""
+
+    key = component.automatic_offer_key or component.review_offer_key
+    return next(
+        (
+            candidate.product.manufacturer_part_number,
+            offer.supplier,
+            offer.procurement_decision,
+        )
+        for candidate in candidates
+        for offer in candidate.product.offers
+        if offer.procurement_decision.offer_key == key
+    )
+
+
+def exact_and_surplus(exact_total: float, surplus_total: float, *, moq: int = 100):
+    """30개가 필요한 줄 — 30개를 그대로 사는 조건과, 최소 수량만큼 더 사는 조건."""
+
+    return [
+        product(Supplier.DIGIKEY, prices=[(1, exact_total / 30, "KRW")]),
+        product(
+            Supplier.UNIKEYIC,
+            moq=moq,
+            multiple=moq,
+            stock=50_000,
+            prices=[(moq, surplus_total / moq, "KRW")],
+        ),
+    ]
+
+
+def test_sample_mode_buys_a_small_surplus_when_it_is_clearly_cheaper():
+    # RC0603FR-0710KL 30개 — 마우저 30개 720원, 유니키 100개 82원.
+    candidates, component = decide(query(quantity=30), exact_and_surplus(720, 82))
+
+    _mpn, supplier, decision = recommended(candidates, component)
+    assert supplier == Supplier.UNIKEYIC
+    assert decision.order_quantity == 100
+    assert decision.line_total == Decimal("82")
+    assert decision.purchase_fit_rank == 1
+    # 많이 남는다는 사실은 그대로 알린다.
+    assert decision.excessive_order is True
+    assert "excessive_order" in decision.reason_codes
+
+
+@pytest.mark.parametrize(
+    ("surplus_total", "expected"),
+    [
+        (926.1, Supplier.DIGIKEY),  # 4원 싸다고 70개를 더 사지 않는다
+        (830, Supplier.DIGIKEY),  # 꼭 100원 차이
+        (829, Supplier.UNIKEYIC),
+    ],
+)
+def test_sample_mode_needs_more_than_the_margin_to_buy_a_surplus(
+    surplus_total, expected
+):
+    candidates, component = decide(
+        query(quantity=30), exact_and_surplus(930, surplus_total)
+    )
+
+    assert recommended(candidates, component)[1] == expected
+
+
+def test_sample_mode_never_buys_a_severe_surplus_automatically():
+    # 100개와 50% 를 모두 넘게 남는 조건은 아무리 싸도 자동으로 고르지 않는다.
+    # 순위도 뒤다 — 1순위 조건은 고객이 부품만 고를 때 사는 조건이고, 후보의 대표 금액이다.
+    candidates, component = decide(
+        query(quantity=30), exact_and_surplus(720, 5, moq=5_000)
+    )
+
+    _mpn, supplier, decision = recommended(candidates, component)
+    assert supplier == Supplier.DIGIKEY
+    assert decision.purchase_fit_rank == 1
+
+
+def test_sample_mode_buys_the_offer_the_part_was_chosen_for():
+    # 견적 #2391 의 C26 — 442원짜리 조건을 보고 부품을 바꿔 놓고 3,852원짜리로 샀다.
+    # 똑같은 등급의 다른 부품은 1,085원이었다.
+    def resistor(supplier, mpn, **terms):
+        return product(
+            supplier,
+            mpn=mpn,
+            specs={
+                "resistance_ohm": 1_000.0,
+                "power_w": 0.125,
+                "tolerance_percent": 1.0,
+                "package": "0603",
+            },
+            **terms,
+        ).model_copy(update={"category": "resistor", "package": "0603"}, deep=True)
+
+    candidates, component = decide(
+        equivalent_resistor_query(),
+        [
+            resistor(Supplier.UNIKEYIC, "PART-A", moq=50, multiple=50, prices=[(50, 8.84, "KRW")]),
+            resistor(Supplier.DIGIKEY, "PART-A", prices=[(1, 385.2, "KRW")]),
+            resistor(Supplier.MOUSER, "PART-B", prices=[(1, 108.5, "KRW")]),
+        ],
+    )
+
+    mpn, supplier, decision = recommended(candidates, component)
+    assert (mpn, supplier) == ("PART-A", Supplier.UNIKEYIC)
+    assert decision.line_total == Decimal("442")
+
+
+def test_mass_mode_still_ranks_a_surplus_behind():
+    candidates, component = decide(
+        query(quantity=30),
+        exact_and_surplus(720, 82),
+        policy(procurement_mode=ProcurementMode.MASS),
+    )
+
+    assert recommended(candidates, component)[1] == Supplier.DIGIKEY
+
+
+def test_sample_surplus_rule_keeps_an_offer_the_user_pinned():
+    # 사람이 고른 조건은 추천이 바뀌어도 그대로 받는다.
+    planned = query(quantity=30)
+    candidates = technical_candidates(planned, exact_and_surplus(720, 82))
+    decided, _component = apply_procurement_decisions(planned, candidates, policy())
+    pinned = next(
+        offer.procurement_decision.offer_key
+        for candidate in decided
+        for offer in candidate.product.offers
+        if offer.supplier == Supplier.DIGIKEY
+    )
+    result = reevaluate_procurement(
+        ProcurementReevaluationRequest(
+            component_id=planned.component_id,
+            candidates=candidates,
+            required_quantity=30,
+            procurement_policy=policy(),
+            requested_offer_key=pinned,
+        )
+    )
+
+    assert result.requested_offer.status == "accepted"
+    assert result.requested_offer.requested_offer_key == pinned
+    assert result.procurement_decision.automatic_offer_key != pinned
+
+
 def test_mass_mode_prefers_reel_while_sample_mode_keeps_lower_total():
     products = [
         product(
