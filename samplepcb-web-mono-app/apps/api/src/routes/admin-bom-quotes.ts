@@ -83,6 +83,7 @@ import {
   bomQuoteItemReviewFingerprint,
   loadBomQuoteItemReviewStates,
   markUncheckedCustomerPicks,
+  nextBomReviewTimestamp,
 } from '../lib/bom-admin-review';
 import { isBomQuoteIndividualReview, isBomQuoteReviewable } from '@sp/utils';
 import { loadPendingReviewItems } from '../lib/bom-review-gate';
@@ -498,7 +499,7 @@ export const adminBomQuoteRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
     if (rowsToRecord.length > 0) {
       const versionAdvanced = await prisma.$transaction(async (tx) => {
         // 품목 변경·다른 관리자의 확인·고객 회신과 같은 quote 버전으로 직렬화한다.
-        const nextUpdatedAt = new Date(Math.max(Date.now(), quote.updatedAt.getTime() + 1));
+        const nextUpdatedAt = nextBomReviewTimestamp(quote.updatedAt);
         const touched = await tx.spBomQuote.updateMany({
           where: {
             id: quote.id,

@@ -268,7 +268,7 @@ beforeEach(() => {
   queueItems.mockResolvedValue([]);
   partsOf.mockResolvedValue([]);
   partsCaseOf.mockResolvedValue({ selections: [], purchase: null });
-  settleParts.mockResolvedValue([]);
+  settleParts.mockResolvedValue(undefined);
   assemblyOf.mockResolvedValue(null);
   pcbSpecEditsOf.mockResolvedValue([]);
   trackPrices.mockResolvedValue([]);
@@ -1595,21 +1595,21 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
     it('지금 견적과 달라진 진행 건의 확정가로는 확정하지 않는다 — PCB · 부품 모두(409, §29.5). 임시 저장은 된다', async () => {
       trackPrices.mockResolvedValue([track('pcb', 90000), track('parts', 20000)]);
       const body = { lineAmounts: { 'SMT-P03': 30000 }, blockAmounts: { SHIPPING: 0 } };
-      settleParts.mockResolvedValue([stalePart('pcb'), stalePart('parts')]);
+      partsOf.mockResolvedValue([stalePart('pcb'), stalePart('parts')]);
       const refused = await call('PUT', '/smt/quotes/70/review', { body: { ...body, confirm: true } });
       expect([refused.statusCode, refused.json<{ error: string }>().error]).toEqual([409, 'SMT_CASE_STALE']);
       expect(refused.json<{ message: string }>().message).toMatch(/PCB 제작 · .*다시 만들기/);
       expect(refused.json<{ message: string }>().message).not.toContain('지금 부품 유지');
       // 부품만 바뀐 새 견적 — 담당자가 고를 것이 둘이다(§34).
       const pick = { mpn: 'A', manufacturer: 'TI', supplier: 'mouser', supplierSku: '' };
-      settleParts.mockResolvedValue([{ ...stalePart('parts'), changedParts: [{ refs: ['U15'], mine: pick, quoted: { ...pick, manufacturer: 'VCC' } }] }]);
+      partsOf.mockResolvedValue([{ ...stalePart('parts'), changedParts: [{ refs: ['U15'], mine: pick, quoted: { ...pick, manufacturer: 'VCC' } }] }]);
       const either = await call('PUT', '/smt/quotes/70/review', { body: { ...body, confirm: true } });
       expect([either.statusCode, either.json<{ error: string }>().error]).toEqual([409, 'SMT_CASE_STALE']);
       expect(either.json<{ message: string }>().message).toMatch(/^새 견적에서 부품 1줄이 바뀌었습니다 .*\[다시 만들기\]나 \[지금 부품 유지\]/);
       expect(db.spSmtReview.upsert).not.toHaveBeenCalled();
       expect((await call('PUT', '/smt/quotes/70/review', { body })).statusCode).toBe(200);
       // 가격을 등록하지 않은 메탈마스크는 SmartSMT 금액으로 보낸다 — 달라졌어도 막지 않는다.
-      settleParts.mockResolvedValue([stalePart('stencil')]);
+      partsOf.mockResolvedValue([stalePart('stencil')]);
       trackPrices.mockResolvedValue([track('pcb', 90000), { ...track('parts', null), kind: 'stencil', block: null, line: 'STN-01' }, track('parts', 15360)]);
       expect((await call('PUT', '/smt/quotes/70/review', { body: { ...body, confirm: true } })).statusCode).toBe(200);
     });
@@ -1855,10 +1855,31 @@ describe('SmartSMT 관리자 API — 견적 확정(항목별 가격 수정)', ()
       expect(casesStamp, '임시 저장은 견주지 않는다').not.toHaveBeenCalled();
     });
 
+    it('받을 때 잇지 못한 진행 건은 그 모습을 적기 전에 잇는다 — 이으면서 오른 고친 시각을 그사이 바뀐 것으로 보지 않는다(§35.2)', async () => {
+      let version = 'v1';
+      settleParts.mockImplementation(() => {
+        version = 'v2';
+        return Promise.resolve();
+      });
+      casesStamp.mockImplementation(() => Promise.resolve(version));
+      const res = await call('PUT', '/smt/quotes/70/review', { body });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(settleParts).toHaveBeenCalledExactlyOnceWith(7n);
+      // 임시 저장과 지금 견적이 아닌 견적은 잇지 않는다.
+      settleParts.mockClear();
+      expect((await call('PUT', '/smt/quotes/70/review', { body: { ...body, confirm: false } })).statusCode).toBe(200);
+      db.spSmtQuote.findUnique.mockResolvedValue(stored(cartRef({ latestQuoteId: 71n })));
+      lockAs(locked({ latestQuoteId: 71n }));
+      await call('PUT', '/smt/quotes/70/review', { body });
+      expect(settleParts).not.toHaveBeenCalled();
+    });
+
     it('진행 건의 모습은 그 값을 읽기 전에 적어 둔다 — 읽는 사이의 변경도 걸린다', async () => {
+      trackPrices.mockResolvedValue([{ kind: 'pcb', block: 'PCB', line: null, refId: 21, state: 'confirmed', amount: 90000, trackPrice: 90000, setMismatch: null }]);
       expect((await call('PUT', '/smt/quotes/70/review', { body })).statusCode).toBe(200);
       const order = (fn: { mock: { invocationCallOrder: number[] } }, index = 0): number => fn.mock.invocationCallOrder[index] ?? -1;
       expect(casesStamp).toHaveBeenCalledTimes(2);
+      expect(order(partsOf), '새 견적과 다른지도 적어 둔 뒤에 본다').toBeGreaterThan(order(casesStamp));
       expect(order(casesStamp)).toBeLessThan(order(trackPrices));
       expect(order(trackPrices)).toBeLessThan(order(casesStamp, 1));
       expect(order(casesStamp, 1)).toBeLessThan(order(db.spSmtReview.upsert));

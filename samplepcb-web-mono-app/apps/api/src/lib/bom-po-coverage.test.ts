@@ -11,7 +11,7 @@ const { db } = vi.hoisted(() => ({
 }));
 vi.mock('./prisma', () => ({ prisma: db }));
 
-const { collectPoDraftGroups, loadBomPoCoverage } = await import('./bom-po');
+const { collectPoDraftGroups, loadBomPoPlan } = await import('./bom-po');
 
 const offer = (supplier: string, offerKey: string | null = `${supplier}:sku`) => ({
   offerKey,
@@ -70,18 +70,20 @@ beforeEach(() => {
       row(6), // 구매처를 고르지 않았다
       row(7, { selectedRfqItemId: 700n, selectedOffer: offer('partner', 'rfq:700') }), // 지워진 회신
       row(8, { included: false, selectedOffer: offer('mouser') }), // 뺀 줄 — 세지 않는다
-      row(9, { fulfillment: 'customer_supply' }), // 고객 사급 — 세지 않는다
+      row(9, { fulfillment: 'customer_supply', selectedOffer: offer('digikey') }), // 사급 전환 뒤 구매 조건이 남은 줄
       row(10, { selectedOffer: offer('digikey') }), // 발주서가 나간 뒤 생긴 줄
     ],
   });
   db.spBomRfqItem.findMany.mockResolvedValue([]);
-  db.spPartner.findMany.mockResolvedValue([{ id: 2n, supplierCode: 'digikey' }]);
+  db.spPartner.findMany.mockResolvedValue([{ id: 2n, supplierCode: 'digikey', name: 'DigiKey' }]);
   db.spBomPo.findMany.mockResolvedValue([{ partnerId: 2n, items: [{ quoteItemId: 1n }, { quoteItemId: 2n }] }]);
 });
 
 describe('발주 누락 안내', () => {
   it('당사가 살 줄을 발주됨 · 사유별 누락으로 가른다 — 뺀 줄 · 고객 사급은 세지 않는다', async () => {
-    const coverage = await loadBomPoCoverage(9n);
+    const { coverage, drafts } = await loadBomPoPlan(9n);
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]?.lines.map((line) => line.quoteItemId)).toEqual(['1', '2', '10']);
     expect(coverage).toMatchObject({ total: 8, ordered: 2, waiting: 0 });
     expect(coverage.gaps.map((gap) => [gap.reason, gap.supplier, gap.items.map((item) => item.rowIdx)])).toEqual([
       ['no_selection', null, [6]],
@@ -94,7 +96,7 @@ describe('발주 누락 안내', () => {
 
   it('발주서를 내기 전이면 매핑된 구매처의 줄은 발주 대기다', async () => {
     db.spBomPo.findMany.mockResolvedValue([]);
-    const coverage = await loadBomPoCoverage(9n);
+    const { coverage } = await loadBomPoPlan(9n);
     expect(coverage).toMatchObject({ total: 8, ordered: 0, waiting: 3 });
     expect(coverage.gaps.some((gap) => gap.reason === 'added_after_issue')).toBe(false);
   });
@@ -108,6 +110,6 @@ describe('발주 누락 안내', () => {
   it('없는 견적은 빈 안내', async () => {
     db.spBomQuote.findUnique.mockResolvedValue(null);
     db.spBomPo.findMany.mockResolvedValue([]);
-    expect(await loadBomPoCoverage(9n)).toEqual({ total: 0, ordered: 0, waiting: 0, gaps: [] });
+    expect(await loadBomPoPlan(9n)).toEqual({ coverage: { total: 0, ordered: 0, waiting: 0, gaps: [] }, drafts: [] });
   });
 });

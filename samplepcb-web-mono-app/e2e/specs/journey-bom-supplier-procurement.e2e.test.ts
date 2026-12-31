@@ -369,6 +369,68 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 7호 — 외부공급사 수동 �
     ledger.push(`g5_shop_order ${odId}`);
   }, 240_000);
 
+  test.each(['legacy/', ''])('G02a. 발주 창(%s)에서 다른 담당자의 발행과 사급 전환을 반영한다', async (prefix) => {
+    if (seeded === null || odId === null) throw new Error('G02의 입금 완료 견적이 필요합니다.');
+    const db = getPrisma();
+    const quoteId = BigInt(seeded.quoteId);
+    const row = await db.spBomQuoteItem.findFirstOrThrow({ where: { quoteId, rowIdx: 1 } }) as {
+      id: bigint; selectedOffer: Record<string, unknown>;
+    };
+    const existing = await db.spPartner.findUnique({ where: { supplierCode: 'unikeyic' } }) as { id: bigint } | null;
+    const second = existing ?? await db.spPartner.create({
+      data: { type: 'supplier', name: `E2E-유니키-${RUN_KEY}`, supplierCode: 'unikeyic', country: 'HK', capabilities: [], status: 'approved' },
+    }) as { id: bigint };
+    const page = adminView.page;
+    const at = `/api/admin/bom-quotes/${seeded.quoteId}`;
+    const url = `**${at}/pos`;
+    let issued: bigint | null = null;
+    try {
+      await db.spBomQuoteItem.update({
+        where: { id: row.id },
+        data: { selectedOffer: { ...row.selectedOffer, supplier: 'unikeyic', offerKey: 'unikeyic:test' } },
+      });
+      await page.goto(`${BASE_URL}/app/admin/${prefix}smartbom/cases/${seeded.quoteId}`);
+      await page.getByRole('button', { name: '발주서 생성', exact: true }).click();
+      const dialog = page.getByRole('dialog').filter({ hasText: '발주서 생성' });
+      const first = dialog.getByTestId(`bom-po-group-${String(supplier.id)}`);
+      const other = dialog.getByTestId(`bom-po-group-${String(second.id)}`);
+      const submit = dialog.getByRole('button', { name: /발주서 발행/ });
+      const memo = dialog.locator('input[type=text]');
+      await memo.fill('선택 유지');
+      expect(await submit.innerText()).toContain('(2곳)');
+      // 발행 요청은 가로채고, 거절 직후의 조회만 실제 서버로 보낸다.
+      let conflict = 'ALREADY_ISSUED';
+      await page.route(url, async (route) => {
+        if (route.request().method() !== 'POST') return route.continue();
+        await route.fulfill({ status: 409, json: { error: conflict, message: conflict } });
+      });
+      const po = await db.spBomPo.create({ data: { quoteId, partnerId: second.id, totalAmount: 5900 } }) as { id: bigint };
+      issued = po.id;
+      await submit.click();
+      await dialog.getByText(conflict, { exact: true }).waitFor();
+      expect(await other.getByRole('checkbox').isDisabled()).toBe(true);
+      expect(await other.getByRole('checkbox').isChecked()).toBe(false);
+      expect(await first.getByRole('checkbox').isChecked()).toBe(true);
+      expect(await submit.innerText()).toContain('(1곳)');
+
+      await db.spBomPo.delete({ where: { id: issued } });
+      issued = null;
+      await db.spBomQuoteItem.update({ where: { id: row.id }, data: { fulfillment: 'customer_supply' } });
+      conflict = 'NO_ELIGIBLE_ROWS';
+      await submit.click();
+      await dialog.getByText(conflict, { exact: true }).waitFor();
+      expect(await other.count()).toBe(0);
+      expect(await first.innerText()).toContain('6,200원');
+      expect(await memo.inputValue()).toBe('선택 유지');
+      expect(await submit.innerText()).toContain('(1곳)');
+    } finally {
+      await page.unroute(url);
+      if (issued !== null) await db.spBomPo.delete({ where: { id: issued } });
+      await db.spBomQuoteItem.update({ where: { id: row.id }, data: { fulfillment: 'normal', selectedOffer: row.selectedOffer } });
+      if (existing === null) await db.spPartner.delete({ where: { id: second.id } });
+    }
+  });
+
   test('G03. 관리자 UI: 공급사 PO 발행 → SKU 누락 자동실행 실패 가시화', async (ctx) => {
     if (seeded === null || odId === null) return ctx.skip();
     const page = adminView.page;

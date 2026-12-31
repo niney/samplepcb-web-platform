@@ -196,6 +196,7 @@ const NOT_ASKED = { _count: 0, _max: { updatedAt: null } };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  tx.$queryRaw.mockResolvedValue([{ updatedAt: new Date(0) }]);
   db.spPcbRfq.aggregate.mockResolvedValue(NOT_ASKED);
   db.spBomRfq.aggregate.mockResolvedValue(NOT_ASKED);
   db.spSmtOrder.findUnique.mockResolvedValue(order());
@@ -1197,14 +1198,16 @@ describe('새 견적과 파트', () => {
   it('확정하기 직전에 — 내용이 같은데 앞 견적에 이어진 채인 파트를 지금 견적으로 잇는다. 달라진 파트는 그대로 두고 알린다(§29.6)', async () => {
     recreatable();
     db.spSmtQuote.findUnique.mockResolvedValue(quoteRow());
-    expect((await settleSmtParts(7n)).map((part) => [part.kind, part.stale])).toEqual([['pcb', false], ['stencil', false], ['parts', false]]);
+    expect((await loadSmtParts(7n)).map((part) => [part.kind, part.stale])).toEqual([['pcb', false], ['stencil', false], ['parts', false]]);
+    await settleSmtParts(7n);
     expect(db.spSmtPart.updateMany).toHaveBeenCalledExactlyOnceWith({ where: { id: 1n, refId: 21800n, quoteRefId: 70n }, data: { quoteRefId: 71n } });
     db.spSmtPart.updateMany.mockClear();
     db.spSmtQuote.findUnique.mockResolvedValue(quoteRow({ sha: 'sha-b' }));
-    expect((await settleSmtParts(7n)).find((part) => part.kind === 'pcb')).toMatchObject({ stale: true });
-    expect(db.spSmtPart.updateMany).not.toHaveBeenCalled();
+    expect((await loadSmtParts(7n)).find((part) => part.kind === 'pcb')).toMatchObject({ stale: true });
+    await settleSmtParts(7n);
     db.spSmtOrder.findUnique.mockResolvedValue(null);
-    expect(await settleSmtParts(9n)).toEqual([]);
+    await settleSmtParts(9n);
+    expect(db.spSmtPart.updateMany).not.toHaveBeenCalled();
   });
 
   it('다시 만들기 — 새 Case 를 만들어 파트를 옮긴 뒤에 옛 Case 를 지운다', async () => {
@@ -1269,6 +1272,9 @@ const TI_TO_VCC = [
   },
 ];
 
+/** 진행 건의 고친 시각을 한 번 올렸다 — 그 전에 연 화면의 확인은 409 로 돌아간다(§35.2). */
+const TOUCHED = [[{ where: { id: 1800n }, data: { updatedAt: expect.any(Date) as Date } }]];
+
 describe('새 견적에서 부품만 바뀌었다(§34)', () => {
   it('바뀐 줄을 준다 — 줄 자체가 달라졌거나 세트 수가 어긋났으면 다시 만드는 길뿐이다', async () => {
     repicked();
@@ -1322,6 +1328,36 @@ describe('새 견적에서 부품만 바뀌었다(§34)', () => {
     // 진행 건을 잠근 뒤에 줄을 읽는다 — 담당자가 줄을 고치는 저장과 겹치지 않게.
     expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.spBomQuoteItem.findMany.mock.invocationCallOrder[0] ?? 0);
     expect(tx.spBomQuote.create).not.toHaveBeenCalled();
+    expect(tx.spBomQuote.updateMany.mock.calls, '두 줄이 바뀌어도 한 번').toEqual(TOUCHED);
+  });
+
+  it.each([
+    { previous: 500, expected: 1000 },
+    { previous: 1000, expected: 1001 },
+    { previous: 1001, expected: 1002 },
+  ])('동의가 바뀌면 잠근 진행 건의 수정 시각($previous ms)보다 반드시 늦은 시각을 쓴다', async ({ previous, expected }) => {
+    repicked([{ ...U15, any_vendor_agreed: true }]);
+    tx.$queryRaw.mockResolvedValue([{ updatedAt: new Date(previous) }]);
+    tx.spBomQuoteItem.findMany.mockResolvedValue([{ id: 11n, rowIdx: 0, sourceRow: { componentId: 'a' } }]);
+    vi.useFakeTimers({ toFake: ['Date'], now: 1000 });
+    try {
+      await syncSmtParts(7n, log);
+      expect(tx.spBomQuote.updateMany).toHaveBeenCalledExactlyOnceWith({
+        where: { id: 1800n },
+        data: { updatedAt: new Date(expected) },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('바뀐 표시가 없는 견적은 진행 건의 고친 시각을 그대로 둔다 — 담당자가 열어 둔 화면을 물리지 않는다(§35.2)', async () => {
+    repicked([U15]);
+    tx.spBomQuoteItem.findMany.mockResolvedValue([{ id: 11n, rowIdx: 0, sourceRow: { componentId: 'a' } }]);
+    await syncSmtParts(7n, log);
+    expect(db.spSmtPart.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.spBomQuoteItem.update).not.toHaveBeenCalled();
+    expect(tx.spBomQuote.updateMany).not.toHaveBeenCalled();
   });
 
   const seenNow = async () => {
@@ -1336,6 +1372,7 @@ describe('새 견적에서 부품만 바뀌었다(§34)', () => {
     expect(await keepSmtParts(7n, seen, 'admin', log)).toMatchObject({ ok: true, part: { kind: 'parts', refId: 1800 } });
     expect(db.spSmtPart.updateMany).toHaveBeenCalledExactlyOnceWith({ where: { id: 1n, refId: 1800n, quoteRefId: 70n }, data: { quoteRefId: 71n } });
     expect(tx.spBomQuoteItem.update).toHaveBeenCalledExactlyOnceWith({ where: { id: 11n }, data: { sourceRow: { anyVendorAgreed: true } } });
+    expect(tx.spBomQuote.updateMany.mock.calls).toEqual(TOUCHED);
     expect(tx.spBomQuote.create).not.toHaveBeenCalled();
     expect(db.spBomQuote.deleteMany).not.toHaveBeenCalled();
     // 이미 맞는 진행 건 — 두 번 눌렀거나 다른 담당자가 먼저 골랐다.
@@ -1536,7 +1573,7 @@ describe('견적서를 받을 때 파트를 맞춘다', () => {
       repicked([agreed]);
       overtaken();
       await syncSmtParts(7n, log);
-      expect(await settleSmtParts(7n)).toHaveLength(3);
+      await settleSmtParts(7n);
       expect(db.spSmtPart.updateMany).not.toHaveBeenCalled();
       lockOrder.mockImplementation(lockedAs({}));
       db.spSmtPart.updateMany.mockResolvedValue({ count: 0 });

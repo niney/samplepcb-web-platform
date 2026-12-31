@@ -1,6 +1,6 @@
 import { computed, type Ref } from 'vue';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { apiGet, apiGetBlob, apiSend, apiSendBlob, apiSendForm } from '@sp/shared';
+import { ApiRequestError, apiGet, apiGetBlob, apiSend, apiSendBlob, apiSendForm } from '@sp/shared';
 import { useListOrigin, withOrigin } from '@/next/lib/admin-origin';
 import {
   AdminBomPartPackageResponse,
@@ -160,6 +160,15 @@ export function useCreateBomPos() {
   return useMutation({
     mutationFn: ({ quoteId, body }: { quoteId: string; body: AdminBomPoCreateBodyType }) =>
       apiSend('POST', `${base}/${quoteId}/pos`, body, AdminBomPoCreateResponse),
+    onError: async (error, { quoteId }) => {
+      if (!(error instanceof ApiRequestError) || error.status !== 409) return;
+      // 창을 연 사이 구매처·회신·확인 상태가 달라질 수 있다. 이 건만 다시 읽고 발행은 자동 재시도하지 않는다.
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['admin', 'bom-quotes', 'detail', quoteId], exact: true }),
+        qc.invalidateQueries({ queryKey: ['admin', 'bom-rfqs', quoteId], exact: true }),
+        qc.invalidateQueries({ queryKey: ['admin', 'bom-pos', quoteId], exact: true }),
+      ]);
+    },
     onSuccess: () => {
       invalidate(qc);
     },

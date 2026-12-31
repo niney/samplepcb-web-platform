@@ -4,7 +4,7 @@
 // 확정하면 고객이 고른 것이 옛 부품으로 되돌아갔다(서버 실측 U15). 무엇을 지키는가:
 //   ① 손댄 진행 건 — 바뀐 줄을 보이고, [다시 만들기]나 [지금 부품 유지]를 고르기 전에는 확정하지 못한다. BOM 진행 건도 알린다
 //   ② [지금 부품 유지] — 진행 건(확정가까지)은 그대로이고, 확정 견적서에는 담당자가 바꾼 부품으로 실린다. 같은 부품으로 다시 온 견적은 또 묻지 않는다
-//   ③ 「Any Vendor」 동의만 바뀐 견적 — 묻지 않고 진행 건의 표시만 맞춘다
+//   ③ 「Any Vendor」 동의만 바뀐 견적 — 묻지 않고 진행 건의 표시만 맞춘다. 받을 때 잇지 못했으면 확정하면서 잇는다
 //   ④ [다시 만들기] — **받은 견적서의** 부품으로 만든다: 고객이 그 뒤로 원본 BOM 에서 바꾼 것은 다시 요청하기 전까지 들어오지 않는다. 화면을 연 뒤 다른
 //      담당자가 손댔으면 [지금 부품 유지]도 멈춘다
 //   ⑤ 손대지 않은 진행 건은 말없이 새 부품으로 다시 만든다 — 담당자가 줄을 확인한 흔적이 있으면 손댄 것이다
@@ -14,8 +14,10 @@
 //   ⑨ 제작 규격 STENCIL — 받은 PCB 금액을 그대로 둔 채 메탈마스크 공급가까지 들어가면 확정하지 못한다. PCB 금액을 정하면 된다
 //   ⑩ 진행 건 없는 PCB — 주문된 뒤 담당자가 입고를 적는다. 적으면 할 일에서 빠지고 생산이 사유 없이 열린다
 //   ⑪ 견적서의 부품을 후보에서 찾지 못한 줄 — 일괄 확인에 들어가지 않고, 그 줄을 확인해야 BOM 을 확정한다. 상품번호만 바뀐 줄은 번호를 보인다
-//   ⑫ 고객이 고른 부품을 사람이 확인해야 하는 줄(§35) — 「Any Vendor」 동의 표시가 없어도 담당자가 한 줄씩 확인한다. SMT 상세도 확인할 줄로 센다
-//   ⑬ 확인이 남은 줄이 든 구매처에는 발주하지 못한다(§35.2) — 회신하고 결제한 뒤에도 확인만 하면 낼 수 있다
+//   ⑫ 고객이 고른 부품을 사람이 확인해야 하는 줄(§35) — 「Any Vendor」 동의 표시가 없어도 담당자가 한 줄씩 확인한다. SMT 상세도 확인할 줄로 센다.
+//      동의가 바뀌기 전에 연 화면의 확인은 받지 않는다(§35.2)
+//   ⑬ 확인이 남은 줄이 든 구매처에는 발주하지 못한다(§35.2) — 회신하고 결제한 뒤에도 확인만 하면 낼 수 있다. 발주 창을 연 사이
+//      보류된 구매처는 고른 것에서 빠진다
 //
 // 실행: cd e2e && PORTAL_E2E=1 NODE_OPTIONS=--use-system-ca npx vitest run smt-repicked
 // 사전: API(3333) · 웹(5173) · 파일서버 · apps/api/.env 의 SMARTSMT_SHARED_SECRET · 협력1 조직 · e2e 고객 계정
@@ -270,6 +272,16 @@ describe.skipIf(!RUN)('새 견적에서 부품만 바뀌었다', () => {
     expect([await stale(), journey.cloneId, (await caseRows()).agreed]).toEqual([false, kept, [false, true]]);
     expect(await prisma.spBomQuote.findUnique({ where: { id: kept ?? 0n }, select: { status: true, confirmedTotal: true } })).toEqual({ status: 'answered', confirmedTotal: 20_000 });
     await confirmSmtReview(journey);
+
+    // 견적서를 받을 때 잇지 못했다 — 진행 건이 앞 견적에 이어진 채이고 줄 표시도 옛것이다. 확정하면서 이으며, 그때 오른 고친 시각 때문에 거절하지 않는다.
+    const part = (await prisma.spSmtPart.findFirst({ where: { kind: 'parts', refId: kept ?? 0n }, select: { id: true, quoteRefId: true } })) as { id: bigint; quoteRefId: bigint };
+    const rows = (await prisma.spBomQuoteItem.findMany({ where: { quoteId: kept ?? 0n }, select: { id: true, sourceRow: true } })) as { id: bigint; sourceRow: Record<string, unknown> }[];
+    await ask([{ ...TI, agreed: true }, TI]);
+    await prisma.spSmtPart.update({ where: { id: part.id }, data: { quoteRefId: part.quoteRefId } });
+    for (const row of rows) await prisma.spBomQuoteItem.update({ where: { id: row.id }, data: { sourceRow: row.sourceRow } });
+    const confirmed = await saveSmtReview(journey, true);
+    expect(confirmed.status, JSON.stringify(confirmed.json).slice(0, 300)).toBe(200);
+    expect((await caseRows()).agreed).toEqual([true, false]);
   });
 
   test('④ [다시 만들기]는 새 부품을 가져온다 — 화면을 연 뒤 다른 담당자가 손댔으면 [지금 부품 유지]도 멈춘다', async () => {
@@ -592,6 +604,15 @@ describe.skipIf(!RUN)('새 견적에서 부품만 바뀌었다', () => {
     expect(await textOf('bom-item-bom-maker')).toBe('BOM 에 적힌 제조사: TI');
     expect(await page.getByTestId('bom-quoted-part-missing').count()).toBe(0);
     await snap(page, 'smt-unchecked-pick');
+    // 화면을 연 사이 고객이 부품은 그대로 두고 「Any Vendor」 동의만 켜서 다시 요청했다 — 바뀐 것을 보지 못한 확인은 받지 않고, 지금 상태를 다시 읽어 보인다.
+    await receiveSmtQuote(journey, quoted([UTC, { ...HJKE, agreed: true }]));
+    expect([(await smtPartRefs(journey.orderId)).get('parts'), (await caseRows(id)).agreed]).toEqual([id, [false, true]]);
+    const secondRow = page.getByTestId(`bom-item-${before.items[1]?.id ?? ''}`);
+    expect(await secondRow.innerText()).not.toContain('Any Vendor');
+    await page.getByRole('button', { name: '표시된 1건 확인 완료' }).click();
+    await page.getByText('견적 내용이 변경되었습니다').waitFor();
+    await secondRow.getByText('Any Vendor 일괄 변경 확인').waitFor();
+    expect((await detail()).items.map((item) => item.adminReview.completed)).toEqual([false, false]);
     await page.getByRole('button', { name: '표시된 1건 확인 완료' }).click();
     await page.getByRole('button', { name: /표시된 \d+건 확인 완료/ }).waitFor({ state: 'detached' });
     expect((await detail()).items.map((item) => item.adminReview.completed)).toEqual([true, false]);
@@ -603,6 +624,10 @@ describe.skipIf(!RUN)('새 견적에서 부품만 바뀌었다', () => {
     expect(await textOf('bom-item-bom-maker')).toBe('BOM 에 적힌 제조사: TI');
     expect(await page.getByRole('button', { name: /표시된 \d+건 확인 완료/ }).count()).toBe(0);
     await snap(page, 'smt-unchecked-pick-old');
+    await receiveSmtQuote(journey, quoted([UTC, HJKE]));
+    await page.getByRole('button', { name: '확인 완료', exact: true }).click();
+    await page.getByText('견적 내용이 변경되었습니다').waitFor();
+    expect((await detail()).items.map((item) => item.adminReview.completed)).toEqual([true, false]);
     await page.getByRole('button', { name: '확인 완료', exact: true }).click();
     await page.getByTestId('bom-unchecked-pick').waitFor({ state: 'detached' });
     expect((await complete()).status).toBe(200);
@@ -669,9 +694,68 @@ describe.skipIf(!RUN)('새 견적에서 부품만 바뀌었다', () => {
     await page.getByRole('button', { name: '발주서 생성' }).click();
     await group().waitFor();
     expect(await group().getByTestId('bom-po-held').count()).toBe(0);
-    expect([await group().getByRole('checkbox').isDisabled(), await group().getByRole('checkbox').isChecked()]).toEqual([false, true]);
+    const picked = async () => Number(/\((\d+)곳\)/.exec(await page.getByRole('button', { name: /발주서 발행/ }).innerText())?.[1] ?? -1);
+    const state = async () => [await group().getByRole('checkbox').isDisabled(), await group().getByRole('checkbox').isChecked(), await picked()];
+    const all = await picked();
+    expect(await state()).toEqual([false, true, all]);
+    // 창을 연 사이 다른 담당자가 확인을 되돌렸다. 다른 창을 보다 돌아오면 화면이 다시 읽는다 — 보류된 구매처는 고른 것에서 빠진다. 남아 있으면 풀 수도 없고,
+    // 함께 고른 구매처까지 거절된다. 다시 확인되면 고를 수 있지만 저절로 고르지는 않는다.
+    const review = async (completed: boolean, refocus = true): Promise<void> => {
+      const { updatedAt } = (await api(journey.A(), 'GET', at)).json.data as { updatedAt: string };
+      const saved = await api(journey.A(), 'PUT', `${at}/item-reviews`, { itemIds: [String(row.id)], completed, expectedQuoteUpdatedAt: updatedAt });
+      expect(saved.status, JSON.stringify(saved.json).slice(0, 300)).toBe(200);
+      if (refocus) await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+    };
+    await review(false);
+    await page.getByTestId('bom-po-held').waitFor();
+    expect(await state()).toEqual([true, false, all - 1]);
+    await review(true);
+    await page.getByTestId('bom-po-held').waitFor({ state: 'detached' });
+    expect(await state()).toEqual([false, false, all - 1]);
+    await group().getByRole('checkbox').click();
+    expect(await state()).toEqual([false, true, all]);
+
+    // 창을 전환하지 않아 서버가 먼저 변경을 알린다. 발행 POST만 가로채고, 상세와 발주서는 시험 DB에서 다시 읽는다.
+    const memo = page.locator('#next-po-create-memo');
+    await memo.fill('충돌 후에도 유지할 메모');
+    const conflict = async (error: string): Promise<void> => {
+      const url = `**${at}/pos`;
+      let attempts = 0;
+      await page.route(url, async (route) => {
+        if (route.request().method() !== 'POST') return route.continue();
+        attempts += 1;
+        await route.fulfill({ status: 409, json: { error, message: error } });
+      });
+      try {
+        const refreshed = (path: string) => page.waitForResponse(
+          (res) => res.request().method() === 'GET' && res.url().endsWith(path) && res.ok(),
+        );
+        await Promise.all([
+          refreshed(at), refreshed(`${at}/rfqs`), refreshed(`${at}/pos`),
+          page.getByRole('button', { name: /발주서 발행/ }).click(),
+        ]);
+        await page.getByText(error, { exact: true }).waitFor();
+        expect(attempts).toBe(1);
+        expect(await memo.inputValue()).toBe('충돌 후에도 유지할 메모');
+      } finally {
+        await page.unroute(url);
+      }
+    };
+    await review(false, false);
+    await conflict('ITEM_REVIEW_PENDING');
+    expect(await state()).toEqual([true, false, all - 1]);
+    await review(true);
+    await page.getByTestId('bom-po-held').waitFor({ state: 'detached' });
+    await group().getByRole('checkbox').click();
+    await conflict('STALE_QUOTE');
+    await conflict('NO_ELIGIBLE_ROWS');
+    expect(await state()).toEqual([false, true, all]);
+
+    // 다른 담당자가 이 구매처의 발주를 먼저 마친 경우도 선택에서 빠진다.
     const issued = await issue();
     expect(issued.status, JSON.stringify(issued.json).slice(0, 300)).toBe(200);
+    await conflict('ALREADY_ISSUED');
+    expect(await state()).toEqual([true, false, all - 1]);
     expect(await prisma.spBomPo.count({ where: { quoteId: id, partnerId: BigInt(orgId) } })).toBe(1);
     expect(session.pageErrors).toEqual([]);
   });

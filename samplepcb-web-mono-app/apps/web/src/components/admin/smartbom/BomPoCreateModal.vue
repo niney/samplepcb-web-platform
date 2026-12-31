@@ -1,208 +1,15 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import type { AdminBomPoViewType, AdminBomRfqViewType, BomQuoteItemType } from '@sp/api-contract';
-import { ApiRequestError } from '@sp/shared';
-import { partnerAmountText } from '../../../admin/bom-partner-money';
-import { useCreateBomPos } from '../../../admin/useAdminBomPos';
-import { useAdminPartnerList, type AdminPartnerFilters } from '../../../admin/useAdminPartners';
+import { computed } from 'vue';
+import { useBomPoDraft, type BomPoDraftProps } from '../../../admin/useBomPoDraft';
 
-// 발주서 생성 모달(D18·D20) — 협력사 회신 선정 행 + 공급사 구매 조건 선정 행을 조직별로
-// 미리보고 선택 발행. 미리보기는 클라 파생(표시용)이고 실제 대상·금액은 서버가 재집계·박제.
-// mouser·digikey 는 발행 시 자동 실행(카트/리스트), 기타 공급사는 발주서만(수동 진행),
-// 파트너 조직에 매핑 안 되는 supplier(제조사 카탈로그 등)는 대상 외로 안내.
-
-const props = defineProps<{
-  open: boolean;
-  quoteId: string;
-  scopeItems: BomQuoteItemType[];
-  rfqs: AdminBomRfqViewType[];
-  existingPos: AdminBomPoViewType[];
-}>();
+const props = defineProps<BomPoDraftProps>();
 const emit = defineEmits<{ close: [] }>();
-
-const AUTOMATED = new Set(['mouser', 'digikey']);
-
-interface DraftLine {
-  mpn: string;
-  qty: number;
-  unitPrice: number;
-  lineTotal: number;
-  /** 외화 회신 선정 — 협력사에게 지급할 결제통화 금액("$11.66"). 원화 값은 견적 고정 환율의 추정이다. */
-  payText?: string;
-  noSku?: boolean; // 공급사 발주인데 SKU 없음 — 자동 실행에서 제외됨
-}
-interface DraftGroup {
-  partnerId: number;
-  partnerName: string;
-  kind: 'partner' | 'supplier-auto' | 'supplier-manual';
-  lines: DraftLine[];
-  total: number;
-  alreadyIssued: boolean;
-}
-
-// 공급사 조직(supplierCode → partnerId) — 시드 조직 조회(D20 매핑).
-const supplierFilters = ref<AdminPartnerFilters>({
-  page: 1,
-  pageSize: 100,
-  tab: 'approved',
-  type: 'supplier',
-  q: '',
+const { groups, isSelectable, selected, memo, error, create, toggle, submit } = useBomPoDraft(props, () => {
+  emit('close');
 });
-const { data: supplierData } = useAdminPartnerList(supplierFilters);
-const supplierPartners = computed(() => {
-  const map = new Map<string, { partnerId: number; name: string }>();
-  for (const partner of supplierData.value?.data.items ?? []) {
-    if (partner.supplierCode !== null) {
-      map.set(partner.supplierCode, { partnerId: partner.partnerId, name: partner.name });
-    }
-  }
-  return map;
-});
-
-// rfqItemId → 협력사 매핑(선정 offerKey 'rfq:{id}' 역참조)
-const partnerByRfqItem = computed(() => {
-  const map = new Map<number, { partnerId: number; partnerName: string }>();
-  for (const rfq of props.rfqs) {
-    for (const item of rfq.items) {
-      map.set(item.rfqItemId, { partnerId: rfq.partnerId, partnerName: rfq.partnerName });
-    }
-  }
-  return map;
-});
-
-const issuedPartnerIds = computed(() => new Set(props.existingPos.map((po) => po.partnerId)));
-
-const groups = computed<DraftGroup[]>(() => {
-  const byPartner = new Map<number, DraftGroup>();
-  const push = (
-    key: number,
-    name: string,
-    kind: DraftGroup['kind'],
-    line: DraftLine,
-  ): void => {
-    const group = byPartner.get(key) ?? {
-      partnerId: key,
-      partnerName: name,
-      kind,
-      lines: [],
-      total: 0,
-      alreadyIssued: issuedPartnerIds.value.has(key),
-    };
-    group.lines.push(line);
-    group.total += line.lineTotal;
-    byPartner.set(key, group);
-  };
-
-  for (const item of props.scopeItems) {
-    if (!item.included) continue;
-    const offer = item.selectedOffer;
-    const offerKey = offer?.offerKey ?? null;
-    const qty = Math.max(1, item.orderQty);
-    const mpn = item.mpn === '' ? '품번 미기재' : item.mpn;
-
-    // ① 협력사 회신 선정(D18)
-    if (offerKey?.startsWith('rfq:') === true) {
-      const partner = partnerByRfqItem.value.get(Number(offerKey.slice(4)));
-      if (partner === undefined) continue;
-      const unitPrice = offer?.unitPrice ?? 0;
-      const source = offer?.sourcePrice ?? null;
-      push(partner.partnerId, partner.partnerName, 'partner', {
-        mpn,
-        qty,
-        unitPrice,
-        lineTotal: Math.round(unitPrice * qty),
-        ...(source === null
-          ? {}
-          : {
-              payText: partnerAmountText(
-                Math.round(source.unitPrice * qty * 100) / 100,
-                source.currency,
-              ),
-            }),
-      });
-      continue;
-    }
-
-    // ② 공급사 구매 조건 선정(D20) — 파트너 조직 매핑되는 supplier 만(단가 = KRW 환산 박제)
-    if (offer === null) continue;
-    const supplierPartner = supplierPartners.value.get(offer.supplier);
-    if (supplierPartner === undefined) continue;
-    const unitPrice = offer.unitPriceKrw ?? 0;
-    push(
-      supplierPartner.partnerId,
-      supplierPartner.name,
-      AUTOMATED.has(offer.supplier) ? 'supplier-auto' : 'supplier-manual',
-      {
-        mpn,
-        qty,
-        unitPrice,
-        lineTotal: Math.round(unitPrice * qty),
-        ...(offer.supplierSku === '' ? { noSku: true } : {}),
-      },
-    );
-  }
-  return [...byPartner.values()];
-});
-
-// 대상 외 — 파트너 조직에 매핑 안 되는 supplier(제조사 카탈로그 등, 수동 처리 안내)
-const externalSummary = computed(() => {
-  const bySupplier = new Map<string, number>();
-  for (const item of props.scopeItems) {
-    const offer = item.selectedOffer;
-    if (!item.included || offer === null || (offer.offerKey ?? '').startsWith('rfq:')) continue;
-    if (supplierPartners.value.has(offer.supplier)) continue;
-    bySupplier.set(offer.supplier, (bySupplier.get(offer.supplier) ?? 0) + 1);
-  }
-  return [...bySupplier.entries()].map(([supplier, count]) => ({ supplier, count }));
-});
-
-const selected = ref<Set<number>>(new Set());
-const memo = ref('');
-const error = ref('');
-
-watch(
-  () => props.open,
-  (open) => {
-    if (!open) return;
-    // 미발행 그룹 전부 기본 선택
-    selected.value = new Set(
-      groups.value.filter((g) => !g.alreadyIssued).map((g) => g.partnerId),
-    );
-    memo.value = '';
-    error.value = '';
-  },
-);
-
-function toggle(partnerId: number): void {
-  const group = groups.value.find((g) => g.partnerId === partnerId);
-  if (group?.alreadyIssued === true) return;
-  const next = new Set(selected.value);
-  if (next.has(partnerId)) next.delete(partnerId);
-  else next.add(partnerId);
-  selected.value = next;
-}
-
-const create = useCreateBomPos();
-
-async function submit(): Promise<void> {
-  error.value = '';
-  if (selected.value.size === 0) {
-    error.value = '발주할 협력사를 1곳 이상 선택해 주세요.';
-    return;
-  }
-  try {
-    await create.mutateAsync({
-      quoteId: props.quoteId,
-      body: {
-        partnerIds: [...selected.value],
-        memo: memo.value.trim() === '' ? null : memo.value.trim(),
-      },
-    });
-    emit('close');
-  } catch (e) {
-    error.value = e instanceof ApiRequestError ? e.message : '발주서 생성에 실패했습니다.';
-  }
-}
+const externalSummary = computed(() => (props.plan?.coverage.gaps ?? []).flatMap((gap) =>
+  gap.reason === 'unmapped_supplier' && gap.supplier !== null ? [{ supplier: gap.supplier, count: gap.items.length }] : [],
+));
 
 const fmt = (v: number): string => v.toLocaleString('ko-KR');
 </script>
@@ -227,6 +34,7 @@ const fmt = (v: number): string => v.toLocaleString('ko-KR');
         <label
           v-for="group in groups"
           :key="group.partnerId"
+          :data-testid="`bom-po-group-${String(group.partnerId)}`"
           class="block cursor-pointer rounded-xl border px-4 py-3"
           :class="group.alreadyIssued ? 'border-gray-100 opacity-60' : selected.has(group.partnerId) ? 'border-emerald-300 bg-emerald-50/40' : 'border-gray-200 hover:bg-gray-50'"
         >
@@ -235,7 +43,7 @@ const fmt = (v: number): string => v.toLocaleString('ko-KR');
               type="checkbox"
               class="size-4"
               :checked="selected.has(group.partnerId)"
-              :disabled="group.alreadyIssued"
+              :disabled="!isSelectable(group)"
               @change="toggle(group.partnerId)"
             >
             <span class="font-semibold text-gray-900">{{ group.partnerName }}</span>
@@ -247,7 +55,7 @@ const fmt = (v: number): string => v.toLocaleString('ko-KR');
             </span>
           </div>
           <ul class="mt-2 space-y-0.5 text-[11px] text-gray-500">
-            <li v-for="line in group.lines" :key="line.mpn + String(line.qty)" class="flex justify-between gap-2">
+            <li v-for="line in group.lines" :key="line.quoteItemId" class="flex justify-between gap-2">
               <span class="truncate">
                 {{ line.mpn }}
                 <span v-if="line.noSku === true" class="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-700" title="SKU 가 없어 자동 실행에서 제외됩니다">SKU 없음</span>
@@ -281,7 +89,7 @@ const fmt = (v: number): string => v.toLocaleString('ko-KR');
       </div>
 
       <label class="mt-3 block text-xs text-gray-500">발주 메모(협력사에게 표시 — 선택)
-        <input v-model="memo" type="text" maxlength="2000" class="mt-1 h-9 w-full rounded-lg border border-gray-300 px-3 text-xs" placeholder="예: 납기 준수 부탁드립니다">
+        <input id="legacy-po-create-memo" v-model="memo" type="text" maxlength="2000" class="mt-1 h-9 w-full rounded-lg border border-gray-300 px-3 text-xs" placeholder="예: 납기 준수 부탁드립니다">
       </label>
 
       <p v-if="error !== ''" class="mt-2 text-xs font-semibold text-red-600">{{ error }}</p>

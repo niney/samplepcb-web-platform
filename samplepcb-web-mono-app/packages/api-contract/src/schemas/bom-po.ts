@@ -817,9 +817,27 @@ export const AdminBomPoCoverage = z.object({
 });
 export type AdminBomPoCoverageType = z.infer<typeof AdminBomPoCoverage>;
 
+/** 발주서에 들어갈 구매처별 품목. 고객 사급 등 제외 조건은 서버의 발주 대상 분류를 따른다. */
+export const AdminBomPoDraft = z.object({
+  partnerId: z.number().int().positive(),
+  partnerName: z.string(),
+  kind: z.enum(['partner', 'supplier-auto', 'supplier-manual']),
+  lines: z.array(z.object({
+    quoteItemId: z.string(),
+    mpn: z.string(),
+    manufacturerName: z.string().nullable(),
+    supplierSku: z.string().nullable(),
+    qty: z.number().int().positive(),
+    unitPrice: z.number(),
+    lineTotal: z.number(),
+    original: z.object({ currency: z.string(), unitPrice: z.number() }).nullable(),
+  })),
+});
+export type AdminBomPoDraftType = z.infer<typeof AdminBomPoDraft>;
+
 export const AdminBomPoListResponse = z.object({
   result: z.literal(true),
-  data: z.object({ pos: z.array(AdminBomPoView), coverage: AdminBomPoCoverage }),
+  data: z.object({ pos: z.array(AdminBomPoView), coverage: AdminBomPoCoverage, drafts: z.array(AdminBomPoDraft) }),
 });
 export type AdminBomPoListResponseType = z.infer<typeof AdminBomPoListResponse>;
 

@@ -1544,6 +1544,8 @@ async function updateItemReviews(itemIds: readonly string[], completed: boolean)
     itemReviewError.value = error instanceof ApiRequestError
       ? (error.payload?.message ?? error.message)
       : '품목 검토 상태를 저장하지 못했습니다.';
+    // 대개 그사이 진행 건이 바뀐 것이다 — 무엇이 바뀌었는지 보이도록 다시 읽는다.
+    await detailQuery.refetch();
   } finally {
     reviewingItemIds.value = new Set();
   }
@@ -3090,9 +3092,7 @@ async function downloadOriginal(): Promise<void> {
       v-if="detail !== null && detailId !== null"
       :open="poCreateOpen"
       :quote-id="detailId"
-      :scope-items="scopeItems"
-      :rfqs="rfqs"
-      :existing-pos="pos"
+      :plan="poQuery.data.value?.data ?? null"
       @close="poCreateOpen = false"
     />
 

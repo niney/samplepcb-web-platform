@@ -936,11 +936,14 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       if (received.lines.length === 0 && received.blocks.length === 0) {
         return reply.conflict('이 견적서에는 고칠 항목이 없습니다');
       }
-      // 진행 건의 지금 모습 — 아래에서 읽은 값으로 확정 견적서를 만드는 사이 바뀌었는지 저장 직전에 견준다(§29.10). 읽기 전에 적어 둔다.
-      const casesBefore = request.body.confirm ? await smtCasesStamp(prisma, quote.order.id) : null;
       // PCB · 부품 블록은 그 트랙의 확정가다(§13.8) — 화면이 보낸 값이 아니라 트랙에서 읽은 값을 쓴다. 의뢰의 지금 견적에만 해당한다.
       // 메탈마스크 줄(STN-01)도 같다(§19). 다만 확정된 값이 있을 때만이다 — 없으면 화면이 보낸 값 · SmartSMT 금액으로 보낼 수 있다.
       const isCurrentQuote = smtCurrentQuoteOf(quote.order, await smtShopLinkOf(quote.order)).quoteRowId === quote.id;
+      // 내용은 같은데 앞 견적에 이어진 채인 진행 건(받을 때 잇지 못한 것)은 여기서 지금 견적으로 잇는다. 이으면서 진행 건의 고친 시각이 오를 수 있어,
+      // 바로 아래에서 그 모습을 적기 전에 한다 — 나중에 하면 스스로 올린 시각을 그사이 바뀐 것으로 보고 확정을 거절한다(§35.2).
+      if (request.body.confirm && isCurrentQuote) await settleSmtParts(quote.order.id);
+      // 진행 건의 지금 모습 — 아래에서 읽은 값으로 확정 견적서를 만드는 사이 바뀌었는지 저장 직전에 견준다(§29.10). 읽기 전에 적어 둔다.
+      const casesBefore = request.body.confirm ? await smtCasesStamp(prisma, quote.order.id) : null;
       const trackPrices = isCurrentQuote ? await loadSmtTrackPrices(quote.order.id) : [];
       const trackAmounts = smtTrackAmountsOf(trackPrices);
       // 이 견적에 없는 줄 · 사지 않는 블록 · 없는 부품 줄의 값은 버린다(화면이 옛 견적의 값을 들고 있었을 때).
@@ -970,8 +973,7 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       }
       if (request.body.confirm && trackPrices.length > 0) {
         // 새 견적과 달라진 진행 건의 확정가로는 확정하지 않는다(§29.5) — 옛 사양 · 옛 부품의 값이고, 발주도 옛것으로 나간다.
-        // 내용은 같은데 앞 견적에 이어진 채인 진행 건은 여기서 지금 견적으로 잇는다(받을 때 잇지 못한 것).
-        const stale = smtStaleParts(await settleSmtParts(quote.order.id), trackPrices);
+        const stale = smtStaleParts(await loadSmtParts(quote.order.id), trackPrices);
         if (stale.length > 0) return reply.status(409).send({ error: 'SMT_CASE_STALE', message: smtStaleText(stale) });
       }
       // 제작 규격이 STENCIL 인 의뢰 — 메탈마스크 값이 PCB 금액과 메탈마스크 줄에 두 번 들어갔으면 확정하지 않는다(§34.3).

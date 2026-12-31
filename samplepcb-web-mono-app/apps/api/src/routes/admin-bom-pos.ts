@@ -45,7 +45,7 @@ import {
   isSupplierPurchasePending,
   loadAdminPoCrossList,
   loadAdminPos,
-  loadBomPoCoverage,
+  loadBomPoPlan,
   loadAdminShipmentCrossList,
   loadPoImportFile,
   loadShortageRecoveryCandidates,
@@ -107,7 +107,7 @@ const CREATE_ERROR_MESSAGE: Record<string, string> = {
   CONFIRM_PENDING: '고객 부품 확인 요청이 끝나지 않은 품목이 든 구매처가 포함되어 있습니다. 고객 회신·적용 뒤 발주하세요.',
   ITEM_REVIEW_PENDING:
     '담당자 확인이 남은 품목이 든 구매처가 있어 발주하지 않았습니다. 「관리자 품목 확인」에서 확인한 뒤 발주해 주세요 — 다른 구매처는 따로 발주할 수 있습니다.',
-  STALE_QUOTE: '그사이 진행 건이 바뀌어 발주하지 않았습니다 — 화면을 새로 고쳐 확인한 뒤 다시 발주해 주세요.',
+  STALE_QUOTE: '진행 건이 변경되어 발주하지 않았습니다. 바뀐 품목과 구매처를 확인한 뒤 다시 발주해 주세요.',
   ALREADY_ISSUED: '이미 발주서가 발행된 구매처가 포함되어 있습니다(재발행은 삭제 후).',
   PARTNER_COUNTRY_REQUIRED: '발주 전에 선택한 협력사의 국가를 등록해 주세요.',
   FX_RATE_UNAVAILABLE: '외화 발주에 쓸 환율을 가져오지 못했습니다 — 견적요청 비교 화면에서 환율을 입력해 주세요.',
@@ -170,8 +170,8 @@ export const adminBomPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
     async (request, reply) => {
       const quote = await prisma.spBomQuote.findUnique({ where: { id: request.params.id } });
       if (quote === null) return reply.notFound('견적을 찾을 수 없습니다');
-      const [pos, coverage] = await Promise.all([loadAdminPos(quote.id), loadBomPoCoverage(quote.id)]);
-      return { result: true as const, data: { pos, coverage } };
+      const [pos, plan] = await Promise.all([loadAdminPos(quote.id), loadBomPoPlan(quote.id)]);
+      return { result: true as const, data: { pos, ...plan } };
     },
   );
 

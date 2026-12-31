@@ -21,6 +21,7 @@ import type {
   SmtShopOrderState,
 } from '@sp/api-contract';
 import { computeTotals, neededQty } from '@sp/utils';
+import { nextBomReviewTimestamp } from './bom-admin-review';
 import { filterActiveQuoteItems, reevaluateQuoteCandidates, selectQuotedParts, type QuoteItemRow } from './bom-quote';
 import { closeRfqsForQuote } from './bom-rfq';
 import { deleteFromFileServer, downloadFromFileServer, uploadToFileServer } from './file-server';
@@ -1026,9 +1027,10 @@ async function lockCase(tx: Prisma.TransactionClient, kind: SmtPartKind, refId: 
   await lockCaseRow(tx, kind, refId);
   return caseStampOf(tx, kind, refId);
 }
-async function lockCaseRow(tx: Prisma.TransactionClient, kind: SmtPartKind, refId: bigint): Promise<void> {
+async function lockCaseRow(tx: Prisma.TransactionClient, kind: SmtPartKind, refId: bigint): Promise<Date | null> {
   const table = kind === 'parts' ? Prisma.sql`sp_bom_quote` : Prisma.sql`sp_order_spec`;
-  await tx.$queryRaw(Prisma.sql`SELECT id FROM ${table} WHERE id = ${refId} FOR UPDATE`);
+  const [row] = await tx.$queryRaw<{ updatedAt: Date }[]>(Prisma.sql`SELECT updatedAt FROM ${table} WHERE id = ${refId} FOR UPDATE`);
+  return row?.updatedAt ?? null;
 }
 
 /**
@@ -1203,18 +1205,26 @@ export async function createSmtPart(
  * 부품 진행 건의 줄 표시(smtCloneSourceRow)를 그 견적서에 맞춘다 — 부품 · 수량 · 금액은 그대로다. 표시가 바뀐 줄의 담당자 확인은 다시 받아야 할 수 있다
  * (lib/bom-admin-review.ts 의 지문이 이 표시를 본다). 견적서의 부품을 찾지 못했다는 표시는 새 견적서에도 그 부품이 그대로 적혀 있고 진행 건이 아직 다른 부품일
  * 때만 남긴다 — 견적서의 부품이 바뀌었으면 진행 건의 것과 같아졌거나, 담당자가 바뀐 줄을 보고 [지금 부품 유지]로 정했다.
- * 견적 행을 먼저 잠근다: 담당자가 줄을 고치는 저장과 겹치면 한쪽이 덮인다.
+ * 견적 행을 먼저 잠근다: 담당자가 줄을 고치는 저장과 겹치면 한쪽이 덮인다. 바뀐 줄이 있으면 진행 건의 고친 시각도 올린다 — 그 전에 연 화면의 확인은
+ * 바뀐 표시를 보지 못한 것이라 409 로 돌려보낸다(§35.2).
  */
 async function syncRowMarks(tx: Prisma.TransactionClient, refId: bigint, envelope: JsonRecord): Promise<void> {
-  await lockCaseRow(tx, 'parts', refId);
+  const previousUpdatedAt = await lockCaseRow(tx, 'parts', refId);
+  if (previousUpdatedAt === null) return;
   const lines = smtEnvelopePartLines(envelope);
   const select = { id: true, rowIdx: true, mpn: true, manufacturerName: true, selectedOffer: true, sourceRow: true };
+  let isChanged = false;
   for (const row of await tx.spBomQuoteItem.findMany({ where: { quoteId: refId }, select })) {
     const line = lines.get(row.rowIdx);
     const missed = smtQuotedPartMark(row.sourceRow);
     const isStillMissed = missed !== null && line !== undefined && line.pick !== null && isSameSmtPick(line.pick, missed) && !isSameSmtPick(smtPickOfRow(row), missed);
     const sourceRow = smtCloneSourceRow(row.sourceRow, line, isStillMissed ? missed : null);
-    if (sourceRow !== row.sourceRow) await tx.spBomQuoteItem.update({ where: { id: row.id }, data: { sourceRow: jsonOrDbNull(sourceRow as Prisma.JsonValue) } });
+    if (sourceRow === row.sourceRow) continue;
+    await tx.spBomQuoteItem.update({ where: { id: row.id }, data: { sourceRow: jsonOrDbNull(sourceRow as Prisma.JsonValue) } });
+    isChanged = true;
+  }
+  if (isChanged) {
+    await tx.spBomQuote.updateMany({ where: { id: refId }, data: { updatedAt: nextBomReviewTimestamp(previousUpdatedAt) } });
   }
 }
 
@@ -1330,16 +1340,14 @@ async function wasHeldPcb(quoteRefId: bigint | null): Promise<boolean> {
 }
 
 /**
- * 견적을 확정하기 직전에(§29.6) — 내용은 같은데 앞 견적에 이어진 채인 파트를 지금 견적으로 잇고, 파트의 지금 모습을 준다. 견적서를 받을 때 하는 일이지만
- * (syncSmtParts) 그때 실패했으면 진행 건의 값을 고객의 줄에 싣지 못한다. 실패하면 던진다.
+ * 견적을 확정하기 직전에(§29.6) — 내용은 같은데 앞 견적에 이어진 채인 파트를 지금 견적으로 잇는다. 견적서를 받을 때 하는 일이지만(syncSmtParts) 그때
+ * 실패했으면 진행 건의 값을 고객의 줄에 싣지 못한다. 실패하면 던진다. 이으면서 진행 건의 고친 시각을 올릴 수 있다(syncRowMarks).
  */
-export async function settleSmtParts(orderRowId: bigint): Promise<AdminSmtPartType[]> {
+export async function settleSmtParts(orderRowId: bigint): Promise<void> {
   const order = await prisma.spSmtOrder.findUnique({ where: { id: orderRowId }, select: ORDER_SELECT });
-  if (order === null) return [];
+  if (order === null) return;
   const source = await loadPartSource(order);
-  const views = await buildPartViews(order, source);
-  for (const view of views) await relinkSamePart(order, source, view);
-  return views;
+  for (const view of await buildPartViews(order, source)) await relinkSamePart(order, source, view);
 }
 
 /**

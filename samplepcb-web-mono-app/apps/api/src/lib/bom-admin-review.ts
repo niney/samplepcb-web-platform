@@ -12,6 +12,11 @@ import { SMT_BOM_OWNER_MB_ID } from './smartsmt-part-gate';
 // 판정 정책 자체가 바뀌어 재확인이 필요하면 이 값을 올린다.
 const ADMIN_ITEM_REVIEW_POLICY_VERSION = 1;
 
+/** 품목 확인과 SMT 동의 변경이 같은 밀리초에 저장돼도 이전 화면의 버전을 무효화한다. */
+export function nextBomReviewTimestamp(previous: Date): Date {
+  return new Date(Math.max(Date.now(), previous.getTime() + 1));
+}
+
 const canonicalize = (value: unknown): unknown => {
   if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
     return value;

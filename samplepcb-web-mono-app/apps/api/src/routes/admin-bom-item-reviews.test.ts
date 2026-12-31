@@ -227,6 +227,22 @@ describe('PUT /bom-quotes/:id/item-reviews — 고객이 고른 부품을 사람
     expect(reviews.at(-1)).toMatchObject({ quoteItemId: 6n, action: 'reopened' });
   });
 
+  it.each([true, false])('같은 밀리초에 확인 상태(%s)를 저장해도 이전 화면의 두 번째 요청은 거절한다', async (completed) => {
+    quote = { ...quote, status: 'answered', items: [UNCHECKED] };
+    const expectedQuoteUpdatedAt = quote.updatedAt.toISOString();
+    vi.useFakeTimers({ toFake: ['Date'], now: quote.updatedAt });
+    try {
+      expect((await review([UNCHECKED], completed)).status).toBe(200);
+      expect(quote.updatedAt.getTime()).toBe(MADE_AT.getTime() + 1);
+      expect(await send('PUT', 'item-reviews', {
+        completed: !completed, itemIds: [String(UNCHECKED.id)], expectedQuoteUpdatedAt,
+      })).toEqual({ status: 409, error: 'STALE_QUOTE' });
+      expect(reviewed()).toEqual([UNCHECKED.id]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('고객이 직접 올린 BOM 과 취소한 진행 건은 전처럼 막는다', async () => {
     quote = { ...quote, status: 'answered', mbId: 'hong', items: [UNCOSTED] };
     expect(await review([UNCOSTED])).toEqual({ status: 409, error: 'INVALID_QUOTE_STATUS' });

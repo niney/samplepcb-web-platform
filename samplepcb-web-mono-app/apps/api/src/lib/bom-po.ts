@@ -22,6 +22,7 @@ import {
 } from '@sp/api-contract';
 import type {
   AdminBomPoCoverageType,
+  AdminBomPoDraftType,
   AdminBomPoGapType,
   AdminBomPoCrossItemType,
   AdminBomPoViewType,
@@ -606,7 +607,7 @@ export interface PoDraftLine {
   quotationHeaderMemo: string | null;
 }
 
-/** 발주 초안에 못 들어간 줄의 사유 — 발주서를 낸 뒤의 사유(added_after_issue)는 loadBomPoCoverage 가 붙인다. */
+/** 발주 초안에 못 들어간 줄의 사유 — 발주서를 낸 뒤의 사유(added_after_issue)는 loadBomPoPlan 이 붙인다. */
 interface PoRowMiss {
   reason: Exclude<BomPoGapReason, 'added_after_issue'>;
   supplier: string | null;
@@ -622,7 +623,7 @@ interface PoRowPlan {
 export const collectPoDraftGroups = async (quoteId: bigint): Promise<Map<bigint, PoDraftLine[]>> =>
   (await planPoRows(quoteId)).groups;
 
-/** 발주 대상 분류 — 발주서 생성(collectPoDraftGroups)과 발주 누락 안내(loadBomPoCoverage)가 같은 판정을 쓴다. */
+/** 발주 대상 분류 — 미리보기, 누락 안내와 발행에 같은 판정을 쓴다. */
 async function planPoRows(quoteId: bigint): Promise<PoRowPlan> {
   const quote = await prisma.spBomQuote.findUnique({
     where: { id: quoteId },
@@ -653,7 +654,7 @@ async function planPoRows(quoteId: bigint): Promise<PoRowPlan> {
 
   // 공급사 구매 조건 선정 행의 supplier → 파트너 조직 매핑(supplierCode, house 제외 — D20).
   const supplierPartners = await prisma.spPartner.findMany({
-    where: { supplierCode: { not: null }, type: 'supplier' },
+    where: { supplierCode: { not: null }, type: 'supplier', status: 'approved' },
     select: { id: true, supplierCode: true },
   });
   const partnerBySupplier = new Map(
@@ -761,11 +762,30 @@ async function planPoRows(quoteId: bigint): Promise<PoRowPlan> {
  * 이미 발주서에 든 줄(어느 발주서든)은 ordered, 낼 수 있는데 아직 안 낸 줄은 waiting 이다. 그 구매처의 발주서가 이미 있는데
  * 이 줄이 거기 없으면 다시 낼 수 없다(견적 · 구매처마다 발주서 하나) — added_after_issue.
  */
-export async function loadBomPoCoverage(quoteId: bigint): Promise<AdminBomPoCoverageType> {
+export async function loadBomPoPlan(quoteId: bigint): Promise<{ coverage: AdminBomPoCoverageType; drafts: AdminBomPoDraftType[] }> {
   const [plan, pos] = await Promise.all([
     planPoRows(quoteId),
     prisma.spBomPo.findMany({ where: { quoteId }, select: { partnerId: true, items: { select: { quoteItemId: true } } } }),
   ]);
+  const partners = plan.groups.size === 0 ? [] : await prisma.spPartner.findMany({
+    where: { id: { in: [...plan.groups.keys()] } },
+    select: { id: true, name: true, supplierCode: true },
+  });
+  const byId = new Map(partners.map((partner) => [partner.id, partner]));
+  const drafts: AdminBomPoDraftType[] = [];
+  for (const [partnerId, lines] of plan.groups) {
+    const partner = byId.get(partnerId);
+    if (partner === undefined) continue;
+    const automated = EXTERNAL_AUTOMATED_SUPPLIERS.some((code) => code === partner.supplierCode);
+    drafts.push({
+      partnerId: Number(partnerId),
+      partnerName: partner.name,
+      kind: automated ? 'supplier-auto' : partner.supplierCode === null ? 'partner' : 'supplier-manual',
+      lines: lines.map(({ quoteItemId, mpn, manufacturerName, supplierSku, qty, unitPrice, lineTotal, original }) => ({
+        quoteItemId: String(quoteItemId), mpn, manufacturerName, supplierSku, qty, unitPrice, lineTotal, original,
+      })),
+    });
+  }
   const ordered = new Set(pos.flatMap((po) => po.items.map((item) => String(item.quoteItemId))));
   const issuedPartners = new Set(pos.map((po) => String(po.partnerId)));
   const partnerOf = new Map<string, string>();
@@ -797,10 +817,13 @@ export async function loadBomPoCoverage(quoteId: bigint): Promise<AdminBomPoCove
   }
   const order = (gap: AdminBomPoGapType): number => BOM_PO_GAP_REASONS.indexOf(gap.reason);
   return {
-    total: plan.rows.length,
-    ordered: orderedCount,
-    waiting,
-    gaps: [...gaps.values()].sort((a, b) => order(a) - order(b) || b.items.length - a.items.length),
+    drafts,
+    coverage: {
+      total: plan.rows.length,
+      ordered: orderedCount,
+      waiting,
+      gaps: [...gaps.values()].sort((a, b) => order(a) - order(b) || b.items.length - a.items.length),
+    },
   };
 }
 

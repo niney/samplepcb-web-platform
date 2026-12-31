@@ -24,8 +24,7 @@ const {
   onCaseDeleted,
   scopeItems,
   rfqs,
-  pos,
-  poCoverage,
+  poQuery,
   sendOpen,
   compareOpen,
   rfqItemSelection,
@@ -115,11 +114,8 @@ function pickRfqRows(): void {
     <PoCreateDialog
       :open="poCreateOpen"
       :quote-id="detailId"
-      :scope-items="scopeItems"
-      :rfqs="rfqs"
-      :existing-pos="pos"
-      :coverage="poCoverage"
-      :hold-unreviewed="detail !== null && detail.smtParent !== null"
+      :plan="poQuery.data.value?.data ?? null"
+      :review-items="detail?.smtParent ? scopeItems : []"
       @close="poCreateOpen = false"
     />
   </template>
