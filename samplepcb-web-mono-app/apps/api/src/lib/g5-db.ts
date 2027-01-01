@@ -2792,6 +2792,15 @@ export async function getCartRowsByOdId(odId: string): Promise<CartRow[]> {
   }));
 }
 
+/** 정한 날(YYYYMMDD) 전에 탈퇴한 회원 아이디 — 보존 기간이 지난 회사 정보를 지울 때만 쓴다(read-only). */
+export async function getMemberIdsLeftBefore(ymd: string): Promise<string[]> {
+  const [rows] = await getG5Pool().query<RowDataPacket[]>(
+    `SELECT mb_id FROM g5_member WHERE mb_leave_date <> '' AND mb_leave_date < ?`,
+    [ymd],
+  );
+  return rows.map((row) => String(row.mb_id));
+}
+
 // 회원 누적주문수 배치(코어의 N+1 서브쿼리 대체) — GROUP BY mb_id COUNT. 필터 무관 전체.
 export async function getMemberOrderCounts(mbIds: string[]): Promise<Map<string, number>> {
   const map = new Map<string, number>();

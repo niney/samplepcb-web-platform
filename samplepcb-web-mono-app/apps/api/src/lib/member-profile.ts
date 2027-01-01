@@ -7,7 +7,8 @@ import type {
   MemberDocumentKindType,
   MemberSignupProfileType,
 } from '@sp/api-contract';
-import type { MemberDetailRow } from './g5-db';
+import type { FastifyBaseLogger } from 'fastify';
+import { getMemberIdsLeftBefore, getMemberOrderCounts, type MemberDetailRow } from './g5-db';
 import { deleteFromFileServer, uploadToFileServer } from './file-server';
 import type { UploadTarget } from './file-server';
 import { prisma } from './prisma';
@@ -113,13 +114,17 @@ export async function saveSignupProfile(
 
 /**
  * 탈퇴·삭제한 회원의 서류와 개인 연락처를 지운다(여러 번 불러도 같다).
- * 회사명·사업자번호처럼 지난 견적서·주문 표기에 쓰는 회사 정보는 남긴다.
+ * 회사명·사업자번호처럼 지난 견적서·주문 표기에 쓰는 회사 정보는 주문한 적이 있을 때만 남긴다(5년 뒤 eraseExpiredLeftProfiles 가 지운다).
  */
 export async function eraseLeftMemberProfile(mbId: string): Promise<void> {
   const profile = await prisma.spMemberProfile.findUnique({ where: { mbId } });
   if (profile === null) return;
   // 파일을 먼저 지운다 — 실패하면 위치가 남아 있어야 다시 지울 수 있다.
   await removeFiles(DOCUMENT_KINDS.map((kind) => profileFile(profile, kind)));
+  if (((await getMemberOrderCounts([mbId])).get(mbId) ?? 0) === 0) {
+    await prisma.spMemberProfile.deleteMany({ where: { mbId } });
+    return;
+  }
   await prisma.spMemberProfile.update({
     where: { mbId },
     data: {
@@ -133,6 +138,30 @@ export async function eraseLeftMemberProfile(mbId: string): Promise<void> {
       managerPhone: null,
       managerEmail: null,
       taxEmail: null,
+      homepage: null,
+      legacyJson: Prisma.DbNull,
     },
   });
+}
+
+/** 탈퇴 뒤에도 회사 정보를 두는 기간(년) — 전자상거래법의 거래 기록 보존 기간. 가입 화면의 보유기간 표와 같아야 한다. */
+const TRADE_RECORD_YEARS = 5;
+
+/** 탈퇴한 지 5년이 지난 회원의 회사 정보를 지운다. 지운 수를 돌려준다. */
+export async function eraseExpiredLeftProfiles(log: FastifyBaseLogger, now = new Date()): Promise<number> {
+  const limit = new Date(now);
+  limit.setFullYear(limit.getFullYear() - TRADE_RECORD_YEARS);
+  const ymd = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(limit).replaceAll('-', '');
+  const left = await getMemberIdsLeftBefore(ymd);
+  const profiles = left.length === 0 ? [] : await prisma.spMemberProfile.findMany({ where: { mbId: { in: left } } });
+  let removed = 0;
+  for (const profile of profiles) {
+    try {
+      await removeFiles(DOCUMENT_KINDS.map((kind) => profileFile(profile, kind)));
+      removed += (await prisma.spMemberProfile.deleteMany({ where: { mbId: profile.mbId } })).count;
+    } catch (err) {
+      log.error({ err }, '보존 기간이 지난 탈퇴 회원의 회사 정보를 지우지 못했습니다');
+    }
+  }
+  return removed;
 }

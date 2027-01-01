@@ -4,18 +4,23 @@ import sensible from '@fastify/sensible';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import auth from '../plugins/auth';
+import { eraseExpiredLeftProfiles } from '../lib/member-profile';
 import { memberSignupRoutes } from './member-signup';
 
-const { member, findUnique, upsert, update, upload, remove } = vi.hoisted(() => ({
+const { member, orders, left, findUnique, findMany, deleteMany, upsert, update, upload, remove } = vi.hoisted(() => ({
   member: vi.fn<(mbId: string) => Promise<unknown>>(),
+  orders: vi.fn<() => Promise<Map<string, number>>>(),
+  left: vi.fn<(ymd: string) => Promise<string[]>>(),
   findUnique: vi.fn<() => Promise<unknown>>(),
+  findMany: vi.fn<() => Promise<unknown>>(),
+  deleteMany: vi.fn<(args: unknown) => Promise<{ count: number }>>(),
   upsert: vi.fn<(args: { create: Record<string, unknown> }) => Promise<unknown>>(),
   update: vi.fn<(args: { data: Record<string, unknown> }) => Promise<unknown>>(),
   upload: vi.fn<(files: { filename: string }[]) => Promise<unknown>>(),
   remove: vi.fn<(token: string) => Promise<void>>(),
 }));
-vi.mock('../lib/g5-db', () => ({ getMemberDetailRow: member }));
-vi.mock('../lib/prisma', () => ({ prisma: { spMemberProfile: { findUnique, upsert, update } } }));
+vi.mock('../lib/g5-db', () => ({ getMemberDetailRow: member, getMemberOrderCounts: orders, getMemberIdsLeftBefore: left }));
+vi.mock('../lib/prisma', () => ({ prisma: { spMemberProfile: { findUnique, findMany, deleteMany, upsert, update } } }));
 vi.mock('../lib/file-server', () => ({ uploadToFileServer: upload, deleteFromFileServer: remove }));
 
 const app = Fastify();
@@ -39,6 +44,8 @@ beforeEach(() => {
   vi.resetAllMocks();
   member.mockResolvedValue(null);
   findUnique.mockResolvedValue(null);
+  orders.mockResolvedValue(new Map([['new@example.com', 1]]));
+  deleteMany.mockResolvedValue({ count: 1 });
   upload.mockImplementation((files) => Promise.resolve(files.map((f) => ({ pathToken: `tok-${f.filename}`, size: 7 }))));
 });
 afterAll(async () => {
@@ -123,6 +130,28 @@ describe('탈퇴한 회원의 서류 지우기', () => {
     const data = update.mock.calls[0]?.[0].data ?? {};
     expect(data).toMatchObject({ bankAccount: null, managerPhone: null, nameEnFirst: null });
     expect(Object.keys(data)).not.toContain('companyName');
+    expect(deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('주문한 적이 없으면 회사 정보까지 모두 지운다', async () => {
+    findUnique.mockResolvedValue({ bizLicenseFile: { pathToken: 'a', fileName: 'a.png', size: 1 }, bankbookFile: null });
+    orders.mockResolvedValue(new Map());
+    expect((await erase()).statusCode).toBe(200);
+    expect(remove).toHaveBeenCalledWith('a');
+    expect(deleteMany).toHaveBeenCalledWith({ where: { mbId: 'new@example.com' } });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('탈퇴한 지 5년이 지나면 남긴 회사 정보도 지운다 — 하나가 실패해도 나머지는 지운다', async () => {
+    left.mockResolvedValue(['a', 'b']);
+    findMany.mockResolvedValue([
+      { mbId: 'a', bizLicenseFile: { pathToken: 'x', fileName: 'x.png', size: 1 }, bankbookFile: null },
+      { mbId: 'b', bizLicenseFile: null, bankbookFile: null },
+    ]);
+    remove.mockRejectedValue(new Error('file server down'));
+    expect(await eraseExpiredLeftProfiles(app.log, new Date('2026-12-31T15:30:00Z'))).toBe(1);
+    expect(left).toHaveBeenCalledWith('20220101'); // 한국 시각으로 센다
+    expect(deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { mbId: 'b' } });
   });
 
   it('파일을 지우지 못하면 저장 위치를 남긴다', async () => {

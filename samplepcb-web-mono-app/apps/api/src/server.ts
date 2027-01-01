@@ -71,6 +71,7 @@ import { bootstrapPartsIndex } from './es/sp-parts-index';
 import { drainIndexQueue } from './lib/parts-ingest';
 import { recoverSupplierResultArtifacts } from './lib/bom-part-data';
 import { cleanupExpiredMailLogs } from './lib/mail-log';
+import { eraseExpiredLeftProfiles } from './lib/member-profile';
 import {
   CANCELED_QUOTE_CLEANUP_INTERVAL_MS,
   runCanceledQuoteCleanupSafely,
@@ -322,6 +323,18 @@ async function cleanupMailLogHistory(): Promise<void> {
 void cleanupMailLogHistory();
 const mailLogCleanupTimer = setInterval(() => void cleanupMailLogHistory(), 6 * 3_600_000);
 mailLogCleanupTimer.unref();
+
+// 탈퇴한 지 5년이 지난 회원의 회사 정보 정리 — 가입 화면에 적은 보유기간을 지킨다.
+async function cleanupLeftProfiles(): Promise<void> {
+  try {
+    const removed = await eraseExpiredLeftProfiles(app.log);
+    if (removed > 0) app.log.info({ removed }, '보존 기간이 지난 탈퇴 회원의 회사 정보 정리');
+  } catch (err) {
+    app.log.error({ err }, '탈퇴 회원 회사 정보 정리 실패');
+  }
+}
+void cleanupLeftProfiles();
+setInterval(() => void cleanupLeftProfiles(), 24 * 3_600_000).unref();
 
 // 취소 견적 보존 기간 정리 — 고객에게 고지한 삭제 예정 시각이 지난 취소 견적을 관리자 강제 삭제와
 // 같은 경로로 지운다(sp_config bom_canceled_quote_retention_days, 기본 30일, 0=꺼짐).

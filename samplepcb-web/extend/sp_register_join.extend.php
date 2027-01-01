@@ -12,7 +12,7 @@ if (!defined('_GNUBOARD_')) exit; // 개별 페이지 접근 불가
  *   ④ 코어는 본인확인이 없는 회원의 성별을 비우므로 저장한 뒤 넣는다.
  * 거절은 코어 alert() 으로 한다 — 화면(register_join.js)이 응답에서 그 문구를 꺼내 입력한 내용을 둔 채 보여 준다.
  * 회원정보 수정에서는 화면에 없는 칸을 지키는 일만 한다(sp_join_keep_hidden).
- * 탈퇴 · 삭제한 회원의 서류와 개인 연락처도 여기서 지운다.
+ * 탈퇴 · 삭제한 회원의 개인정보와 서류도 여기서 지운다(가입 화면의 보유기간 표와 맞출 것 — register_agree.inc.php).
  * SNS 가입(plugin/social)은 다른 처리기라 ①~④ 가 걸리지 않는다.
  */
 add_event('register_form_update_before', 'sp_join_check', G5_HOOK_DEFAULT_PRIORITY, 2);
@@ -184,9 +184,26 @@ function sp_join_save_sex($mb_id, $w)
 }
 
 /** 탈퇴(회원 배열) · 삭제(아이디) 훅이 같이 쓴다. 실패해도 탈퇴는 막지 않고 기록만 남긴다. */
+/**
+ * 탈퇴 · 삭제한 회원의 개인정보를 바로 지운다. 코어는 30일 뒤에야 비우고 이름 · 닉네임은 끝까지 남긴다.
+ * 아이디는 중복 가입을 막고 주문과 이어 주므로 남는다. 주문서에 적힌 이름 · 주소는 거래 기록이라 건드리지 않는다.
+ */
 function sp_join_erase_left_member($mb)
 {
+    global $g5;
+
     $mb_id = is_array($mb) ? $mb['mb_id'] : $mb;
+    $id = sql_real_escape_string($mb_id);
+    $row = sql_fetch(" select * from {$g5['member_table']} where mb_id = '{$id}' ");
+    $legacy = is_array($row) && array_key_exists('mb_password2', $row) ? ", mb_password2 = ''" : ''; // 이관이 더한 칸
+    sql_query(" update {$g5['member_table']}
+                   set mb_password = '', mb_name = '탈퇴회원', mb_nick = '탈퇴회원', mb_email = '', mb_homepage = '',
+                       mb_tel = '', mb_hp = '', mb_zip1 = '', mb_zip2 = '', mb_addr1 = '', mb_addr2 = '', mb_addr3 = '', mb_addr_jibeon = '',
+                       mb_birth = '', mb_sex = '', mb_signature = '', mb_profile = '', mb_mailling = 0, mb_sms = 0 {$legacy}
+                 where mb_id = '{$id}' ");
+    if (isset($g5['g5_shop_order_address_table']))
+        sql_query(" delete from {$g5['g5_shop_order_address_table']} where mb_id = '{$id}' ");
+
     if (!sp_join_node('/api/member-signup/erase', $mb_id, 'leave', '{}'))
         error_log('[sp_register_join] 탈퇴 회원의 프로필 · 서류를 지우지 못했습니다: '.$mb_id);
 }

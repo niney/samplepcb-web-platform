@@ -55,6 +55,8 @@ export async function resyncMembers(ctx: MigrateCtx, opts: MemberResyncOptions =
     const mbId = asStr(legacyRow.mb_id);
     const target = targetByMbId.get(mbId);
     if (target === undefined) continue; // 신규 회원은 (a) phase01 재실행이 담당
+    // 새 사이트에서 탈퇴한 회원 — 바로 지운 개인정보를 레거시 값으로 되살리지 않는다.
+    if (asStr(target.mb_leave_date) !== '') continue;
 
     // ── g5_member 대조 ──
     const changed = diffCols(legacyRow, target, compareCols);
