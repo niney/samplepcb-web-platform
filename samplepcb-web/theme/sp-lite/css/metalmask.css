@@ -1,4 +1,5 @@
-/* 메탈마스크 — Figma 2914:172104, 2027-01-01. 1920px 기준, 공용 헤더 72px, 본문 1280px(.sp-inner).
+/* 메탈마스크 — Figma 2914:172104, 2027-01-01. 제목 · 단추 · 영상 · FAQ(sp-mm-h2 · btn · video · faq)는 전자 부품(/parts)도 함께 쓴다.
+   1920px 기준, 공용 헤더 72px, 본문 1280px(.sp-inner).
    시안은 1920 한 장뿐이라 그보다 좁은 화면은 다른 페이지와 같은 방식으로 접는다(1279 · 1099 · 767). */
 #wrapper:has(.sp-mm) { max-width: none; padding: 0; }
 #wrapper:has(.sp-mm) #container_title { display: none; }

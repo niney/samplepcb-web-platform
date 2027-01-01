@@ -13,6 +13,7 @@ Figma 「Samplepcb_Web」(oviaZUKfcQml2IvwPVICpU)을 sp-lite 테마로 옮긴 �
 | 회사소개 `/about` (2026-09-21 갱신) | 2122:6136 GNB > 회사소개, 본문 2337:36242~36586 | `spcb/pages/about.php`, `css/about.css`, `img/about/` | (이번 변경) |
 | 회사 연혁 `/history` (2026-09-21 갱신) | 2122:6658 GNB > 회사 연혁, 본문 2337:36933~37117 | `spcb/pages/history.php`, `css/history.css`, `js/history.js`, `img/history/` | (이번 변경) |
 | 회사 위치 `/location` | 2122:7157 GNB > 회사 위치 (지사 선택 시) — Contact Us 제외 | `spcb/pages/location.php`, `css/location.css`, `img/location/` | 0fd2c43b8 이전 |
+| 전자 부품 `/parts` (2027-01-01) | 2914:163890 GNB > 전자부품 (Parts Eyes 소개) | `spcb/pages/parts.php`, `css/parts.css`, `img/parts/` + 메탈마스크와 같이 쓰는 `css/metalmask.css`·`js/metalmask.js` | (이번 변경) |
 | 메탈마스크 `/metalmask` (2027-01-01) | 2914:172104 GNB > 메탈마스크 (1920×9395) | `spcb/pages/metalmask.php`, `css/metalmask.css`, `js/metalmask.js`, `img/metalmask/` | (이번 변경) |
 | 회원가입 약관동의 `/bbs/register.php` (2027-01-01, 개인/기업) | 2914:155274 일반고객_회원가입_약관동의 (파트너용 2914:155689 는 본문이 같고 헤더만 다름 — 안 만듦) | `theme/sp-lite/skin/member/basic/{register.skin,register_agree.inc}.php`·`style.css`(#mb_register)·`img/{register-hero.webp,chk-on.svg,chk-all-on.svg}`, `theme/sp-lite/skin/social/`, `extend/sp_register_agree.extend.php` | (이번 변경) |
 | 회원가입 정보 입력 `/bbs/register_form.php` (2027-01-01, 개인/기업) + 가입 완료(시안 없음) | 개인 2914:154763·155165(안내 표시 상태), 기업 2914:154882(1단계)·155022(2단계), 주소 펼침은 파트너 시안 2914:156000·156209 참고 | `theme/sp-lite/skin/member/basic/{register_join.skin.php,register_join.js,register_result.skin.php}`·`style.css`(.sp-join·.sp-done)·`img/{type-*,step-*,radio-*,ico-check-white}`, `extend/sp_register_join.extend.php`, mono-app `apps/api/src/{routes/member-signup.ts,lib/member-profile.ts}`, 관리자 회원 상세 `next/components/core/members/MemberDetailDrawer.vue` | (이번 변경) |
@@ -24,6 +25,17 @@ Figma 「Samplepcb_Web」(oviaZUKfcQml2IvwPVICpU)을 sp-lite 테마로 옮긴 �
 | 개발의뢰 랜딩 `/develop` + 개발의뢰 공용 헤더·푸터 (2026-10-21, 10-29 히어로 교체, 10-30 히어로 영상, 11-02 캔버스) | **다른 파일** 「개발 의뢰」(U7VKC9FSkojpDXqZ5qnJQN) 37:6768 = Design done 70:1296(10-29 기준 히어로 145:22298~22308 만 다름) | mono-app `apps/develop/src/pages/Home.vue`, `layouts/DevelopLayout.vue`, `components/layout/{HeaderLogo,SiteFooter}.vue`, `components/home/HeroCanvas.vue`(팩 생성 `ops/scripts/hero-frames.mjs`), `assets/{home,brand,footer}/`, 위저드 `?menu=` 미리 고르기(`useRequestForm.preselectMenu`) | (이번 변경) |
 
 옛 홈(2122:5280, 커밋 5d7340df3)은 피그마에서 노드가 삭제됐고 새 「웹 메인」이 히어로부터 푸터 앞까지 전면 교체라, 옛 섹션(서비스 탭·왜 우리를 선택·특징 카드·세 가지 방법·FAQ 아코디언)과 자산·스킨(`skin/latest/home-fig`)은 제거했다.
+
+## 전자 부품 `/parts` — 구조와 시안과 다르게 둔 것(2027-01-01)
+「One BOM. Every Part.」(Parts Eyes)가 전자 부품이고, 「GNB > PCBA」(2914:175811, SMT Eyes)는 PCBA 메뉴다(사용자 확인 — 뒤의 것은 아직 안 만듦).
+- **메뉴** — `g5_menu` 의 「부품 주문」(화면 이름 전자 부품) 주소를 `/app/bom` → `/parts` 로 바꾼다(DB 값이라 서버마다 따로). 소개는 누구나 보고, 단추는 회원 전용인 BOM 분석(`/app/bom`)과 단일 검색(`/app/bom/search`)으로 간다. 비회원은 로그인한 뒤 그 화면으로 돌아오고, 검색창에 적은 말(`?q=`)도 이어진다.
+- **파트너사 문의는 뺐다**(사용자 결정) — 로고 아래 한 줄과, 그 단추를 위한 맨 아래 「Partner with Parts Eyes」 구역.
+- **유통사 로고는 셋**(유니키·디지키·마우저, 사용자 결정) — 시안에는 애로우·TI·애브넷까지 일곱이지만 실제로 이어진 곳은 셋이다. BOM 첫 화면과 같은 기준.
+- **영상** — 정지 그림 + 「영상 준비 중입니다」. 시안의 단계 3~9 는 메탈마스크 주문 순서를 복사한 것이라 BOM 주문 순서 여덟 단계로 새로 쓰고 시각은 뺐다.
+- **문구** — 「Part Eyes」→「Parts Eyes」, 「Every Parts」→「Every Part」, 「주문 하세요」→「주문하세요」, 「AI Review Only What Matters」→「Review Only What Matters」. 가운데 창의 「Drag & drop Bom File」은 이 페이지에서 파일을 끌어 놓을 수 없어 「BOM 파일을 올려 주세요」로. FAQ 는 첫 답만 시안에 있고 둘은 새로 썼다.
+- **예시 창은 그림이 아니라 HTML** — 창 안 치수는 시안 px × `--u` 이고 `--u` 가 창 폭(cqw)을 따라 줄어 통째로 작아진다. 899px 이하에서는 뒤의 두 창을 빼고, 분석 결과 창은 상태 여섯 칸을 위로 올린다. 가운데 창의 탭과 Select file 은 실제 링크다.
+- 금액은 BOM 화면과 같은 「VAT 별도」다. 메탈마스크 페이지는 「부가세 포함」이라 두 페이지의 표기가 다르다.
+- 검증: 1920 에서 시안과 나란히 대조(구역 시작 위치 차이는 파트너 문의 줄을 뺀 만큼), 1920/1440/1280/1100/1024/768/390/320px 가로 넘침 0·그림 누락 0·pageerror 0, 링크·검색·비회원 로그인 이동·FAQ·영상 안내 확인.
 
 ## 메탈마스크 `/metalmask` — 구조와 시안과 다르게 둔 것(2027-01-01)
 2027-01-01 19:12 운영 배포(메뉴와 1:1 문의 분류도 넣음).
