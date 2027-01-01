@@ -2362,7 +2362,9 @@
     transition: color .13s, background-color .13s;
 }
 .smb_nav .nav_group a .nav_ico { width: 18px; height: 18px; flex: none; object-fit: contain; }
-.smb_nav .nav_group a:hover { color: var(--acc-primary); }
+/* 마우스를 올리면 배경만 — Figma 2914:161608. 글자를 파랗게 하지 않는다(파랑은 고객이 할 일이 있다는 뜻). */
+.smb_nav .nav_group a:hover,
+.smb_nav .nav_group a:focus-visible { background: #f6f6f6; }
 /* 활성 = 다크 배경. 비활성 항목과 같은 폭·높이·여백을 유지한다. */
 .smb_nav .nav_group a[aria-current="page"] {
     background: var(--acc-ink);
@@ -2382,10 +2384,8 @@
     font-variant-numeric: tabular-nums;
     letter-spacing: -0.01em;
 }
-.smb_nav .nav_unit { margin-left: -5px; font-size: 13px; font-weight: 400; color: var(--acc-text); } /* flex gap 6px에서 숫자·단위 사이는 1px */
+.smb_nav .nav_unit { margin-left: -6px; font-size: 14px; font-weight: 700; color: var(--acc-text); } /* flex gap 6px 를 되돌려 숫자에 붙인다 */
 .smb_nav .nav_badge.on, .smb_nav .nav_unit.on { color: var(--acc-primary); } /* 제조 확인=고객 차례(파랑) */
-/* 신규 메뉴(견적관리) NEW 태그 */
-.smb_nav .nav_new { margin-left: 4px; padding: 1px 5px; border-radius: 4px; font-size: 9px; font-weight: 800; line-height: 14px; letter-spacing: .04em; color: #fff; background: #d64545; }
 
 /* 회원탈퇴 — 눈에 띄지 않는 하단 링크(피그마 미배치, 코어 회원탈퇴 경로 보존) */
 .smb_nav .nav_foot { margin-top: 30px; }
