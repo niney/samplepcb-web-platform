@@ -43,7 +43,7 @@ Figma 「Samplepcb_Web」(oviaZUKfcQml2IvwPVICpU)을 sp-lite 테마로 옮긴 �
 - **바로잡은 것** — 영문 표기(Female/male·Domestic/International·Confirm·adress)는 한글로, 사업자 등록번호 예시는 000-00-00000(시안은 한 자리 많음), 첨부 「완료」 초록은 흰 글자가 읽히게 #178a50.
 - **탈퇴·삭제하면** 서류·환불 계좌·영문 이름·담당자 정보를 지운다(`member_leave`·`member_delete_after` 훅). 회사명·사업자번호는 지난 견적·주문 표기에 쓰여 남긴다. sp-node 가 꺼져 있으면 지우지 못하고 PHP 오류 로그에 `[sp_register_join]` 만 남는다.
 - **회원정보 수정** — 코어는 화면에 없는 칸을 빈 값으로 덮어써, 기본환경설정에서 꺼 둔 휴대전화·주소가 수정할 때마다 지워졌다. 두 칸을 늘 보이게 하고, 나머지 꺼 둔 칸과 성별은 훅이 지킨다. 회사 정보·서류를 회원이 고치는 화면은 아직 없다.
-- **배포할 때** — `prisma migrate deploy` 1본(`20270101120000_member_signup_profile`, 칸 추가만) + sp-node 재시작, 쪽지 칸 늘리기 SQL(docs/LEGACY_DB_MIGRATION.md §8), 약관 입력. PHP `upload_max_filesize`·`post_max_size` 는 20MB 이상이어야 서류 두 장을 받는다.
+- **배포할 때** — `prisma migrate deploy` 1본(`20270101120000_member_signup_profile`, 칸 추가만) + sp-node 재시작, 쪽지 칸 늘리기 SQL(docs/LEGACY_DB_MIGRATION.md §8), 약관 입력. 서류 한도(한 장 10MB)는 `samplepcb-web/bbs/.user.ini` 가 올린다 — 서버 php.ini 는 2M·8M 그대로다(nginx 는 100M).
 
 ## 홈 `/` — 구조(2026-09-18)
 - 데스크톱(≥1280)은 피그마 1920 좌표 그대로(섹션 y: 히어로 72~666 · One-Stop 666~2052 · 3 EYES 2052~4856 · 프로세스+포트폴리오 4855~7095 · 통계 7095~7606 · 네트워크 7606~8326 · 도움말 8326~9049 · 푸터 9049~9395, 실측 ±2px). 1024~1279 는 간격·크기 축소, 1023 이하는 피그마에 없어 우리 정의(390px 실측 가로 넘침 0).
