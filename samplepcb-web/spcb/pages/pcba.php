@@ -27,8 +27,8 @@ foreach (get_menu_db(0, true) as $sp_row) {
         break;
     }
 }
-// 견적 문의 · 견적·제작 문의 = 1:1 문의(회원 전용) — 비회원은 로그인한 뒤 글쓰기로 돌아온다.
-$sp_pa_ask = G5_BBS_URL.'/qawrite.php';
+// 견적 문의 · 견적·제작 문의 = 고객센터 Q&A 글쓰기(회원 전용) — 비회원은 로그인한 뒤 글쓰기로 돌아온다.
+$sp_pa_ask = G5_BBS_URL.'/write.php?bo_table=qa';
 if (!$is_member) $sp_pa_ask = G5_BBS_URL.'/login.php?url='.urlencode($sp_pa_ask);
 $sp_pa_pcb = get_text($sp_pa_pcb);
 $sp_pa_ask = get_text($sp_pa_ask);
