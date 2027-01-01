@@ -25,7 +25,7 @@ const recipientEmail = ref(props.estimate.applicant?.email ?? '');
 const note = ref('');
 
 // public/img/* — base('/app/') 를 붙여 dev/prod 양쪽에서 맞는 절대경로를 만든다.
-// 로고·직인은 시안 자산이다(BOM 견적서·주문서는 아직 logo.png·stamp.jpg 를 쓴다).
+// 로고·직인은 시안 자산이다(주문서는 아직 logo.png·stamp.jpg 를 쓴다).
 const stampSrc = `${import.meta.env.BASE_URL}img/stamp.png`;
 const logoSrc = `${import.meta.env.BASE_URL}img/logo.svg`;
 

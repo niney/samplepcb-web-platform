@@ -47,7 +47,7 @@ const onOpenChange = (open: boolean): void => {
   if (!open) emit('close');
 };
 
-// 인쇄 격리 — 검토서 대화상자와 같은 규칙. BOM 견적서처럼 여러 쪽으로 흐르므로 쪽 여백 · 쪽 번호는 @page 가 맡는다.
+// 인쇄 격리 — 검토서 대화상자와 같은 규칙. BOM 견적서처럼 여러 쪽으로 흐르므로 쪽 여백 · 쪽 번호는 @page 가 맡는다(종이 패딩은 인쇄 때 EstimatePaper 가 푼다).
 const PRINT_STYLE_ID = 'sp-next-smt-estimate-print-style';
 const PRINT_CSS = `
 @media print {
@@ -78,10 +78,9 @@ const PRINT_CSS = `
   [data-smt-estimate-host] > button,
   [data-smt-estimate-host] [data-no-print] { display: none !important; }
   [data-smt-estimate-host] [data-smt-estimate-frame] { overflow: visible !important; border: 0 !important; border-radius: 0 !important; }
-  [data-smt-estimate-host] [data-smt-estimate-sheet] { width: auto !important; min-height: auto !important; padding: 0 !important; }
   @page {
     size: A4 portrait;
-    margin: 12mm 13mm 14mm;
+    margin: 12mm 13.2mm 14mm;
     @bottom-right { content: counter(page) " / " counter(pages); font-size: 8pt; color: #777; }
   }
 }

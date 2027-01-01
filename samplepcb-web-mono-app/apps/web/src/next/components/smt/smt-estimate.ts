@@ -1,4 +1,4 @@
-import { SMARTSMT_LINE_STATUS_LABELS, SMARTSMT_PARTS_BLOCK, SMARTSMT_SUPPLY_LABELS, smartsmtLabel } from '@sp/api-contract';
+import { SMARTSMT_LINE_OFF_FORMULA, SMARTSMT_LINE_STATUS_LABELS, SMARTSMT_PARTS_BLOCK, SMARTSMT_SUPPLY_LABELS, smartsmtLabel } from '@sp/api-contract';
 import { readSmtAnalysis } from './smt-analysis';
 import { smtBlockNames } from './smt-badges';
 import { readSmtDocument } from './smt-document';
@@ -13,8 +13,10 @@ import { readSmtStencil } from './smt-stencil';
 // 받은 견적서에서 읽는다(docs/SMARTSMT_INTEGRATION.md §12.16, smteyes 실측 2026-12-04 `.tmp/smteyes/qout*.txt`).
 //
 // smteyes 통합 견적서 표: 구분 · 구분 · 항목 · 적용 수량 · 단가 · 금액 · 비고(별첨). 줄은 PCB → PARTS(부품 구성 · 도급 · 고객 제공) →
-//   메탈마스크 → PCBA(견적 줄을 묶음별로, 수량 0 인 미적용 줄은 뺀다) → 기타(간접비 · 기업이윤 · 배송).
+//   메탈마스크 → PCBA(견적 줄을 묶음별로, 수량 0 인 미적용 줄과 고르지 않은 추가 작업은 뺀다) → 기타(간접비 · 기업이윤 · 배송).
 // 별첨: PCB 견적서(표 1줄 + PCB 사양) · BOM 견적서(부품 줄 전부) · 메탈마스크 견적서 · SMT 견적서(묶음마다 소계).
+// 통합 견적서의 PCBA 는 작업 단계(SMT 준비 · SMT 실장 · 후공정 …)마다 한 줄로 모으고, 줄마다의 식은 별첨 SMT 견적서에 둔다
+//   (Figma 「통합 견적서」 2481:38665, 사용자 결정 2027-01-01 — 전에는 줄을 다 실어 3쪽까지 갔다).
 // smteyes 와 다르게 바로잡아 보이는 것: PCB 수량 "1세트" → 장 수 · 메탈마스크 "고객 제공" → 안 시킴 · 간접비 · 기업이윤 "—" → 금액
 //   (줄의 합 = 공급가액) · 이름 "NM-CTRL-V2" → 의뢰 이름 · 견적번호는 받은 견적의 번호(smteyes 미리보기는 열 때마다 새 번호).
 // 금액은 받은 견적서 값이다(관리자 확정 합계는 문서가 한 줄 덧붙인다). 줄의 순서 · 묶음은 smt-sheet.ts 의 readSmtSheet 를 쓴다.
@@ -88,6 +90,7 @@ export interface SmtEstimateView {
   name: string | null;
   quoteId: string | null;
   quoteDate: string | null;
+  validUntil: string | null;
   dueDate: string | null;
   dueDays: number | null;
   remark: string;
@@ -113,6 +116,13 @@ const smtStage = (code: string, fallback: string): string => {
   if (code.startsWith('PACK-')) return '포장';
   return fallback;
 };
+
+/** 견적서에 싣는 작업 줄인가 — 수량 0 인 줄(idle)과 고르지 않은 추가 작업("선택 안 함" 0원)은 뺀다. */
+const isShownLine = (row: SmtSheetRow): boolean =>
+  !row.idle && !(row.original === 0 && row.formula === SMARTSMT_LINE_OFF_FORMULA);
+
+/** 통합 견적서의 단계 줄에 적는 작업 이름 수 — 나머지는 '외 N건'. */
+const STAGE_NAMES_MAX = 3;
 
 export function readSmtEstimate(envelope: Readonly<Record<string, unknown>>): SmtEstimateView {
   const header = asRecord(envelope.header);
@@ -201,6 +211,27 @@ export function readSmtEstimate(envelope: Readonly<Record<string, unknown>>): Sm
     });
   };
 
+  /** 통합 견적서의 PCBA 한 묶음 — 작업 단계마다 한 줄(금액은 그 단계 줄의 합, 금액 없는 줄은 표지로). */
+  const stageRows = (rows: readonly SmtSheetRow[], fallback: string): SmtEstimateGroupRow[] => {
+    const stages = new Map<string, SmtSheetRow[]>();
+    for (const row of rows) {
+      const stage = smtStage(row.key, fallback);
+      stages.set(stage, [...(stages.get(stage) ?? []), row]);
+    }
+    return [...stages].map(([stage, lines]) => {
+      const unknown = lines.filter((row) => row.original === null).length;
+      const names = lines.slice(0, STAGE_NAMES_MAX).map((row) => row.item).join(' · ');
+      return plain(stage, {
+        tag: unknown === 0 ? '' : `금액 미정 ${String(unknown)}건`,
+        tagTone: 'warn',
+        sub: lines.length > STAGE_NAMES_MAX ? `${names} 외 ${String(lines.length - STAGE_NAMES_MAX)}건` : names,
+        qty: `${String(lines.length)}건`,
+        amount: unknown === lines.length ? '미정' : money(lines.reduce((sum, row) => sum + (row.original ?? 0), 0)),
+        amountWarn: unknown > 0,
+      });
+    });
+  };
+
   const stencilGroup = sheet.groups.find((group) => group.rows.some((row) => row.key.startsWith('STN-'))) ?? null;
   const assemblyGroups = sheet.groups.filter((group) => group !== stencilGroup);
   const stencilTag = stencil === null ? '' : stencil.ordered ? smartsmtLabel(SMARTSMT_SUPPLY_LABELS, stencil.supply ?? '') : '안 시킴';
@@ -264,7 +295,7 @@ export function readSmtEstimate(envelope: Readonly<Record<string, unknown>>): Sm
     );
   }
   const assemblyBlocks = assemblyGroups
-    .map((group) => block(null, group.label, group.rows.filter((row) => !row.idle).map((row) => lineRow(row))))
+    .map((group) => block(null, group.label, stageRows(group.rows.filter(isShownLine), group.label)))
     .filter((rows) => rows.length > 0);
   if (assemblyBlocks.length > 0) totalRows.push(...under('PCBA', assemblyBlocks, 'smt'));
 
@@ -286,7 +317,7 @@ export function readSmtEstimate(envelope: Readonly<Record<string, unknown>>): Sm
   // ── SMT 견적서 — 묶음(소계)마다 둘째 구분을 코드로 나누고 끝에 소계 ─────────
   const smtBlocks: SmtEstimateGroupRow[][] = [];
   for (const group of assemblyGroups) {
-    const shown = group.rows.filter((row) => !row.idle);
+    const shown = group.rows.filter(isShownLine);
     if (shown.length === 0) continue;
     let run: SmtSheetRow[] = [];
     let stage = '';
@@ -373,6 +404,7 @@ export function readSmtEstimate(envelope: Readonly<Record<string, unknown>>): Sm
     name: doc.title,
     quoteId: doc.quoteId,
     quoteDate: doc.quoteDate,
+    validUntil: doc.validUntil,
     dueDate: doc.dueDate,
     dueDays: doc.dueDays,
     remark: doc.remark,

@@ -105,7 +105,12 @@ const PRINT_CSS = `
     display: block !important;
   }
   .sp-bom-estimate-host .no-print { display: none !important; }
-  @page { size: A4; margin: 0; }
+  .sp-bom-estimate-host .shadow-2xl { box-shadow: none !important; }
+  @page {
+    size: A4 portrait;
+    margin: 12mm 13.2mm 14mm;
+    @bottom-right { content: counter(page) " / " counter(pages); font-size: 8pt; color: #777; }
+  }
 }
 `;
 

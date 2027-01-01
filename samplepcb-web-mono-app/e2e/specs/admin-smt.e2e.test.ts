@@ -731,7 +731,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 견적관리 · 상세 · 연동
     expect((await estimateE.getByTestId('smt-estimate-title').textContent()) ?? '').toContain('통합 견적서');
     expect(await estimateE.getByTestId('smt-estimate-tab-detail').isDisabled()).toBe(true);
     const totalTable = (await estimateE.getByTestId('smt-estimate-table').innerText()).replace(/\s+/g, ' ');
-    for (const text of ['메탈마스크', 'SMT', '피더 작업비', '입력값 없음', '배송', '간접비', '기업이윤']) expect(totalTable).toContain(text);
+    for (const text of ['메탈마스크', 'SMT 준비 금액 미정', '피더 작업비', '배송', '간접비', '기업이윤']) expect(totalTable).toContain(text);
     await estimateE.getByTestId('smt-estimate-attach-bom').click();
     expect((await estimateE.getByTestId('smt-estimate-title').textContent()) ?? '').toContain('BOM 견적서');
     expect(((await estimateE.getByTestId('smt-estimate-tab-detail').textContent()) ?? '').trim()).toBe('BOM 견적서');
@@ -1308,14 +1308,18 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 견적관리 · 상세 · 연동
     await page.keyboard.press('Escape');
     await page.getByTestId('smt-pcba-dialog').waitFor({ state: 'detached' });
 
-    // 예상 견적 창(§12.13 · §12.16) — 통합 견적서: 머리(견적번호 · 유효기간은 견적서에 없음) · 수신(견적서 주인의 회원 정보) ·
+    // 예상 견적 창(§12.13 · §12.16) — 통합 견적서: 머리(견적번호 · 유효기간 = 견적일자 + 30일) · 수신(견적서 주인의 회원 정보) ·
     // 공급자 · 결제계좌(쇼핑몰 기본환경설정 — 값은 DB 마다 달라 칸만 본다) · 표 · Remark · 합계. 별첨 → SMT · PCB 견적서.
     await page.getByTestId('smt-estimate-open').click();
     const estimate = page.getByTestId('smt-estimate-dialog');
     await estimate.waitFor();
     const part = async (id: string): Promise<string> => (await estimate.getByTestId(`smt-estimate-${id}`).innerText()).replace(/\s+/g, ' ');
-    for (const text of [`견적번호 ${QUOTE_I1}`, '유효기간 견적서에 없음']) expect(await part('meta')).toContain(text);
-    for (const text of ['회사명', '이름', '연락처', 'E-mail']) expect(await part('recipient')).toContain(text);
+    const metaText = await part('meta');
+    expect(metaText).toContain(`견적번호 ${QUOTE_I1}`);
+    const dates = /견적일자 (\d{4}-\d{2}-\d{2}) 유효기간 (\d{4}-\d{2}-\d{2})/.exec(metaText);
+    expect(dates, metaText).not.toBeNull();
+    expect(Date.parse(dates?.[2] ?? '') - Date.parse(dates?.[1] ?? '')).toBe(30 * 86_400_000);
+    for (const text of ['회사명', '이름', '연락처', '이메일']) expect(await part('recipient')).toContain(text);
     for (const text of ['상호', '대표자', '주소', '담당자']) expect(await part('supplier')).toContain(text);
     expect(await part('supplier')).not.toContain('읽지 못했습니다');
     const totalRows = await part('table');
@@ -1324,14 +1328,17 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 견적관리 · 상세 · 연동
       '도급 당사 구매 가격 없음 1종은 금액에 없음 5 SET 3,072원 15,360원',
       '고객 제공 NO — 0원',
       '메탈마스크 제작 안 시킴',
-      '피더 작업비 입력값 없음',
+      // 조립은 작업 단계마다 한 줄(줄마다의 식은 별첨 SMT 견적서), 고르지 않은 추가 작업은 싣지 않는다.
+      'SMT 준비 금액 미정 2건 제조자료 검토',
+      'SMT 실장 칩 수동소자',
       '간접비 직접공정비 × 간접비율 8% 1회 — 36,000원',
       '기업이윤 (직접공정비 + 간접비) × 기업이윤율 10% 1회 — 48,600원',
       '배송 1회 — 미정',
     ]) {
       expect(totalRows).toContain(text);
     }
-    for (const text of ['희망 납품일 2026-11-20 (견적일보다', '비고 —', '결제계좌', '확인 필요 부품, 배송, SMT 작업비']) expect(await part('foot')).toContain(text);
+    expect(totalRows).not.toContain('선택 안 함');
+    for (const text of ['희망 납품일 2026-11-20 (견적일보다', '결제계좌', '확인 필요 부품, 배송, SMT 작업비', '제작에 들어가면 PCB / SMT는 작업 취소가 불가합니다']) expect(await part('foot')).toContain(text);
     expect(await part('totals')).toContain('공급가액 (추정) 636,960원 부가세 63,696원 총합계 (VAT 포함) 700,656원');
     // 별첨 → SMT 견적서: 묶음마다 소계, 합계는 SMT 작업비(조립 공급가 + 부가세), 바닥에 금액 없는 줄.
     await estimate.getByTestId('smt-estimate-attach-smt').click();
@@ -1340,6 +1347,7 @@ describe.skipIf(!RUN)('SMT 관리자 화면 — 견적관리 · 상세 · 연동
     const smtRows = await part('table');
     for (const text of [
       'PCBA SMT 준비 제조자료 검토',
+      '피더 작업비 입력값 없음',
       'SMT 실장 칩 수동소자',
       'SMT 소계 확인 필요 2건 + 410,000원',
       '수삽 및 후공정 소계 20,000원',

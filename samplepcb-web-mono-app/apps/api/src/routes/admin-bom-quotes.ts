@@ -797,14 +797,13 @@ export const adminBomQuoteRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
         getBomEstimateSellerProfile(),
         getMembersByIds([quote.mbId]),
       ]);
-      const customerName = members.get(quote.mbId)?.name ?? quote.mbId;
       return {
         result: true as const,
         data: await toBomQuotePrintDto(
           quote,
           quote.items,
           quote.sheets,
-          customerName,
+          members.get(quote.mbId),
           profile,
         ),
       };

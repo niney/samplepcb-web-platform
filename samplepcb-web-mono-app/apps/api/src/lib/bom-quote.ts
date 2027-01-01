@@ -89,6 +89,7 @@ import {
   getOrdererContactByOdId,
   getOrderInfoByCtId,
   isPaidOrderLineStatus,
+  type G5Member,
 } from './g5-db';
 import { loadSmtParent } from './smartsmt-part-gate';
 import {
@@ -7999,13 +8000,14 @@ export async function toBomQuotePrintDto(
   quote: QuoteRow,
   items: QuoteItemRow[],
   sheets: QuoteSheetRow[],
-  customerName: string,
+  member: G5Member | undefined,
   seller: BomQuotePrintType['seller'],
 ): Promise<BomQuotePrintType> {
   const activeRows = filterActiveQuoteItems(items, sheets).filter((row) => row.included);
-  const [partMetaMap, candidateDisplayMeta] = await Promise.all([
+  const [partMetaMap, candidateDisplayMeta, memberProfile] = await Promise.all([
     loadPartMetaMap(activeRows, { catalogInquiry: false }), // 인쇄는 이미지만 쓴다
     loadCandidateDisplayMeta(quote.id, activeRows),
+    prisma.spMemberProfile.findUnique({ where: { mbId: quote.mbId }, select: { companyName: true } }),
   ]);
   return {
     quoteId: String(quote.id),
@@ -8013,7 +8015,10 @@ export async function toBomQuotePrintDto(
     requestedAt: quote.requestedAt?.toISOString() ?? null,
     createdAt: quote.createdAt.toISOString(),
     answeredAt: quote.answeredAt?.toISOString() ?? null,
-    customerName,
+    customerName: trimmedOrNull(member?.name) ?? quote.mbId,
+    customerCompany: trimmedOrNull(memberProfile?.companyName) ?? '',
+    customerPhone: trimmedOrNull(member?.hp) ?? trimmedOrNull(member?.tel) ?? '',
+    customerEmail: trimmedOrNull(member?.email) ?? '',
     seller,
     uncostedCount: quote.uncostedCount,
     items: activeRows.map((row) => {

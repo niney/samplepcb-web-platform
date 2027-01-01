@@ -1194,6 +1194,10 @@ export const BomQuotePrint = z.object({
   createdAt: z.string(),
   answeredAt: z.string().nullable(),
   customerName: z.string(),
+  /** 수신 칸의 처음 값 — 회사명은 회원 프로필, 연락처는 휴대폰 우선. 없으면 빈 글자(화면에서 적을 수 있다). */
+  customerCompany: z.string().default(''),
+  customerPhone: z.string().default(''),
+  customerEmail: z.string().default(''),
   /** 발신처 — 영카트 기본환경설정 재사용(주문서 인쇄와 동일 스키마). */
   seller: AdminEstimateCompany,
   items: z.array(BomQuotePrintItem),

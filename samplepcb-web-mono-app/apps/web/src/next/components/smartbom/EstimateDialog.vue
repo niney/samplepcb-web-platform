@@ -99,7 +99,7 @@ const onOpenChange = (open: boolean): void => {
 // 인쇄 격리 — 대화상자는 body 로 나가는 포털이라, 인쇄할 때 body 의 다른 자식(#app·다른 포털)을 숨기고
 // 견적서가 든 포털만 정상 흐름으로 되돌린다(포털 껍데기에는 표지를 달 수 없어 :has() 로 찾는다).
 // 대화상자 카드의 테두리·그림자·여백·닫기 버튼과 툴바는 걷어내고, 열려 있는 동안 걸린 스크롤 잠금이
-// 인쇄를 한 쪽으로 자르지 않게 푼다. 시트 자체 여백이 있으므로 @page margin:0.
+// 인쇄를 한 쪽으로 자르지 않게 푼다. 부품이 많으면 여러 쪽으로 흐르므로 쪽 여백 · 쪽 번호는 @page 가 맡는다(종이 패딩은 인쇄 때 EstimatePaper 가 푼다).
 const PRINT_STYLE_ID = 'sp-next-bom-estimate-print-style';
 const PRINT_CSS = `
 @media print {
@@ -128,7 +128,11 @@ const PRINT_CSS = `
   [data-bom-estimate-host] > button,
   [data-bom-estimate-host] [data-no-print] { display: none !important; }
   [data-bom-estimate-host] [data-bom-estimate-sheet] { overflow: visible !important; border: 0 !important; border-radius: 0 !important; }
-  @page { size: A4; margin: 0; }
+  @page {
+    size: A4 portrait;
+    margin: 12mm 13.2mm 14mm;
+    @bottom-right { content: counter(page) " / " counter(pages); font-size: 8pt; color: #777; }
+  }
 }
 `;
 usePrintIsolation(PRINT_STYLE_ID, PRINT_CSS, () => props.open);

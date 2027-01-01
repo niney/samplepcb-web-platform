@@ -109,7 +109,7 @@ npx eslint src/next/<경로>     # 수정한 파일만 — 전체는 수 분 걸
 ## 8. 통합 때 정한 것 (2026-10-06)
 
 - **lint 계약**: `TableCell`·`TableHead` 는 글자 모양·색 허용(여백은 막음 — 표 밀도), `Card`·`Card(Header|Content|Footer)` 는 여백 허용. `TableRow` 색·`Button`/`Input` 모양 덮어쓰기는 계속 막는다 — 옛 화면의 행 바탕 강조(내 차례 노랑·미입금 노랑)는 **배지로 옮겼다**.
-- **인쇄·PDF 문서는 `print/` 폴더에** 둔다(라벨·인보이스 미리보기). 그 폴더만 `no-arbitrary-values`·`no-inline-styles`·`no-raw-colors` 를 끈다. 파일 안 `eslint-disable` 로 풀지 않는다. 옛 인쇄 문서(`EstimateSheet`·`usePrintIsolation`)는 그대로 import 해도 되는 유일한 예외.
+- **인쇄·PDF 문서는 `print/` 폴더에** 둔다(라벨·인보이스 미리보기). 그 폴더만 `no-arbitrary-values`·`no-inline-styles`·`no-raw-colors` 를 끈다. 파일 안 `eslint-disable` 로 풀지 않는다. 옛 인쇄 문서(`EstimateSheet`·`BomEstimateSheet`·`components/estimate/EstimatePaper`·`usePrintIsolation`)는 그대로 import 해도 되는 유일한 예외.
 - **라벨 QR 주소는 옛 경로(`/app/admin/pcb/packages/…`)를 찍는다** — 종이에 남는 주소라 리뉴얼 경로를 찍으면 컷오버 뒤 죽은 링크가 된다.
 - **입력 대화상자에 저장이 따르면 `promptDialog({ …, submit, errorFallback })`** — 연 채로 저장하고 실패하면 입력을 둔 채 오류를 보인다. 닫은 뒤 저장하면 실패 시 입력이 사라진다.
 - **상태 배지 색은 모듈마다 한 곳** — PCB 는 `components/pcb/pcb-badges.ts`(주문·발주·선적: `pcbOrderStatusBadge`·`pcbPoStatusVariant`·`pcbShipmentStatusVariant`), SmartBOM 은 `components/smartbom/smartbom-badges.ts`(견적·주문·발주·부품 확인·RFQ·클레임·선적·Case 상세 사전 전부, 작업대 `bom/workbench/workbench-badges.ts` 도 견적 색은 여기서), 공용은 `components/common/badge-types.ts`(`BadgeVariant`·`StatusBadge`)·`common/order-status.ts`(영카트 od 상태 색 — 두 모듈 공용). 화면 전용 사전(PCB `pos/`·`remittance/`·`claims/`·`case/case-badges.ts`)은 그 화면에만 있는 상태만 두고, 도메인 판정·글자색 헬퍼(`smartbom/po/mouser-cart.ts`·`smartbom/confirm/confirm-tones.ts`)는 각 폴더에 둔다.

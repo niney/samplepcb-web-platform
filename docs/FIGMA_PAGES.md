@@ -16,6 +16,7 @@ Figma 「Samplepcb_Web」(oviaZUKfcQml2IvwPVICpU)을 sp-lite 테마로 옮긴 �
 | 회원가입 약관동의 `/bbs/register.php` (2027-01-01, 개인/기업) | 2914:155274 일반고객_회원가입_약관동의 (파트너용 2914:155689 는 본문이 같고 헤더만 다름 — 안 만듦) | `theme/sp-lite/skin/member/basic/{register.skin,register_agree.inc}.php`·`style.css`(#mb_register)·`img/{register-hero.webp,chk-on.svg,chk-all-on.svg}`, `theme/sp-lite/skin/social/`, `extend/sp_register_agree.extend.php` | (이번 변경) |
 | 회원가입 정보 입력 `/bbs/register_form.php` (2027-01-01, 개인/기업) + 가입 완료(시안 없음) | 개인 2914:154763·155165(안내 표시 상태), 기업 2914:154882(1단계)·155022(2단계), 주소 펼침은 파트너 시안 2914:156000·156209 참고 | `theme/sp-lite/skin/member/basic/{register_join.skin.php,register_join.js,register_result.skin.php}`·`style.css`(.sp-join·.sp-done)·`img/{type-*,step-*,radio-*,ico-check-white}`, `extend/sp_register_join.extend.php`, mono-app `apps/api/src/{routes/member-signup.ts,lib/member-profile.ts}`, 관리자 회원 상세 `next/components/core/members/MemberDetailDrawer.vue` | (이번 변경) |
 | PCB 견적서 (sp-vue 관리자 A4, 2026-10-04) | 2428:36055 | mono-app `apps/web/src/components/admin/{EstimateSheet,EstimateModal}.vue`, `public/img/{logo.svg,stamp.png}`, `i18n/locales/{ko,en}.ts` | (이번 변경) |
+| BOM 견적서(고객 · 관리자) · SMT 「예상 견적」(관리자 — 통합 · 별첨 4종) (2027-01-01) | 2427:35551 묶음 — BOM 2482:39281 · SMT 2481:38160 · 통합 2481:38665(2571:30852 는 금액만 다른 같은 장) | mono-app `apps/web/src/components/estimate/EstimatePaper.vue`(종이 틀), `components/smartbom/{BomEstimateSheet,BomEstimateModal}.vue`, `next/components/smartbom/EstimateDialog.vue`, `next/components/smt/{SmtEstimateDialog.vue,smt-estimate.ts,smt-document.ts,print/SmtEstimateDoc.vue}` | (이번 변경) |
 | 개발의뢰 위저드 `/develop/request` (2026-10-22, **10-29 시안 업데이트 반영**) | 「개발 의뢰」 Design done 01-0~01-5 183:22384(로그인)·70:566·70:868·190:22845(첨부 있음)·135:21515(옛 70:11679)·70:12081·70:12369 | mono-app `apps/develop/src/pages/RequestWizard.vue`·`RequestEdit.vue`·`Me.vue`(진행 사항), `layouts/AppShellLayout.vue`·`components/layout/AppBar.vue`(11-03 앱 셸 — 내 의뢰·상세·수정도), `components/request/{WizardStepper,WizQuestion,WizGroup,WizDropZone,WizCheck,Step*,ContactFields}.vue`, `lib/wizard-copy.ts`, `assets/wizard/` | (이번 변경) |
 | 개발의뢰 의뢰 상세 `/develop/requests/:id` (2026-10-22) | 「개발 의뢰」 Design done 탭형 70:5924·70:7029·70:8134·70:10344·70:18531·70:1615·70:19640 (기준) + 링크된 Page 3 한 페이지형 37:7085·38:9065(수치·검토서 구성 참조) | mono-app `apps/develop/src/pages/RequestDetail.vue`·`RequestPrint.vue`(출력하기), `components/detail/{ProgressStepper,RequestContent,QuoteCard,Timeline,CommentComposer,AttachmentList}.vue`, `components/detail/review/{DevelopReview,ReviewDiagram,ReviewSchedule,ReviewSpec}.vue`, `lib/diagram-doc.ts`, `assets/detail/` | (이번 변경) |
 | 개발의뢰 내 의뢰 `/develop/me` (2026-10-22) | 「개발 의뢰」 37:7619 = Design done 70:11488(렌더 동일) | mono-app `apps/develop/src/pages/Me.vue`, `lib/format.ts`(`dateDot`·진행 중 톤), `assets/me/ico-received.svg`, 라우트 `meta.bg` | (이번 변경) |
@@ -174,17 +175,33 @@ Figma 「Samplepcb_Web」(oviaZUKfcQml2IvwPVICpU)을 sp-lite 테마로 옮긴 �
 
 ## PCB 견적서(sp-vue 관리자 A4) — 피그마와 다르게 둔 것(사용자 결정 2026-10-04)
 
-대상은 PCB Case·견적 관리의 [견적서] 레이어 한 장이다. 메일 본문 견적서(`apps/api/src/lib/estimate-email.ts`)·BOM 견적서·주문서는 옛 모양 그대로.
+대상은 PCB Case·견적 관리의 [견적서] 레이어 한 장이다. 메일 본문 견적서(`apps/api/src/lib/estimate-email.ts`)·주문서는 옛 모양 그대로(BOM 견적서는 2027-01-01 에 아래 절대로 바꿨다).
 
 - **사양 표는 거버 정본 사전**(`lib/pcb-spec.ts`, Case 상세와 같은 것) — 시안의 라벨(`PCB선택 TG130-140`·`PCB재료 FR-4`·`패널`·`최소트랙공간`·`표면처리`)은 옛 i18n `specKeys` 출력을 옮겨 그린 것이라 따르지 않는다. 고객이 고른 전 항목을 찍고(시안은 14칸), 세로/가로는 `크기` 한 줄, 값은 표시명.
-- **제목 옆 프로젝트명**(`NM-CTRL-V2`, 2428:36091) **미표시** — 프로젝트명이 곧 업로드 파일명이라 품명과 같은 글자가 두 번 찍힌다.
+- **프로젝트명**(`NM-CTRL-V2`, 2428:36091) **미표시** — 프로젝트명이 곧 업로드 파일명이라 품명과 같은 글자가 두 번 찍힌다. 시안은 2026-10-06 에 이름을 제목 옆에서 제목 아래로 옮기고 두 줄 예를 더했지만(디자이너 메모), 2027-01-01 에 다시 확인해 계속 빼 두기로 했다(사용자 "권장 진행").
 - **출고예정일은 견적 당시 날짜만**(`sp_quote.eta` → `YYYY-MM-DD`). 시안의 `(4일)` 제작일수는 저장값이 없어 뺐다. ⚠ 오래된 견적은 견적일자보다 과거 날짜가 찍힌다 — 고치려면 발행 시점 재계산(가격 엔진 `buildTimeDays`)이 필요.
 - **배송비 별도 안내 문구 삭제**(시안대로). 합계는 여전히 배송비 미포함.
 - 수신 5칸·비고는 수기 입력 유지 — 화면에서만 점선 밑줄, 인쇄 시 숨김. 공급자 `연락처` 행은 시안대로 `담당자` 행에 합쳤다(이름 + 대표전화).
 - 시안 안의 불일치는 통일: 오른쪽 끝 740/744/738 → 740, 사양 오른쪽 열 라벨 11px → 12px, 수신·공급자 머리띠 글자의 10px 치우침 → 정중앙.
 - 제목·사양 제목은 메탈마스크 등 전 제품군에서 `PCB 견적서`/`PCB 사양` 고정(시안에 제품군별 변형 없음).
-- 자산은 시안 원본: 로고 `logo.svg`, 직인 `stamp.png`(79×76 — 인쇄 12.7mm 기준 약 150dpi, 더 큰 원본이 있으면 교체). BOM 견적서·주문서는 아직 `logo.png`·`stamp.jpg`.
+- 자산은 시안 원본: 로고 `logo.svg`, 직인 `stamp.png`(79×76 — 인쇄 12.7mm 기준 약 150dpi, 더 큰 원본이 있으면 교체). 주문서는 아직 `logo.png`·`stamp.jpg`.
 - 검증: 헤드리스 캡처로 블록 좌표 대조(제목·로고·수신/공급자·직인·품목표·비고·사양 시작점 ±1px), 인쇄 PDF 1쪽·'배경 그래픽' 꺼도 배경색 출력, 표준·메탈마스크·Advance·FPCB·191자 파일명 렌더, eslint·vue-tsc 통과.
+
+## BOM · SMT · 통합 견적서 — 피그마와 다르게 둔 것(사용자 결정 2027-01-01)
+
+시안 묶음 「Admin_PCB 견적서」(2427:35551)의 네 장 가운데 PCB 는 위 절, 나머지 셋이 여기다. 세 장의 머리 · 수신 · 공급자 · 합계 상자는 `EstimatePaper.vue` 하나가 그린다.
+
+- **BOM — 유효기간 · 출고예정일 없음**: 자료에 없는 값이고, 부품 시세가 바뀌는데 기간을 적으면 가격을 약속하는 셈이다(`docs/SMARTBOM_PARTNER_RFQ.md` §6.8 의 결정과 같다).
+- **BOM — 합계 상자에 부품 합계 · 운송료 · 관리비**: 시안은 공급가액부터라 표의 합과 맞지 않는다. 「금액 미산정 품목은 포함되지 않음」 안내도 남겼다.
+- **BOM — 수신 칸은 고쳐 적을 수 있다**(저장 없음, PCB 와 같다). 회사명 · 이름 · 연락처 · 이메일은 회원 정보로 채우고, 비운 칸은 인쇄 때 줄째 빠진다.
+- **SMT · 통합 — 금액은 실제 견적서 값**: 시안의 예시 금액은 합이 맞지 않는다(8,410,000 + 841,000 ≠ 9,290,500). 시안에 없는 소계 · 간접비 · 기업이윤 · 배송을 남겨야 줄의 합이 공급가액이 된다. 회로개발비는 SMT 견적에 없는 항목이라 뺐다.
+- **통합 — PCBA 는 작업 단계마다 한 줄**(SMT 준비 · SMT 실장 · 후공정 · 검사 · 프로그램 · 조립 · 포장), 줄마다의 식은 별첨 SMT 견적서에. 묶음 이름은 시안의 「SMT · PCBA · 후공정」 대신 견적서의 것을 쓴다.
+- **SMT — 「별첨」 칸 없음**(자기가 별첨이다). 고르지 않은 추가 작업(`SMARTSMT_LINE_OFF_FORMULA` 「선택 안 함」 0원)은 싣지 않는다.
+- **유효기간 = 견적일자 + 30일**(SMT · 통합 · 별첨). 결제 조건 「선금 50% · 납품 시 50%」는 장바구니에서 결제하는 지금 방식과 맞지 않아 뺐다.
+- **부서 칸 없음**(SMT · 통합): 회원 정보에 없고 이 창은 보기만 한다. 공급자 행 이름은 시안마다 「연락처」·「담당자」로 달라 「담당자」로 통일.
+- **메탈마스크 견적서**는 시안이 없어 SMT 와 같은 모양.
+- **인쇄**: A4 를 넘으면 쪽을 나눈다(여백 12 · 13.2 · 14mm 와 쪽 번호는 여는 창의 `@page`). 6줄까지의 묶음은 쪽 경계에서 갈리지 않는다. 그보다 긴 묶음(SMT 견적서의 PCBA)은 구분 칸을 합치지 않고 첫 줄에만 이름을 적는다 — 합친 칸이 쪽에서 갈리면 둘째 쪽의 선이 어긋난다(Chrome).
+- 고객이 보는 SMT 확정 견적서는 SmartSMT 화면이라 이 변경과 무관하다.
 
 ## 개발의뢰 랜딩 `/develop` — 피그마와 다르게 둔 것 · 미결(사용자 결정 2026-10-21)
 - **정본**: 「개발 의뢰」 파일 37:6768(Page 3). 「Design done」 페이지의 70:1296 과 렌더 PNG 가 바이트 동일. 같은 파일에 내의뢰(00-2)·의뢰 상세(00-3)·위저드 5스텝(01-1~01-5) 시안이 더 있다 — 이번에는 랜딩과 공용 헤더·푸터만.

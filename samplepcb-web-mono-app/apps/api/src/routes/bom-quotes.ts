@@ -1490,7 +1490,7 @@ export const bomQuoteRoutes: FastifyPluginCallbackZod<ActorRouteOptions> = (fast
           quote,
           quote.items,
           quote.sheets,
-          members.get(quote.mbId)?.name ?? quote.mbId,
+          members.get(quote.mbId),
           profile,
         ),
       };

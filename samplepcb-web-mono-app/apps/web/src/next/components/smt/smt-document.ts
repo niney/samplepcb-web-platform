@@ -5,7 +5,8 @@ import { asRecord, asText } from './smt-envelope';
 //
 // smteyes 머리: 의뢰 이름 · 견적번호 · 견적일자 · 유효기간 / 수신 · 공급자 / Remark: 납기 · 비고 · 출고예정일 · 결제계좌.
 // 견적서에 있는 것: title(의뢰 이름) · quote_id · made_at(견적일자) · due_date(고객 희망 납품일 — smteyes 는 "출고예정일"·"납기")
-// · remark · remark_warn. 수신 · 공급자 · 결제계좌는 상세 API 가 우리 쪽 값으로 채운다(recipient · supplier). 유효기간은 어디에도 없다.
+// · remark · remark_warn. 수신 · 공급자 · 결제계좌는 상세 API 가 우리 쪽 값으로 채운다(recipient · supplier).
+// 유효기간은 견적서에 없어 견적일자에서 30일로 센다(PCB 확정 견적서와 같은 기간, 사용자 결정 2027-01-01).
 
 export interface SmtDocumentView {
   /** 의뢰 이름(header.title — 올린 파일 이름, 판 10~). */
@@ -13,6 +14,8 @@ export interface SmtDocumentView {
   quoteId: string | null;
   /** 견적일자 — made_at 의 한국 날짜(YYYY-MM-DD). */
   quoteDate: string | null;
+  /** 유효기간 — 견적일자 + 30일(YYYY-MM-DD). 견적일자가 없으면 null. */
+  validUntil: string | null;
   /** 고객 희망 납품일(header.due_date). */
   dueDate: string | null;
   /** 희망 납품일 − 견적일자(일). 음수면 견적일보다 앞. */
@@ -37,6 +40,12 @@ const daysBetween = (from: string, to: string): number | null => {
   return Number.isNaN(a) || Number.isNaN(b) ? null : Math.round((b - a) / 86_400_000);
 };
 
+const VALID_DAYS = 30;
+
+/** 'YYYY-MM-DD' 에서 며칠 뒤. */
+const addDays = (date: string, days: number): string =>
+  new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
 export function readSmtDocument(envelope: Readonly<Record<string, unknown>>): SmtDocumentView {
   const header = asRecord(envelope.header);
   const quoteDate = kstDate(asText(header.made_at));
@@ -46,6 +55,7 @@ export function readSmtDocument(envelope: Readonly<Record<string, unknown>>): Sm
     title: asText(header.title),
     quoteId: asText(header.quote_id),
     quoteDate,
+    validUntil: quoteDate === null ? null : addDays(quoteDate, VALID_DAYS),
     dueDate,
     dueDays: dueDate === null || quoteDate === null ? null : daysBetween(quoteDate, dueDate),
     remark: asText(header.remark) ?? '',

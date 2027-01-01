@@ -656,6 +656,10 @@ fresh=전체 28행·합계/비-fresh=저장본 유지) ALL PASS.
 
 ### 6.8 견적서 열람·인쇄 (2026-07-31 — 백로그 회수)
 
+> **2027-01-01 모양 변경** — Figma 「BOM 견적서」(2482:39281)로 다시 그렸다. 제목 「BOM 견적서」, 수신 5칸(회사명 · 부서 · 이름 · 연락처 ·
+> 이메일 — `BomQuotePrint` 에 `customerCompany` · `customerPhone` · `customerEmail` 추가), 여러 쪽이면 쪽마다 여백 · 쪽 번호.
+> 시안과 다르게 둔 것은 `docs/FIGMA_PAGES.md`. 아래의 금액 · 유효기간 규칙은 그대로다.
+
 거버 견적서 관례(EstimateSheet/EstimateModal — A4·직인 stamp.jpg·`window.print()`+인쇄
 전역 스타일 주입, 브라우저 인쇄에서 PDF 저장 가능) **동형**의 BOM판. 유효기간은 표기
 안 함(사용자 결정 — 대신 "시세 변동" 일반 안내문 한 줄).

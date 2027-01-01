@@ -44,6 +44,8 @@ export default [
       'shadcn/no-arbitrary-values': 'off',
       'shadcn/no-inline-styles': 'off',
       'shadcn/no-raw-colors': 'off',
+      // 견적서 종이 틀(components/estimate/EstimatePaper)의 est-* 클래스는 Tailwind 것이 아니다.
+      'shadcn/no-unknown-classes': 'off',
     },
   },
   {
