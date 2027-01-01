@@ -13,6 +13,7 @@ Figma 「Samplepcb_Web」(oviaZUKfcQml2IvwPVICpU)을 sp-lite 테마로 옮긴 �
 | 회사소개 `/about` (2026-09-21 갱신) | 2122:6136 GNB > 회사소개, 본문 2337:36242~36586 | `spcb/pages/about.php`, `css/about.css`, `img/about/` | (이번 변경) |
 | 회사 연혁 `/history` (2026-09-21 갱신) | 2122:6658 GNB > 회사 연혁, 본문 2337:36933~37117 | `spcb/pages/history.php`, `css/history.css`, `js/history.js`, `img/history/` | (이번 변경) |
 | 회사 위치 `/location` | 2122:7157 GNB > 회사 위치 (지사 선택 시) — Contact Us 제외 | `spcb/pages/location.php`, `css/location.css`, `img/location/` | 0fd2c43b8 이전 |
+| PCBA `/pcba` (2027-01-01) | 2914:175811 GNB > PCBA (SMT Eyes 소개, 1920×10562) + 조립비 계산 펼친 모습 2914:165793 | `spcb/pages/pcba.php`, `css/pcba.css`, `js/pcba.js`, `img/pcba/` + 메탈마스크와 같이 쓰는 `css/metalmask.css`·`js/metalmask.js` | (이번 변경) |
 | 전자 부품 `/parts` (2027-01-01) | 2914:163890 GNB > 전자부품 (Parts Eyes 소개) | `spcb/pages/parts.php`, `css/parts.css`, `img/parts/` + 메탈마스크와 같이 쓰는 `css/metalmask.css`·`js/metalmask.js` | (이번 변경) |
 | 메탈마스크 `/metalmask` (2027-01-01) | 2914:172104 GNB > 메탈마스크 (1920×9395) | `spcb/pages/metalmask.php`, `css/metalmask.css`, `js/metalmask.js`, `img/metalmask/` | (이번 변경) |
 | 회원가입 약관동의 `/bbs/register.php` (2027-01-01, 개인/기업) | 2914:155274 일반고객_회원가입_약관동의 (파트너용 2914:155689 는 본문이 같고 헤더만 다름 — 안 만듦) | `theme/sp-lite/skin/member/basic/{register.skin,register_agree.inc}.php`·`style.css`(#mb_register)·`img/{register-hero.webp,chk-on.svg,chk-all-on.svg}`, `theme/sp-lite/skin/social/`, `extend/sp_register_agree.extend.php` | (이번 변경) |
@@ -26,8 +27,20 @@ Figma 「Samplepcb_Web」(oviaZUKfcQml2IvwPVICpU)을 sp-lite 테마로 옮긴 �
 
 옛 홈(2122:5280, 커밋 5d7340df3)은 피그마에서 노드가 삭제됐고 새 「웹 메인」이 히어로부터 푸터 앞까지 전면 교체라, 옛 섹션(서비스 탭·왜 우리를 선택·특징 카드·세 가지 방법·FAQ 아코디언)과 자산·스킨(`skin/latest/home-fig`)은 제거했다.
 
+## PCBA `/pcba` — 구조와 시안과 다르게 둔 것(2027-01-01)
+- **메뉴** — `g5_menu` 의 「PCBA 주문」(화면 이름 PCBA) 주소를 `#` → `/pcba` 로 바꾼다(DB 값이라 서버마다 따로). 사용자 결정: SMT Eyes 로 바로 보내지 않고 소개 페이지로.
+- **링크** — SMT Eyes 바로가기 · 견적 보기 · 직접 의뢰는 `https://smteyes.samplepcb.co.kr/`(새 창, 비회원도 열림). 견적 문의 · 견적·제작 문의는 메탈마스크와 같은 1:1 문의. Gerber Eyes 카드는 PCB 메뉴 주소, Parts Eyes 카드는 `/parts`.
+- **화면 그림은 HTML 로** — 시안의 SMT Eyes 화면은 512px 로 줄인 그림뿐이라 1280px 로 넓히면 글자가 흐리다. 같은 내용을 글자로 다시 그리고 가운데 보드는 아래 구역의 보드 그림을 배경만 지워 썼다(각도가 조금 다르고 왼쪽 유리판은 뺐다). 창 안 치수는 시안 px × `--u`(창 폭을 따라 줄어듦). 767px 이하에서는 부품 목록을 빼고 보드와 사양만.
+- **바꾼 안내문** — 그 아래 줄이 Parts Eyes 의 계산 설명을 복사한 것이라 「이해를 돕기 위한 예시 화면입니다.」로.
+- **새로 쓴 글**(시안에 없음) — 보드의 카드 소켓 · USB 커넥터 설명, 사급 · 혼합 탭, FAQ 둘째부터 일곱 개.
+- **조립비 계산** — 셋업 + 개당 × 세트 + 수땜 150원 × 포인트 + 추가 옵션. 단가는 단가표의 `data-price` 한 곳에서 읽고, 옛 사이트 `shop/estimate_intro/assembly.php` 와 같은 값이다. 옵션은 메탈마스크만 11만원을 더하고 나머지는 「확인 후 안내」라 하나라도 고르면 합계에 `~` 를 붙인다. 가장 큰 칸(150종 이상)은 「별도 협의」. 시안과 옛 사이트 모두 부가세 표기가 없어 적지 않았다.
+- **메탈마스크 금액** — 이 페이지는 시안대로 110,000원(11만원~)이고 `/metalmask` 는 프레임리스 80,000원 · 프레임형 100,000원~(부가세 포함)이라 서로 다르다.
+- **저절로 움직이는 것** — 히어로 보드(떠 있음) · BOM 대조의 점 · 견적 줄(2.8초) · 리포트(3.5초). 화면에 보일 때만 돌고, 「동작 줄이기」를 켜면 모두 멈춘다. 견적 줄은 한 번 손대면 그때부터 고른 대로 둔다. 리포트를 누르면 크게 열린다.
+- 뒤쪽 두 제목(From Files to Quote · From Parts to Production)은 시안에서 굵기와 자간만 달라 다른 구역 제목과 같게 했다.
+- 검증: 1920 에서 시안과 나란히 대조, 1920/1440/1280/1100/1024/900/768/390/320px 가로 넘침 0 · pageerror 0, 누르는 동작과 계산 값 · 링크 확인.
+
 ## 전자 부품 `/parts` — 구조와 시안과 다르게 둔 것(2027-01-01)
-「One BOM. Every Part.」(Parts Eyes)가 전자 부품이고, 「GNB > PCBA」(2914:175811, SMT Eyes)는 PCBA 메뉴다(사용자 확인 — 뒤의 것은 아직 안 만듦).
+「One BOM. Every Part.」(Parts Eyes)가 전자 부품이고, 「GNB > PCBA」(2914:175811, SMT Eyes)는 PCBA 메뉴다(사용자 확인, 아래 「PCBA」).
 - **메뉴** — `g5_menu` 의 「부품 주문」(화면 이름 전자 부품) 주소를 `/app/bom` → `/parts` 로 바꾼다(DB 값이라 서버마다 따로). 소개는 누구나 보고, 단추는 회원 전용인 BOM 분석(`/app/bom`)과 단일 검색(`/app/bom/search`)으로 간다. 비회원은 로그인한 뒤 그 화면으로 돌아오고, 검색창에 적은 말(`?q=`)도 이어진다.
 - **파트너사 문의는 뺐다**(사용자 결정) — 로고 아래 한 줄과, 그 단추를 위한 맨 아래 「Partner with Parts Eyes」 구역.
 - **유통사 로고는 셋**(유니키·디지키·마우저, 사용자 결정) — 시안에는 애로우·TI·애브넷까지 일곱이지만 실제로 이어진 곳은 셋이다. BOM 첫 화면과 같은 기준.
