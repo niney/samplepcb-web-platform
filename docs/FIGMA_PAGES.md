@@ -26,6 +26,7 @@ Figma 「Samplepcb_Web」(oviaZUKfcQml2IvwPVICpU)을 sp-lite 테마로 옮긴 �
 옛 홈(2122:5280, 커밋 5d7340df3)은 피그마에서 노드가 삭제됐고 새 「웹 메인」이 히어로부터 푸터 앞까지 전면 교체라, 옛 섹션(서비스 탭·왜 우리를 선택·특징 카드·세 가지 방법·FAQ 아코디언)과 자산·스킨(`skin/latest/home-fig`)은 제거했다.
 
 ## 메탈마스크 `/metalmask` — 구조와 시안과 다르게 둔 것(2027-01-01)
+2027-01-01 19:12 운영 배포(메뉴와 1:1 문의 분류도 넣음).
 - **메뉴** — `g5_menu` 에 「메탈마스크」(`/metalmask`)를 PCB 와 전자 부품 사이에 넣었다(DB 값이라 서버마다 따로 넣는다). 시안의 이름은 METAL MASK 지만 다른 메뉴처럼 한글로(사용자 승인). 시안 머리글의 「고객센터」·「생산규격」은 이번에 넣지 않았다.
 - **부가세 포함**(사용자 결정) — 시안의 「부가세 별도」 세 곳을 바꿨다. 가격은 자동견적(`apps/api/src/pricing/engine.ts` 의 calcMetalMask)과 모두 같다. 어느 쪽이든 바꾸면 같이 바꾼다. `gerber_price_mode` 를 `supply` 로 켜면 견적이 10% 비싸져 이 페이지와 어긋난다(docs/GERBER_PRICE_MODE.md).
 - **당일 발송**(사용자 결정) — 견적의 출고예정일도 같은 기준으로 바꿨다: 영업일 오후 1시 이전이면 그날, 아니면 다음 영업일(`pricing/metal-mask-eta.ts`, docs/pricing-engine-parity.md). 그래서 안내에 「주말·공휴일 주문은 다음 영업일에 발송합니다」 한 줄을 더했다.

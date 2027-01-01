@@ -112,6 +112,10 @@ more1=25,000원/개)과 `diffDesign`(**사어** — 어디서도 안 읽는 과�
 - 그전 운영본은 기본값이 레거시였다. new 에서는 레거시 가격 주소(www)가 브라우저에서 막히고(OPTIONS 500)
   레거시 담기 주소(`/gerber_api/cart_api_next.php`)도 없어, 「플랫폼」 단추를 누르지 않으면 가격이 「---」로
   나오고 [주문하기]가 없었다.
+- 2027-01-01 19:13 운영 적용. 이 거버 화면은 다른 거버 프로젝트로 바꿀 예정이라(사용자 결정) 새로 빌드해 올리지 않고,
+  서버의 `samplepcb-web/gerber/` 에서 세 곳만 고쳐 `10.20270101.js`·`bundle.20270101.js` 로 두었다(옛 파일은 그대로,
+  되돌리기는 `/home/samplepcb/gerber-index-before.html`). 새 거버 프로젝트도 가격은 `/api/pcb-pricing`, 담기는
+  `/api/pcb-projects` 로 보내고 금액은 부가세 포함으로 적어야 한다.
 - 개발 빌드에는 비교용 "가격 API: 레거시|플랫폼" 단추가 남아 있다(기본 플랫폼, localStorage
   `sp.priceApiTarget`). 플랫폼 주소는 `https://local-web.samplepcb.co.kr/api/pcb-pricing`(서버측 CORS).
   누르면 같은 body 로 바로 다시 묻는다. 제출은 개발 빌드에서 늘 신규 경로다.
