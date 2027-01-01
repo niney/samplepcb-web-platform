@@ -31,6 +31,8 @@ function sp_cs_icon($name)
         'reply' => array(18, 18, 2, 'M11.5 7.8L15.7 12L11.5 16.2M2.3 2.8V8.7C2.3 9.5 2.7 10.4 3.3 11C3.9 11.6 4.8 12 5.7 12H15.7'),
         'search' => array(20, 20, 2, 'M14.6 8.8A5.8 5.8 0 1 1 3 8.8A5.8 5.8 0 0 1 14.6 8.8ZM17.5 17.5L12.9 12.9'),
         'prev'  => array(18, 18, 1.5, 'M8.1 2.6L1.7 9L8.1 15.4M1.7 9H14.5'),
+        'upload' => array(28, 28, 1.75, 'M14 18.5V4.5M8.5 9.5L14 4L19.5 9.5M4 18V21.5C4 22.9 5.1 24 6.5 24H21.5C22.9 24 24 22.9 24 21.5V18'),
+        'close' => array(16, 16, 1.5, 'M4 4L12 12M12 4L4 12'),
         'next'  => array(18, 18, 1.5, 'M9.9 2.6L16.3 9L9.9 15.4M16.3 9H3.5'),
     );
     list($w, $h, $stroke, $path) = $icons[$name];
@@ -185,7 +187,10 @@ function sp_cs_draft_js()
     return <<<'JS'
 var sp_cs_draft = {
     id: function (f) { return [f.bo_table.value, f.w.value, f.wr_id.value].join(':'); },
-    save: function (f) { try { sessionStorage.setItem('sp-cs-draft', JSON.stringify([this.id(f), f.wr_subject.value, f.wr_content.value])); } catch (e) {} },
+    save: function (f) {
+        var files = Array.prototype.filter.call(f.querySelectorAll('[name="bf_file[]"]'), function (input) { return input.files.length; }).length;
+        try { sessionStorage.setItem('sp-cs-draft', JSON.stringify([this.id(f), f.wr_subject.value, f.wr_content.value, files])); } catch (e) {}
+    },
     load: function (f) {
         try {
             var draft = JSON.parse(sessionStorage.getItem('sp-cs-draft'));
@@ -193,7 +198,7 @@ var sp_cs_draft = {
             if (!f || !draft || draft[0] !== this.id(f) || location.hash) return false;
             f.wr_subject.value = draft[1];
             f.wr_content.value = draft[2];
-            return true;
+            return { files: draft[3] };
         } catch (e) { return false; }
     }
 };

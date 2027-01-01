@@ -13,7 +13,7 @@ Figma 「Samplepcb_Web」(oviaZUKfcQml2IvwPVICpU)을 sp-lite 테마로 옮긴 �
 | 회사소개 `/about` (2026-09-21 갱신) | 2122:6136 GNB > 회사소개, 본문 2337:36242~36586 | `spcb/pages/about.php`, `css/about.css`, `img/about/` | (이번 변경) |
 | 회사 연혁 `/history` (2026-09-21 갱신) | 2122:6658 GNB > 회사 연혁, 본문 2337:36933~37117 | `spcb/pages/history.php`, `css/history.css`, `js/history.js`, `img/history/` | (이번 변경) |
 | 회사 위치 `/location` | 2122:7157 GNB > 회사 위치 (지사 선택 시) — Contact Us 제외 | `spcb/pages/location.php`, `css/location.css`, `img/location/` | 0fd2c43b8 이전 |
-| 고객센터 `/bbs/board.php?bo_table=notice · qa · review · data · faq` (2027-01-01) | 2914:185209~187941 GNB > 고객센터(목록 5 · 상세 · 댓글 쓰기), 글쓰기는 2914:159952 「A/S 요청 > 문의하기」의 모양 | 게시판 스킨 `theme/sp-lite/skin/board/customer/`, 비밀번호 화면 `skin/member/basic/password.skin.php` | (이번 변경) |
+| 고객센터 `/bbs/board.php?bo_table=notice · qa · review · data · faq` (2027-01-01) | 2914:185209~187941 GNB > 고객센터(목록 5 · 상세 · 댓글 쓰기), 글쓰기는 시안 없음 | 게시판 스킨 `theme/sp-lite/skin/board/customer/`, 비밀번호 화면 `skin/member/basic/password.skin.php` | (이번 변경) |
 | PCBA `/pcba` (2027-01-01) | 2914:175811 GNB > PCBA (SMT Eyes 소개, 1920×10562) + 조립비 계산 펼친 모습 2914:165793 | `spcb/pages/pcba.php`, `css/pcba.css`, `js/pcba.js`, `img/pcba/` + 메탈마스크와 같이 쓰는 `css/metalmask.css`·`js/metalmask.js` | (이번 변경) |
 | 전자 부품 `/parts` (2027-01-01) | 2914:163890 GNB > 전자부품 (Parts Eyes 소개) | `spcb/pages/parts.php`, `css/parts.css`, `img/parts/` + 메탈마스크와 같이 쓰는 `css/metalmask.css`·`js/metalmask.js` | (이번 변경) |
 | 메탈마스크 `/metalmask` (2027-01-01) | 2914:172104 GNB > 메탈마스크 (1920×9395) | `spcb/pages/metalmask.php`, `css/metalmask.css`, `js/metalmask.js`, `img/metalmask/` | (이번 변경) |
@@ -38,7 +38,8 @@ Figma 「Samplepcb_Web」(oviaZUKfcQml2IvwPVICpU)을 sp-lite 테마로 옮긴 �
 - **시안의 「댓글」 = 그누보드의 답글**(`wr_reply`) — 목록에서는 질문에 묶어 `[1]` 로 세고, 상세에서는 질문 아래에 편다. 답글 주소로 들어오면 질문의 `#reply-번호` 로 보낸다. 비밀글의 답글은 코어가 글쓴이와 관리자에게만 허락한다. 답글이 달린 글은 글쓴이가 고치거나 지울 수 없어(코어) 단추를 감춘다.
 - **비밀글** — Q&A 글쓰기에서 처음부터 골라 둔다. 남의 비밀글을 열면 나오는 비밀번호 화면도 꾸몄다(시안 없음). 로그인한 다른 회원에게는 비밀번호를 묻지 않는다.
 - **이름** — 고객 이름은 가운데를 가린다(`sp_review_mask`). 시안은 그대로 보인다. 관리자가 단 답글에는 시안처럼 이름을 안 적는다.
-- **시안에 없어 더한 것** — 목록의 「글쓰기」 단추(Q&A · 사용 후기), 상세의 「수정」·「삭제」(글쓴이 · 관리자), 「복사」·「이동」(최고관리자), 글쓰기 화면의 비밀글 · 첨부 파일.
+- **시안에 없어 더한 것** — 목록의 「글쓰기」 단추(Q&A · 사용 후기), 상세의 「수정」·「삭제」(글쓴이 · 관리자), 「복사」·「이동」(최고관리자).
+- **글쓰기 화면** — 시안이 없다. 처음에는 「A/S 요청 > 문의하기」를 따랐다가 같은 날 카드 하나(폭 820)로 다시 만들었다(사용자 승인): 제목 「문의하기」·「후기 쓰기」, 칸 이름표, 끌어다 놓는 첨부 상자, 비밀글 스위치, 아래쪽 파란 등록 단추. 첨부 상자에서 고른 파일은 그누보드의 `bf_file[]` 칸에 나눠 담으므로 개수와 크기는 게시판 설정(`bo_upload_count` · `bo_upload_size`)을 따른다.
 - **시안에서 뺀 것** — 사용 후기의 분류 줄(분류가 없다), 머리글의 「생산규격」. 자료실도 분류가 하나뿐이라 줄을 안 보인다.
 - **견적 문의** — 메탈마스크 · PCBA 의 문의 단추는 1:1 문의 대신 Q&A 글쓰기로 간다(사용자 결정).
 - **쓰던 글 되살리기** — 30초 안에 또 쓰면 그누보드가 막고 화면을 새로 열어 글이 사라진다. 저장할 때 `sessionStorage` 에 적었다가 되돌아오면 다시 넣는다(`sp_cs_draft_js`, 편집기를 쓰는 공지는 빼고).
