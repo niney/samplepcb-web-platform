@@ -14,6 +14,7 @@ Figma 「Samplepcb_Web」(oviaZUKfcQml2IvwPVICpU)을 sp-lite 테마로 옮긴 �
 | 회사 연혁 `/history` (2026-09-21 갱신) | 2122:6658 GNB > 회사 연혁, 본문 2337:36933~37117 | `spcb/pages/history.php`, `css/history.css`, `js/history.js`, `img/history/` | (이번 변경) |
 | 회사 위치 `/location` | 2122:7157 GNB > 회사 위치 (지사 선택 시) — Contact Us 제외 | `spcb/pages/location.php`, `css/location.css`, `img/location/` | 0fd2c43b8 이전 |
 | 회원가입 약관동의 `/bbs/register.php` (2027-01-01, 개인/기업) | 2914:155274 일반고객_회원가입_약관동의 (파트너용 2914:155689 는 본문이 같고 헤더만 다름 — 안 만듦) | `theme/sp-lite/skin/member/basic/{register.skin,register_agree.inc}.php`·`style.css`(#mb_register)·`img/{register-hero.webp,chk-on.svg,chk-all-on.svg}`, `theme/sp-lite/skin/social/`, `extend/sp_register_agree.extend.php` | (이번 변경) |
+| 회원가입 정보 입력 `/bbs/register_form.php` (2027-01-01, 개인/기업) + 가입 완료(시안 없음) | 개인 2914:154763·155165(안내 표시 상태), 기업 2914:154882(1단계)·155022(2단계), 주소 펼침은 파트너 시안 2914:156000·156209 참고 | `theme/sp-lite/skin/member/basic/{register_join.skin.php,register_join.js,register_result.skin.php}`·`style.css`(.sp-join·.sp-done)·`img/{type-*,step-*,radio-*,ico-check-white}`, `extend/sp_register_join.extend.php`, mono-app `apps/api/src/{routes/member-signup.ts,lib/member-profile.ts}`, 관리자 회원 상세 `next/components/core/members/MemberDetailDrawer.vue` | (이번 변경) |
 | PCB 견적서 (sp-vue 관리자 A4, 2026-10-04) | 2428:36055 | mono-app `apps/web/src/components/admin/{EstimateSheet,EstimateModal}.vue`, `public/img/{logo.svg,stamp.png}`, `i18n/locales/{ko,en}.ts` | (이번 변경) |
 | 개발의뢰 위저드 `/develop/request` (2026-10-22, **10-29 시안 업데이트 반영**) | 「개발 의뢰」 Design done 01-0~01-5 183:22384(로그인)·70:566·70:868·190:22845(첨부 있음)·135:21515(옛 70:11679)·70:12081·70:12369 | mono-app `apps/develop/src/pages/RequestWizard.vue`·`RequestEdit.vue`·`Me.vue`(진행 사항), `layouts/AppShellLayout.vue`·`components/layout/AppBar.vue`(11-03 앱 셸 — 내 의뢰·상세·수정도), `components/request/{WizardStepper,WizQuestion,WizGroup,WizDropZone,WizCheck,Step*,ContactFields}.vue`, `lib/wizard-copy.ts`, `assets/wizard/` | (이번 변경) |
 | 개발의뢰 의뢰 상세 `/develop/requests/:id` (2026-10-22) | 「개발 의뢰」 Design done 탭형 70:5924·70:7029·70:8134·70:10344·70:18531·70:1615·70:19640 (기준) + 링크된 Page 3 한 페이지형 37:7085·38:9065(수치·검토서 구성 참조) | mono-app `apps/develop/src/pages/RequestDetail.vue`·`RequestPrint.vue`(출력하기), `components/detail/{ProgressStepper,RequestContent,QuoteCard,Timeline,CommentComposer,AttachmentList}.vue`, `components/detail/review/{DevelopReview,ReviewDiagram,ReviewSchedule,ReviewSpec}.vue`, `lib/diagram-doc.ts`, `assets/detail/` | (이번 변경) |
@@ -23,14 +24,26 @@ Figma 「Samplepcb_Web」(oviaZUKfcQml2IvwPVICpU)을 sp-lite 테마로 옮긴 �
 옛 홈(2122:5280, 커밋 5d7340df3)은 피그마에서 노드가 삭제됐고 새 「웹 메인」이 히어로부터 푸터 앞까지 전면 교체라, 옛 섹션(서비스 탭·왜 우리를 선택·특징 카드·세 가지 방법·FAQ 아코디언)과 자산·스킨(`skin/latest/home-fig`)은 제거했다.
 
 ## 회원가입 약관동의 `/bbs/register.php` — 시안과 다르게 둔 것(2027-01-01)
-시안의 약관 두 칸은 다른 기관의 임시 문구("사회보장급여…", "민감정보")라 이 화면만은 원칙(피그마 그대로)을 따르지 않고 내용을 바로잡았다(사용자 결정). 크기·위치는 1920 에서 시안과 같고(카드 320/112/1280×892, 사진 496×852, 모두 동의 y262, 약관 칸 201px), 아래 항목 때문에 「다음」만 y837 → 902.
+시안의 약관 두 칸은 다른 기관의 임시 문구("사회보장급여…", "민감정보")라 이 화면만은 원칙(피그마 그대로)을 따르지 않고 내용을 바로잡았다(사용자 결정). 크기·위치는 1920 에서 시안과 같고(카드 320/112/1280×892, 사진 496×852, 모두 동의 y262, 약관 칸 201px), 아래 항목 때문에 「다음」만 y837 → 1060.
 - **이용약관 본문 = `cf_stipulation`**(관리자 > 환경설정 > 기본환경설정 > 회원가입약관). 본 사이트(www) 원문 24조+부칙(2020-03-10 시행)을 로컬 DB 에 넣었다. ⚠ 서버마다 따로 넣어야 한다 — new 는 그누보드 기본 문구("해당 홈페이지에 맞는 …") 그대로다. 푸터의 서비스 이용약관·개인정보처리방침(`content/provision`·`privacy`)도 기본 문구.
-- **개인정보 표 = 가입 화면이 실제로 받는 칸**. 본 사이트 표의 휴대전화번호는 지금 가입 화면이 받지 않아 뺐고, 닉네임·동의 거부 권리·법령 보존 안내를 더했다. 기본환경설정에서 칸을 켜면(`cf_use_*`·`cf_req_*`) 표에도 붙는다. 다음 단계 시안(2914:154763 개인·154882·155022 기업)을 만들면 성별·영문 이름·사업자 정보·계좌·통장사본을 `register_agree.inc.php` 에 같이 더할 것.
+- **개인정보 표 = 가입 화면이 실제로 받는 칸**(필수·기업회원만·선택 네 줄) + 동의 거부 권리·법령 보존 안내. 입력 화면의 칸을 바꾸면 `register_agree.inc.php` 도 같이 고친다.
 - **「(필수) 만 14세 이상입니다」 추가** — 코어는 `agree`·`agree2` 만 보므로 `register_form_before` 훅에서 서버도 검사한다. SNS 가입은 코어에 걸 훅이 없어 화면에서만 막는다(`agree`·`agree2` 도 같다).
 - 처음에는 모두 해제(시안은 이용약관이 체크된 채). 체크 색은 시안의 옅은 #c7d5e5 대신 숨은 레이어(2914:155314)의 #2945e8 로 통일. 안 고른 항목은 칸마다 빨간 안내. 부제·설명 글자색은 #838b93(대비 3.5:1) → #6b747c.
 - SNS 가입 버튼은 시안대로 뺐다(로그인 화면에 있다). SNS 가입 화면(`plugin/social/register_member.php`)은 같은 카드·같은 동의 묶음을 쓴다 — 테마에 `skin/social` 폴더가 생기면 코어가 소셜 스킨을 모두 거기서 찾으므로 나머지 파일은 코어 것을 부르기만 한다.
-- 1023px 이하는 시안이 없어 로그인 화면과 같은 규칙(사진 숨김·한 칸). 정보 입력 화면(`register_form.skin.php`)은 아직 옛 디자인.
-- 미결: 약관·수집 항목 문구의 법무 확인(약관이 쇼핑몰 거래 위주이고 2020년 시행본), 시안 다음 단계는 이메일 아이디인데 지금 가입은 영문·숫자·_ 20자까지.
+- 1023px 이하는 시안이 없어 로그인 화면과 같은 규칙(사진 숨김·한 칸). 회원정보 수정(`register_form.skin.php`)은 아직 옛 디자인.
+- 미결: 약관·수집 항목 문구의 법무 확인(약관이 쇼핑몰 거래 위주이고 2020년 시행본, 보유기간 "탈퇴 시까지"인데 그누보드는 탈퇴 뒤에도 관리자가 삭제할 때까지 이름·연락처를 둔다).
+
+## 회원가입 정보 입력 `/bbs/register_form.php` — 구조와 시안과 다르게 둔 것(2027-01-01)
+- **흐름** — 화면(`register_join.skin.php`) → 코어 처리기(`bbs/register_form_update.php`, 무수정) + 훅(`extend/sp_register_join.extend.php`) → 회원을 만들기 **직전**에 영문 이름·회사 정보·서류를 sp-node `POST /api/member-signup/profile` 이 `sp_member_profile` 에 저장. 저장하지 못하면 가입도 멈춘다. 이름·휴대전화·주소·성별은 `g5_member`. 개인회원이 영문 이름을 안 적으면 sp-node 를 부르지 않는다.
+- **서버끼리 쓰는 토큰** — `{mbId, purpose}` 1분짜리. 회원 JWT 와 서로 바꿔 쓸 수 없고, 이미 있는 회원이면 409 라 남의 프로필을 덮을 수 없다.
+- **보내기** — 화면을 떠나지 않고 보내(fetch) 거절되면 코어가 낸 `alert("…")` 문구만 꺼내 보여 준다. 코어 alert 은 온 주소를 새로 열어 입력이 모두 사라지기 때문이다.
+- **아이디 = 이메일 = 연락 이메일**. 닉네임은 시안에 없어 이름으로 만들고 겹치면 숫자를 붙인다(회원정보 수정에서 바꿀 수 있다). 비밀번호 규칙(영문+숫자 8~20자)은 서버도 본다.
+- **선택으로 둔 칸** — 시안에 (선택) 표시가 없는 성별·주소·계좌번호. 가입에 꼭 필요하지 않은 정보를 이유로 가입을 막지 않는다는 우리 약관 17조 9항에 맞췄다. 성별은 아무것도 골라 두지 않는다. 「계좌번호」는 쓰임이 드러나게 「환불 계좌」로 적고 은행명도 받는다.
+- **더한 것** — 자동등록방지(코어 기본 기능, 시안에 없음), 기업 2단계의 「이전」, 서류는 이미지 말고 PDF 도(10MB 이하, 내용으로 종류 확인), 해외 주소의 국가 칸(파트너 시안의 두 번째 우편번호 자리).
+- **바로잡은 것** — 영문 표기(Female/male·Domestic/International·Confirm·adress)는 한글로, 사업자 등록번호 예시는 000-00-00000(시안은 한 자리 많음), 첨부 「완료」 초록은 흰 글자가 읽히게 #178a50.
+- **탈퇴·삭제하면** 서류·환불 계좌·영문 이름·담당자 정보를 지운다(`member_leave`·`member_delete_after` 훅). 회사명·사업자번호는 지난 견적·주문 표기에 쓰여 남긴다. sp-node 가 꺼져 있으면 지우지 못하고 PHP 오류 로그에 `[sp_register_join]` 만 남는다.
+- **회원정보 수정** — 코어는 화면에 없는 칸을 빈 값으로 덮어써, 기본환경설정에서 꺼 둔 휴대전화·주소가 수정할 때마다 지워졌다. 두 칸을 늘 보이게 하고, 나머지 꺼 둔 칸과 성별은 훅이 지킨다. 회사 정보·서류를 회원이 고치는 화면은 아직 없다.
+- **배포할 때** — `prisma migrate deploy` 1본(`20270101120000_member_signup_profile`, 칸 추가만) + sp-node 재시작, 쪽지 칸 늘리기 SQL(docs/LEGACY_DB_MIGRATION.md §8), 약관 입력. PHP `upload_max_filesize`·`post_max_size` 는 20MB 이상이어야 서류 두 장을 받는다.
 
 ## 홈 `/` — 구조(2026-09-18)
 - 데스크톱(≥1280)은 피그마 1920 좌표 그대로(섹션 y: 히어로 72~666 · One-Stop 666~2052 · 3 EYES 2052~4856 · 프로세스+포트폴리오 4855~7095 · 통계 7095~7606 · 네트워크 7606~8326 · 도움말 8326~9049 · 푸터 9049~9395, 실측 ±2px). 1024~1279 는 간격·크기 축소, 1023 이하는 피그마에 없어 우리 정의(390px 실측 가로 넘침 0).

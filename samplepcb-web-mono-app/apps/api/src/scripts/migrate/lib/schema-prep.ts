@@ -16,17 +16,22 @@ import { asInt, asStr } from './util';
  * prep 이 확폭을 보장하는 컬럼별 한도 — 게이트의 절단 위험 평가가 이 값을 "준비 후 한도"로 쓴다.
  * - mb_id: 레거시 이메일 아이디(255 운영) — 타깃 전 테이블 확폭
  * - po_rel_id: 코어 insert_point 가 mb_id 를 기록(@login/@member, 실측 34자)
+ * - me_recv_mb_id·me_send_mb_id: 쪽지의 받는·보낸 회원 아이디(이름이 mb_id 가 아니라 일괄 확폭에서 빠진다)
  * - od_name: 운영이 varchar(1000)으로 확폭해 "이름(회사/파일…)" 실사용(실측 261자, 1,880건)
  */
 export const PREP_COLUMN_LIMITS: Record<string, number> = {
   mb_id: 255,
   po_rel_id: 255,
+  me_recv_mb_id: 255,
+  me_send_mb_id: 255,
   od_name: 1000,
 };
 
 /** mb_id 외 명시 확폭 대상: [테이블, 컬럼, MODIFY 정의]. 현재 한도 미달일 때만 실행. */
 const WIDEN_TARGETS: readonly [string, string, string][] = [
   ['g5_point', 'po_rel_id', `varchar(255) NOT NULL DEFAULT ''`],
+  ['g5_memo', 'me_recv_mb_id', `varchar(255) NOT NULL DEFAULT ''`],
+  ['g5_memo', 'me_send_mb_id', `varchar(255) NOT NULL DEFAULT ''`],
   ['g5_shop_order', 'od_name', `varchar(1000) NOT NULL DEFAULT ''`],
 ];
 

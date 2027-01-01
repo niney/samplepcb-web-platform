@@ -10,8 +10,8 @@ import {
   AdminMemberProfileResponse,
   apiRoutes,
 } from '@sp/api-contract';
-import type { AdminMemberInfoBodyType } from '@sp/api-contract';
-import { apiGet, apiSend } from '@sp/shared';
+import type { AdminMemberDocumentType, AdminMemberInfoBodyType } from '@sp/api-contract';
+import { apiGet, apiGetBlob, apiSend } from '@sp/shared';
 
 // 관리자 회원 관리(/admin/members) 서버 상태 훅 모음. 계약은 @sp/api-contract(members.ts),
 // 호출은 @sp/shared(apiGet/apiSend — 401 시 토큰 재발급 1회 내장). 견적 관리 훅
@@ -57,6 +57,22 @@ export function useAdminMemberDetail(mbId: Ref<string | null>) {
       ),
     enabled: computed(() => mbId.value !== null),
   });
+}
+
+// 가입 때 올린 서류 내려받기 — 관리자 라우트는 Bearer 가 필요해 직링크를 못 쓴다(downloadAdminFile 관례).
+export async function downloadMemberDocument(mbId: string, doc: AdminMemberDocumentType): Promise<void> {
+  const blob = await apiGetBlob(
+    `${apiRoutes.adminMembers}/${encodeURIComponent(mbId)}/documents/${doc.kind}`,
+  );
+  const url = URL.createObjectURL(blob);
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = doc.fileName;
+    a.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 // 차단/해제 — 성공 시 ['admin','members'] 접두 무효화(목록 counts·상세 상태 갱신).

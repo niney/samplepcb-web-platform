@@ -663,6 +663,18 @@ body:has(#mb_register) { background: #f5f7f8 linear-gradient(180deg, #f5f7f8 0%,
     text-underline-position: from-font;
 }
 
+/* ── 가입 완료(register_result.skin.php) — 시안에 없어 같은 카드로 ─────── */
+#mb_register.sp-done .mb_reg_card { min-height: 560px; }
+#mb_register.sp-done .mb_reg_head p strong { color: var(--rg-ink); }
+#mb_register .sp-done__info { margin: 0 0 20px; padding: 18px; border-radius: 8px; background: #f5f7f8; font-size: 15px; line-height: 22px; color: var(--rg-ink); }
+#mb_register .sp-done__info div { display: flex; gap: 16px; }
+#mb_register .sp-done__info div + div { margin: 8px 0 0; }
+#mb_register .sp-done__info dt { flex: 0 0 60px; color: var(--rg-muted); }
+#mb_register .sp-done__info dd { min-width: 0; margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+#mb_register .sp-done__note { margin: 0 0 12px; font-size: 14px; line-height: 1.6; color: var(--rg-text); }
+#mb_register a.mb_reg_submit { display: flex; align-items: center; justify-content: center; }
+#mb_register a.mb_reg_submit:hover { color: #fff; }
+
 /* ── 반응형 — 시안에 없어 로그인 화면과 같은 규칙 ─────────────────────── */
 @media (max-width: 1279.98px) {
     #mb_register .mb_reg_panel { padding: 30px 20px 30px 36px; }
@@ -675,6 +687,7 @@ body:has(#mb_register) { background: #f5f7f8 linear-gradient(180deg, #f5f7f8 0%,
         padding: 0;
         border-radius: 20px;
     }
+    #mb_register.sp-done .mb_reg_card { min-height: 0; }
     #mb_register .mb_reg_visual { display: none; }
     #mb_register .mb_reg_panel { padding: 32px 20px 28px; }
     #mb_register .mb_reg_head { margin: 0 0 28px; }
@@ -685,4 +698,229 @@ body:has(#mb_register) { background: #f5f7f8 linear-gradient(180deg, #f5f7f8 0%,
     #mb_register .sp-agree__table td { padding: 6px; }
     #mb_register .sp-agree__table th:nth-child(1) { width: 37%; }
     #mb_register .sp-agree__table th:nth-child(3) { width: 28%; }
+}
+
+/* ==========================================================================
+   회원가입 정보 입력(.sp-join) — Figma 개인(2914:154763·155165)·기업(2914:154882·155022)
+   카드·사진은 약관동의와 같고, 폼은 634 폭(카드 왼쪽에서 581). register_join.skin.php
+   ========================================================================== */
+#mb_register.sp-join .mb_reg_panel { padding: 30px 45px 30px 65px; }
+#mb_register.sp-join[data-step="1"] [data-join-step="2"],
+#mb_register.sp-join[data-step="2"] [data-join-step="1"],
+#mb_register.sp-join[data-type="personal"] .sp-steps,
+#mb_register.sp-join[data-type="personal"] .sp-join__prev,
+#mb_register.sp-join[data-type="personal"] .sp-join__next,
+#mb_register.sp-join[data-step="2"] .sp-join__next,
+#mb_register.sp-join[data-type="corporate"][data-step="1"] .sp-join__submit,
+#mb_register.sp-join[data-type="corporate"][data-step="1"] .sp-join__captcha { display: none; }
+
+/* ── 단계 표시(기업) ──────────────────────────────────────────────────── */
+#mb_register .sp-steps { position: relative; padding: 0 40px; }
+#mb_register .sp-steps__type {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 30px 0 30px;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 20px;
+    color: var(--rg-ink);
+}
+#mb_register.sp-join[data-step="1"] .sp-steps__type { visibility: hidden; margin: 10px 0 0; }
+#mb_register .sp-steps ol { margin: 0; padding: 0; list-style: none; }
+#mb_register .sp-steps li {
+    position: relative;
+    min-height: 46px;
+    padding: 3px 0 0 60px;
+    font-size: 19px;
+    font-weight: 500;
+    line-height: 23px;
+    color: var(--rg-ink);
+}
+#mb_register .sp-steps li + li { margin-top: 55px; }
+#mb_register .sp-steps li + li::before { /* 두 단계를 잇는 막대 */
+    content: "";
+    position: absolute;
+    top: -45px;
+    left: 21px;
+    width: 4px;
+    height: 30px;
+    border-radius: 5px;
+    background: #c7d5e5;
+}
+#mb_register.sp-join[data-step="2"] .sp-steps li + li::before { background: #24bf72; }
+#mb_register .sp-steps small { display: block; font-size: 13px; font-weight: 500; line-height: 18px; color: #6f7780; }
+#mb_register .sp-steps__no {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 46px;
+    height: 46px;
+    background: url(img/step-next.svg) center / 46px 46px no-repeat;
+    font-size: 19px;
+    font-weight: 700;
+    line-height: 46px;
+    text-align: center;
+    color: #c7d5e5;
+}
+#mb_register.sp-join[data-step="1"] .sp-steps li:first-child .sp-steps__no,
+#mb_register.sp-join[data-step="2"] .sp-steps li:last-child .sp-steps__no {
+    top: -5px;
+    left: -5px;
+    width: 56px;
+    height: 56px;
+    background: url(img/step-current.svg) center / 56px 56px no-repeat;
+    color: transparent;
+}
+#mb_register.sp-join[data-step="2"] .sp-steps li:first-child .sp-steps__no { background-image: url(img/step-done.svg); color: transparent; }
+
+/* ── 회원 구분 ────────────────────────────────────────────────────────── */
+#mb_register .sp-join fieldset,
+#mb_register.sp-join fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+#mb_register .sp-types { display: flex; gap: 12px; }
+#mb_register.sp-join .sp-types { margin: 0 0 12px; }
+#mb_register .sp-types label {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 48px;
+    padding: 0 16px;
+    border: 1px solid #ececec;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, .6);
+    font-size: 13px;
+    color: var(--rg-text);
+    cursor: pointer;
+}
+#mb_register .sp-types input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+#mb_register .sp-types__ico { width: 20px; height: 20px; background: center / 20px 20px no-repeat; opacity: .7; }
+#mb_register .sp-types__ico--personal { background-image: url(img/type-personal.png); }
+#mb_register .sp-types__ico--corporate { background-image: url(img/type-corporate.png); }
+#mb_register .sp-types label:has(input:checked) {
+    border-color: #4294ff;
+    background: rgba(255, 255, 255, .8);
+    box-shadow: 0 8px 16px rgba(198, 219, 239, .6);
+    font-weight: 500;
+    color: var(--rg-ink);
+}
+#mb_register .sp-types label:has(input:focus-visible) { outline: 2px solid var(--rg-accent); outline-offset: 2px; }
+#mb_register .sp-types input:checked + .sp-types__ico { opacity: 1; }
+#mb_register .sp-types input:checked + .sp-types__ico--personal { background-image: url(img/type-personal-on.png); }
+#mb_register .sp-types input:checked + .sp-types__ico--corporate { background-image: url(img/type-corporate-on.png); }
+
+/* ── 입력 칸 ──────────────────────────────────────────────────────────── */
+#mb_register .sp-join__step { display: flex; flex-direction: column; gap: 24px; }
+#mb_register .sp-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 14px; }
+#mb_register .sp-cols--phone { grid-template-columns: minmax(0, 1fr) auto; column-gap: 30px; }
+#mb_register .sp-field > label,
+#mb_register .sp-field > legend {
+    display: block;
+    margin: 0 0 10px;
+    padding: 0;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 17px;
+    color: var(--rg-text);
+}
+#mb_register .sp-field small { font-size: inherit; color: var(--rg-muted); }
+#mb_register .sp-join__step input:is([type=text], [type=email], [type=tel], [type=password]),
+#mb_register .sp-join__captcha input[type=text] {
+    display: block;
+    width: 100%;
+    height: 46px;
+    margin: 0;
+    padding: 0 15px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: var(--rg-field);
+    font-size: 14px;
+    color: var(--rg-ink);
+    outline: 0;
+    transition: border-color .15s, background-color .15s;
+}
+#mb_register.sp-join input::placeholder { color: var(--rg-muted); opacity: 1; }
+#mb_register .sp-join__step input:is([type=text], [type=email], [type=tel], [type=password]):not(:placeholder-shown) { border-color: #c7d5e5; background: var(--rg-bar); }
+#mb_register .sp-join__step input:is([type=text], [type=email], [type=tel], [type=password]):focus,
+#mb_register .sp-join__captcha input[type=text]:focus { border-color: var(--rg-ink); background: #fff; }
+#mb_register .sp-join__step input[aria-invalid=true] { border-color: var(--rg-error); }
+#mb_register.sp-join input:-webkit-autofill { -webkit-box-shadow: 0 0 0 1000px var(--rg-bar) inset; -webkit-text-fill-color: var(--rg-ink); }
+#mb_register .sp-field__row { display: flex; gap: 14px; }
+#mb_register .sp-field__row > input { flex: 1 1 0; min-width: 0; }
+#mb_register .sp-field__msg { margin: 7px 0 0; font-size: 12px; line-height: 17px; color: var(--rg-accent); overflow-wrap: anywhere; }
+#mb_register .sp-field__msg:empty { display: none; }
+#mb_register .sp-field__msg.is-error { color: var(--rg-error); }
+#mb_register .sp-btn-sm,
+#mb_register .sp-attach {
+    display: flex;
+    flex: 0 0 96px;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    height: 46px;
+    border-radius: 6px;
+    background: var(--rg-accent);
+    font-size: 14px;
+    font-weight: 700;
+    color: #fff;
+    cursor: pointer;
+    transition: background-color .15s;
+}
+#mb_register .sp-btn-sm:hover,
+#mb_register .sp-attach:hover { background: #2037c4; }
+#mb_register .sp-btn-sm:focus-visible,
+#mb_register .sp-attach:has(input:focus-visible) { outline: 2px solid var(--rg-accent); outline-offset: 2px; }
+#mb_register .sp-attach { position: relative; flex-basis: 90px; }
+#mb_register .sp-attach input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+#mb_register .sp-attach.is-done { background: #178a50; } /* 시안 #24bf72 는 흰 글자 대비 2.4:1 */
+#mb_register .sp-attach.is-done::before { content: ""; width: 16px; height: 16px; background: url(img/ico-check-white.svg) center / 16px 16px no-repeat; }
+
+#mb_register .sp-radios { display: flex; align-items: center; gap: 14px; height: 46px; }
+#mb_register .sp-radios label { display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 17px; color: var(--rg-label); cursor: pointer; }
+#mb_register .sp-radios input {
+    appearance: none;
+    -webkit-appearance: none;
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    border-radius: 50%;
+    background: url(img/radio-off.svg) center / 16px 16px no-repeat;
+    cursor: pointer;
+}
+#mb_register .sp-radios input:checked { background-image: url(img/radio-on.svg); }
+#mb_register .sp-radios input:focus-visible { outline: 2px solid var(--rg-accent); outline-offset: 2px; }
+#mb_register .sp-address__fields { display: flex; flex-direction: column; gap: 10px; }
+#mb_register .sp-address__fields[hidden] { display: none; }
+#mb_register .sp-address__cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+
+/* ── 자동등록방지(코어 captcha_html 출력) · 단추 ──────────────────────── */
+#mb_register .sp-join__captcha { margin: 24px 0 0; }
+#mb_register .sp-join__captcha #captcha { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+#mb_register .sp-join__captcha #captcha.invisible_recaptcha { display: none; }
+#mb_register .sp-join__captcha legend { float: left; width: 100%; padding: 0; font-size: 14px; font-weight: 500; line-height: 17px; color: var(--rg-text); }
+#mb_register .sp-join__captcha #captcha_img { width: 160px; height: 46px; border: 1px solid var(--rg-line); border-radius: 8px; object-fit: contain; background: #fff; }
+#mb_register .sp-join__captcha input[type=text] { flex: 1 1 120px; width: auto; }
+#mb_register .sp-join__captcha button { height: 46px; padding: 0 12px; border: 1px solid var(--rg-line); border-radius: 8px; font-size: 13px; color: var(--rg-text); }
+#mb_register .sp-join__captcha button span { display: none; }
+#mb_register .sp-join__captcha #captcha_info { flex: 1 0 100%; font-size: 12px; line-height: 17px; color: var(--rg-accent); }
+#mb_register .sp-join__error { margin: 24px 0 -12px; font-size: 14px; font-weight: 500; line-height: 20px; color: var(--rg-error); }
+#mb_register .sp-join__error:empty { display: none; }
+#mb_register .sp-join__btns { display: flex; gap: 20px; margin: 32px 0 0; }
+#mb_register .sp-join__btns .mb_reg_submit { flex: 1 1 0; margin: 0; }
+#mb_register .sp-join__btns .sp-join__prev { background: #6b6b6b; }
+#mb_register .sp-join__btns .sp-join__prev:hover { background: #555; }
+
+@media (max-width: 1279.98px) {
+    #mb_register.sp-join .mb_reg_panel { padding: 30px 20px 30px 36px; }
+}
+@media (max-width: 1023px) {
+    #mb_register.sp-join .mb_reg_panel { padding: 24px 20px 28px; }
+    #mb_register .sp-join__btns { gap: 10px; }
+}
+@media (max-width: 479px) {
+    #mb_register .sp-cols:not(.sp-cols--phone) { grid-template-columns: minmax(0, 1fr); }
+    #mb_register .sp-cols--phone { column-gap: 16px; }
+    #mb_register .sp-field__row { gap: 8px; }
+    #mb_register .sp-btn-sm { flex-basis: 84px; }
 }

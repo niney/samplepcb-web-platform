@@ -107,7 +107,25 @@ assert_contains \
   "define('G5_CSS_VER'" \
   "extend/version.extend.php 를 우리 것으로 되살릴 것(subtree pull 충돌 때 삭제를 고르지 말 것)."
 
-# ⑧ 만 14세 이상 확인: 약관동의 다음 화면으로 넘기기 전에 서버가 본다. 훅이 사라지면 확인 없이 조용히 넘어간다.
+# ⑧ 이메일 아이디 가입 · 정보 수정: valid_mb_id() 문자 필터에 @ . - 허용. 원본이면 신규 가입이 막히고
+#    이메일 아이디 회원이 회원정보를 수정하지 못한다.
+assert_contains \
+  "valid_mb_id 이메일 아이디 허용 (필터 [^0-9a-z_@.\\-])" \
+  "samplepcb-web/lib/register.lib.php" \
+  '0-9a-z_@' \
+  "valid_mb_id() 의 필터를 [^0-9a-z_] → [^0-9a-z_@.\\-] 로 재적용 (docs/LEGACY_DB_MIGRATION.md §8). 근처에 '[samplepcb 코어 최소 수정]' 주석."
+
+# ⑨ 가입 처리기의 훅: 이메일 아이디 · 회사 정보 · 서류를 검사하고 저장한다(extend/sp_register_join.extend.php).
+#    사라지면 회사 정보와 서류가 저장되지 않은 채 가입된다.
+for hook in register_form_update_before register_form_update_valid register_form_update_after; do
+  assert_contains \
+    "회원가입 처리 훅 ($hook)" \
+    "samplepcb-web/bbs/register_form_update.php" \
+    "run_event('$hook'" \
+    "코어가 훅을 없앴다면 extend/sp_register_join.extend.php 를 다른 훅으로 옮길 것 (docs/FIGMA_PAGES.md 회원가입 정보 입력)."
+done
+
+# ⑩ 만 14세 이상 확인: 약관동의 다음 화면으로 넘기기 전에 서버가 본다. 훅이 사라지면 확인 없이 조용히 넘어간다.
 assert_contains \
   "회원가입 정보 입력 앞 훅 (register_form_before)" \
   "samplepcb-web/bbs/register_form.php" \

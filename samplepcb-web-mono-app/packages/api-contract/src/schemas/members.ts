@@ -49,7 +49,7 @@ export const AdminMemberListItem = z.object({
   nick: z.string(),
   email: z.string().nullable(), // ''→null (익명화 대응)
   phone: z.string().nullable(), // mb_hp || mb_tel 합성, ''→null
-  memberType: z.string().nullable(), // mb_1(개인/기업/파트너), ''→null
+  memberType: z.string().nullable(), // mb_1(개인/기업/파트너) ?? 프로필 회원구분, 없으면 null
   companyName: z.string().nullable(), // 해석값: sp 프로필 ?? mb_2(레거시) ?? null
   level: z.number(),
   point: z.number(),
@@ -82,7 +82,8 @@ export const AdminMemberAddress = z.object({
 });
 export type AdminMemberAddressType = z.infer<typeof AdminMemberAddress>;
 
-// 레거시 여분필드 사업자 정보(mb_1~mb_9) — 라벨 복원 read-only 표시. 전부 빈 값이면 null.
+// 사업자 정보 — 칸마다 레거시 여분필드(mb_1~mb_9) → 회원 프로필(sp_member_profile) 순으로 찾는다.
+// 이관·신규 회원은 여분필드가 비어 있어 프로필 값이 나온다. read-only, 전부 빈 값이면 null.
 // 정본(레거시 theme/samplepcb/member_info.php): mb_1=회원구분 mb_2=회사명 mb_3=사업자번호
 // mb_4=대표자 mb_5=업태 mb_6=종목 mb_7=담당자명 mb_8=세금계산서 이메일 mb_9=담당자 전화.
 export const AdminMemberBusiness = z.object({
@@ -95,8 +96,21 @@ export const AdminMemberBusiness = z.object({
   managerName: z.string(), // mb_7
   taxEmail: z.string(), // mb_8
   managerPhone: z.string(), // mb_9
+  // 아래는 새 가입 화면이 받는 칸 — sp_member_profile 에만 있다.
+  managerDept: z.string(),
+  managerEmail: z.string(),
+  companyPhone: z.string(),
+  homepage: z.string(),
+  address: z.string(), // 사업장 주소 한 줄(우편번호 포함, 해외는 국가까지)
+  bankAccount: z.string(),
 });
 export type AdminMemberBusinessType = z.infer<typeof AdminMemberBusiness>;
+
+// 가입 때 올린 서류 — 내려받기는 GET /members/:mbId/documents/:kind.
+export const MemberDocumentKind = z.enum(['bizLicense', 'bankbook']); // 사업자등록증 · 통장사본
+export type MemberDocumentKindType = z.infer<typeof MemberDocumentKind>;
+export const AdminMemberDocument = z.object({ kind: MemberDocumentKind, fileName: z.string() });
+export type AdminMemberDocumentType = z.infer<typeof AdminMemberDocument>;
 
 // 최근 견적 미니 리스트(status='active' 최근 5) — 견적 관리 목록 관례 재사용.
 export const AdminMemberRecentProject = z.object({
@@ -120,7 +134,9 @@ export const AdminMemberDetail = AdminMemberListItem.extend({
   memo: z.string().nullable(), // mb_memo(관리자 메모, read-only), ''→null
   interceptDate: z.string().nullable(), // mb_intercept_date(YYYYMMDD 원값), ''→null
   leaveDate: z.string().nullable(), // mb_leave_date(YYYYMMDD 원값), ''→null
+  nameEn: z.string().nullable(), // 영문 이름(이름 성), 없으면 null
   legacyBusiness: AdminMemberBusiness.nullable(),
+  documents: z.array(AdminMemberDocument),
   profileCompanyName: z.string().nullable(), // sp 프로필 원값(해석값 companyName 과 별도)
   recentProjects: z.array(AdminMemberRecentProject),
 });
@@ -229,3 +245,37 @@ export const AdminMemberMemoResponse = z.object({
   }),
 });
 export type AdminMemberMemoResponseType = z.infer<typeof AdminMemberMemoResponse>;
+
+// ── 회원가입(sp-php → sp-node 내부 호출) ─────────────────────────────────────
+// 그누보드 가입 처리기가 회원을 만들기 직전에 프로필·서류를 먼저 저장한다(extend/sp_register_join.extend.php).
+// 회원 기본 칸(이름·휴대전화·주소·성별)은 g5_member 가 가지므로 여기 없다.
+const signupText = (max: number) => z.string().trim().max(max).default('');
+
+export const MemberSignupProfile = z
+  .object({
+    memberType: z.enum(['personal', 'corporate']),
+    nameEnFirst: signupText(100),
+    nameEnLast: signupText(100),
+    companyName: signupText(255),
+    bizNo: signupText(50),
+    ceoName: signupText(255),
+    companyPhone: signupText(50),
+    managerName: signupText(255),
+    managerDept: signupText(255),
+    managerPhone: signupText(50),
+    managerEmail: signupText(255),
+    taxEmail: signupText(255),
+    homepage: signupText(255),
+    bankAccount: signupText(255),
+    bizZip: signupText(100),
+    bizAddr1: signupText(255),
+    bizAddr2: signupText(255),
+    bizCountry: signupText(100),
+  })
+  .superRefine((v, ctx) => {
+    if (v.memberType !== 'corporate') return;
+    for (const key of ['companyName', 'bizNo', 'ceoName', 'companyPhone', 'managerName', 'managerPhone', 'managerEmail'] as const) {
+      if (v[key] === '') ctx.addIssue({ code: 'custom', path: [key], message: '기업회원 필수 항목입니다' });
+    }
+  });
+export type MemberSignupProfileType = z.infer<typeof MemberSignupProfile>;

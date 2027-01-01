@@ -15,6 +15,7 @@ import {
   AdminMemberProfileBody,
   AdminMemberProfileResponse,
   ApiError,
+  MemberDocumentKind,
 } from '@sp/api-contract';
 import type { AdminMemberListItemType, AdminMemberStatusType } from '@sp/api-contract';
 import {
@@ -34,6 +35,8 @@ import type { MemberInfoFields, MemberListRow } from '../lib/g5-db';
 import { kstTodayYmd } from '../lib/kst';
 import { prisma } from '../lib/prisma';
 import { resolveMemberCompany } from '../lib/member-company';
+import { downloadFromFileServer } from '../lib/file-server';
+import { memberBusiness, memberNameEn, profileDocuments, profileFile, resolveMemberType } from '../lib/member-profile';
 
 // ── /api/admin/members — 관리자 회원 관리 (sp-vue /app/admin/members) ─────────
 // 레거시 /adm/member_list.php 를 sp-vue 로 마이그레이션. 전 라우트가 requireAdmin(JWT
@@ -59,7 +62,7 @@ const asQuoteStatus = (v: string): 'priced' | 'rfq' | 'quoted' =>
 // 목록 행 → 계약 ListItem. 상세도 이 필드를 공유한다(ListItem.extend).
 const toMemberListItem = (
   row: MemberListRow,
-  profileCompany: string | null,
+  profile: { companyName: string | null; memberType: string | null } | null,
   projectCount: number,
 ): AdminMemberListItemType => ({
   mbId: row.mbId,
@@ -67,8 +70,8 @@ const toMemberListItem = (
   nick: row.nick,
   email: nn(row.email),
   phone: nn(row.hp !== '' ? row.hp : row.tel), // mb_hp 우선, 없으면 mb_tel
-  memberType: nn(row.memberType),
-  companyName: resolveMemberCompany(profileCompany, row.legacyCompany),
+  memberType: nn(resolveMemberType(row.memberType, profile?.memberType)),
+  companyName: resolveMemberCompany(profile?.companyName ?? null, row.legacyCompany),
   level: row.level,
   point: row.point,
   status: deriveStatus(row.interceptDate, row.leaveDate),
@@ -104,7 +107,7 @@ export const adminMemberRoutes: FastifyPluginCallbackZod = (fastify, _opts, done
       });
 
       const pageIds = rows.map((r) => r.mbId);
-      // 배치 2건: ① 활성 견적 건수(projectCount) ② sp 프로필 회사명(companyName 해석)
+      // 배치 2건: ① 활성 견적 건수(projectCount) ② sp 프로필 회사명·회원구분
       const [grouped, profiles] = await Promise.all([
         prisma.spOrderSpec.groupBy({
           by: ['mbId'],
@@ -113,17 +116,17 @@ export const adminMemberRoutes: FastifyPluginCallbackZod = (fastify, _opts, done
         }),
         prisma.spMemberProfile.findMany({
           where: { mbId: { in: pageIds } },
-          select: { mbId: true, companyName: true },
+          select: { mbId: true, companyName: true, memberType: true },
         }),
       ]);
       const countByMb = new Map(grouped.map((g) => [g.mbId, g._count._all]));
-      const companyByMb = new Map(profiles.map((p) => [p.mbId, p.companyName]));
+      const profileByMb = new Map(profiles.map((p) => [p.mbId, p]));
 
       return {
         result: true as const,
         data: {
           items: rows.map((r) =>
-            toMemberListItem(r, companyByMb.get(r.mbId) ?? null, countByMb.get(r.mbId) ?? 0),
+            toMemberListItem(r, profileByMb.get(r.mbId) ?? null, countByMb.get(r.mbId) ?? 0),
           ),
           total,
           page,
@@ -135,7 +138,7 @@ export const adminMemberRoutes: FastifyPluginCallbackZod = (fastify, _opts, done
   );
 
   // ── GET /api/admin/members/:mbId — 회원 상세 ──────────────────────────────
-  // 레거시 사업자 정보(mb_1~9)는 라벨 복원 read-only. 최근 견적 5건 + 활성 견적 총수.
+  // 사업자 정보는 레거시 여분필드(mb_1~9) → 회원 프로필, read-only. 최근 견적 5건 + 활성 견적 총수.
   fastify.get(
     '/members/:mbId',
     {
@@ -149,10 +152,7 @@ export const adminMemberRoutes: FastifyPluginCallbackZod = (fastify, _opts, done
       if (row === null) return reply.notFound('회원이 없습니다');
 
       const [profile, specs, projectCount] = await Promise.all([
-        prisma.spMemberProfile.findUnique({
-          where: { mbId: row.mbId },
-          select: { companyName: true },
-        }),
+        prisma.spMemberProfile.findUnique({ where: { mbId: row.mbId } }),
         prisma.spOrderSpec.findMany({
           where: { mbId: row.mbId, status: 'active' },
           orderBy: { id: 'desc' },
@@ -170,20 +170,6 @@ export const adminMemberRoutes: FastifyPluginCallbackZod = (fastify, _opts, done
           : [];
       const autoPriceById = new Map(quotes.map((qt) => [qt.id, qt.autoPrice]));
 
-      // 레거시 사업자 정보 — mb_1~9 전부 '' 이면 null
-      const business = {
-        memberType: row.memberType,
-        companyName: row.legacyCompany,
-        bizNo: row.mb3,
-        ceoName: row.mb4,
-        bizType: row.mb5,
-        bizItem: row.mb6,
-        managerName: row.mb7,
-        taxEmail: row.mb8,
-        managerPhone: row.mb9,
-      };
-      const hasBusiness = Object.values(business).some((v) => v !== '');
-
       // 주소 — zip1(+zip2) 합성, 전부 '' 이면 null
       const zip = [row.zip1, row.zip2].filter((z) => z !== '').join('-');
       const addrEmpty = zip === '' && row.addr1 === '' && row.addr2 === '' && row.addr3 === '';
@@ -191,7 +177,7 @@ export const adminMemberRoutes: FastifyPluginCallbackZod = (fastify, _opts, done
       return {
         result: true as const,
         data: {
-          ...toMemberListItem(row, profile?.companyName ?? null, projectCount),
+          ...toMemberListItem(row, profile, projectCount),
           hp: row.hp, // 편집 폼 프리필용 원본(목록 phone 은 hp||tel 합성)
           tel: row.tel,
           addr: addrEmpty
@@ -204,7 +190,9 @@ export const adminMemberRoutes: FastifyPluginCallbackZod = (fastify, _opts, done
           memo: nn(row.memo),
           interceptDate: nn(row.interceptDate),
           leaveDate: nn(row.leaveDate),
-          legacyBusiness: hasBusiness ? business : null,
+          nameEn: memberNameEn(profile),
+          legacyBusiness: memberBusiness(row, profile),
+          documents: profileDocuments(profile),
           profileCompanyName: profile?.companyName ?? null,
           recentProjects: specs.map((s) => ({
             projectId: Number(s.id),
@@ -215,6 +203,25 @@ export const adminMemberRoutes: FastifyPluginCallbackZod = (fastify, _opts, done
           })),
         },
       };
+    },
+  );
+
+  // ── GET /api/admin/members/:mbId/documents/:kind — 가입 때 올린 서류 내려받기 ──
+  fastify.get(
+    '/members/:mbId/documents/:kind',
+    { schema: { params: MbIdParams.extend({ kind: MemberDocumentKind }) } },
+    async (request, reply) => {
+      const { mbId, kind } = request.params;
+      const profile = await prisma.spMemberProfile.findUnique({ where: { mbId } });
+      const file = profileFile(profile, kind);
+      const stored = file === null ? null : await downloadFromFileServer(file.pathToken);
+      if (file === null || stored === null) return reply.notFound('파일이 없습니다');
+      return reply
+        .header('content-type', 'application/octet-stream')
+        .header('x-content-type-options', 'nosniff')
+        .header('cache-control', 'no-store')
+        .header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.fileName)}`)
+        .send(stored.buffer);
     },
   );
 

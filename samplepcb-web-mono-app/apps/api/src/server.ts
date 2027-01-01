@@ -7,6 +7,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import authPlugin from './plugins/auth';
 import { healthRoutes } from './routes/health';
 import { meRoutes } from './routes/me';
+import { memberSignupRoutes } from './routes/member-signup';
 import { pcbProjectRoutes } from './routes/pcb-projects';
 import { pcbPricingRoutes } from './routes/pcb-pricing';
 import { pcbThumbRoutes } from './routes/pcb-thumbs';
@@ -117,6 +118,7 @@ await app.register(authPlugin);
 // nginx 가 /api → 이 서버로 프록시. 라우트 prefix '/api'.
 await app.register(healthRoutes, { prefix: '/api' });
 await app.register(meRoutes, { prefix: '/api' });
+await app.register(memberSignupRoutes, { prefix: '/api' });
 await app.register(pcbProjectRoutes, { prefix: '/api' });
 // 레거시 가격 API 호환(무인증·계산 전용·저장 없음) — 거버 뷰어 실시간 표시가의
 // 레거시 ↔ sp-node 스위칭 비교용. docs/pricing-engine-parity.md

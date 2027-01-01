@@ -11,8 +11,11 @@ function empty_mb_id($reg_mb_id)
 
 function valid_mb_id($reg_mb_id)
 {
-    if (preg_match("/[^0-9a-z_]+/i", $reg_mb_id))
-        return "회원아이디는 영문자, 숫자, _ 만 입력하세요.";
+    // [samplepcb 코어 최소 수정 — 기록된 예외] 이메일 아이디를 쓰므로 get_member() 와 같이 @ . - 를 허용한다.
+    // 원본은 [^0-9a-z_] — 그대로면 신규 가입이 막히고, 이메일 아이디 회원은 정보 수정도 저장하지 못한다.
+    // 새로 가입할 때 이메일 형식인지는 extend/sp_register_join.extend.php 가 본다.
+    if (preg_match("/[^0-9a-z_@.\-]+/i", $reg_mb_id))
+        return "회원아이디는 이메일 주소 또는 영문자, 숫자, _ 만 입력하세요.";
     else
         return "";
 }

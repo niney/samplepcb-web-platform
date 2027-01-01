@@ -9,31 +9,22 @@ if (!defined('_GNUBOARD_')) exit; // 개별 페이지 접근 불가
  * 개인정보 표는 가입 화면이 실제로 받는 칸을 적는다 — 가입 화면에 칸을 더하거나 빼면 여기도 같이 고친다.
  * 체크박스 이름 agree · agree2 는 코어(bbs/register_form.php)가, agree_age 는 extend/sp_register_agree.extend.php 가 검사한다.
  */
-$sp_agree_social = !empty($sp_agree_social);
-
-// 기본환경설정에서 켠 칸 — 필수면 필수 항목에, 아니면 선택 항목에 적는다. SNS 가입 화면에는 휴대폰번호 칸만 있다.
-$sp_agree_contact  = array('이메일');
-$sp_agree_optional = array();
-$sp_agree_fields   = array('hp' => '휴대전화번호');
-if (!$sp_agree_social)
-    $sp_agree_fields += array('tel' => '전화번호', 'addr' => '주소', 'homepage' => '홈페이지', 'signature' => '서명', 'profile' => '자기소개', 'recommend' => '추천인 아이디');
-foreach ($sp_agree_fields as $sp_key => $sp_label) {
-    if (!empty($config['cf_req_'.$sp_key])) $sp_agree_contact[] = $sp_label;
-    else if (!empty($config['cf_use_'.$sp_key])) $sp_agree_optional[] = $sp_label;
+$sp_agree_rows = array(); // [목적, 항목]
+$sp_agree_cert = $config['cf_cert_use'] ? ', 생년월일, 휴대전화번호, 암호화된 개인식별부호(CI)(본인확인을 할 때만)' : '';
+$sp_agree_optional_note = ' — 입력하지 않아도 가입할 수 있습니다.';
+if (!empty($sp_agree_social)) {
+    // 휴대폰번호 칸은 기본환경설정을 따른다(skin/social/social_register_member.skin.php)
+    $sp_agree_rows[] = array('이용자 식별 및 본인여부 확인', '이름, 닉네임, SNS 계정 정보(식별값, 표시 이름, 프로필·사진 주소)'.$sp_agree_cert);
+    $sp_agree_rows[] = array('고객서비스 이용에 관한 통지, CS 대응을 위한 이용자 식별', '이메일'.($config['cf_req_hp'] ? ', 휴대전화번호' : ''));
+    if ($config['cf_use_hp'] && !$config['cf_req_hp'])
+        $sp_agree_rows[] = array('고객서비스 이용에 관한 통지 (선택)', '휴대전화번호'.$sp_agree_optional_note);
+} else {
+    // register_join.skin.php 가 받는 칸
+    $sp_agree_rows[] = array('이용자 식별 및 본인여부 확인', '아이디(이메일), 비밀번호, 성명'.$sp_agree_cert);
+    $sp_agree_rows[] = array('고객서비스 이용에 관한 통지, CS 대응을 위한 이용자 식별', '이메일, 휴대전화번호');
+    $sp_agree_rows[] = array('기업회원 확인, 세금계산서 발행, 거래 연락 (기업회원만)', '회사명, 사업자등록번호, 사업자등록증, 대표자 성명, 회사 전화번호, 담당자 성명·연락처·이메일');
+    $sp_agree_rows[] = array('배송·환불 등 거래 편의 (선택)', '영문 이름, 성별, 주소 / 기업회원: 담당자 부서, 세금계산서 이메일, 홈페이지, 사업장 주소, 환불 계좌, 통장사본'.$sp_agree_optional_note);
 }
-
-$sp_agree_identity = $sp_agree_social
-    ? '이름, 닉네임, SNS 계정 정보(식별값, 표시 이름, 프로필·사진 주소)'
-    : '아이디, 이름, 비밀번호, 닉네임';
-if ($config['cf_cert_use'])
-    $sp_agree_identity .= ', 생년월일, 휴대전화번호, 암호화된 개인식별부호(CI)(본인확인을 할 때만)';
-
-$sp_agree_rows = array(
-    array('이용자 식별 및 본인여부 확인', $sp_agree_identity),
-    array('고객서비스 이용에 관한 통지, CS 대응을 위한 이용자 식별', implode(', ', $sp_agree_contact)),
-);
-if ($sp_agree_optional)
-    $sp_agree_rows[] = array('회원 정보 관리 (선택)', implode(', ', $sp_agree_optional).' — 입력하지 않아도 가입할 수 있습니다.');
 
 // 약관 본문은 글만 저장돼 있다 — 조 제목만 굵게 보인다.
 $sp_stipulation = preg_replace('/^(제\s*\d+\s*조\s*\([^)\n]*\)|부칙)/mu', '<b>$1</b>', get_text(trim($config['cf_stipulation'])));

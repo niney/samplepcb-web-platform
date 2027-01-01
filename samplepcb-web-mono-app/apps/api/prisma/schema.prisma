@@ -123,6 +123,16 @@ model SpMemberProfile {
   bizZip       String?  @db.VarChar(100) // 사업장 우편번호(레거시 오염: 주소 문자열 실재 최대 35자 — 보존 확폭)
   bizAddr1     String?  @db.VarChar(255) // 사업장 주소
   bizAddr2     String?  @db.VarChar(255) // 사업장 상세주소
+  // 회원가입(개인·기업) 화면이 받는 칸 — docs/FIGMA_PAGES.md 「회원가입 정보 입력」
+  bizCountry   String?  @db.VarChar(100) // 해외 사업장의 국가(국내면 null)
+  companyPhone String?  @db.VarChar(50) // 회사 전화번호
+  managerDept  String?  @db.VarChar(255) // 담당자 부서
+  homepage     String?  @db.VarChar(255) // 회사 홈페이지
+  bankAccount  String?  @db.VarChar(255) // 환불 계좌(은행·번호를 적은 그대로)
+  nameEnFirst  String?  @db.VarChar(100) // 영문 이름
+  nameEnLast   String?  @db.VarChar(100) // 영문 성
+  bizLicenseFile Json? // 사업자등록증 { pathToken, fileName, size } — 탈퇴하면 지운다
+  bankbookFile   Json? // 통장사본 { pathToken, fileName, size } — 탈퇴하면 지운다
   partnerKind  String?  @db.VarChar(100) // 파트너 종류 (레거시 mb_13)
   partnerAuth  Int      @default(0) // 파트너 인증 등급 0=미인증/1=A/2=B/3=C/4=부품판매
   legacyJson   Json? // 잔여 레거시 커스텀 원본 보존(mb_1 raw·mb_14/16~20·계좌 등)

@@ -64,7 +64,10 @@ async function fixture(options: { dryRun?: boolean; existingAdmin?: boolean } = 
   const profile = buildProfileInput(legacyAdmin);
   if (profile === null) throw new Error('Expected profile fixture');
   const upsert = vi.spyOn(prisma.spMemberProfile, 'upsert').mockResolvedValue({
-    mbId: 'admin', ...profile.data, createdAt: new Date(0), updatedAt: new Date(0),
+    mbId: 'admin', ...profile.data,
+    bizCountry: null, companyPhone: null, managerDept: null, homepage: null, bankAccount: null,
+    nameEnFirst: null, nameEnLast: null, bizLicenseFile: null, bankbookFile: null,
+    createdAt: new Date(0), updatedAt: new Date(0),
   });
   const legacyRows = (sql: string): Row[] => {
     if (sql === 'SELECT * FROM g5_member ORDER BY mb_no') return [legacyAdmin, { ...legacyAdmin, mb_id: 'kpeter' }];

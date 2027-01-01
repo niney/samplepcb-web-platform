@@ -374,9 +374,13 @@ pnpm migrate:verify               # 전량 검증(--light = 행수+금액 항등
   교훈: "mb_id ≤ 20자" 가정은 코어 필터·컬럼 폭·계약 3층에 숨어 있었다(§8 로그인 건과 동일 뿌리).
 - **비회원 주문 95건**: 신규 코어의 od_pwd 조회는 구형 해시 폴백이 없어(회원 로그인 경로만) 이관 후 비회원 주문조회 단절 → **관리자 대리조회**로 안내.
 - 이관 견적은 `priceVersion='legacy-migration'` — **향후 "만료 견적 정리 배치"는 `sp_order_spec.quoteId` 참조 견적을 반드시 제외**(1.87만 건 삭제 후보화 방지, HANDOFF 결정 로그 기록).
-- 관리자 회원 드로어의 "레거시 사업자 정보(mb_1~9)" 패널은 이관 후 빈값 — `sp_member_profile` 조회로 교체 필요(후속).
+- ~~관리자 회원 드로어의 "레거시 사업자 정보(mb_1~9)" 패널은 이관 후 빈값~~ — 2027-01-01 `sp_member_profile` 도 찾게 해 해소(회원구분 배지 포함).
 - `extend/sp_order_status.extend.php:22` `'A\S'` 오타(A/S가 고객 목록 '주문취소' 표기) — 기존 버그, 이관 데이터로 대량 노출되므로 수정 권장(후속).
-- 신규 회원가입은 여전히 그누보드 표준(아이디 3~20자) — 이메일 아이디는 레거시 이관 회원에 한함(로그인은 확폭으로 정상).
+- **신규 회원가입도 이메일 아이디(2027-01-01)** — 코어 `valid_mb_id()`(lib/register.lib.php)의 문자 필터에도 `@ . -` 를 허용했다(코어 최소 수정, 가드 ⑧).
+  원본 필터로는 이메일 아이디 회원이 회원정보 수정도 저장하지 못했다. 새 가입은 이메일 형식만 받고(`extend/sp_register_join.extend.php`),
+  예전 일반 아이디 회원은 그대로 로그인한다. 로그인 칸 입력 한도는 30 → 100자(30자를 넘는 회원 8명이 로그인할 수 없었다).
+- **쪽지 회원 아이디 칸(20자)** — `g5_memo` 의 `me_recv_mb_id`·`me_send_mb_id` 는 이름이 `mb_id` 가 아니라 일괄 확폭에서 빠졌다. 이관 준비(`schema-prep.ts`)에 더했고,
+  이미 이관을 마친 서버는 한 번 실행한다(날짜 칸의 0000-00-00 기본값 때문에 sql_mode 를 비운다): `SET SESSION sql_mode=''; ALTER TABLE g5_memo MODIFY me_recv_mb_id varchar(255) NOT NULL DEFAULT '', MODIFY me_send_mb_id varchar(255) NOT NULL DEFAULT '';`
 
 ## 9. 파일 색인
 
