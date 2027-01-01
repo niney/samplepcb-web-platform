@@ -105,15 +105,16 @@ more1=25,000원/개)과 `diffDesign`(**사어** — 어디서도 안 읽는 과�
 - 라우트 파리티 테스트: `apps/api/src/routes/pcb-pricing.test.ts` — 골든 46케이스를
   inject 재생, standard/metalMask/하드코딩 메뉴는 응답 완전 일치 단언.
 
-거버 쪽 스위칭(samplepcb_gerber `apps/view`): `src/api/price-api-target.ts`
-(localStorage `sp.priceApiTarget`, legacy|platform) + 가격 박스(ResultPanel/price.tsx)의
-"가격 API: 레거시|플랫폼" 토글 버튼. 토글 시 같은 body 로 즉시 재조회
-(options.tsx useAsync deps). platform 대상 URL 은 dev=`https://local-web.samplepcb.co.kr
-/api/pcb-pricing`(same-site 직접 호출, 서버측 CORS — 담기 API 와 같은 패턴),
-prod=상대경로 `/api/pcb-pricing`(같은 도메인, 운영 nginx 에 /api → sp-node 프록시 전제).
-토글은 **제출 경로에도 연동**된다(submit.tsx `shouldUseProjectApi`): prod 에서
-'플랫폼'이면 견적요청·주문 제출이 레거시 form.submit(cart_api) 대신 신규 담기 API
-(`/api/pcb-projects` + `/spcb/api/me`, 상대경로)를 탄다 — dev 는 항상 신규 경로.
+거버 쪽 주소 정하기(samplepcb_gerber `apps/view` 의 `src/api/price-api-target.ts`) — **운영 빌드는 늘
+플랫폼**이다(2027-01-01). 가격 조회(`/api/pcb-pricing`)와 제출(submit.tsx `shouldUseProjectApi` →
+`/api/pcb-projects` + `/spcb/api/me`)이 함께 이 값을 따르고, 둘 다 같은 도메인의 상대경로라 nginx 의
+/api → sp-node 프록시가 있어야 한다. 그래서 이 빌드를 본 사이트(www)에 올리면 안 된다.
+- 그전 운영본은 기본값이 레거시였다. new 에서는 레거시 가격 주소(www)가 브라우저에서 막히고(OPTIONS 500)
+  레거시 담기 주소(`/gerber_api/cart_api_next.php`)도 없어, 「플랫폼」 단추를 누르지 않으면 가격이 「---」로
+  나오고 [주문하기]가 없었다.
+- 개발 빌드에는 비교용 "가격 API: 레거시|플랫폼" 단추가 남아 있다(기본 플랫폼, localStorage
+  `sp.priceApiTarget`). 플랫폼 주소는 `https://local-web.samplepcb.co.kr/api/pcb-pricing`(서버측 CORS).
+  누르면 같은 body 로 바로 다시 묻는다. 제출은 개발 빌드에서 늘 신규 경로다.
 
 ## 관련 파일
 
