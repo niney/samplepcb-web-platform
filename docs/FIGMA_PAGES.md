@@ -13,6 +13,7 @@ Figma 「Samplepcb_Web」(oviaZUKfcQml2IvwPVICpU)을 sp-lite 테마로 옮긴 �
 | 회사소개 `/about` (2026-09-21 갱신) | 2122:6136 GNB > 회사소개, 본문 2337:36242~36586 | `spcb/pages/about.php`, `css/about.css`, `img/about/` | (이번 변경) |
 | 회사 연혁 `/history` (2026-09-21 갱신) | 2122:6658 GNB > 회사 연혁, 본문 2337:36933~37117 | `spcb/pages/history.php`, `css/history.css`, `js/history.js`, `img/history/` | (이번 변경) |
 | 회사 위치 `/location` | 2122:7157 GNB > 회사 위치 (지사 선택 시) — Contact Us 제외 | `spcb/pages/location.php`, `css/location.css`, `img/location/` | 0fd2c43b8 이전 |
+| 회원가입 약관동의 `/bbs/register.php` (2027-01-01, 개인/기업) | 2914:155274 일반고객_회원가입_약관동의 (파트너용 2914:155689 는 본문이 같고 헤더만 다름 — 안 만듦) | `theme/sp-lite/skin/member/basic/{register.skin,register_agree.inc}.php`·`style.css`(#mb_register)·`img/{register-hero.webp,chk-on.svg,chk-all-on.svg}`, `theme/sp-lite/skin/social/`, `extend/sp_register_agree.extend.php` | (이번 변경) |
 | PCB 견적서 (sp-vue 관리자 A4, 2026-10-04) | 2428:36055 | mono-app `apps/web/src/components/admin/{EstimateSheet,EstimateModal}.vue`, `public/img/{logo.svg,stamp.png}`, `i18n/locales/{ko,en}.ts` | (이번 변경) |
 | 개발의뢰 위저드 `/develop/request` (2026-10-22, **10-29 시안 업데이트 반영**) | 「개발 의뢰」 Design done 01-0~01-5 183:22384(로그인)·70:566·70:868·190:22845(첨부 있음)·135:21515(옛 70:11679)·70:12081·70:12369 | mono-app `apps/develop/src/pages/RequestWizard.vue`·`RequestEdit.vue`·`Me.vue`(진행 사항), `layouts/AppShellLayout.vue`·`components/layout/AppBar.vue`(11-03 앱 셸 — 내 의뢰·상세·수정도), `components/request/{WizardStepper,WizQuestion,WizGroup,WizDropZone,WizCheck,Step*,ContactFields}.vue`, `lib/wizard-copy.ts`, `assets/wizard/` | (이번 변경) |
 | 개발의뢰 의뢰 상세 `/develop/requests/:id` (2026-10-22) | 「개발 의뢰」 Design done 탭형 70:5924·70:7029·70:8134·70:10344·70:18531·70:1615·70:19640 (기준) + 링크된 Page 3 한 페이지형 37:7085·38:9065(수치·검토서 구성 참조) | mono-app `apps/develop/src/pages/RequestDetail.vue`·`RequestPrint.vue`(출력하기), `components/detail/{ProgressStepper,RequestContent,QuoteCard,Timeline,CommentComposer,AttachmentList}.vue`, `components/detail/review/{DevelopReview,ReviewDiagram,ReviewSchedule,ReviewSpec}.vue`, `lib/diagram-doc.ts`, `assets/detail/` | (이번 변경) |
@@ -20,6 +21,16 @@ Figma 「Samplepcb_Web」(oviaZUKfcQml2IvwPVICpU)을 sp-lite 테마로 옮긴 �
 | 개발의뢰 랜딩 `/develop` + 개발의뢰 공용 헤더·푸터 (2026-10-21, 10-29 히어로 교체, 10-30 히어로 영상, 11-02 캔버스) | **다른 파일** 「개발 의뢰」(U7VKC9FSkojpDXqZ5qnJQN) 37:6768 = Design done 70:1296(10-29 기준 히어로 145:22298~22308 만 다름) | mono-app `apps/develop/src/pages/Home.vue`, `layouts/DevelopLayout.vue`, `components/layout/{HeaderLogo,SiteFooter}.vue`, `components/home/HeroCanvas.vue`(팩 생성 `ops/scripts/hero-frames.mjs`), `assets/{home,brand,footer}/`, 위저드 `?menu=` 미리 고르기(`useRequestForm.preselectMenu`) | (이번 변경) |
 
 옛 홈(2122:5280, 커밋 5d7340df3)은 피그마에서 노드가 삭제됐고 새 「웹 메인」이 히어로부터 푸터 앞까지 전면 교체라, 옛 섹션(서비스 탭·왜 우리를 선택·특징 카드·세 가지 방법·FAQ 아코디언)과 자산·스킨(`skin/latest/home-fig`)은 제거했다.
+
+## 회원가입 약관동의 `/bbs/register.php` — 시안과 다르게 둔 것(2027-01-01)
+시안의 약관 두 칸은 다른 기관의 임시 문구("사회보장급여…", "민감정보")라 이 화면만은 원칙(피그마 그대로)을 따르지 않고 내용을 바로잡았다(사용자 결정). 크기·위치는 1920 에서 시안과 같고(카드 320/112/1280×892, 사진 496×852, 모두 동의 y262, 약관 칸 201px), 아래 항목 때문에 「다음」만 y837 → 902.
+- **이용약관 본문 = `cf_stipulation`**(관리자 > 환경설정 > 기본환경설정 > 회원가입약관). 본 사이트(www) 원문 24조+부칙(2020-03-10 시행)을 로컬 DB 에 넣었다. ⚠ 서버마다 따로 넣어야 한다 — new 는 그누보드 기본 문구("해당 홈페이지에 맞는 …") 그대로다. 푸터의 서비스 이용약관·개인정보처리방침(`content/provision`·`privacy`)도 기본 문구.
+- **개인정보 표 = 가입 화면이 실제로 받는 칸**. 본 사이트 표의 휴대전화번호는 지금 가입 화면이 받지 않아 뺐고, 닉네임·동의 거부 권리·법령 보존 안내를 더했다. 기본환경설정에서 칸을 켜면(`cf_use_*`·`cf_req_*`) 표에도 붙는다. 다음 단계 시안(2914:154763 개인·154882·155022 기업)을 만들면 성별·영문 이름·사업자 정보·계좌·통장사본을 `register_agree.inc.php` 에 같이 더할 것.
+- **「(필수) 만 14세 이상입니다」 추가** — 코어는 `agree`·`agree2` 만 보므로 `register_form_before` 훅에서 서버도 검사한다. SNS 가입은 코어에 걸 훅이 없어 화면에서만 막는다(`agree`·`agree2` 도 같다).
+- 처음에는 모두 해제(시안은 이용약관이 체크된 채). 체크 색은 시안의 옅은 #c7d5e5 대신 숨은 레이어(2914:155314)의 #2945e8 로 통일. 안 고른 항목은 칸마다 빨간 안내. 부제·설명 글자색은 #838b93(대비 3.5:1) → #6b747c.
+- SNS 가입 버튼은 시안대로 뺐다(로그인 화면에 있다). SNS 가입 화면(`plugin/social/register_member.php`)은 같은 카드·같은 동의 묶음을 쓴다 — 테마에 `skin/social` 폴더가 생기면 코어가 소셜 스킨을 모두 거기서 찾으므로 나머지 파일은 코어 것을 부르기만 한다.
+- 1023px 이하는 시안이 없어 로그인 화면과 같은 규칙(사진 숨김·한 칸). 정보 입력 화면(`register_form.skin.php`)은 아직 옛 디자인.
+- 미결: 약관·수집 항목 문구의 법무 확인(약관이 쇼핑몰 거래 위주이고 2020년 시행본), 시안 다음 단계는 이메일 아이디인데 지금 가입은 영문·숫자·_ 20자까지.
 
 ## 홈 `/` — 구조(2026-09-18)
 - 데스크톱(≥1280)은 피그마 1920 좌표 그대로(섹션 y: 히어로 72~666 · One-Stop 666~2052 · 3 EYES 2052~4856 · 프로세스+포트폴리오 4855~7095 · 통계 7095~7606 · 네트워크 7606~8326 · 도움말 8326~9049 · 푸터 9049~9395, 실측 ±2px). 1024~1279 는 간격·크기 축소, 1023 이하는 피그마에 없어 우리 정의(390px 실측 가로 넘침 0).

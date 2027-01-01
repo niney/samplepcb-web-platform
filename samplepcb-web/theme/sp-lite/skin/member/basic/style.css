@@ -396,3 +396,293 @@ body:has(#mb_login) { background: #ecf2f6; }
     #mb_login #sns_login h3::after { flex: 1 1 0; }
     #mb_login .mb_login_sub { padding: 28px 24px; border-radius: 20px; }
 }
+
+/* ==========================================================================
+   회원가입 약관동의 (#mb_register) — Figma 일반고객_회원가입_약관동의(2914:155274) 이식
+   카드 1280×892(좌 사진 496×852 · 우 폼 656) · 페이지 배경은 위에서 1124px 까지 옅은 그라데이션
+   동의 묶음(.sp-agree)은 register_agree.inc.php — SNS 가입 화면도 같이 쓴다.
+   ========================================================================== */
+body:has(#mb_register) { background: #f5f7f8 linear-gradient(180deg, #f5f7f8 0%, #f1f5f8 27.326%, #eff7f9 69.786%, #f5f7f8 100%) 0 0 / 100% 1124px no-repeat; }
+#container:has(> #mb_register) > #container_title { display: none; }
+
+#mb_register {
+    --rg-ink: #111;
+    --rg-title: #292b2e;
+    --rg-text: #505962;
+    --rg-label: #626b73;
+    --rg-muted: #6b747c;      /* 시안 #838b93 은 흰 바탕 대비 3.5:1 이라 한 단계 진하게 */
+    --rg-line: #d9d9d9;
+    --rg-box: #bebebe;
+    --rg-bar: #e2e7eb;
+    --rg-accent: #2945e8;
+    --rg-error: #d92d20;
+    --rg-field: #f3f3f3;
+    margin: 12px auto 0;
+    max-width: 1280px;
+}
+
+/* ── 카드 ─────────────────────────────────────────────────────────────── */
+#mb_register .mb_reg_card {
+    display: grid;
+    grid-template-columns: minmax(0, 496fr) minmax(0, 744fr);
+    min-height: 892px;
+    padding: 19px;
+    background: #fff;
+    border: 1px solid #ececec;
+    border-radius: 24px;
+    box-shadow: 0 12px 40px rgba(203, 218, 232, .8);
+}
+#mb_register .mb_reg_visual {
+    position: relative;
+    border-radius: 20px;
+    overflow: hidden;
+    background: #eef4fa;
+}
+#mb_register .mb_reg_visual__photo {
+    /* 카드가 길어져도(안내 문구·SNS 가입) 사진은 커지지 않고 아래에 붙는다 — 위쪽 이음새는 옅게 지운다 */
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 100%;
+    height: auto;
+    opacity: .77;
+    -webkit-mask-image: linear-gradient(transparent, #000 120px);
+    mask-image: linear-gradient(transparent, #000 120px);
+}
+#mb_register .mb_reg_visual__title {
+    position: relative;
+    margin: 0;
+    padding: 40px;
+    font-size: 34px;
+    font-weight: 700;
+    line-height: 1.2;
+    color: var(--rg-ink);
+}
+#mb_register .mb_reg_panel { padding: 30px 34px 30px 54px; }
+#mb_register .mb_reg_head { margin: 0 0 40px; }
+#mb_register .mb_reg_head h2 {
+    margin: 0;
+    font-size: 26px;
+    font-weight: 600;
+    line-height: 31px;
+    color: var(--rg-ink);
+}
+#mb_register .mb_reg_head p {
+    margin: 12px 0 0;
+    font-size: 14px;
+    line-height: 17px;
+    color: var(--rg-muted);
+}
+
+/* ── 동의 묶음 ────────────────────────────────────────────────────────── */
+#mb_register .sp-agree { display: flex; flex-direction: column; gap: 10px; }
+#mb_register .sp-agree input[type=checkbox] {
+    appearance: none;
+    -webkit-appearance: none;
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    border: 1px solid var(--rg-box);
+    border-radius: 2px;
+    background: #fff center / 18px 18px no-repeat;
+    cursor: pointer;
+}
+#mb_register .sp-agree input[type=checkbox]:checked { border: 0; background-image: url(img/chk-on.svg); }
+#mb_register .sp-agree input[type=checkbox]:focus-visible { outline: 2px solid var(--rg-accent); outline-offset: 2px; }
+#mb_register .sp-agree input[aria-invalid=true] { border-color: var(--rg-error); }
+
+#mb_register .sp-agree__all {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 16px;
+    border-radius: 6px;
+    background: var(--rg-bar);
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 19px;
+    color: var(--rg-text);
+    cursor: pointer;
+    transition: background-color .15s, color .15s;
+}
+#mb_register .sp-agree__all:has(input:checked) { background: var(--rg-accent); color: #fff; }
+#mb_register .sp-agree__all input[type=checkbox]:checked { background-image: url(img/chk-all-on.svg); }
+#mb_register .sp-agree__all input[type=checkbox]:checked:focus-visible { outline-color: #fff; }
+
+#mb_register .sp-agree__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 30px;
+}
+#mb_register .sp-agree__head h3 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 17px;
+    color: var(--rg-text);
+}
+#mb_register .sp-agree__check {
+    position: relative;
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 9px;
+    padding: 6px 0;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 17px;
+    color: var(--rg-label);
+    cursor: pointer;
+}
+#mb_register .sp-agree__error {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 18px;
+    color: var(--rg-error);
+}
+#mb_register .sp-agree__error:empty { display: none; }
+
+#mb_register .sp-agree__box {
+    margin: 8px 0 0;
+    padding: 16px 18px;
+    border: 1px solid var(--rg-line);
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.6;
+    color: var(--rg-text);
+}
+#mb_register .sp-agree__box--scroll { height: 201px; overflow-y: auto; overscroll-behavior: contain; }
+#mb_register .sp-agree__box--scroll:focus-visible { outline: 2px solid var(--rg-accent); outline-offset: 2px; }
+#mb_register .sp-agree__box h4 {
+    margin: 0 0 10px;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 19px;
+    color: var(--rg-title);
+}
+#mb_register .sp-agree__terms { white-space: pre-line; overflow-wrap: anywhere; }
+#mb_register .sp-agree__terms b { font-weight: 700; color: var(--rg-title); }
+
+#mb_register .sp-agree__table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+}
+#mb_register .sp-agree__table th,
+#mb_register .sp-agree__table td {
+    padding: 5px 10px;
+    border: 1px solid var(--rg-bar);
+    line-height: 1.5;
+    text-align: left;
+    vertical-align: middle;
+}
+#mb_register .sp-agree__table th { background: #f5f7f8; font-weight: 600; color: var(--rg-title); }
+#mb_register .sp-agree__table th:nth-child(1) { width: 42%; }
+#mb_register .sp-agree__table th:nth-child(3) { width: 20%; }
+#mb_register .sp-agree__notes { margin: 8px 0 0; padding: 0 0 0 18px; list-style: disc; color: var(--rg-muted); }
+
+/* ── 버튼 ─────────────────────────────────────────────────────────────── */
+#mb_register .mb_reg_submit {
+    display: block;
+    width: 100%;
+    height: 50px;
+    margin: 30px 0 0;
+    border-radius: 6px;
+    background: var(--rg-ink);
+    color: #fff;
+    font-size: 16px;
+    font-weight: 500;
+    transition: background-color .15s;
+}
+#mb_register .mb_reg_submit:hover { background: #333; }
+#mb_register .mb_reg_submit:focus-visible { outline: 2px solid var(--rg-accent); outline-offset: 2px; }
+#mb_register .mb_reg_submit:disabled { background: #9aa1a8; cursor: default; }
+
+/* ── SNS 가입(skin/social/social_register_member.skin.php) — 약관동의 아래 입력 칸 ── */
+#mb_register #register_form { margin: 30px 0 0; background: none; }
+#mb_register #register_form div { margin: 0; }
+#mb_register #register_form .register_form_inner { border: 0; background: none; }
+#mb_register #register_form .register_form_inner + .register_form_inner { margin: 28px 0 0; }
+#mb_register #register_form h2 {
+    margin: 0 0 16px;
+    padding: 0 0 12px;
+    border-bottom: 1px solid var(--rg-line);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 19px;
+    color: var(--rg-title);
+}
+#mb_register #register_form ul { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
+#mb_register #register_form li:not(:has(*)) { display: none; } /* 본인확인을 안 쓰면 첫 칸이 비어 있다 */
+#mb_register #register_form label { margin: 0 0 8px; font-size: 14px; font-weight: 600; line-height: 17px; color: var(--rg-text); }
+#mb_register #register_form .frm_input {
+    display: block;
+    width: 100%;
+    height: 50px;
+    padding: 0 16px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: var(--rg-field);
+    font-size: 14px;
+    color: var(--rg-ink);
+    outline: 0;
+}
+#mb_register #register_form .frm_input:focus { border-color: var(--rg-ink); background: #fff; }
+#mb_register #register_form .frm_input[readonly] { color: var(--rg-muted); }
+#mb_register #register_form .check,
+#mb_register #register_form #msg_mb_nick { font-size: 13px; line-height: 18px; color: var(--rg-error); }
+#mb_register .member_connect {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px 10px;
+    margin: 20px 0 0;
+    padding: 0;
+    background: none;
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--rg-muted);
+}
+#mb_register .member_connect .strong { margin: 0; font-weight: 400; }
+#mb_register .member_connect .connect-opener {
+    height: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 20px;
+    color: var(--rg-text);
+    text-decoration: underline;
+    text-underline-position: from-font;
+}
+
+/* ── 반응형 — 시안에 없어 로그인 화면과 같은 규칙 ─────────────────────── */
+@media (max-width: 1279.98px) {
+    #mb_register .mb_reg_panel { padding: 30px 20px 30px 36px; }
+}
+@media (max-width: 1023px) {
+    #mb_register { margin: 0 auto; max-width: 656px; }
+    #mb_register .mb_reg_card {
+        grid-template-columns: minmax(0, 1fr);
+        min-height: 0;
+        padding: 0;
+        border-radius: 20px;
+    }
+    #mb_register .mb_reg_visual { display: none; }
+    #mb_register .mb_reg_panel { padding: 32px 20px 28px; }
+    #mb_register .mb_reg_head { margin: 0 0 28px; }
+    #mb_register .mb_reg_head h2 { font-size: 24px; }
+    #mb_register .sp-agree__check { padding: 11px 0; } /* 손가락으로 누를 높이 */
+    #mb_register .sp-agree__box { margin: 2px 0 0; padding: 14px; }
+    #mb_register .sp-agree__table th,
+    #mb_register .sp-agree__table td { padding: 6px; }
+    #mb_register .sp-agree__table th:nth-child(1) { width: 37%; }
+    #mb_register .sp-agree__table th:nth-child(3) { width: 28%; }
+}

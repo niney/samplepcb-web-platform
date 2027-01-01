@@ -107,6 +107,13 @@ assert_contains \
   "define('G5_CSS_VER'" \
   "extend/version.extend.php 를 우리 것으로 되살릴 것(subtree pull 충돌 때 삭제를 고르지 말 것)."
 
+# ⑧ 만 14세 이상 확인: 약관동의 다음 화면으로 넘기기 전에 서버가 본다. 훅이 사라지면 확인 없이 조용히 넘어간다.
+assert_contains \
+  "회원가입 정보 입력 앞 훅 (register_form_before)" \
+  "samplepcb-web/bbs/register_form.php" \
+  "run_event('register_form_before');" \
+  "코어가 훅을 없앴다면 extend/sp_register_agree.extend.php 를 다른 훅으로 옮길 것 (docs/FIGMA_PAGES.md 회원가입 약관동의)."
+
 # (앞으로 다른 코어 최소 수정이 생기면 위 형식으로 assert_contains 를 추가한다.)
 
 if [ "$FAIL" -ne 0 ]; then
