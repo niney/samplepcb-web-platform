@@ -27,7 +27,7 @@ import {
   uploadPcbAsCaseFile,
 } from '../lib/pcb-as-case';
 import { collectMultipart } from '../lib/market';
-import { downloadFromFileServer } from '../lib/file-server';
+import { openFromFileServer } from '../lib/file-server';
 import { buildPcbAsCaseSubmittedEmail, sendPcbMail } from '../lib/pcb-rfq-email';
 import { resolvePcbPortalCta } from '../lib/pcb-portal-cta';
 
@@ -330,13 +330,15 @@ export const adminPcbAsCaseRoutes: FastifyPluginCallbackZod = (fastify, _opts, d
     async (request, reply) => {
       const target = await getPcbAsCaseFileDownload(request.params.caseId, request.params.fileId);
       if (target === null) return reply.notFound('파일이 없습니다');
-      const stream = await downloadFromFileServer(target.pathToken);
+      const downloaded = await openFromFileServer(target.pathToken);
+      if (downloaded === null) return reply.notFound('파일이 없습니다');
       return reply
         .header(
           'content-disposition',
           `attachment; filename*=UTF-8''${encodeURIComponent(target.originFileName)}`,
         )
-        .send(stream);
+        .header('content-type', downloaded.contentType)
+        .send(downloaded.stream);
     },
   );
 

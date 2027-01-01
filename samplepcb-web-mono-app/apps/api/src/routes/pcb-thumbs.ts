@@ -1,6 +1,6 @@
 import type { FastifyPluginCallbackZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { downloadFromFileServer } from '../lib/file-server';
+import { openFromFileServer } from '../lib/file-server';
 import { verifyThumbSig } from '../lib/thumb-url';
 import { prisma } from '../lib/prisma';
 
@@ -29,20 +29,18 @@ export const pcbThumbRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
       });
       if (file === null) return reply.notFound('썸네일이 없습니다');
 
-      const downloaded = await downloadFromFileServer(file.pathToken);
+      const downloaded = await openFromFileServer(file.pathToken);
       if (downloaded === null) return reply.notFound('파일이 없습니다');
 
-      // 파일서버가 content-type 을 안 주는 경우 확장자로 보정 (썸네일은 png/jpg)
-      let contentType = downloaded.contentType;
-      if (contentType === 'application/octet-stream') {
-        contentType = /\.png$/i.test(file.originFileName) ? 'image/png' : 'image/jpeg';
-      }
+      // 형식은 늘 그림으로 정한다 — 올린 파일의 형식을 그대로 쓰면 썸네일로 올린 HTML 이 우리 도메인에서 실행된다.
+      const contentType = /\.png$/i.test(file.originFileName) ? 'image/png' : 'image/jpeg';
       // 서명 만료(15~30분)와 별개로 브라우저 캐시 1시간 — 같은 목록 재방문 시 재전송 방지.
       // 캐시 키는 URL 전체라, 서명 URL 이 같은 창 안에서 같아야 적중한다(lib/thumb-url thumbExpiry).
       return reply
         .header('Cache-Control', 'private, max-age=3600')
+        .header('x-content-type-options', 'nosniff')
         .type(contentType)
-        .send(downloaded.buffer);
+        .send(downloaded.stream);
     },
   );
   done();

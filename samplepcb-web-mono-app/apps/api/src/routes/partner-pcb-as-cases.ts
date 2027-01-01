@@ -15,7 +15,7 @@ import {
   uploadPcbAsCaseFile,
 } from '../lib/pcb-as-case';
 import { collectMultipart } from '../lib/market';
-import { downloadFromFileServer } from '../lib/file-server';
+import { openFromFileServer } from '../lib/file-server';
 import { getPcbClaimFileDownload } from '../lib/pcb-claim';
 import { getShopEstimateProfile } from '../lib/g5-db';
 import { buildPcbAsCaseRepliedEmail, pcbAdminCaseUrl, sendPcbMail } from '../lib/pcb-rfq-email';
@@ -275,13 +275,15 @@ export const partnerPcbAsCaseRoutes: FastifyPluginCallbackZod = (fastify, _opts,
       if (c === null) return reply.notFound('A/S 케이스가 없습니다');
       const target = await getPcbAsCaseFileDownload(c.id, request.params.fileId);
       if (target === null) return reply.notFound('파일이 없습니다');
-      const stream = await downloadFromFileServer(target.pathToken);
+      const downloaded = await openFromFileServer(target.pathToken);
+      if (downloaded === null) return reply.notFound('파일이 없습니다');
       return reply
         .header(
           'content-disposition',
           `attachment; filename*=UTF-8''${encodeURIComponent(target.originFileName)}`,
         )
-        .send(stream);
+        .header('content-type', downloaded.contentType)
+        .send(downloaded.stream);
     },
   );
 
@@ -303,7 +305,7 @@ export const partnerPcbAsCaseRoutes: FastifyPluginCallbackZod = (fastify, _opts,
       if (claim === null) return reply.notFound('연결된 클레임이 없습니다');
       const target = await getPcbClaimFileDownload(claim.id, request.params.fileId);
       if (target === null) return reply.notFound('파일이 없습니다');
-      const downloaded = await downloadFromFileServer(target.pathToken);
+      const downloaded = await openFromFileServer(target.pathToken);
       if (downloaded === null) return reply.notFound('파일이 없습니다');
       return reply
         .header(
@@ -311,7 +313,7 @@ export const partnerPcbAsCaseRoutes: FastifyPluginCallbackZod = (fastify, _opts,
           `attachment; filename*=UTF-8''${encodeURIComponent(target.originFileName)}`,
         )
         .header('content-type', downloaded.contentType)
-        .send(downloaded.buffer);
+        .send(downloaded.stream);
     },
   );
 
