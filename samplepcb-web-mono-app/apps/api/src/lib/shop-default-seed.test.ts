@@ -6,6 +6,7 @@ import {
   planShopBankSeed,
   planShopBusinessInfoSeed,
 } from './shop-default-seed';
+import { isValidCallback } from './shop-config';
 import type { ShopBusinessInfo } from './shop-default-seed';
 
 describe('planShopBusinessInfoSeed', () => {
@@ -16,14 +17,16 @@ describe('planShopBusinessInfoSeed', () => {
       companyName: INITIAL_SHOP_BUSINESS_INFO.companyName,
       businessNo: INITIAL_SHOP_BUSINESS_INFO.businessNo,
       ownerName: INITIAL_SHOP_BUSINESS_INFO.ownerName,
+      tel: INITIAL_SHOP_BUSINESS_INFO.tel,
+      fax: INITIAL_SHOP_BUSINESS_INFO.fax,
       mailOrderNo: INITIAL_SHOP_BUSINESS_INFO.mailOrderNo,
       zip: INITIAL_SHOP_BUSINESS_INFO.zip,
       addr: INITIAL_SHOP_BUSINESS_INFO.addr,
       infoManagerName: INITIAL_SHOP_BUSINESS_INFO.infoManagerName,
       infoManagerEmail: INITIAL_SHOP_BUSINESS_INFO.infoManagerEmail,
     });
-    // tel/fax/bugaNo는 로컬 정본과 영카트 예시값이 우연히 같아 이미 정합한 값이다.
-    expect(result.alreadySeeded).toEqual(expect.arrayContaining(['tel', 'fax', 'bugaNo']));
+    // bugaNo는 로컬 정본과 영카트 예시값이 우연히 같아 이미 정합한 값이다.
+    expect(result.alreadySeeded).toEqual(['bugaNo']);
     expect(result.preservedDifferent).toEqual([]);
   });
 
@@ -64,6 +67,10 @@ describe('planShopBusinessInfoSeed', () => {
 
     expect(result.updates).toEqual({ companyName: INITIAL_SHOP_BUSINESS_INFO.companyName });
     expect(result.preservedDifferent).toEqual([]);
+  });
+
+  it('대표전화는 문자 발신번호로 쓸 수 있는 번호다', () => {
+    expect(isValidCallback(INITIAL_SHOP_BUSINESS_INFO.tel)).toBe(true);
   });
 
   it('앞뒤 공백만 다른 값은 이미 같은 설정으로 본다', () => {

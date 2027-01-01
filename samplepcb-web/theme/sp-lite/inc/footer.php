@@ -21,6 +21,8 @@ $sp_ft = array(
     'tel'     => sp_ft_val('de_admin_company_tel', '070-8667-1080~1'),
     'email'   => sp_ft_val('de_admin_info_email', 'info@samplepcb.co.kr'),
 );
+// 대표전화 설정값은 문자 발신번호로도 쓰여 「~1」을 넣을 수 없다 — 하단에서만 붙여 보여 준다.
+if ($sp_ft['tel'] === '070-8667-1080') $sp_ft['tel'] .= '~1';
 $sp_ft_ico = G5_THEME_URL.'/img/footer';
 ?>
 <footer id="ft" class="sp-footer">

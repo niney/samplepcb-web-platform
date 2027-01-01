@@ -21,9 +21,10 @@ export const INITIAL_SHOP_BUSINESS_INFO: ShopBusinessInfo = {
   companyName: '주식회사 샘플피씨비',
   businessNo: '331-88-01750',
   ownerName: '오혜영',
-  tel: '02-123-4567',
-  fax: '02-123-4568',
-  mailOrderNo: '제 2020-서울금천-0497 호',
+  // 대표전화는 문자 발신번호로도 쓰이므로 「~1」 없이 둔다(하단 표기는 sp-lite inc/footer.php 가 붙인다).
+  tel: '070-8667-1080',
+  fax: '02-6455-4490',
+  mailOrderNo: '2024-경기광명-0624',
   bugaNo: '12345호',
   zip: '14322',
   addr: '경기도 광명시 하안로 60 광명SK테크노파크 A동 1303, 1407호',
