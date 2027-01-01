@@ -1957,7 +1957,9 @@ PCB P4.13/P4.14 의 배관을 BOM 까지 넓혔다. od 는 여전히 안 바꾼�
 
 DB 변경은 없다. API와 관리자 화면을 함께 배포하고, 이전 버전의 화면을 계속 사용하고 있으면 새 화면을 열어 미리보기를 다시 확인한다. 부족분 대체발주와 하위 협력사 발주는 별도 경로다.
 
-회귀 시험은 `bom-po-review-gate.test.ts`, `journey-bom-supplier-procurement` G02a·G02b·G02c, `smt-repicked` ⑬, `smt-po-preflight`이다.
+회귀 시험은 `bom-po-review-gate.test.ts`, `journey-bom-supplier-procurement` G02a·G02b·G02c, `smt-repicked` ⑬, `smt-po-preflight`, `journey-bom-confirm-admin` C07이다.
+
+**2027-01-01 10:14 배포**(`45ae5ee3f`) — API와 웹만 바꿨다. 운영 화면에서 발주 창을 열어 확인했다(발행하지 않음): #2127은 배포 전과 금액이 같고, #226은 새 화면과 이전 화면의 금액이 같다. 회신 선정 직후와 거절 안내는 시험 환경에서 확인했다.
 
 ## 7. 레거시 교훈 승계 가드
 
