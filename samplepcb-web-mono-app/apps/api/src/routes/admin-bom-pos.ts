@@ -103,7 +103,7 @@ const CREATE_ERROR_MESSAGE: Record<string, string> = {
   QUOTE_NOT_FOUND: '견적을 찾을 수 없습니다.',
   ORDER_CLOSED: '취소되었거나 완료된 BOM 주문에는 발주서를 추가할 수 없습니다.',
   NOT_PAID: '결제 확인(입금) 후에 발주할 수 있습니다.',
-  NO_ELIGIBLE_ROWS: '선정 구매조건이 없는 구매처가 포함되어 있습니다.',
+  NO_ELIGIBLE_ROWS: '발주할 품목이 없어진 구매처가 있어 발주하지 않았습니다. 바뀐 구매처와 품목을 확인한 뒤 다시 선택해 주세요.',
   PO_PREVIEW_REQUIRED: '발주 화면이 업데이트되었습니다. 작성한 메모를 복사한 뒤 페이지를 새로 고쳐 주세요.',
   PO_PREVIEW_CHANGED: '발주 미리보기와 현재 구매 조건이 달라 발주하지 않았습니다. 품목·수량·금액을 확인한 뒤 구매처를 다시 선택해 주세요.',
   PO_ISSUE_TIMEOUT: '발주 처리 시간이 초과됐습니다. 발주서 목록에서 발행 여부를 먼저 확인하고, 발행되지 않은 구매처만 다시 선택해 주세요.',
@@ -111,7 +111,7 @@ const CREATE_ERROR_MESSAGE: Record<string, string> = {
   ITEM_REVIEW_PENDING:
     '담당자 확인이 남은 품목이 든 구매처가 있어 발주하지 않았습니다. 「관리자 품목 확인」에서 확인한 뒤 발주해 주세요 — 다른 구매처는 따로 발주할 수 있습니다.',
   STALE_QUOTE: '진행 건이 변경되어 발주하지 않았습니다. 바뀐 품목과 구매처를 확인한 뒤 다시 발주해 주세요.',
-  ALREADY_ISSUED: '이미 발주서가 발행된 구매처가 포함되어 있습니다(재발행은 삭제 후).',
+  ALREADY_ISSUED: '이미 발주서가 발행된 구매처가 있어 발주하지 않았습니다. 나머지 구매처를 확인한 뒤 다시 발주해 주세요(재발행은 기존 발주서를 삭제한 뒤).',
   PARTNER_COUNTRY_REQUIRED: '발주 전에 선택한 협력사의 국가를 등록해 주세요.',
   FX_RATE_UNAVAILABLE: '외화 발주에 쓸 환율을 가져오지 못했습니다 — 견적요청 비교 화면에서 환율을 입력해 주세요.',
 };

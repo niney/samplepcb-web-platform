@@ -909,6 +909,14 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 23호 — 부품 확인 관리자 
     const removed = await api(adminToken, 'DELETE', `/api/admin/bom-quotes/${seeded.quoteId}/pos/${supplierPoId}`);
     expect(removed.status, JSON.stringify(removed.json)).toBe(200);
     F('C07', 'obs', `UniKeyIC 발주서 #${supplierPoId} 삭제(발행됨) — 적용 길이 열린다`);
+    // 이때 발주 창을 열어 둔 담당자가 본 UniKeyIC 목록 — 사급으로 바꾼 뒤 이 버전으로 발주해 본다.
+    const supplier = await getPrisma().spPartner.findFirst({ where: { type: 'supplier', supplierCode: 'unikeyic' } });
+    const supplierId = Number(supplier?.id ?? 0);
+    const posPath = `/api/admin/bom-quotes/${seeded.quoteId}/pos`;
+    const supplierDraft = async (): Promise<{ version: string } | undefined> =>
+      ((await api(adminToken, 'GET', posPath)).json.data.drafts as { partnerId: number; version: string }[]).find((draft) => draft.partnerId === supplierId);
+    const seen = await supplierDraft();
+    if (seen === undefined) throw new Error('UniKeyIC 발주 대상이 없습니다');
 
     panel = await openPanel();
     for (const key of ['po', 'together', 'consult'] as const) {
@@ -940,11 +948,12 @@ describe.skipIf(!RUN || !JOURNEY)('BOM 여정 23호 — 부품 확인 관리자 
     expect((await readOrderMisu(odId)).misu, '환불 기록 뒤 미수 0').toBe(0);
     await rp.shot(adminView, 'C07-refund-recorded');
 
-    // 사급이 된 발주서 품목은 발주 초안에서 빠진다 — UniKeyIC 그룹이 비었다.
-    const supplier = await getPrisma().spPartner.findFirst({ where: { type: 'supplier', supplierCode: 'unikeyic' } });
-    const again = await issueBomPosFromPreview(adminToken, `/api/admin/bom-quotes/${seeded.quoteId}/pos`, { partnerIds: [Number(supplier?.id ?? 0)] });
+    // 사급이 된 발주서 품목은 발주 초안에서 빠진다 — UniKeyIC 그룹이 비었다. 그 전에 연 발주 창에서 눌러도 발주하지 않는다.
+    expect(await supplierDraft()).toBeUndefined();
+    const again = await api(adminToken, 'POST', posPath, { partnerIds: [supplierId], draftVersions: { [String(supplierId)]: seen.version } });
     expect(again.status, JSON.stringify(again.json)).toBe(409);
     expect(again.json?.error).toBe('NO_ELIGIBLE_ROWS');
+    expect(again.json?.message).toContain('발주하지 않았습니다');
     F('C07', 'obs', `요청 #${r2} — 사급·입고 대기(모아서)·상담 적용, 감액→환불 기록(미수 0), 사급 품목 발주 초안 제외`);
   }, 300_000);
 
