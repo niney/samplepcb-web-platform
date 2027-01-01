@@ -35,7 +35,7 @@ import {
   uploadRemittanceFile,
 } from '../lib/pcb-remittance';
 import { collectMultipart } from '../lib/market';
-import { downloadFromFileServer } from '../lib/file-server';
+import { openFromFileServer } from '../lib/file-server';
 
 // ── 관리자 송금 워크큐(P3.11) — docs/PCB_PARTNER_TRACK.md D15 ────────────────
 // 역할별 워크큐 교리(D12) 그대로: 첫 탭 = 이 역할(경리·재무)이 시작해야 할 대기 큐 =
@@ -397,7 +397,7 @@ export const adminPcbRemittanceRoutes: FastifyPluginCallbackZod = (fastify, _opt
         request.params.fileId,
       );
       if (file === null) return reply.notFound('파일을 찾을 수 없습니다');
-      const downloaded = await downloadFromFileServer(file.pathToken);
+      const downloaded = await openFromFileServer(file.pathToken);
       if (downloaded === null) return reply.notFound('파일을 찾을 수 없습니다');
       return reply
         .header(
@@ -405,7 +405,7 @@ export const adminPcbRemittanceRoutes: FastifyPluginCallbackZod = (fastify, _opt
           `attachment; filename*=UTF-8''${encodeURIComponent(file.originFileName)}`,
         )
         .header('content-type', downloaded.contentType)
-        .send(downloaded.buffer);
+        .send(downloaded.stream);
     },
   );
 

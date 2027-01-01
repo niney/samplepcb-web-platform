@@ -34,7 +34,7 @@ import {
   canEditBomQuoteReview,
   hasBomQuoteReviewChanges,
 } from '../lib/bom-quote-review';
-import { downloadFromFileServer } from '../lib/file-server';
+import { openFromFileServer } from '../lib/file-server';
 import {
   addAdminQuoteItem,
   canTransition,
@@ -775,12 +775,12 @@ export const adminBomQuoteRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
   fastify.get('/bom-quotes/:id/file', { schema: { params: IdParams } }, async (request, reply) => {
     const file = await prisma.spFile.findFirst({ where: { refType: FILE_REF_TYPE, refId: request.params.id } });
     if (file === null) return reply.notFound('원본 파일이 없습니다');
-    const downloaded = await downloadFromFileServer(file.pathToken);
+    const downloaded = await openFromFileServer(file.pathToken);
     if (downloaded === null) return reply.notFound('파일서버에서 파일을 찾을 수 없습니다');
     return reply
       .header('content-type', downloaded.contentType)
       .header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.originFileName)}`)
-      .send(downloaded.buffer);
+      .send(downloaded.stream);
   });
 
   // 견적서 인쇄 데이터(§6.8) — 관리자는 상태 무관(확정 전이면 화면이 "가안" 표시).

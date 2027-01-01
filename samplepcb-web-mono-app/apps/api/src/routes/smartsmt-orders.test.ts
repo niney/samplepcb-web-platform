@@ -1,9 +1,10 @@
+import { Readable } from 'node:stream';
 import Fastify from 'fastify';
 import sensible from '@fastify/sensible';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import auth from '../plugins/auth';
-import { downloadFromFileServer } from '../lib/file-server';
+import { openFromFileServer } from '../lib/file-server';
 import { holdCarts, selectCartRows } from '../lib/g5-db';
 import type * as G5Db from '../lib/g5-db';
 import { listSmtOrdersOf, loadSmtOrderForCart, loadSmtOrderOf, requestSmtOrder } from '../lib/smartsmt-orders';
@@ -20,7 +21,7 @@ import { smtOrderRoutes } from './smt-orders';
 
 // 의뢰 읽기 주소 — SmartSMT 서버용(/api/smartsmt/orders…)과 고객용(/api/smt/orders). 조회 · 카트는 흉내로 바꾼다.
 vi.mock('../lib/prisma', () => ({ prisma: {} }));
-vi.mock('../lib/file-server', () => ({ downloadFromFileServer: vi.fn(), uploadToFileServer: vi.fn(), deleteFromFileServer: vi.fn() }));
+vi.mock('../lib/file-server', () => ({ openFromFileServer: vi.fn(), uploadToFileServer: vi.fn(), deleteFromFileServer: vi.fn() }));
 vi.mock('../lib/g5-db', async (original) => ({ ...(await original<typeof G5Db>()), selectCartRows: vi.fn(), holdCarts: vi.fn() }));
 vi.mock('../lib/smartsmt-orders', async (original) => ({
   ...(await original<typeof SmartsmtOrders>()),
@@ -48,7 +49,7 @@ const matchesTracks = vi.mocked(smtQuoteMatchesTracks);
 const selectRows = vi.mocked(selectCartRows);
 const hold = vi.mocked(holdCarts);
 const cartsOf = vi.mocked(loadSmtCarts);
-const download = vi.mocked(downloadFromFileServer);
+const download = vi.mocked(openFromFileServer);
 const SECRET = 'orders-test-secret-0123456789abcdefghijklmnopqrstu';
 const JWT_SECRET = 'orders-test-jwt-secret-0123456789abcdefghijklmnop';
 const app = Fastify();
@@ -316,7 +317,7 @@ describe('SmartSMT 의뢰 읽기 — 한 건 · 파일', () => {
 
   it('원본 파일을 파일서버를 거쳐 그대로 준다', async () => {
     load.mockResolvedValue(detail());
-    download.mockResolvedValue({ buffer: Buffer.from('X,Y\n1') } as never);
+    download.mockResolvedValue({ stream: Readable.from([Buffer.from('X,Y\n1')]), contentType: 'text/csv' });
     const res = await peer('/smartsmt/orders/a49af3b5fa9f/files/cpl?owner=hong123');
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toBe('application/octet-stream');

@@ -86,7 +86,7 @@ import {
   sendPcbMail,
 } from '../lib/pcb-rfq-email';
 import { collectMultipart } from '../lib/market';
-import { downloadFromFileServer } from '../lib/file-server';
+import { openFromFileServer } from '../lib/file-server';
 import { resolvePcbPortalCta } from '../lib/pcb-portal-cta';
 import { autoStartEqAnalysis } from '../lib/ai/pcb-eq-runner';
 import { resolvePcbDeliveryDateRange } from '../lib/pcb-delivery-filter';
@@ -639,7 +639,7 @@ export const adminPcbPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
       if (po.specId !== request.params.id) return reply.notFound('발주서를 찾을 수 없습니다');
       const file = await getPcbEqFileDownload(po.id, request.params.fileId);
       if (file === null) return reply.notFound('파일을 찾을 수 없습니다');
-      const downloaded = await downloadFromFileServer(file.pathToken);
+      const downloaded = await openFromFileServer(file.pathToken);
       if (downloaded === null) return reply.notFound('파일을 찾을 수 없습니다');
       return reply
         .header(
@@ -647,7 +647,7 @@ export const adminPcbPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
           `attachment; filename*=UTF-8''${encodeURIComponent(file.originFileName)}`,
         )
         .header('content-type', downloaded.contentType)
-        .send(downloaded.buffer);
+        .send(downloaded.stream);
     },
   );
 
@@ -1054,7 +1054,7 @@ export const adminPcbPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
       if (shipment === null) return reply.notFound('발송이 없습니다');
       const file = await getPcbShipmentFileDownload(shipment.id, request.params.fileId);
       if (file === null) return reply.notFound('파일을 찾을 수 없습니다');
-      const downloaded = await downloadFromFileServer(file.pathToken);
+      const downloaded = await openFromFileServer(file.pathToken);
       if (downloaded === null) return reply.notFound('파일을 찾을 수 없습니다');
       return reply
         .header(
@@ -1062,7 +1062,7 @@ export const adminPcbPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
           `attachment; filename*=UTF-8''${encodeURIComponent(file.originFileName)}`,
         )
         .header('content-type', downloaded.contentType)
-        .send(downloaded.buffer);
+        .send(downloaded.stream);
     },
   );
 

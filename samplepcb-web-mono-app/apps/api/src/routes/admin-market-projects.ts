@@ -12,7 +12,7 @@ import type {
   AdminMarketProjectCountsType,
   AdminMarketProjectListItemType,
 } from '@sp/api-contract';
-import { downloadFromFileServer } from '../lib/file-server';
+import { openFromFileServer } from '../lib/file-server';
 import { getMembersByIds } from '../lib/g5-db';
 import type { G5Member } from '../lib/g5-db';
 import {
@@ -298,7 +298,7 @@ export const adminMarketProjectRoutes: FastifyPluginCallbackZod = (fastify, _opt
         select: { pathToken: true, originFileName: true },
       });
       if (file === null) return reply.notFound('파일이 없습니다');
-      const downloaded = await downloadFromFileServer(file.pathToken);
+      const downloaded = await openFromFileServer(file.pathToken);
       if (downloaded === null) return reply.notFound('파일이 없습니다');
       return reply
         .header(
@@ -306,7 +306,7 @@ export const adminMarketProjectRoutes: FastifyPluginCallbackZod = (fastify, _opt
           `attachment; filename*=UTF-8''${encodeURIComponent(file.originFileName)}`,
         )
         .type(downloaded.contentType)
-        .send(downloaded.buffer);
+        .send(downloaded.stream);
     },
   );
 

@@ -13,7 +13,7 @@ import {
   SmtClaimResponse,
 } from '@sp/api-contract';
 import type { SmtClaimError, SmtClaimViewType } from '@sp/api-contract';
-import { downloadFromFileServer } from '../lib/file-server';
+import { openFromFileServer } from '../lib/file-server';
 import { getOrdererContactByOdId } from '../lib/g5-db';
 import { sendPcbMail } from '../lib/pcb-rfq-email';
 import {
@@ -141,12 +141,12 @@ export const adminSmtClaimRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
   fastify.get('/smt/claims/:id/files/:fileId', { schema: { params: FileParams } }, async (request, reply) => {
     const file = await getSmtClaimFileDownload(request.params.id, request.params.fileId);
     if (file === null) return reply.notFound('파일을 찾을 수 없습니다');
-    const downloaded = await downloadFromFileServer(file.pathToken);
+    const downloaded = await openFromFileServer(file.pathToken);
     if (downloaded === null) return reply.notFound('파일을 찾을 수 없습니다');
     return reply
       .header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.originFileName)}`)
       .header('content-type', downloaded.contentType)
-      .send(downloaded.buffer);
+      .send(downloaded.stream);
   });
 
   done();

@@ -38,7 +38,7 @@ import {
   listCustomerPcbProgress,
   slowestPcbProgress,
 } from '../lib/pcb-customer-progress';
-import { downloadFromFileServer } from '../lib/file-server';
+import { openFromFileServer } from '../lib/file-server';
 import {
   buildPcbEqCustomerAnswerEmail,
   buildPcbEqCustomerDecisionEmail,
@@ -424,7 +424,7 @@ export const pcbEqReviewRoutes: FastifyPluginCallbackZod = (fastify, _opts, done
     async (request, reply) => {
       const file = await getCustomerCoordFile(request.params.fileId, request.user.mbId);
       if (file === null) return reply.notFound('파일을 찾을 수 없습니다');
-      const downloaded = await downloadFromFileServer(file.pathToken);
+      const downloaded = await openFromFileServer(file.pathToken);
       if (downloaded === null) return reply.notFound('파일을 찾을 수 없습니다');
       // 원본 파일명은 쓰지 않는다 — 협력사명이 섞여 있을 수 있다(lib 이 중립 이름을 만든다).
       return reply
@@ -433,7 +433,7 @@ export const pcbEqReviewRoutes: FastifyPluginCallbackZod = (fastify, _opts, done
           `attachment; filename*=UTF-8''${encodeURIComponent(file.downloadName)}`,
         )
         .header('content-type', downloaded.contentType)
-        .send(downloaded.buffer);
+        .send(downloaded.stream);
     },
   );
 
@@ -450,7 +450,7 @@ export const pcbEqReviewRoutes: FastifyPluginCallbackZod = (fastify, _opts, done
         request.user.mbId,
       );
       if (file === null) return reply.notFound('파일을 찾을 수 없습니다');
-      const downloaded = await downloadFromFileServer(file.pathToken);
+      const downloaded = await openFromFileServer(file.pathToken);
       if (downloaded === null) return reply.notFound('파일을 찾을 수 없습니다');
       if (file.inline) {
         return reply
@@ -460,7 +460,7 @@ export const pcbEqReviewRoutes: FastifyPluginCallbackZod = (fastify, _opts, done
           )
           .header('content-type', eqFigureContentType(file.originFileName))
           .header('x-content-type-options', 'nosniff')
-          .send(downloaded.buffer);
+          .send(downloaded.stream);
       }
       return reply
         .header(
@@ -468,7 +468,7 @@ export const pcbEqReviewRoutes: FastifyPluginCallbackZod = (fastify, _opts, done
           `attachment; filename*=UTF-8''${encodeURIComponent(file.originFileName)}`,
         )
         .header('content-type', downloaded.contentType)
-        .send(downloaded.buffer);
+        .send(downloaded.stream);
     },
   );
 

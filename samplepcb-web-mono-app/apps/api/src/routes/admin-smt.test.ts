@@ -1,10 +1,11 @@
+import { Readable } from 'node:stream';
 import Fastify from 'fastify';
 import sensible from '@fastify/sensible';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import { Prisma } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import auth from '../plugins/auth';
-import { deleteFromFileServer, downloadFromFileServer } from '../lib/file-server';
+import { deleteFromFileServer, openFromFileServer } from '../lib/file-server';
 import type { AdminSmtAssemblyType, AdminSmtLogiItemType, AdminSmtOrderTrackType, AdminSmtPoBoardItemType, AdminSmtQueueItemType, AdminSmtShopOrderType, AdminSmtWorkOrderType, SmtQueueBucket } from '@sp/api-contract';
 import { getMembersByIds } from '../lib/g5-db';
 import type * as G5Db from '../lib/g5-db';
@@ -59,7 +60,7 @@ vi.mock('../lib/g5-db', async (original) => ({ ...(await original<typeof G5Db>()
 vi.mock('../lib/smartsmt-parties', () => ({ readSmtRecipient: vi.fn(), readSmtSupplier: vi.fn() }));
 vi.mock('../lib/smartsmt-parts-bom', () => ({ readSmtPartsBom: vi.fn() }));
 vi.mock('../lib/smartsmt-part-selections', async (original) => ({ ...(await original<typeof SmartsmtPartSelections>()), loadSmtPartsOfCase: vi.fn() }));
-vi.mock('../lib/file-server', () => ({ downloadFromFileServer: vi.fn(), uploadToFileServer: vi.fn(), deleteFromFileServer: vi.fn() }));
+vi.mock('../lib/file-server', () => ({ openFromFileServer: vi.fn(), uploadToFileServer: vi.fn(), deleteFromFileServer: vi.fn() }));
 // 부품 견적(BOM) 만들기(§13.18) — 만들기 자체는 smartsmt-bom-build 시험이 지킨다.
 vi.mock('../lib/smartsmt-bom-build', () => ({ getSmtBomBuild: vi.fn(), startSmtBomBuild: vi.fn() }));
 // 가져온 견적의 동봉 파일 채우기(§13.17) — 채우기 자체는 smartsmt-replay 시험이 지킨다.
@@ -186,7 +187,7 @@ const members = vi.mocked(getMembersByIds);
 const recipientOf = vi.mocked(readSmtRecipient);
 const supplierOf = vi.mocked(readSmtSupplier);
 const partsBomOf = vi.mocked(readSmtPartsBom);
-const download = vi.mocked(downloadFromFileServer);
+const download = vi.mocked(openFromFileServer);
 const removeStored = vi.mocked(deleteFromFileServer);
 const app = Fastify();
 const admin = { mbId: 'admin', mbNick: '관리자', level: 10, isAdmin: true };
@@ -1294,7 +1295,7 @@ describe('SmartSMT 관리자 API — 동봉 파일 내려받기', () => {
 
   it('SmartSMT 견적의 파일을 서버 경유로 내준다', async () => {
     db.spFile.findUnique.mockResolvedValue(file);
-    download.mockResolvedValue({ buffer: Buffer.from('PK'), contentType: 'application/zip' });
+    download.mockResolvedValue({ stream: Readable.from([Buffer.from('PK')]), contentType: 'application/zip' });
     const res = await call('GET', '/smt/files/5');
     expect(res.statusCode).toBe(200);
     expect(res.rawPayload.toString()).toBe('PK');

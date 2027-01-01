@@ -35,7 +35,7 @@ import type { MemberInfoFields, MemberListRow } from '../lib/g5-db';
 import { kstTodayYmd } from '../lib/kst';
 import { prisma } from '../lib/prisma';
 import { resolveMemberCompany } from '../lib/member-company';
-import { downloadFromFileServer } from '../lib/file-server';
+import { openFromFileServer } from '../lib/file-server';
 import { memberBusiness, memberNameEn, profileDocuments, profileFile, resolveMemberType } from '../lib/member-profile';
 
 // ── /api/admin/members — 관리자 회원 관리 (sp-vue /app/admin/members) ─────────
@@ -214,14 +214,14 @@ export const adminMemberRoutes: FastifyPluginCallbackZod = (fastify, _opts, done
       const { mbId, kind } = request.params;
       const profile = await prisma.spMemberProfile.findUnique({ where: { mbId } });
       const file = profileFile(profile, kind);
-      const stored = file === null ? null : await downloadFromFileServer(file.pathToken);
+      const stored = file === null ? null : await openFromFileServer(file.pathToken);
       if (file === null || stored === null) return reply.notFound('파일이 없습니다');
       return reply
         .header('content-type', 'application/octet-stream')
         .header('x-content-type-options', 'nosniff')
         .header('cache-control', 'no-store')
         .header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.fileName)}`)
-        .send(stored.buffer);
+        .send(stored.stream);
     },
   );
 

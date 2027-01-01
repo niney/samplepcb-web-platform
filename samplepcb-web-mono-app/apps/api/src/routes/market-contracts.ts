@@ -3,7 +3,7 @@ import type { SpFile, SpMarketContract } from '@prisma/client';
 import { maskName } from '@sp/utils';
 import { z } from 'zod';
 import { clientIp } from '../lib/client-ip';
-import { downloadFromFileServer, uploadToFileServer } from '../lib/file-server';
+import { openFromFileServer, uploadToFileServer } from '../lib/file-server';
 import type { UploadedFileType } from '../lib/file-server';
 import {
   MARKET_ANCHOR_IT_ID,
@@ -422,7 +422,7 @@ export const marketContractRoutes: FastifyPluginCallbackZod = (fastify, _opts, d
         select: { pathToken: true, originFileName: true },
       });
       if (file === null) return reply.notFound('파일이 없습니다');
-      const downloaded = await downloadFromFileServer(file.pathToken);
+      const downloaded = await openFromFileServer(file.pathToken);
       if (downloaded === null) return reply.notFound('파일이 없습니다');
       return reply
         .header(
@@ -430,7 +430,7 @@ export const marketContractRoutes: FastifyPluginCallbackZod = (fastify, _opts, d
           `attachment; filename*=UTF-8''${encodeURIComponent(file.originFileName)}`,
         )
         .type(downloaded.contentType)
-        .send(downloaded.buffer);
+        .send(downloaded.stream);
     },
   );
 

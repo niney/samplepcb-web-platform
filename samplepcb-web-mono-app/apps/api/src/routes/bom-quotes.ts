@@ -53,7 +53,7 @@ import {
 } from '../lib/g5-db';
 import { getBomEstimateSellerProfile } from '../lib/bom-estimate-profile';
 import { collectMultipart } from '../lib/market';
-import { deleteFromFileServer, downloadFromFileServer, uploadToFileServer } from '../lib/file-server';
+import { deleteFromFileServer, openFromFileServer, uploadToFileServer } from '../lib/file-server';
 import { engineFetch } from '../lib/engine-client';
 import {
   decideAutomaticSupplierSearch,
@@ -1527,12 +1527,12 @@ export const bomQuoteRoutes: FastifyPluginCallbackZod<ActorRouteOptions> = (fast
       where: { refType: FILE_REF_TYPE, refId: quote.id },
     });
     if (file === null) return reply.notFound('원본 파일이 없습니다');
-    const downloaded = await downloadFromFileServer(file.pathToken);
+    const downloaded = await openFromFileServer(file.pathToken);
     if (downloaded === null) return reply.notFound('파일서버에서 파일을 찾을 수 없습니다');
     return reply
       .header('content-type', downloaded.contentType)
       .header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.originFileName)}`)
-      .send(downloaded.buffer);
+      .send(downloaded.stream);
   });
 
   // 후보 비교·부품 변경용 DB/검색 색인 준비 재시도. 사용자 화면에서는 내부 용어 대신

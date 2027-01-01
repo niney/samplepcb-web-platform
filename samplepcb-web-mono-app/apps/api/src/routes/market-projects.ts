@@ -36,7 +36,7 @@ import {
 } from '../lib/ai/dev-diagram-runner';
 import { startDevReviewJob } from '../lib/ai/runner';
 import { DEV_REVIEW_USECASE, getAiUsecaseRuntime, toOllamaThink } from '../lib/ai/usecases';
-import { downloadFromFileServer, uploadToFileServer } from '../lib/file-server';
+import { downloadFromFileServer, openFromFileServer, uploadToFileServer } from '../lib/file-server';
 import type { UploadedFileType } from '../lib/file-server';
 import { buildFilePreview } from '../lib/file-preview';
 import { getMembersByIds } from '../lib/g5-db';
@@ -977,7 +977,7 @@ export const marketProjectRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
       const found = await accessibleProjectFile(request.params, request.user);
       if (!found.ok) return reply.status(found.status).send({ result: false, error: found.error });
 
-      const downloaded = await downloadFromFileServer(found.file.pathToken);
+      const downloaded = await openFromFileServer(found.file.pathToken);
       if (downloaded === null) return reply.notFound('파일이 없습니다');
       return reply
         .header(
@@ -987,7 +987,7 @@ export const marketProjectRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
         // 파일서버가 형식을 모르면 octet-stream 을 준다. 다운로드만 하던 시절엔 티가 안 났지만
         // 미리보기에선 Blob 의 type 이 비어 `<img>`·PDF 뷰어가 아예 안 뜬다 — 확장자로 보정한다.
         .type(resolveFileMime(found.file.originFileName, downloaded.contentType))
-        .send(downloaded.buffer);
+        .send(downloaded.stream);
     },
   );
 

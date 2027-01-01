@@ -51,7 +51,7 @@ import { resolvePcbPortalCta } from '../lib/pcb-portal-cta';
 import { recordMailLog } from '../lib/mail-log';
 import type { MailLogMeta } from '../lib/mail-log';
 import { collectMultipart } from '../lib/market';
-import { downloadFromFileServer } from '../lib/file-server';
+import { openFromFileServer } from '../lib/file-server';
 
 // ── 관리자 EQ 고객 확인 요청(P4.1) — docs/PCB_PARTNER_TRACK.md D16·D20 ───────
 // 협력사 EQ 를 고객에게 물어본다. **EQ 전이는 건드리지 않는다** — 고객이 승인해도
@@ -364,7 +364,7 @@ export const adminPcbEqReviewRoutes: FastifyPluginCallbackZod = (fastify, _opts,
       const { poId, reviewId, fileId } = request.params;
       const file = await getAdminEqFigure(poId, reviewId, fileId);
       if (file === null) return reply.notFound('그림을 찾을 수 없습니다');
-      const downloaded = await downloadFromFileServer(file.pathToken);
+      const downloaded = await openFromFileServer(file.pathToken);
       if (downloaded === null) return reply.notFound('그림을 찾을 수 없습니다');
       return reply
         .header(
@@ -373,7 +373,7 @@ export const adminPcbEqReviewRoutes: FastifyPluginCallbackZod = (fastify, _opts,
         )
         .header('content-type', eqFigureContentType(file.originFileName))
         .header('x-content-type-options', 'nosniff')
-        .send(downloaded.buffer);
+        .send(downloaded.stream);
     },
   );
 

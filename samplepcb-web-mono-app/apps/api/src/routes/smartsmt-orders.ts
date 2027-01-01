@@ -12,7 +12,7 @@ import {
   toSmartsmtPublicOrderState,
 } from '@sp/api-contract';
 import type { SmartsmtInboundReason, SmartsmtOrderListItemType, SmartsmtPublicOrderState } from '@sp/api-contract';
-import { downloadFromFileServer } from '../lib/file-server';
+import { openFromFileServer } from '../lib/file-server';
 import { SMARTSMT_REASON_MESSAGES } from '../lib/smartsmt';
 import { SMARTSMT_REPLAY_HEADER, noteSmtConfirmTold } from '../lib/smartsmt-confirm';
 import { listSmtOrdersOf, loadSmtOrderOf, requestSmtOrder } from '../lib/smartsmt-orders';
@@ -189,13 +189,13 @@ export const smartsmtOrderRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
       const detail = await loadSmtOrderOf(owner, request.params.orderId);
       const file = detail?.files.find((entry) => entry.part === request.params.part);
       if (file === undefined) return fail(reply, 404, 'NOT_FOUND', '파일을 찾을 수 없습니다');
-      const downloaded = await downloadFromFileServer(file.pathToken);
+      const downloaded = await openFromFileServer(file.pathToken);
       if (downloaded === null) return fail(reply, 404, 'NOT_FOUND', '파일을 찾을 수 없습니다');
       return reply
         .header('content-type', 'application/octet-stream')
         .header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`)
         .header('cache-control', 'no-store')
-        .send(downloaded.buffer);
+        .send(downloaded.stream);
     },
   );
 

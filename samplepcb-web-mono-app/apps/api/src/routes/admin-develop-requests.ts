@@ -75,7 +75,7 @@ import {
   recordDevelopReviewVersion,
   toDevelopReviewVersionMeta,
 } from '../lib/develop-review-versions';
-import { downloadFromFileServer, uploadToFileServer } from '../lib/file-server';
+import { downloadFromFileServer, openFromFileServer, uploadToFileServer } from '../lib/file-server';
 import { getMembersByIds } from '../lib/g5-db';
 import type { G5Member } from '../lib/g5-db';
 import { toDevelopReview } from '../lib/develop-questions';
@@ -819,12 +819,12 @@ export const adminDevelopRequestRoutes: FastifyPluginCallbackZod = (fastify, _op
   fastify.get('/develop/files/:fileId', { schema: { params: FileIdParams } }, async (request, reply) => {
     const file = await findDevelopFile(request.params.fileId);
     if (file === null) return reply.status(404).send({ error: 'NOT_FOUND', message: '파일이 없습니다' });
-    const downloaded = await downloadFromFileServer(file.pathToken);
+    const downloaded = await openFromFileServer(file.pathToken);
     if (downloaded === null) return reply.status(404).send({ error: 'NOT_FOUND', message: '파일이 없습니다' });
     return reply
       .header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.originFileName)}`)
       .type(resolveFileMime(file.originFileName, downloaded.contentType))
-      .send(downloaded.buffer);
+      .send(downloaded.stream);
   });
 
   // ── GET /admin/develop/files/:fileId/preview — 구조화 미리보기(고객 라우트와 같은 buildFilePreview) ──

@@ -67,7 +67,7 @@ import {
 } from '../lib/pcb-shipment';
 import { renderInvoiceXlsx } from '../lib/bom-invoice';
 import { collectMultipart } from '../lib/market';
-import { downloadFromFileServer } from '../lib/file-server';
+import { openFromFileServer } from '../lib/file-server';
 import { getShopEstimateProfile } from '../lib/g5-db';
 import {
   buildPcbCaseRefRequestedEmail,
@@ -243,7 +243,7 @@ export const partnerPcbPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, don
         request.params.fileId,
       );
       if (file === null) return reply.notFound('파일을 찾을 수 없습니다');
-      const downloaded = await downloadFromFileServer(file.pathToken);
+      const downloaded = await openFromFileServer(file.pathToken);
       if (downloaded === null) return reply.notFound('파일을 찾을 수 없습니다');
       return reply
         .header(
@@ -251,7 +251,7 @@ export const partnerPcbPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, don
           `attachment; filename*=UTF-8''${encodeURIComponent(file.originFileName)}`,
         )
         .header('content-type', downloaded.contentType)
-        .send(downloaded.buffer);
+        .send(downloaded.stream);
     },
   );
 
@@ -333,7 +333,7 @@ export const partnerPcbPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, don
       if (po === null) return reply.notFound('발주서를 찾을 수 없습니다');
       const file = await getPcbEqFileDownload(po.id, request.params.fileId);
       if (file === null) return reply.notFound('파일을 찾을 수 없습니다');
-      const downloaded = await downloadFromFileServer(file.pathToken);
+      const downloaded = await openFromFileServer(file.pathToken);
       if (downloaded === null) return reply.notFound('파일을 찾을 수 없습니다');
       return reply
         .header(
@@ -341,7 +341,7 @@ export const partnerPcbPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, don
           `attachment; filename*=UTF-8''${encodeURIComponent(file.originFileName)}`,
         )
         .header('content-type', downloaded.contentType)
-        .send(downloaded.buffer);
+        .send(downloaded.stream);
     },
   );
 
@@ -1083,7 +1083,7 @@ export const partnerPcbPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, don
       if (shipment === null) return reply.notFound('발송이 없습니다');
       const file = await getPcbShipmentFileDownload(shipment.id, request.params.fileId);
       if (file === null) return reply.notFound('파일을 찾을 수 없습니다');
-      const downloaded = await downloadFromFileServer(file.pathToken);
+      const downloaded = await openFromFileServer(file.pathToken);
       if (downloaded === null) return reply.notFound('파일을 찾을 수 없습니다');
       return reply
         .header(
@@ -1091,7 +1091,7 @@ export const partnerPcbPoRoutes: FastifyPluginCallbackZod = (fastify, _opts, don
           `attachment; filename*=UTF-8''${encodeURIComponent(file.originFileName)}`,
         )
         .header('content-type', downloaded.contentType)
-        .send(downloaded.buffer);
+        .send(downloaded.stream);
     },
   );
 

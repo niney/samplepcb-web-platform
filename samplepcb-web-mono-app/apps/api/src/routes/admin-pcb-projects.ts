@@ -36,7 +36,7 @@ import { calculateQuote } from '../pricing/engine';
 import { getFreshPricingData } from '../pricing/live-pricing';
 import { applyGerberPriceMode } from '../pricing/gerber-price-mode';
 import { getGerberPriceMode } from '../lib/sp-config';
-import { downloadFromFileServer } from '../lib/file-server';
+import { openFromFileServer } from '../lib/file-server';
 import {
   deleteUnpaidOrder,
   getCartOrderLinks,
@@ -1312,7 +1312,7 @@ export const adminPcbProjectRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
       });
       if (file === null) return reply.notFound('파일이 없습니다');
 
-      const downloaded = await downloadFromFileServer(file.pathToken);
+      const downloaded = await openFromFileServer(file.pathToken);
       if (downloaded === null) return reply.notFound('파일이 없습니다');
 
       return reply
@@ -1321,7 +1321,7 @@ export const adminPcbProjectRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
           `attachment; filename*=UTF-8''${encodeURIComponent(file.originFileName)}`,
         )
         .type(downloaded.contentType)
-        .send(downloaded.buffer);
+        .send(downloaded.stream);
     },
   );
 

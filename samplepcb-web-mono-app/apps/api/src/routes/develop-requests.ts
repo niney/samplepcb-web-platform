@@ -122,7 +122,7 @@ import { foldDevelopQuestionAnswers, questionAnswerEventBody, questionAnswerEven
 import { getDevelopSettings } from '../lib/develop-settings';
 import { developReviewPublicSeq } from '../lib/develop-review-versions';
 import { buildFilePreview } from '../lib/file-preview';
-import { downloadFromFileServer, uploadToFileServer } from '../lib/file-server';
+import { downloadFromFileServer, openFromFileServer, uploadToFileServer } from '../lib/file-server';
 import type { UploadedFileType } from '../lib/file-server';
 import {
   DEVELOP_ANCHOR_IT_ID,
@@ -880,12 +880,12 @@ export const developRequestRoutes: FastifyPluginCallbackZod = (fastify, _opts, d
     async (request, reply) => {
       const found = await accessibleFile(request.params, request.user.mbId);
       if (!found.ok) return reply.status(found.status).send({ result: false, error: found.error });
-      const downloaded = await downloadFromFileServer(found.file.pathToken);
+      const downloaded = await openFromFileServer(found.file.pathToken);
       if (downloaded === null) return reply.status(404).send({ result: false, error: 'NOT_FOUND' });
       return reply
         .header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(found.file.originFileName)}`)
         .type(resolveFileMime(found.file.originFileName, downloaded.contentType))
-        .send(downloaded.buffer);
+        .send(downloaded.stream);
     },
   );
 

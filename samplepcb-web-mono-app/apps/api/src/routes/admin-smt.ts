@@ -84,7 +84,8 @@ import type {
   SmartsmtPcbSpecEditType,
   SmtPartKind,
 } from '@sp/api-contract';
-import { downloadFromFileServer } from '../lib/file-server';
+import { openFromFileServer } from '../lib/file-server';
+import { eqFigureContentType } from '../lib/pcb-eq-items';
 import { getMembersByIds } from '../lib/g5-db';
 import { prisma } from '../lib/prisma';
 import { SMARTSMT_FILE_REF_TYPE, SMARTSMT_FILE_SERVICE_TYPE } from '../lib/smartsmt';
@@ -631,13 +632,14 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
   );
   fastify.get('/smt/orders/:id/inspections/:kind/photos/:fileId', { schema: { params: InspectionPhotoParams } }, async (request, reply) => {
     const photo = await getSmtInspectionPhoto(request.params.id, request.params.kind, request.params.fileId);
-    const downloaded = photo === null ? null : await downloadFromFileServer(photo.pathToken);
+    const downloaded = photo === null ? null : await openFromFileServer(photo.pathToken);
     if (photo === null || downloaded === null) return reply.notFound('사진을 찾을 수 없습니다');
     return reply
-      .header('content-type', downloaded.contentType)
+      .header('content-type', eqFigureContentType(photo.originFileName))
+      .header('x-content-type-options', 'nosniff')
       .header('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(photo.originFileName)}`)
       .header('cache-control', 'private, max-age=300')
-      .send(downloaded.buffer);
+      .send(downloaded.stream);
   });
 
   // 생산 · 납품 목록(§13.9 · §23) — 결제된 의뢰를 할 차례로 가른다. 규모가 작아 전체를 파생한 뒤 메모리에서 쪽을 나눈다. 건수는 검색어를 건 뒤에 센다.
@@ -1079,13 +1081,13 @@ export const adminSmtRoutes: FastifyPluginCallbackZod = (fastify, _opts, done) =
   fastify.get('/smt/files/:id', { schema: { params: IdParams } }, async (request, reply) => {
     const file = await prisma.spFile.findUnique({ where: { id: request.params.id } });
     if (file?.refType !== SMARTSMT_FILE_REF_TYPE) return reply.notFound('파일을 찾을 수 없습니다');
-    const downloaded = await downloadFromFileServer(file.pathToken);
+    const downloaded = await openFromFileServer(file.pathToken);
     if (downloaded === null) return reply.notFound('파일서버에서 파일을 찾을 수 없습니다');
     return reply
       .header('content-type', 'application/octet-stream')
       .header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.originFileName)}`)
       .header('cache-control', 'no-store')
-      .send(downloaded.buffer);
+      .send(downloaded.stream);
   });
 
   // 견적서 가져오기 — 주문 번호로 SmartSMT 에서 당겨 와 저장한다(파일 없음).

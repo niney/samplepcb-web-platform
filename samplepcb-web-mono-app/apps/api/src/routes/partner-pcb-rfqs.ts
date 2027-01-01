@@ -22,7 +22,7 @@ import {
 } from '../lib/pcb-rfq';
 import { buildPcbRfqRequestEmail, magicPcbReplyUrl, sendPcbMail } from '../lib/pcb-rfq-email';
 import { notifyPcbRfqReplied } from '../lib/pcb-rfq-notify';
-import { downloadFromFileServer } from '../lib/file-server';
+import { openFromFileServer } from '../lib/file-server';
 import { resolvePcbPortalCta } from '../lib/pcb-portal-cta';
 import { kstDateStr } from '../lib/kst';
 
@@ -127,7 +127,7 @@ export const partnerPcbRfqRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
         request.params.fileId,
       );
       if (file === null) return reply.notFound('파일을 찾을 수 없습니다');
-      const downloaded = await downloadFromFileServer(file.pathToken);
+      const downloaded = await openFromFileServer(file.pathToken);
       if (downloaded === null) return reply.notFound('파일을 찾을 수 없습니다');
       return reply
         .header(
@@ -135,7 +135,7 @@ export const partnerPcbRfqRoutes: FastifyPluginCallbackZod = (fastify, _opts, do
           `attachment; filename*=UTF-8''${encodeURIComponent(file.originFileName)}`,
         )
         .header('content-type', downloaded.contentType)
-        .send(downloaded.buffer);
+        .send(downloaded.stream);
     },
   );
 
