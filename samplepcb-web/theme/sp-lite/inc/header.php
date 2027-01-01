@@ -10,7 +10,7 @@ if (!defined('_GNUBOARD_')) exit; // 개별 페이지 접근 불가
 //   super '관리자'·'시스템 관리자' 밑줄 텍스트 링크. 건수 배지는 견적관리 화면(103:2659) 헤더의 파란 pill. 스타일은 css/default.css 헤더 블록.
 $sp_hd_ico = G5_THEME_URL.'/img/header';
 $sp_header_labels = array('PCB 설계' => '개발', 'PCB 주문' => 'PCB', '부품 주문' => '전자 부품', 'PCBA 주문' => 'PCBA');
-$sp_header_keys = array('개발' => 'develop', 'PCB' => 'pcb', '전자 부품' => 'parts', 'PCBA' => 'pcba', '회사소개' => 'company', '블로그' => 'blog');
+$sp_header_keys = array('개발' => 'develop', 'PCB' => 'pcb', '메탈마스크' => 'metalmask', '전자 부품' => 'parts', 'PCBA' => 'pcba', '회사소개' => 'company', '블로그' => 'blog');
 $sp_company_labels = array('about us' => 'About US', 'history' => 'History', 'location' => 'Location');
 $sp_header_path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 ?>

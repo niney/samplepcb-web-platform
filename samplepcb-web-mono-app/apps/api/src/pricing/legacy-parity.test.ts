@@ -62,6 +62,7 @@ describe('레거시 가격 API 패리티 (fixture 실측 대조)', () => {
 
     expect(`${String(r.buildTimeDays)}일`, `${c.id}: 제작일`).toBe(data.buildTimeWithUnit);
     expect(`${r.weightKg}kg`, `${c.id}: 무게`).toBe(data.weightWithUnit);
-    expect(r.eta, `${c.id}: eta`).toBe(data.eta);
+    // 메탈마스크 eta 는 레거시와 다르게 가기로 했다(당일 출고) — metal-mask-eta.test.ts 가 지킨다.
+    if (c.body.menu !== 'metalMask') expect(r.eta, `${c.id}: eta`).toBe(data.eta);
   });
 });

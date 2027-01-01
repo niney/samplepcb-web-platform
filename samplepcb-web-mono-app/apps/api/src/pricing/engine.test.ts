@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { calEta, calculateQuote } from './engine';
+import { metalMaskArrivalDate, metalMaskShipDate } from './metal-mask-eta';
 
 // ── 골든 값 ─────────────────────────────────────────────────────────────────
 // 기대값은 라이브 레거시 API(samplepcb_pricing_api.php) 실측(2026-07-03 캡처,
@@ -186,7 +187,9 @@ describe('calculateQuote — MetalMask 국내가 (레거시 실측 골든)', () 
     });
     expect(r.listPrice).toBe(220_000);
     expect(r.buildTimeDays).toBe(1);
-    expect(r.eta).toBe('2026.07.06');
+    // 레거시는 2026.07.06(나흘 뒤)이었다 — 당일 출고 기준으로 바꿨다(metal-mask-eta.ts).
+    expect(r.eta).toBe(metalMaskShipDate(NOW));
+    expect(r.arrival).toBe(metalMaskArrivalDate(NOW));
     expect(r.placeOfOrigin).toBe('국내');
   });
 

@@ -11,6 +11,7 @@
 import Fastify from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { metalMaskArrivalDate } from '../pricing/metal-mask-eta';
 import { pcbPricingRoutes } from './pcb-pricing';
 import fixture from '../pricing/__fixtures__/legacy-pricing-goldens.json';
 
@@ -62,7 +63,12 @@ describe('/api/pcb-pricing 레거시 응답 동형성 (fixture 실측 대조)', 
 
     const menu = c.body.menu ?? '';
     if (FULL_PARITY_MENUS.has(menu) || HARDCODED_MENUS.has(menu)) {
-      expect(json, `${c.id}: ${c.note}`).toEqual(c.publicData);
+      // 메탈마스크 도착예정일만 레거시와 다르다(당일 출고 + 다음 영업일 도착).
+      const expected =
+        menu === 'metalMask'
+          ? { ...c.publicData, data: { ...c.publicData?.data, eta: metalMaskArrivalDate(NOW) } }
+          : c.publicData;
+      expect(json, `${c.id}: ${c.note}`).toEqual(expected);
       return;
     }
     // 미지원 메뉴 — 가격 의미만 고정

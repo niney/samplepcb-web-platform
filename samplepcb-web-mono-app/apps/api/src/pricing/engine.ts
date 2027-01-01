@@ -5,6 +5,8 @@
 //
 // 레거시와 의도적으로 다른 점(단순화):
 // - 파트너 할인(setDiscountPartner): 그누보드 세션 의존 → 미이식 (추후 JWT 클레임 기반)
+// - 메탈마스크 eta: 레거시(주문 나흘 뒤)와 달리 당일 출고 기준(metal-mask-eta.ts, 2027-01-01 결정)
+import { metalMaskArrivalDate, metalMaskShipDate } from './metal-mask-eta';
 import pricingDataJson from './pricing-data.json';
 
 // ── 가격표(pricing-data.json) ───────────────────────────────────────────────
@@ -62,6 +64,8 @@ export interface QuoteResult {
   listPrice: number | null;
   buildTimeDays: number;
   eta: string; // 'YYYY.MM.DD' 또는 ''
+  /** 도착예정일 — eta 가 출고일인 메탈마스크에만 있다(거버 화면의 「도착예정일」 칸용). */
+  arrival?: string;
   weightKg: string; // 레거시 표기 그대로('' 가능)
   placeOfOrigin: string;
   priceVersion: string;
@@ -295,10 +299,14 @@ const calcMetalMask = (input: QuoteInput, pricing: PricingSource): QuoteResult =
   listPrice *= input.qty;
 
   const buildTimeDays = 1;
+  const now = input.now ?? new Date();
+  // 가격표의 고정 문구(eta)가 있으면 그것이 먼저다 — calEta 와 같은 규칙.
+  const fixedEta = pricing.data.eta ?? '';
   return {
     listPrice: listPrice > 0 ? listPrice : null,
     buildTimeDays,
-    eta: calEta(buildTimeDays, input.now ?? new Date(), pricing.data),
+    eta: fixedEta !== '' ? fixedEta : metalMaskShipDate(now),
+    ...(fixedEta === '' ? { arrival: metalMaskArrivalDate(now) } : {}),
     weightKg: '',
     placeOfOrigin: '국내',
     priceVersion: pricing.version,

@@ -33,6 +33,7 @@ import { createHash } from 'node:crypto';
 import { clientIp } from '../lib/client-ip';
 import { buildOptionSummary } from '../lib/option-summary';
 import { calculateQuote } from '../pricing/engine';
+import { displayEta } from '../pricing/metal-mask-eta';
 import { getFreshPricingData } from '../pricing/live-pricing';
 import { applyGerberPriceMode } from '../pricing/gerber-price-mode';
 import { getGerberPriceMode } from '../lib/sp-config';
@@ -147,6 +148,14 @@ function toClientSpec(specJson: unknown): PcbProjectPayloadType['spec'] {
 // 조립 — 두 매체가 같은 뷰모델(AdminEstimate)을 쓰도록 단일화(드리프트 방지). 금액은
 // 부가세 역산(가격 미확정 rfq 면 amounts=null), 발신처는 g5_shop_default 재사용(한정 예외 ⑦).
 // status 무제한 — 발송 가능 여부(rfq 차단 등)는 호출 라우트가 판단한다.
+// 주문한 건이면 그 주문 시각, 아니면 지금 — 메탈마스크 출고예정일의 기준(displayEta).
+async function etaBaseTime(ctId: number | null): Promise<Date> {
+  const link = ctId === null ? undefined : (await getCartOrderLinks([ctId])).get(ctId);
+  if (link?.ordered !== true) return new Date();
+  const orderedAt = (await getOrderHeadersLite([link.odId])).get(link.odId)?.orderedAt ?? null;
+  return orderedAt === null ? new Date() : new Date(`${orderedAt.replace(' ', 'T')}+09:00`);
+}
+
 async function assembleEstimateData(spec: SpOrderSpec): Promise<AdminEstimateType> {
   const [quote, members, profile, memberProfile] = await Promise.all([
     prisma.spQuote.findUnique({ where: { id: spec.quoteId } }),
@@ -184,7 +193,7 @@ async function assembleEstimateData(spec: SpOrderSpec): Promise<AdminEstimateTyp
     qty: spec.qty,
     optionSummary: buildOptionSummary(spec.specJson as PcbProjectPayloadType['spec'], spec.qty),
     spec: toClientSpec(spec.specJson),
-    eta: quote?.eta ?? null,
+    eta: displayEta({ ...spec, eta: quote?.eta ?? null }, await etaBaseTime(spec.ctId)),
     applicant: toApplicant(spec.mbId, spec.mbId !== null ? members.get(spec.mbId) : undefined),
     companyName: resolveCompanyName(spec.companyName, spec.mbId, memberProfile),
     amounts,
@@ -537,7 +546,7 @@ export const adminPcbProjectRoutes: FastifyPluginCallbackZod = (fastify, _opts, 
               ? null
               : {
                   autoPrice: quote.autoPrice,
-                  eta: quote.eta,
+                  eta: displayEta({ ...spec, eta: quote.eta }, await etaBaseTime(spec.ctId)),
                   priceVersion: quote.priceVersion,
                   expiresAt: quote.expiresAt.toISOString(),
                   createdAt: quote.createdAt.toISOString(),

@@ -251,8 +251,13 @@ input, textarea, select { font-family: inherit; font-size: inherit; }
 }
 
 .sp-gnb__item { position: relative; }
+/* 관리자·파트너 링크까지 서는 좁은 데스크톱(1024~1119)에서는 메뉴 사이를 좁혀 겹치지 않게 한다. */
+@media (min-width: 1024px) and (max-width: 1119px) {
+    .sp-header:has(.sp-util__link--extra) .sp-gnb__list { gap: 8px; }
+}
 .sp-gnb__item[data-menu="develop"] { min-width: 28px; }
 .sp-gnb__item[data-menu="pcb"] { min-width: 32px; }
+.sp-gnb__item[data-menu="metalmask"] { min-width: 70px; }
 .sp-gnb__item[data-menu="parts"] { min-width: 60px; }
 .sp-gnb__item[data-menu="pcba"], .sp-gnb__item[data-menu="blog"] { min-width: 42px; }
 .sp-gnb__item[data-menu="company"] { min-width: 70px; }

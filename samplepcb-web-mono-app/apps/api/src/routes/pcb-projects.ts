@@ -12,6 +12,7 @@ import {
 } from '@sp/api-contract';
 import type { PcbProjectPayloadType } from '@sp/api-contract';
 import { calculateQuote } from '../pricing/engine';
+import { displayEta } from '../pricing/metal-mask-eta';
 import { getFreshPricingData } from '../pricing/live-pricing';
 import { applyGerberPriceMode } from '../pricing/gerber-price-mode';
 import { clientIp } from '../lib/client-ip';
@@ -420,7 +421,11 @@ export const pcbProjectRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
               message: s.message,
               quoteStatus: s.quoteStatus,
               price: s.finalPrice ?? quote?.autoPrice ?? null,
-              eta: quote?.eta ?? null,
+              // 보관함(지난 견적)은 기록이라 저장값 그대로 둔다.
+              eta:
+                s.status === 'active'
+                  ? displayEta({ ...s, eta: quote?.eta ?? null })
+                  : (quote?.eta ?? null),
               cartState,
               createdAt: s.createdAt.toISOString(),
             };
@@ -524,7 +529,7 @@ export const pcbProjectRoutes: FastifyPluginCallbackZod = (fastify, _opts, done)
             qty: s.qty,
             quoteStatus: s.quoteStatus,
             price: s.finalPrice ?? quote?.autoPrice ?? null,
-            eta: quote?.eta ?? null,
+            eta: displayEta({ ...s, eta: quote?.eta ?? null }),
             optionSummary: buildOptionSummary(s.specJson as PcbProjectPayloadType['spec'], s.qty),
             thumbnailUrl: thumbId !== undefined ? signedThumbUrl(thumbId) : null,
           };

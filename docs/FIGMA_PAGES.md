@@ -13,6 +13,7 @@ Figma 「Samplepcb_Web」(oviaZUKfcQml2IvwPVICpU)을 sp-lite 테마로 옮긴 �
 | 회사소개 `/about` (2026-09-21 갱신) | 2122:6136 GNB > 회사소개, 본문 2337:36242~36586 | `spcb/pages/about.php`, `css/about.css`, `img/about/` | (이번 변경) |
 | 회사 연혁 `/history` (2026-09-21 갱신) | 2122:6658 GNB > 회사 연혁, 본문 2337:36933~37117 | `spcb/pages/history.php`, `css/history.css`, `js/history.js`, `img/history/` | (이번 변경) |
 | 회사 위치 `/location` | 2122:7157 GNB > 회사 위치 (지사 선택 시) — Contact Us 제외 | `spcb/pages/location.php`, `css/location.css`, `img/location/` | 0fd2c43b8 이전 |
+| 메탈마스크 `/metalmask` (2027-01-01) | 2914:172104 GNB > 메탈마스크 (1920×9395) | `spcb/pages/metalmask.php`, `css/metalmask.css`, `js/metalmask.js`, `img/metalmask/` | (이번 변경) |
 | 회원가입 약관동의 `/bbs/register.php` (2027-01-01, 개인/기업) | 2914:155274 일반고객_회원가입_약관동의 (파트너용 2914:155689 는 본문이 같고 헤더만 다름 — 안 만듦) | `theme/sp-lite/skin/member/basic/{register.skin,register_agree.inc}.php`·`style.css`(#mb_register)·`img/{register-hero.webp,chk-on.svg,chk-all-on.svg}`, `theme/sp-lite/skin/social/`, `extend/sp_register_agree.extend.php` | (이번 변경) |
 | 회원가입 정보 입력 `/bbs/register_form.php` (2027-01-01, 개인/기업) + 가입 완료(시안 없음) | 개인 2914:154763·155165(안내 표시 상태), 기업 2914:154882(1단계)·155022(2단계), 주소 펼침은 파트너 시안 2914:156000·156209 참고 | `theme/sp-lite/skin/member/basic/{register_join.skin.php,register_join.js,register_result.skin.php}`·`style.css`(.sp-join·.sp-done)·`img/{type-*,step-*,radio-*,ico-check-white}`, `extend/sp_register_join.extend.php`, mono-app `apps/api/src/{routes/member-signup.ts,lib/member-profile.ts}`, 관리자 회원 상세 `next/components/core/members/MemberDetailDrawer.vue` | (이번 변경) |
 | PCB 견적서 (sp-vue 관리자 A4, 2026-10-04) | 2428:36055 | mono-app `apps/web/src/components/admin/{EstimateSheet,EstimateModal}.vue`, `public/img/{logo.svg,stamp.png}`, `i18n/locales/{ko,en}.ts` | (이번 변경) |
@@ -23,6 +24,19 @@ Figma 「Samplepcb_Web」(oviaZUKfcQml2IvwPVICpU)을 sp-lite 테마로 옮긴 �
 | 개발의뢰 랜딩 `/develop` + 개발의뢰 공용 헤더·푸터 (2026-10-21, 10-29 히어로 교체, 10-30 히어로 영상, 11-02 캔버스) | **다른 파일** 「개발 의뢰」(U7VKC9FSkojpDXqZ5qnJQN) 37:6768 = Design done 70:1296(10-29 기준 히어로 145:22298~22308 만 다름) | mono-app `apps/develop/src/pages/Home.vue`, `layouts/DevelopLayout.vue`, `components/layout/{HeaderLogo,SiteFooter}.vue`, `components/home/HeroCanvas.vue`(팩 생성 `ops/scripts/hero-frames.mjs`), `assets/{home,brand,footer}/`, 위저드 `?menu=` 미리 고르기(`useRequestForm.preselectMenu`) | (이번 변경) |
 
 옛 홈(2122:5280, 커밋 5d7340df3)은 피그마에서 노드가 삭제됐고 새 「웹 메인」이 히어로부터 푸터 앞까지 전면 교체라, 옛 섹션(서비스 탭·왜 우리를 선택·특징 카드·세 가지 방법·FAQ 아코디언)과 자산·스킨(`skin/latest/home-fig`)은 제거했다.
+
+## 메탈마스크 `/metalmask` — 구조와 시안과 다르게 둔 것(2027-01-01)
+- **메뉴** — `g5_menu` 에 「메탈마스크」(`/metalmask`)를 PCB 와 전자 부품 사이에 넣었다(DB 값이라 서버마다 따로 넣는다). 시안의 이름은 METAL MASK 지만 다른 메뉴처럼 한글로(사용자 승인). 시안 머리글의 「고객센터」·「생산규격」은 이번에 넣지 않았다.
+- **부가세 포함**(사용자 결정) — 시안의 「부가세 별도」 세 곳을 바꿨다. 가격은 자동견적(`apps/api/src/pricing/engine.ts` 의 calcMetalMask)과 모두 같다. 어느 쪽이든 바꾸면 같이 바꾼다. `gerber_price_mode` 를 `supply` 로 켜면 견적이 10% 비싸져 이 페이지와 어긋난다(docs/GERBER_PRICE_MODE.md).
+- **당일 발송**(사용자 결정) — 견적의 출고예정일도 같은 기준으로 바꿨다: 영업일 오후 1시 이전이면 그날, 아니면 다음 영업일(`pricing/metal-mask-eta.ts`, docs/pricing-engine-parity.md). 그래서 안내에 「주말·공휴일 주문은 다음 영업일에 발송합니다」 한 줄을 더했다.
+- **주문하기** = 상단 PCB 메뉴와 같은 주소(사용자 결정, `g5_menu` 에서 읽는다). 「파일 확인하기」·「PCB 주문하기」도 같다. 견적·제작 문의와 조립 문의는 1:1 문의 글쓰기(회원 전용이라 비회원은 로그인 뒤 돌아온다)이고, 1:1 문의 분류에 「견적·제작」을 더했다(`g5_qa_config.qa_category`, 서버마다 따로).
+- **영상** — 시안에는 정지 그림만 있다. 누르면 「영상 준비 중입니다」가 뜬다. 원본을 받으면 `metalmask.php` 의 단추를 영상으로 바꾸고 오른쪽 아홉 단계를 그 시각으로 이동하는 단추로 만든다.
+- **FAQ** — 첫 답만 시안에 있고 나머지 세 답은 새로 썼다(사용자 승인). 「숄더 크림」은 「솔더크림」으로 고쳤다.
+- **움직임 셋** — 히어로 비교선(12초)·레이어(7.67초)는 css, 인쇄 과정은 연속 그림 네 장(5×4칸에 18장)을 js 가 넘긴다. 저마다 멈춤 단추가 있고, 화면 밖이면 서고, 「동작 줄이기」를 켠 사람에게는 시안의 멈춘 모양만 보인다. 연속 그림(장당 300KB 안팎)은 가까이 내려왔을 때 받고 휴대폰은 작은 것을 쓴다.
+- **그림** — 히어로 두 장은 시안이 채도 값(−44·−53)을 얹은 것이라 원본에 `saturate(.56)`·`(.47)` 을 먹여 저장했다. 레이어 svg 는 내보낸 파일에 페이지 배경이 섞여 나와 층의 선만 남겼다.
+- 1319px 이하는 시안이 없어 다른 페이지처럼 접었다(1099px 부터 히어로 그림이 글 아래로, 프레임 표는 가로로 밀어 본다). 메뉴가 하나 늘어 관리자·파트너 링크가 함께 서는 1024~1119px 에서만 메뉴 사이를 좁혔다(`css/default.css`).
+- 검증: 1920 에서 시안과 나란히 놓고 대조(구역 위치 차이 4px, 안내 한 줄을 더한 곳부터 19px), 1920/1440/1280/1200/1100/1024/768/390px 가로 넘침 0·그림 누락 0·pageerror 0, 멈춤 단추·단계 고르기·FAQ·영상 안내·「제작 사양 보기」 이동 확인.
+- 미결: 영상 원본, 거버 견적 화면의 「도착예정일」(가격 주소 기본값이 레거시라 아직 나흘 뒤), 주문하기에서 메탈마스크 탭 바로 열기(거버 앱은 `?mtype=metalmask` 를 받는다).
 
 ## 회원가입 약관동의 `/bbs/register.php` — 시안과 다르게 둔 것(2027-01-01)
 시안의 약관 두 칸은 다른 기관의 임시 문구("사회보장급여…", "민감정보")라 이 화면만은 원칙(피그마 그대로)을 따르지 않고 내용을 바로잡았다(사용자 결정). 크기·위치는 1920 에서 시안과 같고(카드 320/112/1280×892, 사진 496×852, 모두 동의 y262, 약관 칸 201px), 아래 항목 때문에 「다음」만 y837 → 1060.

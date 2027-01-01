@@ -33,7 +33,8 @@ const toPublicData = (r: QuoteResult): Record<string, string> => ({
   listPriceWithRate: `${(r.listPrice ?? 0).toLocaleString('en-US')}원`,
   weightWithUnit: `${r.weightKg}kg`,
   buildTimeWithUnit: `${String(r.buildTimeDays)}일`,
-  eta: r.eta,
+  // 이 칸의 화면 이름은 「도착예정일」이다. 메탈마스크의 eta 는 출고일이라 도착일을 따로 쓴다.
+  eta: r.arrival ?? r.eta,
   placeOfOrigin: r.placeOfOrigin,
 });
 
