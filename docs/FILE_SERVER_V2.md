@@ -1,6 +1,6 @@
 # 파일 서버 API v2 명세
 
-> 상태: **구현·시험 끝, 배포 전** (2027-01-01) · 이 문서가 정본이다.
+> 상태: **운영 적용됨** (2027-01-01 — 새 파일은 모두 v2, 새 사이트의 기존 파일도 v2 로 옮김, v1 원본은 아직 남아 있음) · 이 문서가 정본이다.
 > 구현하는 곳은 두 군데다 — 파일 서버 `niney-file`(§2~§7), 새 사이트 `samplepcb-web-platform`(§8~§10).
 
 ## 1. 왜, 무엇을
@@ -225,11 +225,13 @@ act      read · fid 3f9c2b7e-8a41-4d06-9e5b-2c71d0a4f836 · kid example-2701
 
 ## 9. 배포와 되돌리기
 
+2027-01-01 에 5번까지 마쳤다. 키는 운영 `samplepcb-2701`, 개발 `samplepcb-dev-2701`.
+
 | | 하는 일 | 되돌리기 |
 |---|---|---|
-| 1 | 키 만들기 — 2027-01-01 완료(운영 `samplepcb-2701`, 개발 `samplepcb-dev-2701`) | 공개 키를 지워 배포 |
+| 1 | 키 만들기 | 공개 키를 지워 배포 |
 | 2 | 파일 서버 배포: `niney-file` 에서 `npm run deploy`(samplepcb 비밀번호 필요) | `npm run deploy -- --rollback` |
-| 3 | sp-node 배포. `FILE_UPLOAD_API` 가 없어 지금과 똑같이 v1 로 올린다 | 코드 되돌리기 |
+| 3 | sp-node 배포. `FILE_UPLOAD_API` 가 없으면 예전처럼 v1 로 올린다 | 코드 되돌리기 |
 | 4 | 운영 `.env` 에 `FILE_UPLOAD_API=v2:member` → 확인 → `v2` | `v1` 로 바꾸고 재시작 |
 | 5 | 기존 파일 이전(§10) | `--rollback` |
 | 6 | 화면 확인 뒤 v1 원본 지우기 | **되돌릴 수 없음** |
@@ -241,7 +243,7 @@ act      read · fid 3f9c2b7e-8a41-4d06-9e5b-2c71d0a4f836 · kid example-2701
 
 ### 새 사이트의 기존 파일
 
-운영 `sp_file` 은 3,480행이고 모두 새 사이트에서 올린 것이다(2027-01-01). 회원 서류는 0건이다. 도구는 `apps/api/src/scripts/file-v2-migrate.ts`.
+운영 `sp_file` 은 3,480행(파일 3,479개, 약 790MB)이고 모두 새 사이트에서 올린 것이었다. 2027-01-01 15:20 에 74초 걸려 모두 옮겼고, v1 원본과 내용을 전부 대조해 같았다. 회원 서류는 0건이었다. 도구는 `apps/api/src/scripts/file-v2-migrate.ts`.
 
 ```bash
 node --env-file=.env --import tsx src/scripts/file-v2-migrate.ts               # 무엇을 옮길지 보기만 한다
@@ -264,5 +266,7 @@ node --env-file=.env --import tsx src/scripts/file-v2-migrate.ts               #
 
 ## 11. 남은 것
 
+- **v1 원본 지우기**(`--delete-v1`). 지우기 전까지 옮긴 파일은 예전 주소로도 열린다. 되돌릴 수 없으므로 화면을 확인한 뒤 한다.
+- 파일 서버의 `data-private` 를 백업 대상에 넣기.
 - 로컬 e2e 는 파일을 v1 주소로 직접 지우는 곳이 있다(`e2e/specs/*smt*` 등). 로컬의 `FILE_UPLOAD_API` 를 `v2` 로 바꾸기 전에 그 정리 코드를 고친다.
 - 개발 PC 는 `samplepcb-dev` 키로 운영 파일 서버의 v2 를 쓸 수 있다. 운영 파일은 보이지 않는다.
