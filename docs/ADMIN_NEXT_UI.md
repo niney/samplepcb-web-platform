@@ -168,7 +168,7 @@ node scripts/next-ui-audit.mjs     # 점검만(1초)
 - **옛 화면 결함(발견만, 옛 화면 미수정)**: `AdminPartnerParts.vue` 의 대행 업로드 협력사 목록이 `pageSize=200` 으로 요청해 서버 상한(100)에 400 으로 거절된다 → 목록이 늘 비어 있다. 새 화면은 100.
 - **키트 보강**: `ui/switch`(켜기/끄기), `SearchInput` 에 `class`(폭 — `cn` 병합), `ui/native-select` emits 를 이름 붙은 튜플로(업스트림 선언은 핸들러 타입이 `() => any` 라 `@update:model-value` 가 타입 오류).
 
-### 게시판 관리 (2027-01-02, `/app/admin/boards`)
+### 게시판 관리 (2027-01-02, `/app/admin/boards` · 12:54 운영 배포)
 
 그누보드 게시판의 설정을 고치고, 쓰지 않는 게시판과 기본 화면을 고객에게 막는다. 리뉴얼 뒤에 지은 화면이라 「이전 화면」이 없다.
 
