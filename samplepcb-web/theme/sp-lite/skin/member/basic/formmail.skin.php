@@ -1,103 +1,54 @@
 <?php
 if (!defined('_GNUBOARD_')) exit; // 개별 페이지 접근 불가
-
-// add_stylesheet('css 구문', 출력순서); 숫자가 작을 수록 먼저 출력됨
-add_stylesheet('<link rel="stylesheet" href="'.$member_skin_url.'/style.css">', 0);
+// 회원에게 메일 보내기(작은 창). 칸과 첨부 상자는 고객센터 글쓰기와 같은 모양을 쓴다. 보내는 일 · 횟수 제한은 코어(formmail_send.php)가 한다.
+// 본문 형식(TEXT · HTML)은 고르지 않고 글로만 보낸다(사용자 결정 2027-01-02).
+include_once(G5_THEME_PATH.'/skin/board/customer/lib.php'); // sp_cs_icon
+add_stylesheet('<link rel="stylesheet" href="'.G5_THEME_URL.'/skin/board/customer/style.css?ver='.G5_CSS_VER.'">', 0);
+add_stylesheet('<link rel="stylesheet" href="'.$member_skin_url.'/style.css?ver='.G5_CSS_VER.'">', 1);
 ?>
-
-<!-- 폼메일 시작 { -->
-<div id="formmail" class="new_win">
-    <h1 id="win_title"><?php echo $name ?>님께 메일보내기</h1>
-
-    <form name="fformmail" action="./formmail_send.php" onsubmit="return fformmail_submit(this);" method="post" enctype="multipart/form-data" style="margin:0px;">
-    <input type="hidden" name="to" value="<?php echo $email ?>">
-    <input type="hidden" name="attach" value="2">
-    <?php if ($is_member) { // 회원이면  ?>
-    <input type="hidden" name="fnick" value="<?php echo get_text($member['mb_nick']) ?>">
-    <input type="hidden" name="fmail" value="<?php echo $member['mb_email'] ?>">
-    <?php }  ?>
-
-    <div class="form_01 new_win_con">
-        <h2 class="sound_only">메일쓰기</h2>
-        <ul>
-            <?php if (!$is_member) {  ?>
-            <li>
-                <label for="fnick" class="sound_only">이름<strong>필수</strong></label>
-                <input type="text" name="fnick" id="fnick" required class="frm_input full_input required" placeholder="이름">
-            </li>
-            <li>
-                <label for="fmail" class="sound_only">E-mail<strong>필수</strong></label>
-                <input type="text" name="fmail"  id="fmail" required class="frm_input full_input required" placeholder="E-mail">
-            </li>
-            <?php }  ?>
-            <li>
-                <label for="subject" class="sound_only">제목<strong>필수</strong></label>
-                <input type="text" name="subject" id="subject" required class="frm_input full_input required"  placeholder="제목">
-            </li>
-            <li class="chk_box">
-                <span class="sound_only">형식</span>
-                <input type="radio" name="type" value="0" id="type_text" checked>
-                <label for="type_text"><span></span>TEXT</label>
-                
-                <input type="radio" name="type" value="1" id="type_html">
-                <label for="type_html"><span></span>HTML</label>
-                
-                <input type="radio" name="type" value="2" id="type_both">
-                <label for="type_both"><span></span>TEXT+HTML</label>
-            </li>
-            <li>
-                <label for="content" class="sound_only">내용<strong>필수</strong></label>
-                <textarea name="content" id="content" required class="required"></textarea>
-            </li>
-            <li class="formmail_flie">
-                <div class="file_wr">
-                    <label for="file1" class="lb_icon"><i class="fa fa-download" aria-hidden="true"></i><span class="sound_only"> 첨부 파일 1</span></label>
-                    <input type="file" name="file1"  id="file1"  class="frm_file full_input">
-               </div>
-               <div class="frm_info">첨부 파일은 누락될 수 있으므로 메일을 보낸 후 파일이 첨부 되었는지 반드시 확인해 주시기 바랍니다.</div>   
-            </li>
-            <li class="formmail_flie">
-                <div class="file_wr">
-                    <label for="file2" class="lb_icon"><i class="fa fa-download" aria-hidden="true"></i><span class="sound_only"> 첨부 파일 2</span></label>
-                    <input type="file" name="file2" id="file2" class="frm_file full_input">
-                </div>
-            </li>
-            <li>
-                <span class="sound_only">자동등록방지</span>
-                <?php echo captcha_html(); ?>
-            </li>
-        </ul>
-        <div class="win_btn">
-        	<button type="submit" id="btn_submit" class="btn_b02 reply_btn">메일발송</button>
-            <button type="button" onclick="window.close();" class="btn_close">창닫기</button>
+<div class="sp-win sp-cs sp-win--mail">
+    <h1><?php echo $name; ?>님에게 메일 보내기</h1>
+    <p class="sp-win__lead"><?php echo $is_member ? '받는 분에게 내 닉네임과 이메일 주소('.get_text($member['mb_email']).')가 함께 전달됩니다.' : '답장을 받을 이메일 주소를 적어 주세요.'; ?></p>
+    <form name="fformmail" action="./formmail_send.php" onsubmit="return fformmail_submit(this);" method="post" enctype="multipart/form-data">
+        <input type="hidden" name="to" value="<?php echo $email ?>">
+        <input type="hidden" name="attach" value="2">
+        <input type="hidden" name="type" value="0">
+        <?php if ($is_member) { ?>
+        <input type="hidden" name="fnick" value="<?php echo get_text($member['mb_nick']) ?>">
+        <input type="hidden" name="fmail" value="<?php echo $member['mb_email'] ?>">
+        <?php } else { ?>
+        <label class="sp-cs-field"><span>이름</span><input type="text" name="fnick" required></label>
+        <label class="sp-cs-field"><span>이메일</span><input type="email" name="fmail" required></label>
+        <?php } ?>
+        <label class="sp-cs-field"><span>제목</span><input type="text" name="subject" required maxlength="255" placeholder="제목을 입력하세요."></label>
+        <label class="sp-cs-field"><span>내용</span><textarea name="content" required placeholder="내용을 입력하세요."></textarea></label>
+        <div class="sp-cs-field sp-cs-upload" data-max="10485760" data-limit="10MB">
+            <span id="sp-mail-file">첨부 파일 <small>선택</small></span>
+            <label class="sp-cs-drop">
+                <input type="file" multiple aria-labelledby="sp-mail-file sp-mail-file-hint">
+                <?php echo sp_cs_icon('upload'); ?>
+                <b><span>파일을 끌어다 놓거나 </span><em>눌러서 고르세요</em></b>
+                <small id="sp-mail-file-hint">2개까지 · 하나에 10MB 이하</small>
+            </label>
+            <p class="sp-cs-upload__msg" role="alert"></p>
+            <ul>
+                <?php for ($i = 1; $i <= 2; $i++) { ?>
+                <li hidden><?php echo sp_cs_icon('file'); ?><span></span><small></small><button type="button" aria-label="첨부 지우기"><?php echo sp_cs_icon('close'); ?></button><input type="file" name="file<?php echo $i; ?>" hidden></li>
+                <?php } ?>
+            </ul>
         </div>
-    </div>
-
-
+        <?php echo captcha_html(); ?>
+        <p class="sp-win__buttons"><button type="button" onclick="window.close();">닫기</button><button type="submit" class="is-main" id="btn_submit">메일 보내기</button></p>
     </form>
 </div>
-
+<script src="<?php echo G5_THEME_URL; ?>/js/file-slots.js?ver=<?php echo G5_JS_VER; ?>"></script>
 <script>
-with (document.fformmail) {
-    if (typeof fname != "undefined")
-        fname.focus();
-    else if (typeof subject != "undefined")
-        subject.focus();
-}
-
+spFileSlots(document.querySelector('.sp-cs-upload'));
+document.fformmail.subject.focus();
 function fformmail_submit(f)
 {
-    <?php echo chk_captcha_js();  ?>
-
-    if (f.file1.value || f.file2.value) {
-        // 4.00.11
-        if (!confirm("첨부파일의 용량이 큰경우 전송시간이 오래 걸립니다.\n\n메일보내기가 완료되기 전에 창을 닫거나 새로고침 하지 마십시오."))
-            return false;
-    }
-
+    <?php echo chk_captcha_js(); ?>
     document.getElementById('btn_submit').disabled = true;
-
     return true;
 }
 </script>
-<!-- } 폼메일 끝 -->

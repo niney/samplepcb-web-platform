@@ -630,3 +630,24 @@ body:has(.sp-home) .sp-footer { margin-top: 0; } /* 홈은 게시판 섹션에 �
     .sp-dlg { padding: 20px 18px 16px; }
     .sp-dlg-btns button { flex: 1; }
 }
+
+/* 자동등록방지(코어 captcha_html 이 낸다) — 비밀번호 화면 · 회원 메일 · 쪽지 쓰기 */
+:is(.sp-pw, .sp-win, .sp-acc-field--captcha) #captcha { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin: 0 0 18px; padding: 0; border: 0; }
+:is(.sp-pw, .sp-win, .sp-acc-field--captcha) #captcha.invisible_recaptcha { display: none; }
+:is(.sp-pw, .sp-win, .sp-acc-field--captcha) #captcha legend { float: left; width: 100%; margin: 0; padding: 0; font-size: 14px; font-weight: 600; line-height: 20px; color: inherit; }
+:is(.sp-pw, .sp-win, .sp-acc-field--captcha) #captcha #captcha_img { box-sizing: border-box; width: 132px; height: 48px; border: 1px solid #d5dae1; border-radius: 10px; background: #fff; object-fit: contain; }
+:is(.sp-pw, .sp-win, .sp-acc-field--captcha) #captcha input[type=text] { flex: 1 1 calc(100% - 140px); width: auto; min-width: 0; float: none; box-sizing: border-box; height: 48px; margin: 0; padding: 0 16px; border: 1px solid #d5dae1; border-radius: 10px; background: #fff; font-size: 16px; color: #141e34; }
+:is(.sp-pw, .sp-win, .sp-acc-field--captcha) #captcha button { box-sizing: border-box; flex: none; display: flex; align-items: center; justify-content: center; width: auto; height: 32px; margin: 0; padding: 0 12px; border: 1px solid #d5dae1; border-radius: 8px; background: #fff; font-size: 13px; line-height: 1; text-indent: 0; color: #475262; cursor: pointer; }
+:is(.sp-pw, .sp-win, .sp-acc-field--captcha) #captcha button:hover { background: #f5f7fa; }
+:is(.sp-pw, .sp-win, .sp-acc-field--captcha) #captcha button span { display: none; }
+:is(.sp-pw, .sp-win, .sp-acc-field--captcha) #captcha #captcha_info { flex: 1 1 100%; order: 9; margin: 0; padding: 0; font-size: 13px; line-height: 18px; color: #7b8593; }
+
+/* 회원 이름 메뉴(코어 get_sideview) — 누르면 작은 카드로 편다. 여닫는 일은 코어 js/common.js, 무엇을 보일지는 extend/sp_member_menu.extend.php */
+.sv_wrap { position: relative; display: inline-block; }
+.sv_wrap .profile_img { display: none; }
+.sv_wrap .sv { display: none; }
+.sv_wrap .sv.sv_on { position: absolute; top: calc(100% + 6px); left: 0; z-index: 1000; display: block; min-width: 148px; padding: 6px; border: 1px solid #e6e9ee; border-radius: 12px; background: #fff; box-shadow: 0 10px 28px rgba(10, 21, 30, .14); }
+.sv_wrap .sv a { display: block; padding: 0 12px; border-radius: 8px; font-size: 14px; font-weight: 500; line-height: 36px; color: #141e34; white-space: nowrap; text-decoration: none; }
+.sv_wrap .sv a:is(:hover, :focus-visible) { background: #f0f4fa; color: #1e64fd; }
+.sv_wrap .sv_member { text-decoration: underline; text-decoration-color: #c3ccd9; text-underline-offset: 3px; }
+.sv_wrap .sv_member:hover { color: #1e64fd; }

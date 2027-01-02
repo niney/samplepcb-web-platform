@@ -122,7 +122,7 @@ export const SITE_SCREENS: Record<SiteScreenKeyType, SiteScreenInfo> = {
   'company-page': { group: '게시판', name: '빈 회사소개', path: '/bbs/content.php?co_id=company', note: '그누보드가 만들어 둔 빈 안내 화면입니다. 실제 회사소개(/about)와는 다릅니다.' },
   memo: { group: '회원', name: '쪽지', path: '/bbs/memo.php', note: '회원끼리 쪽지를 주고받습니다.' },
   scrap: { group: '회원', name: '스크랩', path: '/bbs/scrap.php', note: '회원이 담아 둔 게시글 목록입니다.' },
-  'member-mail': { group: '회원', name: '자기소개 · 회원에게 메일', path: '/bbs/profile.php?mb_id=admin', note: '다른 회원의 자기소개를 보거나 메일을 보내는 창입니다.' },
+  'member-mail': { group: '회원', name: '자기소개 · 회원에게 메일', path: '/bbs/profile.php?mb_id=admin', note: '쪽지에서 이름을 누르면 나오는 창입니다. 정보공개를 켠 회원끼리만 보입니다.' },
   'shop-home': { group: '쇼핑몰', name: '쇼핑몰 첫 화면', path: '/shop/', note: '끄면 안내 화면 대신 사이트 첫 화면으로 보냅니다.' },
   'shop-list': { group: '쇼핑몰', name: '상품 목록', path: '/shop/list.php?ca_id=10', note: '분류별 · 유형별 상품 목록입니다. 끄면 장바구니의 「쇼핑 계속하기」는 첫 화면으로 갑니다.' },
   'shop-search': { group: '쇼핑몰', name: '상품 검색', path: '/shop/search.php', note: '상품을 이름과 가격으로 찾습니다.' },

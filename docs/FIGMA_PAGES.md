@@ -52,6 +52,7 @@ Figma 「Samplepcb_Web」(oviaZUKfcQml2IvwPVICpU)을 sp-lite 테마로 옮긴 �
 
 - **비밀번호를 묻는 화면** — 비밀번호 찾기(`/bbs/password_lost.php`) · 메일을 보낸 뒤 안내 · 새 비밀번호 만들기 · 정보수정과 탈퇴 전 확인 · 비밀글 확인. 모두 같은 카드이고 모양은 `skin/member/basic/style.css` 의 `.sp-pw` 하나다. 탈퇴만 빨간색.
 - **비밀번호 찾기의 안내** — 코어는 메일을 보낸 뒤 창을 닫아(팝업 시절의 방식) 빈 화면이 남고, 지난 링크는 「Error」 글자만 나왔다. `extend/sp_password_lost.extend.php` 가 두 경우를 안내 화면으로 바꾼다. 회원이 있는지 드러내지 않도록 문구는 코어의 것을 쓴다.
+- **회원 이름 메뉴 · 자기소개 · 회원에게 메일** — 쪽지에서 이름을 누르면 나오는 메뉴와 작은 창 둘. 정보공개를 켠 회원끼리만 메뉴가 나오고(`extend/sp_member_menu.extend.php`), 꺼 둔 화면의 항목은 빠진다. 자기소개에서는 포인트 · 회원등급 · 최종접속일을 뺐고, 메일은 글로만 보낸다(사용자 결정). 고객센터의 작성자 이름에는 붙이지 않는다 — 이름을 가려 두었다. 첨부 상자의 동작은 `js/file-slots.js` 를 고객센터 글쓰기와 같이 쓴다. 메일 첨부는 로컬(Windows)에서 빠진다 — 코어 `attach_file` 이 임시 경로를 옮기지 못한다.
 - **없는 주소** — 전에는 틀린 주소도 첫 화면(200)이 나왔다. `extend/sp_site_screens.extend.php` 가 404 로 답하고 안내(`inc/not_found.php`)를 보여 준다. 「사용 안 함」 화면도 같은 안내를 쓴다(docs/ADMIN_NEXT_UI.md 「게시판 관리」).
 
 ## PCBA `/pcba` — 구조와 시안과 다르게 둔 것(2027-01-01)

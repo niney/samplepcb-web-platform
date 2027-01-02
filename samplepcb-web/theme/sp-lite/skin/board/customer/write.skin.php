@@ -93,6 +93,7 @@ else list($sp_head, $sp_save) = isset($sp_heads[$bo_table]) ? $sp_heads[$bo_tabl
         <p class="sp-cs-write__buttons"><a class="sp-cs-btn sp-cs-btn--gray" href="<?php echo $sp_back; ?>" data-cs-leave>취소</a><button type="submit" class="sp-cs-btn sp-cs-btn--blue"><?php echo $sp_save; ?></button></p>
     </form>
 </div>
+<script src="<?php echo G5_THEME_URL; ?>/js/file-slots.js?ver=<?php echo G5_JS_VER; ?>"></script>
 <script>
 <?php echo sp_cs_draft_js(); ?>
 (function () {
@@ -103,55 +104,7 @@ else list($sp_head, $sp_save) = isset($sp_heads[$bo_table]) ? $sp_heads[$bo_tabl
             if ((form.wr_subject.value !== subject || form.wr_content.value !== content) && !confirm('쓰던 내용을 지우고 나갈까요?')) event.preventDefault();
         });
     });
-    if (!box) return;
-    var slots = Array.prototype.slice.call(box.querySelectorAll('li')), message = box.querySelector('.sp-cs-upload__msg'), drop = box.querySelector('.sp-cs-drop'), picker = drop.querySelector('input'), max = Number(box.dataset.max), depth = 0;
-    if (draft && draft.files) message.textContent = '첨부 파일은 다시 골라 주세요.';
-    function size(bytes) { return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(bytes / 1024)) + 'KB'; }
-    function add(files) {
-        var large = [], left = [];
-        Array.prototype.forEach.call(files, function (file) {
-            if (max && file.size > max) { large.push(file.name); return; }
-            var slot = slots.filter(function (item) { return item.hidden; })[0];
-            if (!slot) { left.push(file.name); return; }
-            var data = new DataTransfer();
-            data.items.add(file);
-            slot.querySelector('[name="bf_file[]"]').files = data.files;
-            slot.querySelector('span').textContent = file.name;
-            slot.querySelector('small').textContent = size(file.size);
-            slot.hidden = false;
-        });
-        message.textContent = [
-            large.length ? '하나에 ' + box.dataset.limit + '까지 올릴 수 있습니다: ' + large.join(', ') : '',
-            left.length ? slots.length + '개까지 올릴 수 있어 넣지 못했습니다: ' + left.join(', ') : ''
-        ].filter(Boolean).join(' / ');
-        full();
-    }
-    function full() {
-        picker.disabled = slots.every(function (item) { return !item.hidden; });
-        drop.hidden = picker.disabled;
-    }
-    picker.addEventListener('change', function () { add(picker.files); picker.value = ''; });
-    slots.forEach(function (slot) {
-        slot.querySelector('button').addEventListener('click', function () {
-            var remove = slot.querySelector('[type=checkbox]');
-            if (remove) remove.checked = true; // 이미 올린 파일은 저장할 때 지워진다
-            slot.querySelector('[name="bf_file[]"]').value = '';
-            slot.hidden = true;
-            message.textContent = '';
-            full();
-            picker.focus();
-        });
-    });
-    ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(function (type) {
-        box.addEventListener(type, function (event) {
-            event.preventDefault();
-            if (type === 'dragenter') depth++;
-            if (type === 'dragleave') depth--;
-            if (type === 'drop') { depth = 0; add(event.dataTransfer.files); }
-            drop.classList.toggle('is-over', depth > 0);
-        });
-    });
-    full();
+    if (box) spFileSlots(box, draft && draft.files);
 })();
 function sp_cs_submit(f) {
     <?php echo $editor_js; ?>

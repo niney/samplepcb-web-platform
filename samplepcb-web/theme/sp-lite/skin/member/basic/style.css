@@ -959,14 +959,28 @@ body:has(.sp-pw--page) .sp-footer { margin-top: 0; }
 .sp-pw .pw_links { display: flex; justify-content: center; gap: 24px; margin-top: 22px; }
 .sp-pw .pw_links a { font-size: 15px; color: #141e34; text-decoration: underline; text-underline-offset: 4px; }
 .sp-pw :is(a, button):focus-visible { outline: 2px solid var(--pw-blue); outline-offset: 2px; }
-/* 자동등록방지(코어 captcha_html 이 낸다) */
-.sp-pw #captcha { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin: 0 0 18px; padding: 0; border: 0; }
-.sp-pw #captcha.invisible_recaptcha { display: none; }
-.sp-pw #captcha legend { float: left; width: 100%; margin: 0; padding: 0; font-size: 14px; font-weight: 600; line-height: 20px; color: inherit; }
-.sp-pw #captcha #captcha_img { box-sizing: border-box; width: 132px; height: 48px; border: 1px solid #d5dae1; border-radius: 10px; background: #fff; object-fit: contain; }
-.sp-pw #captcha input[type=text] { flex: 1 1 calc(100% - 140px); width: auto; min-width: 0; float: none; }
-.sp-pw #captcha button { box-sizing: border-box; flex: none; display: flex; align-items: center; justify-content: center; width: auto; height: 32px; margin: 0; padding: 0 12px; border: 1px solid #d5dae1; border-radius: 8px; background: #fff; font-size: 13px; line-height: 1; text-indent: 0; color: #475262; cursor: pointer; }
-.sp-pw #captcha button:hover { background: #f5f7fa; }
-.sp-pw #captcha button span { display: none; }
-.sp-pw #captcha #captcha_info { flex: 1 1 100%; order: 9; margin: 0; padding: 0; font-size: 13px; line-height: 18px; color: #7b8593; }
 @media (max-width: 480px) { .sp-pw--page { min-height: 0; padding: 32px 16px 48px; } .sp-pw .pw_card { padding: 36px 20px 28px; } }
+
+/* 작은 창 — 자기소개(profile) · 회원에게 메일 보내기(formmail). 시안 없음, 칸과 첨부 상자는 고객센터 글쓰기(skin/board/customer/style.css)의 것을 쓴다 */
+.sp-win { box-sizing: border-box; max-width: 640px; min-height: 0; margin: 0 auto; padding: 28px 28px 32px; color: #141e34; }
+.sp-win h1 { margin: 0; font-size: 22px; font-weight: 600; line-height: 30px; overflow-wrap: anywhere; }
+.sp-win header { display: flex; align-items: center; gap: 16px; }
+.sp-win header img { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; }
+.sp-win header p { margin: 2px 0 0; font-size: 14px; line-height: 20px; color: #7b8593; }
+.sp-win section { min-height: 120px; margin: 24px 0 0; padding: 18px 20px; border-radius: 12px; background: #f6f8fb; font-size: 15px; line-height: 1.8; overflow-wrap: anywhere; }
+.sp-win .sp-win__none { margin: 0; color: #7b8593; }
+.sp-win .sp-win__link { display: flex; gap: 12px; margin: 16px 0 0; font-size: 15px; line-height: 24px; overflow-wrap: anywhere; }
+.sp-win .sp-win__link b { flex: none; font-weight: 600; }
+.sp-win .sp-win__link a { color: #1e64fd; text-decoration: underline; text-underline-offset: 3px; }
+.sp-win .sp-win__lead { margin: 6px 0 0; font-size: 14px; line-height: 21px; color: #666; word-break: keep-all; overflow-wrap: anywhere; }
+.sp-win form { display: grid; gap: 20px; margin: 22px 0 0; }
+.sp-win .sp-cs-field > textarea { min-height: 180px; }
+.sp-win #captcha { margin: 0; }
+.sp-win .sp-win__buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: 24px 0 0; }
+.sp-win form .sp-win__buttons { margin-top: 4px; }
+.sp-win .sp-win__buttons > * { display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 96px; height: 46px; margin: 0; padding: 0 20px; border: 1px solid #d5dae1; border-radius: 10px; background: #fff; font-size: 15px; font-weight: 500; line-height: 1; color: #141e34; text-decoration: none; cursor: pointer; }
+.sp-win .sp-win__buttons > *:hover { background: #f5f7fa; }
+.sp-win .sp-win__buttons > .is-main { border-color: #1e64fd; background: #1e64fd; font-weight: 600; color: #fff; }
+.sp-win .sp-win__buttons > .is-main:hover { background: #1552da; }
+.sp-win .sp-win__buttons > .is-main:disabled { opacity: .6; cursor: default; }
+@media (max-width: 480px) { .sp-win { padding: 20px 16px 28px; } .sp-win .sp-win__buttons > * { flex: 1; padding: 0 12px; } }
