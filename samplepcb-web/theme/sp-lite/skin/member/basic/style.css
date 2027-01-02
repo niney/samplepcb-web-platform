@@ -926,17 +926,47 @@ body:has(#mb_register) { background: #f5f7f8 linear-gradient(180deg, #f5f7f8 0%,
     #mb_register .sp-btn-sm { flex-basis: 84px; }
 }
 
-/* 비밀글 · 비회원 글의 비밀번호 확인 (password.skin.php) — 시안 없음, 로그인 화면의 색을 따른다 */
-#pw_confirm { box-sizing: border-box; display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 40px 16px; background: #f5f7fa; }
-#pw_confirm .pw_card { box-sizing: border-box; width: 100%; max-width: 440px; padding: 44px 36px 36px; border-radius: 16px; background: #fff; box-shadow: 0 8px 32px rgba(10, 21, 30, .08); text-align: center; color: #141e34; }
-#pw_confirm svg { color: #1e64fd; }
-#pw_confirm h1 { margin: 14px 0 0; font-size: 24px; font-weight: 600; line-height: 34px; }
-#pw_confirm p { margin: 8px 0 0; font-size: 15px; line-height: 24px; color: #666; word-break: keep-all; }
-#pw_confirm form { display: flex; gap: 8px; margin: 24px 0 0; }
-#pw_confirm input[type=password] { box-sizing: border-box; flex: 1; min-width: 0; height: 48px; padding: 0 16px; border: 1px solid #d9d9d9; border-radius: 8px; background: #fff; font-size: 16px; }
-#pw_confirm button { flex: none; width: 88px; height: 48px; border: 0; border-radius: 8px; background: #1e64fd; font-size: 16px; font-weight: 500; color: #fff; cursor: pointer; }
-#pw_confirm button:hover { background: #1552da; }
-#pw_confirm .pw_links { display: flex; justify-content: center; gap: 24px; margin-top: 22px; }
-#pw_confirm .pw_links a { font-size: 15px; color: #141e34; text-decoration: underline; text-underline-offset: 4px; }
-#pw_confirm :is(a, button, input):focus-visible { outline: 2px solid #1e64fd; outline-offset: 2px; }
-@media (max-width: 480px) { #pw_confirm .pw_card { padding: 36px 20px 28px; } }
+/* 비밀번호를 묻는 작은 화면들 — 비밀글(password) · 비밀번호 찾기(password_lost · password_reset · 메일 안내) · 정보수정과 탈퇴 전 확인(member_confirm).
+   시안 없음, 로그인 화면의 색을 따른다. 머리글이 있는 화면은 --page 를 붙인다. */
+#wrapper:has(.sp-pw) { max-width: none; padding: 0; }
+#wrapper:has(.sp-pw) #container_title { display: none; }
+body:has(.sp-pw--page) .sp-footer { margin-top: 0; }
+.sp-pw { --pw-blue: #1e64fd; --pw-blue-dark: #1552da; box-sizing: border-box; display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 40px 16px; background: #f5f7fa; }
+.sp-pw--page { min-height: 680px; padding: 72px 16px; }
+.sp-pw--danger { --pw-blue: #d92d20; --pw-blue-dark: #b42318; }
+.sp-pw .pw_card { box-sizing: border-box; width: 100%; max-width: 440px; padding: 44px 36px 36px; border-radius: 16px; background: #fff; box-shadow: 0 8px 32px rgba(10, 21, 30, .08); text-align: center; color: #141e34; }
+.sp-pw .pw_card > svg { color: var(--pw-blue); }
+.sp-pw h1 { margin: 14px 0 0; font-size: 24px; font-weight: 600; line-height: 34px; }
+.sp-pw p { margin: 8px 0 0; font-size: 15px; line-height: 24px; color: #666; word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; }
+.sp-pw :is(input[type=password], input[type=email], input[type=text]) { box-sizing: border-box; height: 48px; margin: 0; padding: 0 16px; border: 1px solid #d5dae1; border-radius: 10px; background: #fff; font-size: 16px; color: #141e34; transition: border-color .15s, box-shadow .15s; }
+.sp-pw input::placeholder { color: #9aa2ad; }
+.sp-pw :is(input[type=password], input[type=email], input[type=text]):focus { border-color: var(--pw-blue); outline: 0; box-shadow: 0 0 0 3px color-mix(in srgb, var(--pw-blue) 14%, transparent); }
+.sp-pw button[type=submit], .sp-pw .pw_line, .sp-pw .pw_go { box-sizing: border-box; height: 48px; margin: 0; border: 1px solid var(--pw-blue); border-radius: 10px; background: var(--pw-blue); font-size: 16px; font-weight: 600; line-height: 1; color: #fff; cursor: pointer; }
+.sp-pw button[type=submit]:hover, .sp-pw .pw_go:hover { background: var(--pw-blue-dark); }
+.sp-pw button[type=submit]:disabled { opacity: .6; cursor: default; }
+.sp-pw .pw_row { display: flex; gap: 8px; margin: 24px 0 0; }
+.sp-pw .pw_row input[type=password] { flex: 1; min-width: 0; }
+.sp-pw .pw_row button { flex: none; width: 88px; }
+.sp-pw .pw_form { display: flex; flex-direction: column; margin: 26px 0 0; text-align: left; }
+.sp-pw .pw_form > label, .sp-pw .pw_label { margin: 0 0 8px; font-size: 14px; font-weight: 600; line-height: 20px; }
+.sp-pw .pw_form > :is(input, b) { margin-bottom: 18px; }
+.sp-pw .pw_form > b { font-size: 16px; font-weight: 400; line-height: 24px; overflow-wrap: anywhere; }
+.sp-pw .pw_form > button { height: 52px; margin-top: 6px; }
+.sp-pw .pw_form > .pw_line { border-color: #d5dae1; background: #fff; font-weight: 500; color: #141e34; }
+.sp-pw .pw_form > .pw_line:hover { background: #f5f7fa; }
+.sp-pw .pw_or { margin-bottom: 6px; text-align: center; font-size: 14px; color: #8a93a0; }
+.sp-pw a.pw_go { display: flex; align-items: center; justify-content: center; height: 52px; margin-top: 26px; text-decoration: none; }
+.sp-pw .pw_links { display: flex; justify-content: center; gap: 24px; margin-top: 22px; }
+.sp-pw .pw_links a { font-size: 15px; color: #141e34; text-decoration: underline; text-underline-offset: 4px; }
+.sp-pw :is(a, button):focus-visible { outline: 2px solid var(--pw-blue); outline-offset: 2px; }
+/* 자동등록방지(코어 captcha_html 이 낸다) */
+.sp-pw #captcha { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin: 0 0 18px; padding: 0; border: 0; }
+.sp-pw #captcha.invisible_recaptcha { display: none; }
+.sp-pw #captcha legend { float: left; width: 100%; margin: 0; padding: 0; font-size: 14px; font-weight: 600; line-height: 20px; color: inherit; }
+.sp-pw #captcha #captcha_img { box-sizing: border-box; width: 132px; height: 48px; border: 1px solid #d5dae1; border-radius: 10px; background: #fff; object-fit: contain; }
+.sp-pw #captcha input[type=text] { flex: 1 1 calc(100% - 140px); width: auto; min-width: 0; float: none; }
+.sp-pw #captcha button { box-sizing: border-box; flex: none; display: flex; align-items: center; justify-content: center; width: auto; height: 32px; margin: 0; padding: 0 12px; border: 1px solid #d5dae1; border-radius: 8px; background: #fff; font-size: 13px; line-height: 1; text-indent: 0; color: #475262; cursor: pointer; }
+.sp-pw #captcha button:hover { background: #f5f7fa; }
+.sp-pw #captcha button span { display: none; }
+.sp-pw #captcha #captcha_info { flex: 1 1 100%; order: 9; margin: 0; padding: 0; font-size: 13px; line-height: 18px; color: #7b8593; }
+@media (max-width: 480px) { .sp-pw--page { min-height: 0; padding: 32px 16px 48px; } .sp-pw .pw_card { padding: 36px 20px 28px; } }

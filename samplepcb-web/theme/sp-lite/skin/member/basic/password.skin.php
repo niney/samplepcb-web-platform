@@ -16,13 +16,13 @@ elseif (!$sp_by_member) $sp_text = '글쓴이와 관리자만 볼 수 있습니�
 elseif ($is_member) $sp_text = '글쓴이와 관리자만 볼 수 있습니다.';
 else $sp_text = '글쓴이와 관리자만 볼 수 있습니다.<br>내가 쓴 글이면 로그인하거나 비밀번호를 입력해 주세요.';
 ?>
-<div id="pw_confirm" class="mbskin">
+<div id="pw_confirm" class="sp-pw">
     <div class="pw_card">
         <svg width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18H31C32.7 18 34 19.3 34 21V32C34 33.7 32.7 35 31 35H9C7.3 35 6 33.7 6 32V21C6 19.3 7.3 18 9 18ZM12 18V12C12 7.6 15.6 4 20 4C24.4 4 28 7.6 28 12V18"/></svg>
         <h1><?php echo $sp_secret ? '비밀글입니다' : $g5['title']; ?></h1>
         <p><?php echo $sp_text; ?></p>
         <?php if ($sp_ask) { ?>
-        <form name="fboardpassword" action="<?php echo $action; ?>" method="post">
+        <form name="fboardpassword" class="pw_row" action="<?php echo $action; ?>" method="post">
             <?php foreach (array('w' => $w, 'bo_table' => $bo_table, 'wr_id' => $wr_id, 'comment_id' => $comment_id, 'sfl' => $sfl, 'stx' => $stx, 'page' => $page) as $sp_k => $sp_v) { ?><input type="hidden" name="<?php echo $sp_k; ?>" value="<?php echo $sp_v; ?>"><?php } ?>
             <input type="password" name="wr_password" required maxlength="20" placeholder="비밀번호" aria-label="비밀번호" autocomplete="current-password">
             <button type="submit">확인</button>

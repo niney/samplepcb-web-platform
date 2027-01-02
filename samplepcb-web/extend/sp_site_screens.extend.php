@@ -1,7 +1,7 @@
 <?php
 if (!defined('_GNUBOARD_')) exit; // 개별 페이지 접근 불가
 
-// 「사용 안 함」으로 둔 게시판과 기본 화면을 막는다.
+// 「사용 안 함」으로 둔 게시판과 기본 화면, 그리고 없는 주소를 404 안내로 막는다.
 // 무엇을 끌지는 여기가 아니라 관리자 > 통합 > 게시판 관리(/app/admin/boards)에서 정한다.
 //   sp_config 의 줄: site.off.board.{bo_table} · site.off.screen.{화면 열쇠} — 줄이 있으면 꺼진 것(쓰는 쪽 apps/api/src/lib/site-screens.ts)
 // 최고관리자에게는 그대로 열고 화면 아래에 알린다. 글과 설정은 건드리지 않는다.
@@ -59,6 +59,10 @@ function sp_site_screens_guard()
     global $board, $is_admin, $wr_id;
 
     $script = ltrim(preg_replace('#/+#', '/', str_replace('\\', '/', (string) $_SERVER['SCRIPT_NAME'])), '/');
+    // 없는 주소는 웹서버가 index.php 로 넘긴다(nginx try_files). 첫 화면을 보여 주지 않고 없다고 답한다.
+    $path = (string) parse_url(preg_replace('#^/+#', '/', (string) $_SERVER['REQUEST_URI']), PHP_URL_PATH);
+    if ($script === 'index.php' && $path !== '/' && $path !== '/index.php') sp_not_found();
+
     $screen = '';
     if (strpos($script, 'bbs/') === 0 && !empty($board['bo_table']) && !in_array($script, array('bbs/login.php', 'bbs/login_check.php', 'bbs/logout.php'), true)) {
         // 주소에 적힌 이름이 아니라 DB 의 이름으로 본다 — MySQL 은 대소문자를 가리지 않는다.

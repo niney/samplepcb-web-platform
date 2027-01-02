@@ -1,46 +1,38 @@
 <?php
 if (!defined('_GNUBOARD_')) exit; // 개별 페이지 접근 불가
 
-// add_stylesheet('css 구문', 출력순서); 숫자가 작을 수록 먼저 출력됨
-add_stylesheet('<link rel="stylesheet" href="'.$member_skin_url.'/style.css">', 0);
+add_stylesheet('<link rel="stylesheet" href="'.$member_skin_url.'/style.css?ver='.G5_CSS_VER.'">', 0);
 
 if($config['cf_cert_use'] && ($config['cf_cert_simple'] || $config['cf_cert_hp'])) { ?>
     <script src="<?php echo get_versioned_asset_url(G5_JS_URL.'/certify.js'); ?>"></script>
 <?php } ?>
 
 <!-- 회원정보 찾기 시작 { -->
-<div id="find_info" class="new_win<?php if($config['cf_cert_use'] != 0 && $config['cf_cert_find'] != 0) { ?> cert<?php } ?>">
-    <div class="new_win_con">
-        <form name="fpasswordlost" action="<?php echo $action_url ?>" onsubmit="return fpasswordlost_submit(this);" method="post" autocomplete="off">
-        <input type="hidden" name="cert_no" value="">
-        <h3>이메일로 찾기</h3>
-        <fieldset id="info_fs">
-            <p>
-                회원가입 시 등록하신 이메일 주소를 입력해 주세요.<br>
-                해당 이메일로 아이디와 비밀번호 정보를 보내드립니다.
-            </p>
-            <label for="mb_email" class="sound_only">E-mail 주소<strong class="sound_only">필수</strong></label>
-            <input type="text" name="mb_email" id="mb_email" required class="required frm_input full_input email" size="30" placeholder="E-mail 주소">
-        </fieldset>
-        <?php echo captcha_html();  ?>
-
-        <div class="win_btn">
-            <button type="submit" class="btn_submit">인증메일 보내기</button>
-        </div>
+<!-- 시안은 없다. 비밀글 확인(password.skin.php)과 같은 카드 — 모양은 style.css 의 .sp-pw -->
+<div id="find_info" class="sp-pw sp-pw--page">
+    <div class="pw_card">
+        <svg width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 8H32C34.2 8 36 9.8 36 12V28C36 30.2 34.2 32 32 32H8C5.8 32 4 30.2 4 28V12C4 9.8 5.8 8 8 8ZM5 11L20 22L35 11"/></svg>
+        <h1>비밀번호 찾기</h1>
+        <p>가입할 때 쓴 이메일 주소를 적어 주세요.<br>아이디와 새 비밀번호를 메일로 보내 드립니다.</p>
+        <form name="fpasswordlost" class="pw_form" action="<?php echo $action_url ?>" onsubmit="return fpasswordlost_submit(this);" method="post" autocomplete="off">
+            <input type="hidden" name="cert_no" value="">
+            <label for="mb_email">이메일</label>
+            <input type="email" name="mb_email" id="mb_email" required class="required" placeholder="name@example.com" autocomplete="email">
+            <?php echo captcha_html(); ?>
+            <button type="submit">메일 보내기</button>
         </form>
-    </div>
-    <?php if($config['cf_cert_use'] != 0 && $config['cf_cert_find'] != 0) { ?> 
-    <div class="new_win_con find_btn">
-        <h3>본인인증으로 찾기</h3>
-        <div class="cert_btn">
-        <?php if(!empty($config['cf_cert_simple'])) { ?>
-            <button type="button" id="win_sa_kakao_cert" class="btn_submit win_sa_cert" data-type="">간편인증</button>
-        <?php } if(!empty($config['cf_cert_hp'])) { ?>
-            <button type="button" id="win_hp_cert" class="btn_submit">휴대폰 본인확인</button>
-        <?php } ?>
+        <?php if($config['cf_cert_use'] != 0 && $config['cf_cert_find'] != 0) { ?>
+        <div class="pw_form">
+            <span class="pw_or">또는</span>
+            <?php if(!empty($config['cf_cert_simple'])) { ?>
+            <button type="button" id="win_sa_kakao_cert" class="pw_line win_sa_cert" data-type="">간편인증으로 찾기</button>
+            <?php } if(!empty($config['cf_cert_hp'])) { ?>
+            <button type="button" id="win_hp_cert" class="pw_line">휴대폰 본인확인으로 찾기</button>
+            <?php } ?>
         </div>
+        <?php } ?>
+        <p class="pw_links"><a href="<?php echo G5_BBS_URL; ?>/login.php">로그인</a><a href="<?php echo G5_BBS_URL; ?>/register.php">회원가입</a></p>
     </div>
-    <?php } ?>
 </div>
 <script>    
 $(function() {
