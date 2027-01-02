@@ -121,6 +121,9 @@ describe('sp-php 와 맞는가', () => {
     const body = /function sp_site_screen_scripts\(\)[\s\S]*?\n\}/.exec(php)?.[0] ?? '';
     expect([...body.matchAll(/^\s+'([a-z-]+)'\s*=> array\(/gm)].map((match) => match[1])).toEqual([...SITE_SCREEN_KEYS]);
   });
+  it('내용 화면은 빈 회사소개만 막는다', () => {
+    expect([...php.matchAll(/'bbs\/content\.php[^']*'/g)].map((match) => match[0])).toEqual(["'bbs/content.php?co_id=company'", "'bbs/content.php'"]);
+  });
   it('장바구니 · 주문 · 결제는 막지 않는다', () => {
     expect(php).not.toMatch(/'shop\/(?:cart|order|personalpay(?:formupdate|result)|inicis|kcp|lg|nicepay|toss|kakaopay)/);
   });

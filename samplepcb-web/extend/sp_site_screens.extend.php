@@ -15,8 +15,10 @@ function sp_site_screen_scripts()
         'new-posts'    => array('bbs/new.php'),
         'search'       => array('bbs/search.php'),
         'faq'          => array('bbs/faq.php'),
+        'company-page' => array('bbs/content.php?co_id=company'), // 내용 화면은 한 파일이 여러 글을 보여 준다 — 약관 · 개인정보처리방침은 막지 않는다
         'memo'         => array('bbs/memo.php', 'bbs/memo_view.php', 'bbs/memo_form.php', 'bbs/memo_form_update.php', 'bbs/memo_delete.php'),
         'scrap'        => array('bbs/scrap.php', 'bbs/scrap_popin.php', 'bbs/scrap_popin_update.php', 'bbs/scrap_delete.php'),
+        'member-mail'  => array('bbs/profile.php', 'bbs/formmail.php', 'bbs/formmail_send.php'),
         'shop-home'    => array('shop/index.php'),
         'shop-list'    => array('shop/list.php', 'shop/listtype.php', 'shop/ajax.list.php'),
         'shop-search'  => array('shop/search.php'),
@@ -26,6 +28,7 @@ function sp_site_screen_scripts()
         'personal-pay' => array('shop/personalpay.php', 'shop/personalpayform.php'),
         'coupon-zone'  => array('shop/couponzone.php', 'shop/ajax.coupondownload.php'),
         'shop-event'   => array('shop/event.php'),
+        'wishlist'     => array('shop/wishlist.php', 'shop/wishupdate.php'),
     );
 }
 
@@ -64,6 +67,7 @@ function sp_site_screens_guard()
     if ($script === 'index.php' && $path !== '/' && $path !== '/index.php') sp_not_found();
 
     $screen = '';
+    if ($script === 'bbs/content.php' && isset($_GET['co_id']) && is_string($_GET['co_id'])) $script .= '?co_id='.strtolower(preg_replace('/[^a-z0-9_]/i', '', $_GET['co_id']));
     if (strpos($script, 'bbs/') === 0 && !empty($board['bo_table']) && !in_array($script, array('bbs/login.php', 'bbs/login_check.php', 'bbs/logout.php'), true)) {
         // 주소에 적힌 이름이 아니라 DB 의 이름으로 본다 — MySQL 은 대소문자를 가리지 않는다.
         $off = sp_site_is_off('board', $board['bo_table']);
@@ -79,6 +83,8 @@ function sp_site_screens_guard()
     }
     // 결제 · 장바구니의 안내가 쇼핑몰 첫 화면으로 보내는 곳이 많아 막지 않고 사이트 첫 화면으로 넘긴다.
     if ($screen === 'shop-home') goto_url(G5_URL.'/');
+    // 주문 메일의 상품 이름이 상품 상세로 간다 — 산 것을 볼 수 있는 주문내역으로 넘긴다(비회원은 로그인 · 주문번호 조회 화면).
+    if ($script === 'shop/item.php') goto_url(G5_SHOP_URL.'/orderinquiry.php');
     // 상단 메뉴 「고객센터」는 공지사항으로 간다 — 그 게시판을 꺼도 남은 탭은 열리게 한다.
     if ($script === 'bbs/board.php' && !$wr_id && isset(sp_customer_boards()[$board['bo_table']])) {
         foreach (sp_customer_boards() as $name => $label) if (!sp_site_is_off('board', $name)) goto_url(get_pretty_url($name));
