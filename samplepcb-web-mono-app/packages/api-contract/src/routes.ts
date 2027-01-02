@@ -10,6 +10,8 @@ export const apiRoutes = {
   adminSettings: '/api/admin/settings',
   adminSlides: '/api/admin/slides',
   adminSeo: '/api/admin/seo',
+  adminBoards: '/api/admin/boards',
+  adminSiteScreens: '/api/admin/site-screens',
   // BOM 추출 + 공급사 검색 (sp-engine 프록시)
   adminBom: '/api/admin/bom',
   // 부품 카탈로그 검색 (DB+ES)

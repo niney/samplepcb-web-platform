@@ -184,6 +184,7 @@ const coreModule: NextModule = {
     coreItem('partnerParts', 'admin.menu.partnerParts', Warehouse),
     coreItem('parts', 'admin.menu.parts', Cpu),
     coreItem('slides', 'admin.menu.slides', Images),
+    coreItem('boards', 'admin.menu.boards', MessagesSquare),
     coreItem('seo', 'admin.menu.seo', Globe),
     coreItem('mailLogs', 'admin.menu.mailLogs', Mail),
     coreItem('deleteAudits', 'admin.menu.deleteAudits', Trash2),

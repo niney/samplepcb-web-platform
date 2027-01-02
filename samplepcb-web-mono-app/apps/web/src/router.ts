@@ -255,6 +255,7 @@ const routes: RouteRecordRaw[] = [
       },
       { path: 'parts', name: NEXT_CORE_ROUTES.parts, component: () => import('./next/pages/core/PartsPage.vue') },
       { path: 'slides', name: NEXT_CORE_ROUTES.slides, component: () => import('./next/pages/core/SlidesPage.vue') },
+      { path: 'boards', name: NEXT_CORE_ROUTES.boards, component: () => import('./next/pages/core/BoardsPage.vue') },
       { path: 'seo', name: NEXT_CORE_ROUTES.seo, component: () => import('./next/pages/core/SeoPage.vue') },
       { path: 'mail-logs', name: NEXT_CORE_ROUTES.mailLogs, component: () => import('./next/pages/core/MailLogsPage.vue') },
       {

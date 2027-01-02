@@ -24,6 +24,7 @@ import { aiRoutes } from './routes/ai';
 import { resumeDevDiagramQueue } from './lib/ai/dev-diagram-runner';
 import { adminSlidesRoutes } from './routes/admin-slides';
 import { adminSeoRoutes } from './routes/admin-seo';
+import { adminBoardsRoutes } from './routes/admin-boards';
 import { adminBomRoutes } from './routes/admin-bom';
 import { adminPartsRoutes } from './routes/admin-parts';
 import { adminBomQuoteRoutes } from './routes/admin-bom-quotes';
@@ -149,6 +150,8 @@ await app.register(adminSettingsRoutes, { prefix: '/api/admin' });
 await app.register(adminSlidesRoutes, { prefix: '/api/admin' });
 // 관리자 전용(requireAdmin) — 페이지별 SEO 메타 관리(sp_seo read/write, 소비는 sp-php head.sub.php)
 await app.register(adminSeoRoutes, { prefix: '/api/admin' });
+// 관리자 전용(requireAdmin) — 게시판 관리(g5_board 설정 · 사용 안 함). 막는 일은 sp-php extend/sp_site_screens.extend.php
+await app.register(adminBoardsRoutes, { prefix: '/api/admin' });
 // 관리자 전용(requireAdmin) — BOM 추출 + 공급사 검색 (sp-engine Python 프록시)
 await app.register(bomRoutes, { prefix: '/api' });
 await app.register(bomQuoteRoutes, { prefix: '/api' });

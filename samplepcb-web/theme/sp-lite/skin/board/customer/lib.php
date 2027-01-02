@@ -9,7 +9,7 @@ include_once(G5_THEME_PATH.'/inc/reviews_lib.php'); // sp_review_mask
 // 탭에 쓰는 이름. 여기 없는 게시판에 이 스킨을 걸면 게시판 제목을 쓰고 탭은 그대로 보여 준다.
 function sp_cs_tabs()
 {
-    return array('notice' => '공지사항', 'qa' => 'Q&amp;A', 'review' => '사용 후기', 'data' => '자료실', 'faq' => 'FAQ');
+    return sp_customer_boards();
 }
 
 function sp_cs_title($board)

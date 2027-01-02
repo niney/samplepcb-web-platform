@@ -12,6 +12,7 @@ export const NEXT_CORE_ROUTES = {
   partnerParts: 'admin-partner-parts',
   parts: 'admin-parts',
   slides: 'admin-slides',
+  boards: 'admin-boards',
   seo: 'admin-seo',
   mailLogs: 'admin-mail-logs',
   deleteAudits: 'admin-delete-audits',
@@ -24,6 +25,6 @@ export const LEGACY_CORE_QUOTES_ROUTE = 'admin-quotes';
 export const isNextCoreRoute = (routeName: string): boolean =>
   Object.values(NEXT_CORE_ROUTES).some((name) => name === routeName);
 
-/** 리뉴얼 라우트 이름 → 옛 화면 라우트 이름('이전 화면' 링크). */
+/** 리뉴얼 라우트 이름 → 옛 화면 라우트 이름('이전 화면' 링크). 게시판 관리는 리뉴얼 뒤에 지어 옛 화면이 없다. */
 export const legacyCoreRouteName = (nextName: string): string | null =>
-  isNextCoreRoute(nextName) ? nextName.replace(/^admin/, 'admin-legacy') : null;
+  isNextCoreRoute(nextName) && nextName !== NEXT_CORE_ROUTES.boards ? nextName.replace(/^admin/, 'admin-legacy') : null;

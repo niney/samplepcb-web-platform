@@ -95,7 +95,7 @@ for ($i=0; $row=sql_fetch_array($result); $i++)
         'ct_id'      => $row['ct_id'],
         'it_id'      => $row['it_id'],
         'it_name'    => stripslashes($row['it_name']),
-        'it_url'     => shop_item_url($row['it_id']),
+        'it_url'     => sp_site_hidden('screen', 'shop-item') ? '' : shop_item_url($row['it_id']), // 상품 상세를 끄면 링크 없이(게시판 관리)
         'image'      => get_it_image($row['it_id'], 96, 96),
         'options'    => print_item_options($row['it_id'], $s_cart_id),
         'qty'        => $sum['qty'],
@@ -219,13 +219,13 @@ $tot_price = $tot_sell_price + $send_cost; // 총계 = 주문상품금액합계 
                     </span>
 
                     <?php /* 견적 카드는 data-itid 마킹 — 하단 JS 가 대표 거버 썸네일로 교체 */ ?>
-                    <a href="<?php echo $item['it_url']; ?>" class="sp-cart-thumb"<?php if ($item['is_quote']) { ?> data-itid="<?php echo $item['it_id']; ?>"<?php } ?>><?php echo $item['image']; ?></a>
+                    <a<?php if ($item['it_url'] !== '') { ?> href="<?php echo $item['it_url']; ?>"<?php } ?> class="sp-cart-thumb"<?php if ($item['is_quote']) { ?> data-itid="<?php echo $item['it_id']; ?>"<?php } ?>><?php echo $item['image']; ?></a>
 
                     <div class="sp-cart-info">
                         <input type="hidden" name="it_id[<?php echo $idx; ?>]" value="<?php echo $item['it_id']; ?>">
                         <input type="hidden" name="it_name[<?php echo $idx; ?>]" value="<?php echo get_text($item['it_name']); ?>">
 
-                        <a href="<?php echo $item['it_url']; ?>" class="prd_name"><b><?php echo $item['it_name']; ?></b></a>
+                        <a<?php if ($item['it_url'] !== '') { ?> href="<?php echo $item['it_url']; ?>"<?php } ?> class="prd_name"><b><?php echo $item['it_name']; ?></b></a>
 
                         <?php if (!empty($item['is_market'])) { /* 계약 행: io 기반 옵션(빈 옵션명+가격) 대신 계약 배지만. 선택사항수정(optionmod)은 같은 it_id 카트행 전삭제 트랩이라 노출 안 함 */ ?>
                         <div class="sod_opt"><span class="sp-cart-market-tag"><?php echo !empty($item['is_smt']) ? 'SMT 확정 견적' : (!empty($item['is_bom_extra']) ? '부품 추가결제' : (!empty($item['is_develop']) ? '개발의뢰 결제' : '재능마켓 계약')); ?></span></div>
@@ -294,7 +294,7 @@ $tot_price = $tot_sell_price + $send_cost; // 총계 = 주문상품금액합계 
                 <input type="hidden" name="records" value="<?php echo $cart_count; ?>">
                 <input type="hidden" name="act" value="">
                 <button type="button" onclick="return spCartOrder();" class="sp-btn sp-btn-primary btn_submit">주문하기</button>
-                <a href="<?php echo shop_category_url($continue_ca_id); ?>" class="sp-btn sp-btn-ghost btn01">쇼핑 계속하기</a>
+                <a href="<?php echo sp_site_hidden('screen', 'shop-list') ? G5_URL.'/' : shop_category_url($continue_ca_id); ?>" class="sp-btn sp-btn-ghost btn01">쇼핑 계속하기</a>
             </div>
         </aside>
 

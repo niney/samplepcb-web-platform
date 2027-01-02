@@ -7,6 +7,7 @@ export * from './schemas/orders';
 export * from './schemas/settings';
 export * from './schemas/slides';
 export * from './schemas/seo';
+export * from './schemas/boards';
 export * from './schemas/bom';
 export * from './schemas/parts';
 export * from './schemas/bom-quote';

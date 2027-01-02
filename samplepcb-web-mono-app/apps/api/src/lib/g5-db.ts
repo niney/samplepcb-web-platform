@@ -205,6 +205,14 @@
 //   • SMT_ANCHOR_IT_ID('sp-smt-assy')·getSmtAnchorItem — 확정한 의뢰의 카트행 앵커(⑲ 동형, read-only SELECT).
 //       옵션 행/카트 INSERT·갱신은 ①②⑥ insertQuoteOption/insertCartRow/updateCartQuoteRow 를
 //       io_id=`smt-{sp_smt_order.id}` 로 재사용한다. 상태는 getCartOrderLinks·getCartOrderAttemptsByIoIds·getOrderHeadersLite 로 읽는다.
+// ㉔ g5_board 게시판 설정 read/write(관리자 게시판 관리 — sp-vue /app/admin/boards, adm/board_form_update.php 이식):
+//   • listBoards·listBoardGroups·getBoardTheme·listBoardMenus — read-only SELECT(g5_board 설정 칸 · g5_group · g5_config.cf_theme · g5_menu 이름과 주소).
+//   • lastBoardPosts — 게시판마다 g5_write_{bo_table} 의 마지막 글 시각(글 내용은 읽지 않는다). 표 이름은 g5_board 에서 읽은 것만 쓴다.
+//   • updateBoard — BOARD_COLUMNS 에 있는 칸 중 바꾼 것만 UPDATE(코어는 80여 칸을 한꺼번에 쓴다). 모바일 짝(bo_mobile_skin · bo_mobile_page_rows)은
+//       PC 값과 같이 쓴다 — sp-lite 는 모든 기기에 PC 쪽을 쓰므로 따로 두면 어긋나기만 한다.
+//   • setBoardSearchable — bo_use_search(전체검색 · 새글에 나오는가). 「사용 안 함」으로 두는 동안만 0 으로 내린다.
+//   코어 정합성(규율 3): 저장 뒤 delete_cache_latest 와 같은 일(data/cache/latest-{bo_table}-*)은 lib/board-files.ts 가 한다.
+//   만들기 · 복사 · 삭제(표 만들기 · 지우기)는 이식하지 않는다 — 영카트 관리자에서 한다.
 // 초기설치·마이그레이션 one-shot CLI 는 런타임 접근 일원화의 예외다. scripts/seed-initial-data.ts는
 // 자체 mysql2 풀을 즉시 닫고 g5_shop_item INSERT + g5_shop_default의 사업자정보 11컬럼과
 // de_bank_use/de_bank_account 2컬럼만 UPDATE한다(설치값/빈값만, 다른 운영값은 필드별 보존;
@@ -1921,6 +1929,104 @@ export async function reorderMainBanners(ids: number[]): Promise<void> {
       [i + 1, ids[i], MAIN_BANNER_POSITION],
     );
   }
+}
+
+// ── ㉔ 게시판 설정 read/write ────────────────────────────────────────────────
+/** 계약의 칸 이름 → g5_board 열. 값의 모양을 바꾸는 일은 routes/admin-boards.ts 가 한다. */
+const BOARD_COLUMNS = {
+  subject: ['bo_subject'],
+  groupId: ['gr_id'],
+  order: ['bo_order'],
+  useCategory: ['bo_use_category'],
+  categoryList: ['bo_category_list'],
+  listLevel: ['bo_list_level'],
+  readLevel: ['bo_read_level'],
+  writeLevel: ['bo_write_level'],
+  replyLevel: ['bo_reply_level'],
+  commentLevel: ['bo_comment_level'],
+  uploadLevel: ['bo_upload_level'],
+  downloadLevel: ['bo_download_level'],
+  useSecret: ['bo_use_secret'],
+  useEditor: ['bo_use_dhtml_editor'],
+  useEmail: ['bo_use_email'],
+  uploadCount: ['bo_upload_count'],
+  uploadSize: ['bo_upload_size'],
+  skin: ['bo_skin', 'bo_mobile_skin'],
+  pageRows: ['bo_page_rows', 'bo_mobile_page_rows'],
+  readPoint: ['bo_read_point'],
+  writePoint: ['bo_write_point'],
+  commentPoint: ['bo_comment_point'],
+  downloadPoint: ['bo_download_point'],
+} as const;
+type BoardColumnKey = keyof typeof BOARD_COLUMNS;
+type BoardTextKey = 'subject' | 'groupId' | 'categoryList' | 'skin';
+export type BoardFields = Record<BoardTextKey, string> & Record<Exclude<BoardColumnKey, BoardTextKey>, number>;
+export interface BoardRow extends BoardFields {
+  boTable: string;
+  writeCount: number;
+}
+
+export async function listBoards(): Promise<BoardRow[]> {
+  const columns = Object.entries(BOARD_COLUMNS).map(([key, [column]]) => `${column} AS \`${key}\``);
+  return poolConn().rows<BoardRow>(
+    `SELECT bo_table AS boTable, bo_count_write AS writeCount, ${columns.join(', ')} FROM g5_board ORDER BY gr_id, bo_order, bo_table`,
+    [],
+  );
+}
+
+export async function listBoardGroups(): Promise<{ id: string; name: string }[]> {
+  return poolConn().rows('SELECT gr_id AS id, gr_subject AS name FROM g5_group ORDER BY gr_order, gr_id', []);
+}
+
+export async function getBoardTheme(): Promise<string> {
+  const [row] = await poolConn().rows<{ theme: string | null }>('SELECT cf_theme AS theme FROM g5_config LIMIT 1', []);
+  return row?.theme ?? '';
+}
+
+/** 켜 둔 메뉴 중 게시판으로 가는 것. */
+export async function listBoardMenus(): Promise<{ name: string; link: string }[]> {
+  return poolConn().rows("SELECT me_name AS name, me_link AS link FROM g5_menu WHERE me_use = 1 AND me_link LIKE '%bo_table=%' ORDER BY me_order, me_code", []);
+}
+
+/** 게시판마다 마지막 글(답글 포함, 댓글 제외)의 시각. 표가 없는 게시판은 빠진다. */
+export async function lastBoardPosts(boTables: readonly string[]): Promise<Map<string, string>> {
+  const conn = poolConn();
+  const names = boTables.filter((name) => /^[A-Za-z0-9_]{1,20}$/.test(name));
+  const found = await Promise.all(names.map(async (name): Promise<[string, string]> => {
+    try {
+      const [row] = await conn.rows<{ at: string | null }>(
+        `SELECT DATE_FORMAT(MAX(wr_datetime), '%Y-%m-%d %H:%i:%s') AS at FROM \`g5_write_${name}\` WHERE wr_is_comment = 0`, []);
+      return [name, row?.at ?? ''];
+    } catch {
+      return [name, ''];
+    }
+  }));
+  return new Map(found);
+}
+
+/** 바꾼 칸만 쓴다. 그런 게시판이 없으면 false. */
+export async function updateBoard(boTable: string, patch: Partial<BoardFields>): Promise<boolean> {
+  const sets: string[] = [];
+  const params: (string | number)[] = [];
+  for (const [key, value] of Object.entries(patch) as [BoardColumnKey, string | number][]) {
+    for (const column of BOARD_COLUMNS[key]) {
+      sets.push(`${column} = ?`);
+      params.push(value);
+    }
+  }
+  const conn = poolConn();
+  if (sets.length > 0) await conn.run(`UPDATE g5_board SET ${sets.join(', ')} WHERE bo_table = ?`, [...params, boTable]);
+  // 같은 값으로 고치면 바뀐 줄이 0 이라 있는지는 따로 본다.
+  return (await conn.rows('SELECT 1 FROM g5_board WHERE bo_table = ?', [boTable])).length > 0;
+}
+
+/** 전체검색 · 새글에 나오는가. 그런 게시판이 없으면 null. */
+export async function getBoardSearchable(conn: G5Conn, boTable: string): Promise<boolean | null> {
+  const [row] = await conn.rows<{ searchable: number | bigint }>('SELECT bo_use_search AS searchable FROM g5_board WHERE bo_table = ? FOR UPDATE', [boTable]);
+  return row === undefined ? null : Number(row.searchable) === 1;
+}
+export async function setBoardSearchable(conn: G5Conn, boTable: string, searchable: boolean): Promise<void> {
+  await conn.run('UPDATE g5_board SET bo_use_search = ? WHERE bo_table = ?', [searchable ? 1 : 0, boTable]);
 }
 
 // ── 주문 선택 플래그 UPDATE ─────────────────────────────────────────────────

@@ -29,6 +29,7 @@ if(!$is_admin)
 $sql .= " order by bo_order ";
 $result = sql_query($sql);
 for ($i=0; $row=sql_fetch_array($result); $i++) {
+    if (sp_site_hidden('board', $row['bo_table'])) { $i--; continue; } // 「사용 안 함」 게시판(게시판 관리)
     $lt_style = "";
     if ($i%3 !== 0) $lt_style = "margin-left:2%";
     else $lt_style = "";

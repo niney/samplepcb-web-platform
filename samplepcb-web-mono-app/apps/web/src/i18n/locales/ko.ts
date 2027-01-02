@@ -183,6 +183,7 @@ export const ko = {
       bom: 'BOM 업로드',
       parts: '부품 검색',
       slides: '메인 슬라이드',
+      boards: '게시판 관리',
       seo: 'SEO 설정',
       settings: '설정',
       smartbomCases: '진행현황',

@@ -182,6 +182,7 @@ export const en = {
       bom: 'BOM upload',
       parts: 'Parts search',
       slides: 'Main slides',
+      boards: 'Boards',
       seo: 'SEO',
       settings: 'Settings',
       smartbomCases: 'Case board',

@@ -15,7 +15,7 @@ $sp_url   = function ($wr_id) use ($bo_table, $qstr, $sp_cs) { return get_pretty
     <div class="sp-cs-body">
         <h1 class="sp-cs-title">고객센터</h1>
         <nav class="sp-cs-tabs" aria-label="고객센터">
-            <?php foreach (sp_cs_tabs() as $sp_k => $sp_v) { ?><a href="<?php echo get_pretty_url($sp_k); ?>"<?php echo $sp_k === $bo_table ? ' class="is-active" aria-current="page"' : ''; ?>><?php echo $sp_v; ?></a><?php } ?>
+            <?php foreach (sp_cs_tabs() as $sp_k => $sp_v) { if (sp_site_hidden('board', $sp_k)) continue; ?><a href="<?php echo get_pretty_url($sp_k); ?>"<?php echo $sp_k === $bo_table ? ' class="is-active" aria-current="page"' : ''; ?>><?php echo $sp_v; ?></a><?php } ?>
         </nav>
 
         <div class="sp-cs-tools">

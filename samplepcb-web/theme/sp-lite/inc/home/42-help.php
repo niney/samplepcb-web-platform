@@ -33,6 +33,7 @@ $sp_hh = G5_THEME_URL.'/img/home/help';
                 <?php echo sp_help_more($sp_help_more['faq']); ?>
             </div>
 
+            <?php if (!sp_site_hidden('board', 'qa')) { // 「사용 안 함」이면 뺀다(게시판 관리) ?>
             <!-- Q&A 카드 (2286:2157) — 최신 3건 -->
             <div class="sp-help__card sp-help__qa">
                 <div class="sp-help__head sp-help__head--between">
@@ -44,8 +45,10 @@ $sp_hh = G5_THEME_URL.'/img/home/help';
                 </div>
                 <?php echo latest('theme/home-help', 'qa', 3, 40); ?>
             </div>
+            <?php } ?>
         </div>
 
+        <?php if (!sp_site_hidden('board', 'notice')) { ?>
         <!-- 공지 한 줄 (2286:2212) — 최신 1건 -->
         <div class="sp-help__card sp-help__notice">
             <div class="sp-help__nt">
@@ -54,5 +57,6 @@ $sp_hh = G5_THEME_URL.'/img/home/help';
                 <?php echo sp_help_more($sp_help_more['notice']); ?>
             </div>
         </div>
+        <?php } ?>
     </div>
 </section>
